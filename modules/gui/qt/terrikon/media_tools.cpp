@@ -128,7 +128,7 @@ static QProcess *watched(QProcess *process)
 
 /* Whether MP4 can take every stream a copy would keep, as ffprobe sees
  * them; true when it cannot tell (MP4 then, as before) */
-static bool fitsMp4(const QString &input, bool audioCopied)
+static bool probeFitsMp4(const QString &input, bool audioCopied)
 {
     const QString ffprobe = findTool(QStringLiteral("ffprobe"));
     if (ffprobe.isEmpty())
@@ -167,6 +167,30 @@ static bool fitsMp4(const QString &input, bool audioCopied)
             return false;
     }
     return true;
+}
+
+/* plan() is also called from the interface thread (default name, size
+ * samples, the retry), where each ffprobe may cost up to 4 s: the answer
+ * is remembered per file version */
+static bool fitsMp4(const QString &input, bool audioCopied)
+{
+    static QMutex mutex;
+    static QHash<QString, bool> known;
+    const QFileInfo info(input);
+    const QString key = input + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
+        + QString::number(info.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|')
+        + QLatin1Char(audioCopied ? '1' : '0');
+    {
+        QMutexLocker lock(&mutex);
+        if (const auto it = known.constFind(key); it != known.constEnd())
+            return it.value();
+    }
+    const bool fits = probeFitsMp4(input, audioCopied);
+    QMutexLocker lock(&mutex);
+    if (known.size() > 64)
+        known.clear();
+    known.insert(key, fits);
+    return fits;
 }
 
 /* The software encoder used for a codec, empty when the ffmpeg found has
