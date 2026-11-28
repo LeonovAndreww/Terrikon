@@ -129,6 +129,12 @@ void NavigationHistory::update(QStringList path, const QVariantMap& properties)
     {
         auto& last = *m_history.rbegin();
         last.first = path;
+        // the properties used to be silently dropped here: replace them
+        QQmlPropertyMap* map = last.second.get();
+        for (const QString& key : map->keys())
+            map->clear(key);
+        for (auto it = properties.keyValueBegin(); it != properties.keyValueEnd(); ++it)
+            map->insert((*it).first, (*it).second);
     }
     updateCurrent();
 }
