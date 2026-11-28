@@ -35,6 +35,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -359,9 +360,13 @@ void LyricsFinder::use(const QString &lrc)
     const QString kept = cacheFile(song.key);
     if (!kept.isEmpty() && QDir().mkpath(QFileInfo(kept).path()))
     {
-        QFile file(kept);
-        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        /* all or nothing: a torn file would later be read as a cut-off text */
+        QSaveFile file(kept);
+        if (file.open(QIODevice::WriteOnly))
+        {
             file.write(lrc.toUtf8());
+            file.commit();
+        }
     }
     setState(Found);
 }
