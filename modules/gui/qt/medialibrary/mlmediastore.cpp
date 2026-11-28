@@ -85,6 +85,7 @@ void MLMediaStore::remove(const MLItemId &id)
 void MLMediaStore::clear()
 {
     m_mrls.clear();
+    m_files.clear();
 }
 
 void MLMediaStore::onVlcMlEvent(void *data, const vlc_ml_event_t *event)
