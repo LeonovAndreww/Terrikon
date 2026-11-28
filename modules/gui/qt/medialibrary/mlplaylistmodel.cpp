@@ -20,6 +20,7 @@
 # include "config.h"
 #endif
 
+#include <algorithm>
 #include "mlplaylistmodel.hpp"
 
 // Util includes
@@ -188,7 +189,8 @@ void MLPlaylistModel::moveImpl(int64_t playlistId, HighLowRanges&& ranges)
     assert(id);
     //get Ranges in asc order
     auto rangeList = getSortedRowsRanges(indexes, true);
-    assert(rangeList.size() > 0);
+    if (rangeList.empty())
+        return;
 
     //split ranges between those who are above and those who below the destination
     HighLowRanges highLowRanges;
@@ -256,7 +258,8 @@ void MLPlaylistModel::removeImpl(int64_t playlistId, const std::vector<std::pair
 
     //get range in decreasing order to avoid having to update the index
     auto rangeList = getSortedRowsRanges(indexes, false);
-    assert(rangeList.size() > 0);
+    if (rangeList.empty())
+        return;
 
     setTransactionPending(true);
     removeImpl(id, std::move(rangeList), 0);
@@ -431,13 +434,19 @@ void MLPlaylistModel::thumbnailUpdated(const QModelIndex& idx, MLItem* mlitem, c
 
 std::vector<std::pair<int, int>> MLPlaylistModel::getSortedRowsRanges(const QModelIndexList & indexes, bool asc) const
 {
-    assert (indexes.size() > 0);
-
+    // QML may hand us invalid, negative or duplicated indexes: drop them
     QList<int> rows;
     for (const QModelIndex & index : indexes)
-        rows.append(index.row());
+    {
+        if (index.isValid() && index.row() >= 0)
+            rows.append(index.row());
+    }
+
+    if (rows.isEmpty())
+        return {};
 
     std::sort(rows.begin(), rows.end());
+    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
 
     //build continuous ranges
     std::vector<std::pair<int, int>> rangeList;

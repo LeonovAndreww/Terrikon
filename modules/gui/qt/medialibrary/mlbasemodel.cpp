@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
  *****************************************************************************/
 
+#include <algorithm>
 #include <cassert>
 #include "medialib.hpp"
 #include <vlc_cxx_helpers.hpp>
@@ -691,7 +692,17 @@ quint64 MLListCacheLoader::loadItemsTask(size_t offset, const QVector<int> &inde
             if (indexes.isEmpty())
                 return;
 
-            auto sortedIndexes = indexes;
+            ctx.items.resize(indexes.size());
+
+            // negative indexes cannot be loaded, their items stay null
+            QVector<int> sortedIndexes;
+            for (const int index : indexes)
+            {
+                if (index >= 0)
+                    sortedIndexes.push_back(index);
+            }
+            if (sortedIndexes.isEmpty())
+                return;
             std::sort(sortedIndexes.begin(), sortedIndexes.end());
 
             struct Range
@@ -710,20 +721,20 @@ quint64 MLListCacheLoader::loadItemsTask(size_t offset, const QVector<int> &inde
                     ranges.push_back(Range {index, index});
             }
 
-            ctx.items.resize(indexes.size());
-
             vlc_ml_query_params_t queryParam = op->getQueryParams();
             for (const auto range : ranges)
             {
                 queryParam.i_offset = offset + range.low;
-                queryParam.i_nbResults = offset + range.high - range.low + 1;
+                queryParam.i_nbResults = range.high - range.low + 1;
                 auto data = op->load(ml, &queryParam);
                 for (int i = 0; i < indexes.size(); ++i)
                 {
                     const auto targetIndex = indexes[i];
-                    if (targetIndex >= range.low && targetIndex <= range.high)
+                    // the list may have shrunk since the request was made
+                    if (targetIndex >= range.low && targetIndex <= range.high
+                        && static_cast<size_t>(targetIndex - range.low) < data.size())
                     {
-                        ctx.items.at(i) = std::move(data.at(targetIndex - range.low));
+                        ctx.items[i] = std::move(data[targetIndex - range.low]);
                     }
                 }
             }
