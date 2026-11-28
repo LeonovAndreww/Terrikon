@@ -674,44 +674,31 @@ ExtensionListModel::~ExtensionListModel()
 
 void ExtensionListModel::updateList()
 {
-    ExtensionCopy *ext;
+    // The views hold indexes whose internalPointer is one of our copies:
+    // announce the reset before freeing them.
+    beginResetModel();
 
-    // Clear extensions list
-    while( !extensions.isEmpty() )
-    {
-        ext = extensions.takeLast();
-        delete ext;
-    }
+    qDeleteAll( extensions );
+    extensions.clear();
 
     // Find new extensions
     extensions_manager_t *p_mgr = EM->getManager();
-    if( !p_mgr )
-        return;
-
-    vlc_mutex_lock( &p_mgr->lock );
-    extension_t *p_ext;
-    ARRAY_FOREACH( p_ext, p_mgr->extensions )
+    if( p_mgr )
     {
-        ext = new ExtensionCopy( p_ext );
-        extensions.append( ext );
+        vlc_mutex_lock( &p_mgr->lock );
+        extension_t *p_ext;
+        ARRAY_FOREACH( p_ext, p_mgr->extensions )
+            extensions.append( new ExtensionCopy( p_ext ) );
+        vlc_mutex_unlock( &p_mgr->lock );
     }
-    vlc_mutex_unlock( &p_mgr->lock );
 
-    emit dataChanged( index( 0 ), index( rowCount() - 1 ) );
+    endResetModel();
 }
 
-int ExtensionListModel::rowCount( const QModelIndex& ) const
+int ExtensionListModel::rowCount( const QModelIndex& parent ) const
 {
-    int count = 0;
-    extensions_manager_t *p_mgr = EM->getManager();
-    if( !p_mgr )
-        return 0;
-
-    vlc_mutex_lock( &p_mgr->lock );
-    count = p_mgr->extensions.i_size;
-    vlc_mutex_unlock( &p_mgr->lock );
-
-    return count;
+    // Flat list, and the count must match the copies index()/data() serve
+    return parent.isValid() ? 0 : extensions.count();
 }
 
 QVariant ExtensionListModel::data( const QModelIndex& index, int role ) const
