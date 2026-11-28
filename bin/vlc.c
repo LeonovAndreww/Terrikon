@@ -39,6 +39,9 @@
 # include <pthread.h>
 #endif
 #include <unistd.h>
+#ifdef __GLIBC__
+# include <malloc.h>
+#endif
 
 #include "../lib/libvlc_internal.h"
 
@@ -124,6 +127,13 @@ int main(int argc, const char *argv[])
      * NOTE WELL: This is a documented requirement of `libvlc_new()`.
      */
     signal (SIGCHLD, SIG_DFL);
+#ifdef __GLIBC__
+    /* Many decoder/vout/UI threads make glibc create an arena per thread,
+     * which keeps freed frame pools resident (~20% RSS after playback).
+     * Two arenas are plenty for a player; the user can still override. */
+    if (getenv("MALLOC_ARENA_MAX") == NULL)
+        mallopt(M_ARENA_MAX, 2);
+#endif
 #ifdef NDEBUG
     /*
      * Writing to a pipe with no open read end will raise `SIGPIPE` and kill
