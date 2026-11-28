@@ -149,11 +149,6 @@ static int countIn(const QString &path, int depth, const QStringList &patterns =
     return std::min(count, 999);
 }
 
-int MediaFolders::countVideos(const QUrl &folder) const
-{
-    return folder.isLocalFile() ? countIn(folder.toLocalFile(), 2) : 0;
-}
-
 /* Where OBS records, from the settings of each of its profiles */
 static QStringList obsFolders()
 {

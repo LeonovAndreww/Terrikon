@@ -81,9 +81,6 @@ public:
     /* Asks for a folder; empty if cancelled */
     Q_INVOKABLE QUrl pickFolder() const;
 
-    /* How many videos a folder holds, two levels deep, at most 999 */
-    Q_INVOKABLE int countVideos(const QUrl &folder) const;
-
     /* Whether a dropped url is a folder on this computer */
     Q_INVOKABLE bool isFolder(const QUrl &url) const;
     /* The folder of a file, the file selected in it */
