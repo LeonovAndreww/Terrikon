@@ -62,7 +62,16 @@ void MomentMarks::loadUrl(const QUrl &url)
     /* the file name needs the media's size: looked up away from the
      * interface thread (see offThread) */
     const QString path = url.isLocalFile() ? url.toLocalFile() : QString();
+    const bool sameMedia = path == m_wanted;
     m_wanted = path;
+    if (!sameMedia && !m_file.isEmpty())
+    {
+        /* until the lookup answers, the old media's marks must neither
+         * show nor take edits (toggle() would save them to its file) */
+        m_file.clear();
+        m_times.clear();
+        emit changed();
+    }
     if (path.isEmpty())
     {
         loadFile({});
