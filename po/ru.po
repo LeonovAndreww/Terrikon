@@ -19007,7 +19007,7 @@ msgstr "Битрейт потока"
 
 #: modules/gui/macosx/panels/VLCInformationWindowController.m:198
 msgid "Corrupted"
-msgstr ""
+msgstr "Повреждено"
 
 #: modules/gui/macosx/panels/VLCInformationWindowController.m:199
 msgid "Discontinuities"
