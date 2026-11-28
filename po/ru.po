@@ -44042,6 +44042,15 @@ msgstr "Ссылки на YouTube, TikTok, Bilibili и другие сайты"
 msgid "curl, which comes with Windows, could not be started."
 msgstr "Не удалось запустить curl, входящий в Windows."
 
+msgid "curl could not be started; install the curl package."
+msgstr "Не удалось запустить curl: установите пакет curl."
+
+msgid "tar, which comes with Windows, could not be started."
+msgstr "Не удалось запустить tar, входящий в Windows."
+
+msgid "tar could not be started; install the tar and xz packages."
+msgstr "Не удалось запустить tar: установите пакеты tar и xz."
+
 #: modules/gui/qt/terrikon/components.cpp
 msgid "The download failed."
 msgstr "Не удалось скачать."
