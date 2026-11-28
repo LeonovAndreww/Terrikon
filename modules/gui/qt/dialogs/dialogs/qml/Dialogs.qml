@@ -349,7 +349,7 @@ Item {
 
         footer: FocusScope {
             id: loginButtons
-            implicitHeight: VLCStyle.icon_normal
+            implicitHeight: VLCStyle.icon_normal + (MainCtx.glassEffects ? VLCStyle.margin_small : 0)
 
             readonly property ColorContext colorContext: ColorContext {
                 id: loginFooterTheme
@@ -358,8 +358,10 @@ Item {
             }
 
             Rectangle {
-                color: loginFooterTheme.bg.primary
+                // Terrikon: glass dialogs: transparent footer, space under the buttons
+                color: MainCtx.glassEffects ? "transparent" : loginFooterTheme.bg.primary
                 anchors.fill: parent
+                anchors.bottomMargin: MainCtx.glassEffects ? VLCStyle.margin_small : 0
 
                 RowLayout {
                     anchors.fill: parent
@@ -459,7 +461,7 @@ Item {
 
         footer: FocusScope {
             focus: true
-            implicitHeight: VLCStyle.icon_normal
+            implicitHeight: VLCStyle.icon_normal + (MainCtx.glassEffects ? VLCStyle.margin_small : 0)
 
             readonly property ColorContext colorContext: ColorContext {
                 palette: VLCStyle.palette
@@ -467,8 +469,10 @@ Item {
             }
 
             Rectangle {
-                color: questionDialog.colorContext.bg.primary
+                // Terrikon: glass dialogs: transparent footer, space under the buttons
+                color: MainCtx.glassEffects ? "transparent" : questionDialog.colorContext.bg.primary
                 anchors.fill: parent
+                anchors.bottomMargin: MainCtx.glassEffects ? VLCStyle.margin_small : 0
                 anchors.leftMargin: VLCStyle.margin_xxsmall
                 anchors.rightMargin: VLCStyle.margin_xxsmall
 
@@ -513,7 +517,7 @@ Item {
         footer: FocusScope {
             focus: true
             id: questionButtons
-            implicitHeight: VLCStyle.icon_normal
+            implicitHeight: VLCStyle.icon_normal + (MainCtx.glassEffects ? VLCStyle.margin_small : 0)
 
             readonly property ColorContext colorContext: ColorContext {
                 palette: VLCStyle.palette
@@ -521,8 +525,10 @@ Item {
             }
 
             Rectangle {
-                color: questionDialog.colorContext.bg.primary
+                // Terrikon: glass dialogs: transparent footer, space under the buttons
+                color: MainCtx.glassEffects ? "transparent" : questionDialog.colorContext.bg.primary
                 anchors.fill: parent
+                anchors.bottomMargin: MainCtx.glassEffects ? VLCStyle.margin_small : 0
                 anchors.leftMargin: VLCStyle.margin_xxsmall
                 anchors.rightMargin: VLCStyle.margin_xxsmall
 

@@ -75,7 +75,7 @@ ModalDialog {
     footer: FocusScope {
         focus: true
         id: questionButtons
-        implicitHeight: VLCStyle.icon_normal
+        implicitHeight: VLCStyle.icon_normal + (MainCtx.glassEffects ? VLCStyle.margin_small : 0)
 
         readonly property ColorContext colorContext: ColorContext {
             id: footerTheme
@@ -84,8 +84,10 @@ ModalDialog {
         }
 
         Rectangle {
-            color: footerTheme.bg.primary
+            // Terrikon: glass dialogs: transparent footer, space under the buttons
+            color: MainCtx.glassEffects ? "transparent" : footerTheme.bg.primary
             anchors.fill: parent
+            anchors.bottomMargin: MainCtx.glassEffects ? VLCStyle.margin_small : 0
             anchors.leftMargin: VLCStyle.margin_xxsmall
             anchors.rightMargin: VLCStyle.margin_xxsmall
 
