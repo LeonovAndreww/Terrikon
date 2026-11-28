@@ -278,6 +278,10 @@ void Components::install(const QString &id)
     curl->setProgram(systemTool("curl"));
     curl->setArguments({ QStringLiteral("-L"), QStringLiteral("-f"),
                          QStringLiteral("--retry"), QStringLiteral("2"),
+                         /* a dead connection must end, not hang the install forever */
+                         QStringLiteral("--connect-timeout"), QStringLiteral("30"),
+                         QStringLiteral("--speed-limit"), QStringLiteral("1000"),
+                         QStringLiteral("--speed-time"), QStringLiteral("60"),
                          QStringLiteral("-o"), download, QString::fromLatin1(spec->url) });
     m_progress.insert(id, -1.);
     m_progressText.remove(id);
