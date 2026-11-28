@@ -25,6 +25,8 @@
 
 #include <QMenu>
 #include <QActionGroup>
+#include <memory>
+#include <unordered_map>
 #include "medialibrary/mlrecentmediamodel.hpp"
 
 class QAbstractListModel;
@@ -102,7 +104,8 @@ private:
 
     QAction * m_before = nullptr;
 
-    std::unique_ptr<QQuickImageResponse> m_iconLoader;
+    // one loader per action, so loading an icon does not cancel the others
+    std::unordered_map<QAction*, std::unique_ptr<QQuickImageResponse>> m_iconLoaders;
 };
 
 /**

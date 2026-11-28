@@ -26,6 +26,7 @@
 #include <vlc_renderer_discovery.h>
 
 #include "custom_menus.hpp"
+#include <QPointer>
 #include "util/renderer_manager.hpp"
 
 // MediaLibrary includes
@@ -205,27 +206,39 @@ QActionGroup* ListMenuHelper::getActionGroup() const
 void ListMenuHelper::setIcon(QAction* action,  const QUrl& iconUrl)
 {
 
+    auto it = m_iconLoaders.find(action);
+    if (it != m_iconLoaders.end())
+    {
+        disconnect(it->second.get(), nullptr, this, nullptr);
+        it->second->cancel();
+        m_iconLoaders.erase(it);
+    }
+    else if (iconUrl.isValid())
+    {
+        // drop the loader when the action goes away, the callback must never see a dead action
+        connect(action, &QObject::destroyed, this, [this](QObject* obj) {
+            m_iconLoaders.erase(static_cast<QAction*>(obj));
+        });
+    }
     if (!iconUrl.isValid())
     {
         action->setIcon({});
         return;
     }
-
-    if (m_iconLoader)
-    {
-        disconnect(m_iconLoader.get(), nullptr, this, nullptr);
-        m_iconLoader->cancel();
-    }
-    m_iconLoader.reset(VLCAccessImageProvider::requestImageResponseUnWrapped(iconUrl, {64,64}));
-    connect(m_iconLoader.get(), &QQuickImageResponse::finished, this, [this, action] {
-        std::unique_ptr<QQuickTextureFactory> factory(m_iconLoader->textureFactory());
+    QQuickImageResponse* loader = VLCAccessImageProvider::requestImageResponseUnWrapped(iconUrl, {64,64});
+    m_iconLoaders[action].reset(loader);
+    QPointer<QAction> safeAction(action);
+    connect(loader, &QQuickImageResponse::finished, this, [loader, safeAction] {
+        std::unique_ptr<QQuickTextureFactory> factory(loader->textureFactory());
+        if (!safeAction)
+            return;
         if (!factory)
         {
-            action->setIcon({});
+            safeAction->setIcon({});
             return;
         }
         QImage img = factory->image();
-        action->setIcon(QIcon(QPixmap::fromImage(img)));
+        safeAction->setIcon(QIcon(QPixmap::fromImage(img)));
     });
 }
 
