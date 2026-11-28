@@ -24306,8 +24306,8 @@ msgstr "Цвет акцента"
 #: modules/gui/qt/qt.cpp:305
 msgid ""
 "Adjusts the accent color, special values are 'mono' (black and white), "
-"'default' (orange) and 'system' (requires Qt 6.6) ."
-msgstr "Цвет акцента; особые значения: 'mono' (чёрно-белый), 'default' (оранжевый) и 'system' (нужен Qt 6.6)."
+"'default' (orange) and 'system'."
+msgstr "Цвет акцента; особые значения: 'mono' (чёрно-белый), 'default' (оранжевый) и 'system' (цвет системы)."
 
 #: modules/gui/qt/qt.cpp:315
 msgid "When minimized"
