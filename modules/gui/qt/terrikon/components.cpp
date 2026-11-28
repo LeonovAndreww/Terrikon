@@ -477,6 +477,12 @@ void Components::updateYtdlpInBackground()
         componentSettings().remove(QStringLiteral("Components/yt-dlp-checked"));
         process->deleteLater();
     });
+    /* a download that hangs must not keep the process for the whole session;
+     * kill() ends in finished(), which deletes it */
+    QTimer::singleShot(300000, process, [process] {
+        if (process->state() != QProcess::NotRunning)
+            process->kill();
+    });
     process->start(ytdlp, { QStringLiteral("-U") });
 }
 
