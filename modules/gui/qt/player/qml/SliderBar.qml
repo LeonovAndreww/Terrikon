@@ -711,8 +711,10 @@ T.ProgressBar {
             property bool buffering: Player.buffering > 0 && Player.buffering < 1
 
             height: control.barHeight
-            opacity: 0.4
-            color: theme.fg.neutral //FIXME buffer color ?
+            opacity: 0.5
+            // Terrikon: fg.neutral is a pale tone on the light scheme, the
+            // stall/buffering mark was nearly invisible there
+            color: theme.fg.primary
             radius: control.barHeight
 
             // TODO: Do not use `Binding` when minimum Qt is 6.12:
