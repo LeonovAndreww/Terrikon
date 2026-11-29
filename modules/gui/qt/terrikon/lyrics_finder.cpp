@@ -37,6 +37,8 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTimer>
+#include <condition_variable>
+#include <mutex>
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -117,8 +119,15 @@ QString lyricsOf(const QJsonObject &o)
 
 }
 
+struct LyricsFinder::Running
+{
+    std::mutex lock;
+    std::condition_variable idle;
+    int count = 0;
+};
+
 LyricsFinder::LyricsFinder(qt_intf_t *intf, QObject *parent)
-    : QObject(parent), m_intf(intf)
+    : QObject(parent), m_running(std::make_shared<Running>()), m_intf(intf)
 {
     PlayerController *player = intf->p_mainPlayerController;
     auto *later = new QTimer(this);
@@ -202,6 +211,14 @@ void LyricsFinder::lookLocally()
     });
 }
 
+/* A search holds the interface object on its thread: wait (a while at most)
+ * for the searches to end before the interface goes away under them */
+LyricsFinder::~LyricsFinder()
+{
+    std::unique_lock<std::mutex> l(m_running->lock);
+    m_running->idle.wait_for(l, std::chrono::seconds(15), [this] { return m_running->count == 0; });
+}
+
 void LyricsFinder::find(bool all)
 {
     if (m_state == Searching)
@@ -218,7 +235,21 @@ void LyricsFinder::find(bool all)
 
     vlc_object_t *obj = VLC_OBJECT(m_intf);
     struct Result { QList<Candidate> found; bool reached = false; };
-    offThread(this, [obj, song, all] {
+    {
+        std::lock_guard<std::mutex> l(m_running->lock);
+        ++m_running->count;
+    }
+    offThread(this, [obj, song, all, running = m_running] {
+        struct Done
+        {
+            std::shared_ptr<Running> r;
+            ~Done()
+            {
+                std::lock_guard<std::mutex> l(r->lock);
+                --r->count;
+                r->idle.notify_all();
+            }
+        } done{running};
         Result result;
         const QString base = QStringLiteral("https://lrclib.net/api/");
 

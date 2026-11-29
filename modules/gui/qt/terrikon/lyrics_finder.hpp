@@ -24,6 +24,8 @@
 
 #include "qt.hpp"
 
+#include <memory>
+
 namespace terrikon {
 
 /* Lyrics for the song playing when its file has none: a .lrc file next to
@@ -40,6 +42,7 @@ public:
     Q_ENUM(State)
 
     LyricsFinder(qt_intf_t *intf, QObject *parent = nullptr);
+    ~LyricsFinder() override;
 
     int state() const { return m_state; }
 
@@ -71,6 +74,11 @@ private:
     void lookLocally();
     void setState(State state);
     void apply(const QString &url, const QByteArray &raw);
+
+    /* Searches running on threads of their own use the VLC interface
+     * object; it must outlive them (see ~LyricsFinder) */
+    struct Running;
+    std::shared_ptr<Running> m_running;
 
     qt_intf_t *m_intf;
     State m_state = Idle;
