@@ -172,11 +172,6 @@ static QStringList obsFolders()
 
 static QVariantList collectSuggestions(const QStringList &have);
 
-QVariantList MediaFolders::suggestions(const QStringList &have) const
-{
-    return collectSuggestions(have);
-}
-
 void MediaFolders::requestSuggestions(const QStringList &have)
 {
     const unsigned serial = ++m_suggestSerial;

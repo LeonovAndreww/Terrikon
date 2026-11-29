@@ -61,7 +61,6 @@ public:
      * videos (music for the Music folder), and are not in have (urls of
      * the folders in the media library); videos is how many, counted two
      * levels deep, at most 999 */
-    Q_INVOKABLE QVariantList suggestions(const QStringList &have = {}) const;
 
     /* The same, worked out on a thread of its own and sent with
      * suggestionsReady(): looking at folders can take a minute when one of
