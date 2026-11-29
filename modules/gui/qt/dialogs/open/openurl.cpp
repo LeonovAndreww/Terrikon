@@ -125,10 +125,20 @@ void OpenUrlDialog::showEvent( QShowEvent* )
         assert( clipboard != NULL );
         QString txt = clipboard->text( QClipboard::Selection ).trimmed();
 
-        if( txt.isEmpty() || ( !txt.contains("://") && !QFile::exists(txt) ) )
+        /* Never probe UNC paths (\\host\share, //host/share) here: a dead
+         * host would block the GUI thread for seconds. */
+        auto usable = []( const QString& t ) {
+            if( t.contains( "://" ) )
+                return true;
+            if( t.startsWith( "\\\\" ) || t.startsWith( "//" ) )
+                return false;
+            return QFile::exists( t );
+        };
+
+        if( txt.isEmpty() || !usable( txt ) )
             txt = clipboard->text( QClipboard::Clipboard ).trimmed();
 
-        if( txt.contains( "://" ) || QFile::exists( txt ) )
+        if( usable( txt ) )
             edit->setText( txt );
     }
 }
