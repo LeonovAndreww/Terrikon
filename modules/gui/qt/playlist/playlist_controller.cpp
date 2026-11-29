@@ -704,9 +704,8 @@ void PlaylistController::explore(const PlaylistItem& pItem)
                 return;
 
             QString containingDir = QFileInfo( path.get() ).absolutePath();
-            if( !QFileInfo( containingDir ).isDir() )
-                return;
-
+            /* Terrikon: no isDir() stat here — it blocks the GUI thread on a dead
+             * network mount; opening a missing folder just fails quietly */
             QUrl file = QUrl::fromLocalFile( containingDir );
             if( !file.isLocalFile() )
                 return;
