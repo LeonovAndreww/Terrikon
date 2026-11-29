@@ -100,7 +100,9 @@ bool MediaFolders::copyFiles(const QList<QUrl> &urls) const
 {
     QList<QUrl> files;
     for (const QUrl &url : urls)
-        if (url.isLocalFile() && QFileInfo::exists(url.toLocalFile()))
+        // no QFileInfo::exists here: this runs in the GUI thread and a
+        // stat on a dead SMB share would freeze the window (TR-007)
+        if (url.isLocalFile())
             files << url;
     if (files.isEmpty())
         return false;
