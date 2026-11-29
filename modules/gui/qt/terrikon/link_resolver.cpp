@@ -134,7 +134,7 @@ void resolveLink(QObject *context, const QUrl &url,
      * when the site keeps them apart; no playlist, only the item linked */
     process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--no-warnings"),
                             QStringLiteral("-f"), QStringLiteral("bv*[height<=1080]+ba/b[height<=1080]/b"),
-                            QStringLiteral("-j"), url.toString(QUrl::FullyEncoded) });
+                            QStringLiteral("-j"), QStringLiteral("--"), url.toString(QUrl::FullyEncoded) });
 
     auto finished = std::make_shared<bool>(false);
     auto finish = [process, done, finished](const ResolvedLink &link) {
