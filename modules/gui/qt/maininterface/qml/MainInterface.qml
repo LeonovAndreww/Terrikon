@@ -290,26 +290,34 @@ Item {
                         }
                     }
 
-                    // Terrikon: folders can go to the media library instead
-                    const folders = urls.filter(u => MediaFolders.isFolder(u))
-                    if (folders.length > 0 && dropFolders.item) {
-                        drop.accept()
-                        // The menu runs its own loop: not inside the drop
-                        Qt.callLater(() => {
-                            const action = MediaFolders.askDropAction()
-                            if (action === 1)
-                                // a folder already in the library (or inside one
-                                // of its folders) is opened, the others added
-                                folders.forEach(u => MainCtx.mediaLibrary.lookUpFolder(u))
-                            if (action === 0 || (action === 1 && folders.length < urls.length))
-                                MainPlaylistController.append(action === 0 ? urls
-                                    : urls.filter(u => !MediaFolders.isFolder(u)), true)
-                        })
+                    // Terrikon: folders can go to the media library instead.
+                    // Looking at them is done off the window's thread
+                    // (MediaFolders.dropClassified), so a drive that does not
+                    // answer cannot freeze it
+                    drop.accept()
+                    MediaFolders.classifyDrop(urls)
+                }
+            }
+
+            Connections {
+                target: MediaFolders
+                function onDropClassified(urls, folders) {
+                    if (folders.length === 0 || !dropFolders.item) {
+                        MainPlaylistController.append(urls, true)
                         return
                     }
-
-                    MainPlaylistController.append(urls, true)
-                    drop.accept()
+                    // The menu runs its own loop: not inside the signal
+                    Qt.callLater(() => {
+                        const action = MediaFolders.askDropAction()
+                        const isDir = new Set(folders.map(String))
+                        if (action === 1)
+                            // a folder already in the library (or inside one
+                            // of its folders) is opened, the others added
+                            folders.forEach(u => MainCtx.mediaLibrary.lookUpFolder(u))
+                        if (action === 0 || (action === 1 && folders.length < urls.length))
+                            MainPlaylistController.append(action === 0 ? urls
+                                : urls.filter(u => !isDir.has(String(u))), true)
+                    })
                 }
             }
 

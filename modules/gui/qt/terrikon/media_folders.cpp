@@ -279,9 +279,23 @@ void MediaFolders::revealFile(const QUrl &url) const
 #endif
 }
 
-bool MediaFolders::isFolder(const QUrl &url) const
+void MediaFolders::classifyDrop(const QVariantList &urls)
 {
-    return url.isLocalFile() && QFileInfo(url.toLocalFile()).isDir();
+    QPointer<MediaFolders> self(this);
+    terrikon::keepPluginLoaded();
+    std::thread([self, urls] {
+        QVariantList folders;
+        for (const QVariant &v : urls)
+        {
+            const QUrl url = v.toUrl();
+            if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isDir())
+                folders.append(v);
+        }
+        QMetaObject::invokeMethod(qApp, [self, urls, folders] {
+            if (self)
+                emit self->dropClassified(urls, folders);
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 int MediaFolders::askDropAction() const
