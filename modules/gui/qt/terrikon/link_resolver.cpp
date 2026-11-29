@@ -98,7 +98,9 @@ static ResolvedLink parse(const QByteArray &json)
             video = formats.at(0).toObject();
         link.mrl = video.value(QStringLiteral("url")).toString();
         link.options = headerOptions(video.value(QStringLiteral("http_headers")).toObject());
-        const QString audioUrl = audio.value(QStringLiteral("url")).toString();
+        // ':input-slave=' separates several slaves with '#', so a literal one must be escaped
+        QString audioUrl = audio.value(QStringLiteral("url")).toString();
+        audioUrl.replace(QLatin1Char('#'), QStringLiteral("%23"));
         if (!audioUrl.isEmpty())
             link.options << QStringLiteral(":input-slave=") + audioUrl;
     }
