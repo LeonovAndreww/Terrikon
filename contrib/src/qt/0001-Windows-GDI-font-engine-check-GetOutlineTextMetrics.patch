@@ -1,0 +1,69 @@
+From: Terrikon <noreply@github.com>
+Date: Mon, 30 Nov 2026 17:30:00 -0500
+Subject: [PATCH] Windows: GDI font engine: check GetOutlineTextMetrics()
+
+When GetOutlineTextMetrics() fails for a font (seen under Wine, for fonts
+DirectWrite could not open), getOutlineTextMetric() returned an unfilled
+buffer, and getCMap() read the full name at a random offset: a crash in
+qustrlen(). Return no metrics then, and never read a name outside the
+buffer.
+---
+--- a/src/gui/text/windows/qwindowsfontengine.cpp
++++ b/src/gui/text/windows/qwindowsfontengine.cpp
+@@ -68,9 +68,16 @@
+ 
+ static OUTLINETEXTMETRIC *getOutlineTextMetric(HDC hdc)
+ {
+-    const auto size = GetOutlineTextMetrics(hdc, 0, nullptr);
++    // GetOutlineTextMetrics() fails for some fonts (seen with Wine): never
++    // hand out a buffer it did not fill
++    const UINT size = GetOutlineTextMetrics(hdc, 0, nullptr);
++    if (size < sizeof(OUTLINETEXTMETRIC))
++        return nullptr;
+     auto otm = reinterpret_cast<OUTLINETEXTMETRIC *>(malloc(size));
+-    GetOutlineTextMetrics(hdc, size, otm);
++    if (otm && GetOutlineTextMetrics(hdc, size, otm) == 0) {
++        free(otm);
++        return nullptr;
++    }
+     return otm;
+ }
+ 
+@@ -90,8 +97,13 @@
+ 
+ static inline QString stringFromOutLineTextMetric(const OUTLINETEXTMETRIC *otm, PSTR offset)
+ {
+-    const uchar *p = reinterpret_cast<const uchar *>(otm) + quintptr(offset);
+-    return QString::fromWCharArray(reinterpret_cast<const wchar_t *>(p));
++    const quintptr pos = quintptr(offset);
++    if (pos < sizeof(OUTLINETEXTMETRIC) || pos >= otm->otmSize)
++        return QString();
++    const uchar *p = reinterpret_cast<const uchar *>(otm) + pos;
++    return QString::fromWCharArray(reinterpret_cast<const wchar_t *>(p),
++                                   int(wcsnlen(reinterpret_cast<const wchar_t *>(p),
++                                               (otm->otmSize - pos) / sizeof(wchar_t))));
+ }
+ 
+ void QWindowsFontEngine::getCMap()
+@@ -115,8 +127,8 @@
+     symbol = symb;
+     designToDevice = 1;
+     _faceId.index = 0;
+-    if (cmap) {
+-        OUTLINETEXTMETRIC *otm = getOutlineTextMetric(hdc);
++    OUTLINETEXTMETRIC *otm = cmap ? getOutlineTextMetric(hdc) : nullptr;
++    if (otm) {
+         unitsPerEm = int(otm->otmEMSquare);
+         const QFixed unitsPerEmF(unitsPerEm);
+         designToDevice = unitsPerEmF / QFixed::fromReal(fontDef.pixelSize);
+@@ -843,6 +855,10 @@
+     HDC hdc = m_fontEngineData->hdc;
+     HGDIOBJ oldfont = SelectObject(hdc, hf);
+     OUTLINETEXTMETRIC *otm = getOutlineTextMetric(hdc);
++    if (!otm) {
++        DeleteObject(SelectObject(hdc, oldfont));
++        return QFontEngine::properties();
++    }
+     Properties p;
+     p.emSquare = unitsPerEm;
+     p.italicAngle = otm->otmItalicAngle;
