@@ -215,6 +215,7 @@ build, or by reading when the path is taken.
 | "Fainter layers behind" showed for every style, did something for the hills only | shown for the hills, named for what it does |
 | Lists: a double click (or Enter) did not open the player; Back then led to a half empty page | "player" was pushed as a page of the history, which the page loader no longer knows |
 | A song played from the library (an artist with one song) got its whole folder queued around it (105 files of Downloads) | the folder queue is for files opened from outside only (`LibraryAppend`) |
+| The same fix did not work for a song played or queued from the library pages (play, add to queue, drop on the queue) | the `LibraryAppend` guard sat alone under an `if` without braces, so it ended before the insert; found from a -Wmisleading-indentation warning |
 | Lyrics: "Find" answered "no lyrics in the file" though it had found them; a second click showed them | the state said found before the lyrics were in |
 | An empty tool tip box over the lyrics note; tool tips at the top of the window covered their button | no tool tip without a text; under the item when there is no room above |
 | Music mini window: no buttons in the round shape; shown over the player playing that song; not shown on Alt+Tab, never again once closed | buttons and time on the cover, wheel for the sound; shown when the player is away (minimized, another window in front), the cross holds until the player is back |

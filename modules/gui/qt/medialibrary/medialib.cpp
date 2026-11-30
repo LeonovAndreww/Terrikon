@@ -166,8 +166,10 @@ void MediaLib::addToPlaylist(const MLItemId & itemId, const QStringList &options
     //UI thread
     [this](quint64, Context& ctx){
         if (!ctx.medias.empty())
+        {
             terrikon::LibraryAppend fromLibrary;
             m_playlistController->append(ctx.medias, false);
+        }
     });
 }
 
@@ -186,8 +188,10 @@ void MediaLib::addToPlaylist(const QVariantList& itemIdList, const QStringList &
     //UI thread
     [this](quint64, Context& ctx){
         if (!ctx.medias.empty())
+        {
             terrikon::LibraryAppend fromLibrary;
             m_playlistController->append(ctx.medias, false);
+        }
     });
 }
 
@@ -208,8 +212,10 @@ void MediaLib::addAndPlay(const MLItemId & itemId, const QStringList &options )
     //UI thread
     [this](quint64, Context& ctx){
         if (!ctx.medias.empty())
+        {
             terrikon::LibraryAppend fromLibrary;
             m_playlistController->append(ctx.medias, true);
+        }
     });
 
 
@@ -348,8 +354,10 @@ void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &opt
     //UI thread
     [this](quint64, Context& ctx){
         if (!ctx.medias.empty())
+        {
             terrikon::LibraryAppend fromLibrary;
             m_playlistController->append(ctx.medias, true);
+        }
     });
 }
 
@@ -369,8 +377,10 @@ void MediaLib::insertIntoPlaylist(const size_t index, const QVariantList &itemId
     [this, index]
     (quint64, Context& ctx) {
         if (!ctx.medias.isEmpty())
+        {
             terrikon::LibraryAppend fromLibrary;
             m_playlistController->insert( index, ctx.medias );
+        }
     });
 }
 
