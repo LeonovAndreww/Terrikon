@@ -79,23 +79,26 @@ T.Pane {
                 Layout.fillWidth: true
 
                 text: {
+                    const error = UpdateModel.error.length > 0
+                        ? " <font color=\"%1\">%2</font>".arg(theme.fg.negative).arg(UpdateModel.error) : ""
                     switch (UpdateModel.updateStatus) {
                         case UpdateModel.NeedUpdate:
-                            const extra = UpdateModel.extra
-                            return qsTr("A new version of VLC is available: <font color=\"%1\">%2.%3.%4%5</font>").arg(theme.fg.positive)
-                                                                                                                  .arg(UpdateModel.major)
-                                                                                                                  .arg(UpdateModel.minor)
-                                                                                                                  .arg(UpdateModel.revision)
-                                                                                                                  .arg(extra === 0 ? "" : "." + extra)
+                            return qsTr("Terrikon %1 is available.").arg("<font color=\"%1\">%2</font>".arg(theme.fg.positive).arg(UpdateModel.version))
+                                   + error
                         case UpdateModel.UpToDate:
-                            return qsTr("You have the latest version of VLC media player: <font color=\"%1\">%2</font>.").arg(theme.accent)
-                                                                                                                         .arg(Application.version)
+                            return UpdateModel.currentVersion.length > 0
+                                   ? qsTr("You have the latest version of Terrikon: %1.").arg(UpdateModel.currentVersion)
+                                   : qsTr("You have the latest version of Terrikon.")
                         case UpdateModel.CheckFailed:
-                            return qsTr("An <font color=\"%1\">error</font> occurred while checking for updates...").arg(theme.fg.negative)
+                            return qsTr("Could not check for updates.") + error
                         case UpdateModel.Checking:
                             return qsTr("Checking for updates...")
+                        case UpdateModel.Downloading:
+                            return qsTr("Downloading Terrikon %1...").arg(UpdateModel.version)
+                        case UpdateModel.Installing:
+                            return qsTr("Installing the update...")
                         default:
-                            return qsTr("N/A")
+                            return ""
                     }
                 }
 
@@ -165,7 +168,9 @@ T.Pane {
                 text: qsTr("Re-check")
                 showText: !rowLayout.collapseText
 
-                visible: (UpdateModel.updateStatus !== UpdateModel.Checking)
+                visible: (UpdateModel.updateStatus !== UpdateModel.Checking &&
+                          UpdateModel.updateStatus !== UpdateModel.Downloading &&
+                          UpdateModel.updateStatus !== UpdateModel.Installing)
 
                 onClicked: {
                     descriptionFlickable.revealed = false
@@ -183,7 +188,8 @@ T.Pane {
                 visible: (UpdateModel.updateStatus === UpdateModel.NeedUpdate)
 
                 iconTxt: VLCIcons.ic_fluent_arrow_download_24_regular
-                text: qsTr("Download")
+                // A portable copy is updated by hand: the button opens the release page
+                text: UpdateModel.canInstall ? qsTr("Update") : qsTr("Download")
                 showText: !rowLayout.collapseText
 
                 Binding on focus {
@@ -193,24 +199,38 @@ T.Pane {
                 }
 
                 onClicked: {
-                    if (!UpdateModel.download())
-                        console.error("UpdateModel::download() failed!")
+                    UpdateModel.download()
 
-                    // Since downloading dialog is still a separate one, we
-                    // should request dismissing this pane. In the future
-                    // we can get rid of the separate dialog and represent
-                    // the download status here.
-                    if (UpdateModel.updateStatus !== UpdateModel.Downloading)
+                    // The pane shows the download; the page opened for a
+                    // portable copy needs nothing more from it
+                    if (UpdateModel.updateStatus === UpdateModel.NeedUpdate &&
+                            UpdateModel.error.length === 0)
                         root.dismissRequested()
                 }
 
                 Navigation.parentItem: root
                 Navigation.leftItem: recheckButton
+                Navigation.rightItem: cancelButton
+            }
+
+            Widgets.ActionButtonOverlay {
+                id: cancelButton
+
+                visible: (UpdateModel.updateStatus === UpdateModel.Downloading)
+
+                iconTxt: ""
+                text: qsTr("Cancel")
+                showText: true // a cross would look like the dismiss button next to it
+
+                onClicked: UpdateModel.cancelDownload()
+
+                Navigation.parentItem: root
+                Navigation.leftItem: downloadButton
                 Navigation.rightItem: dismissButton
             }
 
             Separator {
-                visible: recheckButton.visible || downloadButton.visible
+                visible: recheckButton.visible || downloadButton.visible || cancelButton.visible
             }
 
             Widgets.ActionButtonOverlay {
@@ -227,7 +247,7 @@ T.Pane {
                 }
 
                 Navigation.parentItem: root
-                Navigation.leftItem: downloadButton
+                Navigation.leftItem: cancelButton
             }
         }
 
@@ -240,7 +260,8 @@ T.Pane {
             from: 0
             to: 1
 
-            indeterminate: (UpdateModel.updateStatus === UpdateModel.Checking)
+            indeterminate: (UpdateModel.updateStatus === UpdateModel.Checking ||
+                            UpdateModel.updateStatus === UpdateModel.Installing)
 
             value: {
                 switch (UpdateModel.updateStatus) {
@@ -259,6 +280,7 @@ T.Pane {
                 switch (UpdateModel.updateStatus) {
                 case UpdateModel.Checking:
                 case UpdateModel.Downloading:
+                case UpdateModel.Installing:
                     return true
                 case UpdateModel.UpToDate:
                 case UpdateModel.NeedUpdate:
@@ -315,11 +337,10 @@ T.Pane {
 
                 color: theme.fg.primary
 
-                // Highlight "security", like the old check for updates dialog.
-                // ES6 does not have replaceAll(), but this works too with regex, which we need to use
-                // anyway to match case insensitive:
-                text: UpdateModel.description.replace(/security/gi,
-                                                      (match) => { return "<font color=\"red\">" + match + "</font>" })
+                // GitHub release notes are Markdown
+                text: UpdateModel.description
+                textFormat: Text.MarkdownText
+                onLinkActivated: (link) => Qt.openUrlExternally(link)
 
                 wrapMode: Text.WordWrap
 

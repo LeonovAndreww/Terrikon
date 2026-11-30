@@ -71,6 +71,9 @@ private slots:
 
 #if defined(UPDATE_CHECK)
 
+/* Terrikon's own updates: the latest release of LeonovAndreww/Terrikon on
+ * GitHub, its installer fetched and checked against the SHA256SUMS.txt
+ * published with it, then run silently over this installation. */
 class UpdateModelPrivate;
 class UpdateModel : public QObject
 {
@@ -83,39 +86,53 @@ public:
         UpToDate,
         NeedUpdate,
         CheckFailed,
-        Downloading // TODO
+        Downloading,
+        Installing
     };
     Q_ENUM(Status)
 
     Q_PROPERTY(Status updateStatus READ updateStatus RESET resetStatus NOTIFY updateStatusChanged FINAL)
     Q_PROPERTY(Status updateStatusOnAcknowledgment READ updateStatusOnAcknowledgment WRITE setUpdateStatusOnAcknowledgment NOTIFY updateStatusOnAcknowledgmentChanged FINAL)
-    Q_PROPERTY(int major READ getMajor NOTIFY updateStatusChanged FINAL)
-    Q_PROPERTY(int minor READ getMinor NOTIFY updateStatusChanged FINAL)
-    Q_PROPERTY(int revision READ getRevision NOTIFY updateStatusChanged FINAL)
-    Q_PROPERTY(int extra READ getExtra NOTIFY updateStatusChanged FINAL)
+    /* Version of the release found, as "4.0.0-terrikon.3" */
+    Q_PROPERTY(QString version READ getVersion NOTIFY updateStatusChanged FINAL)
+    /* Version of this build, "" for a build that is not a release */
+    Q_PROPERTY(QString currentVersion READ currentVersion CONSTANT FINAL)
     Q_PROPERTY(QString description READ getDescription NOTIFY updateStatusChanged FINAL)
     Q_PROPERTY(QString url READ getUrl NOTIFY updateStatusChanged FINAL)
-    Q_PROPERTY(double progress READ getProgress NOTIFY progressChanged FINAL) // TODO
+    /* Why the last check or download failed, for the user */
+    Q_PROPERTY(QString error READ getError NOTIFY updateStatusChanged FINAL)
+    /* Whether download() installs the update (an installed copy on
+     * Windows) or only opens the release page (a portable copy) */
+    Q_PROPERTY(bool canInstall READ canInstall NOTIFY updateStatusChanged FINAL)
+    Q_PROPERTY(double progress READ getProgress NOTIFY progressChanged FINAL)
     Q_PROPERTY(bool explicitCheck READ explicitCheck WRITE _setExplicitCheck RESET resetExplicitCheck NOTIFY explicitCheckChanged FINAL)
 
 public:
     explicit UpdateModel(qt_intf_t * p_intf);
     ~UpdateModel();
 
+    /* Release number of this build (N of 4.0.0-terrikon.N), 0 if none */
+    static int currentRelease();
+    /* N of a tag "v4.0.0-terrikon.N", 0 if it is not one */
+    static int releaseOfTag(const QString &tag);
+    /* Hash (lowercase hex) of "name" in a SHA256SUMS.txt, "" if absent */
+    static QByteArray sumOf(const QByteArray &sums, const QString &name);
+
     Q_INVOKABLE void checkUpdate(bool explicitCheck = false);
 
-    Q_INVOKABLE bool download(QString destDir);
+    /* Installs the update found, or opens its page when it can not */
     Q_INVOKABLE bool download();
+    Q_INVOKABLE void cancelDownload();
 
     Q_INVOKABLE void resetStatus();
 
     Status updateStatus() const;
-    int getMajor() const;
-    int getMinor() const;
-    int getRevision() const;
-    int getExtra() const;
+    QString getVersion() const;
+    QString currentVersion() const;
     QString getDescription() const;
     QString getUrl() const;
+    QString getError() const;
+    bool canInstall() const;
     double getProgress() const;
     bool explicitCheck() const;
     void resetExplicitCheck();
@@ -136,6 +153,8 @@ private:
         // WRITE method. Do not use it.
         assert(false);
     }
+    void setStatus(Status status, const QString &error = {});
+    void install(const QString &setup);
 
     Q_DECLARE_PRIVATE(UpdateModel)
     QScopedPointer<UpdateModelPrivate> d_ptr;

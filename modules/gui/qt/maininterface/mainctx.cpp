@@ -296,13 +296,16 @@ MainCtx::MainCtx(qt_intf_t *_p_intf)
     m_network_preparser = vlc_preparser_New(VLC_OBJECT(libvlc), &cfg);
 
 #ifdef UPDATE_CHECK
-    /* Checking for VLC updates */
+    /* Checking for Terrikon updates, at most once in qt-updates-days
+     * days; a build that is not a release has nothing to compare (unless
+     * pointed at a test server) */
     if( var_InheritBool( p_intf, "qt-updates-notif" ) &&
-        !var_InheritBool( p_intf, "qt-privacy-ask" ) )
+        !var_InheritBool( p_intf, "qt-privacy-ask" ) &&
+        ( UpdateModel::currentRelease() > 0 || qEnvironmentVariableIsSet( "TERRIKON_UPDATE_URL" ) ) )
     {
         int interval = var_InheritInteger( p_intf, "qt-updates-days" );
-        if( QDate::currentDate() >
-            getSettings()->value( "updatedate" ).toDate().addDays( interval ) )
+        const QDate last = getSettings()->value( "updatedate" ).toDate();
+        if( !last.isValid() || QDate::currentDate() >= last.addDays( interval ) )
         {
             /* check for update at startup */
             getUpdateModel()->checkUpdate();

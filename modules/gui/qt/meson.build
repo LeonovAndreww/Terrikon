@@ -450,6 +450,7 @@ qt_plugin_sources = files(
     'terrikon/automation.cpp',
     'terrikon/qt_strings.cpp',
     'terrikon/qt_strings.hpp',
+    'terrikon/release.h',
     'terrikon/diagnostics.cpp',
     'terrikon/automation.hpp',
     'terrikon/link_resolver.cpp',

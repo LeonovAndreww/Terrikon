@@ -31730,6 +31730,67 @@ msgstr "Отмечено %1"
 msgid "Mark removed"
 msgstr "Отметка удалена"
 
+
+#: modules/gui/qt/dialogs/help/help.cpp
+msgid "Could not reach GitHub."
+msgstr "Не удалось связаться с GitHub."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+msgid "Could not save the update."
+msgstr "Не удалось сохранить обновление."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+msgid "The download stopped. Check the connection and try again."
+msgstr "Загрузка прервалась. Проверьте подключение и попробуйте ещё раз."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+msgid "The downloaded file is damaged (checksum mismatch)."
+msgstr "Скачанный файл повреждён (не совпала контрольная сумма)."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+msgid "Could not start the installer."
+msgstr "Не удалось запустить установщик."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+#, qt-format
+msgid "Terrikon %1 is available."
+msgstr "Доступен Terrikon %1."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+msgid "You have the latest version of Terrikon."
+msgstr "У вас последняя версия Terrikon."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+#, qt-format
+msgid "You have the latest version of Terrikon: %1."
+msgstr "У вас последняя версия Terrikon: %1."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+msgid "Could not check for updates."
+msgstr "Не удалось проверить обновления."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+#, qt-format
+msgid "Downloading Terrikon %1..."
+msgstr "Загрузка Terrikon %1..."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+msgid "Installing the update..."
+msgstr "Установка обновления..."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+msgid "Downloading the update..."
+msgstr "Загрузка обновления..."
+
+#: modules/gui/qt/dialogs/help/help.cpp
+msgid "Terrikon updates"
+msgstr "Обновления Terrikon"
+
+#: modules/gui/qt/qt.cpp
+msgid ""
+"Check for a new Terrikon release on GitHub when the player starts."
+msgstr "Проверять при запуске, не вышла ли новая версия Terrikon на GitHub."
+
 #~ msgid "Select \"Advanced Options\" to see all options."
 #~ msgstr "Нажмите «Дополнительные параметры», чтобы увидеть все опции."
 

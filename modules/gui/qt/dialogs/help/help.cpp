@@ -34,7 +34,35 @@
 #include <vlc_intf_strings.h>
 
 #ifdef UPDATE_CHECK
-# include <vlc_update.h>
+# include <vlc_interrupt.h>
+# include <vlc_stream.h>
+# include "dialogs/dialogs_provider.hpp"
+# include <QCoreApplication>
+# include <QCryptographicHash>
+# include <QDesktopServices>
+# include <QDir>
+# include <QFile>
+# include <QJsonArray>
+# include <QJsonDocument>
+# include <QJsonObject>
+# include <QPointer>
+# include <QRegularExpression>
+# include <QUrl>
+# include <atomic>
+# include <thread>
+# include <vector>
+# ifdef _WIN32
+#  include <windows.h>
+# endif
+#endif
+
+/* Release builds write terrikon/release.h (TERRIKON_RELEASE, the N of
+ * 4.0.0-terrikon.N) before they are built; other builds are number 0 */
+#if __has_include("terrikon/release.h")
+# include "terrikon/release.h"
+#endif
+#ifndef TERRIKON_RELEASE
+# define TERRIKON_RELEASE 0
 #endif
 
 #include <QTextBrowser>
@@ -46,11 +74,6 @@
 
 #include <cassert>
 
-#ifndef NDEBUG
-// Uncomment the following line to make use a mock update for debugging purposes,
-// it is only applicable when there is no new release found:
-// #define UPDATE_MOCK
-#endif
 
 HelpDialog::HelpDialog( qt_intf_t *_p_intf ) : QVLCFrame( _p_intf )
 
@@ -82,6 +105,16 @@ HelpDialog::~HelpDialog()
     saveWidgetPosition( "Help" );
 }
 
+/* "Version 4.0.0-terrikon.N, based on VLC 4.0.0-dev ..." for a release */
+static QString versionText()
+{
+    const QString vlc = qtr( "Based on VLC %1" ).arg( qfu( VERSION_MESSAGE ) );
+    if ( TERRIKON_RELEASE <= 0 )
+        return vlc;
+    return qtr( "Version %1" ).arg( QStringLiteral( "4.0.0-terrikon." ) + QString::number( TERRIKON_RELEASE ) )
+        + QStringLiteral( "\n" ) + vlc;
+}
+
 AboutDialog::AboutDialog( qt_intf_t *_p_intf)
             : QVLCDialog( nullptr, _p_intf ), b_advanced( false )
 {
@@ -100,7 +133,7 @@ AboutDialog::AboutDialog( qt_intf_t *_p_intf)
     ui.footer->setAutoFillBackground( true );
     ui.footer->setBackgroundRole( QPalette::AlternateBase );
 
-    ui.version->setText(qtr( "Based on VLC %1" ).arg( qfu( VERSION_MESSAGE ) ) );
+    ui.version->setText( versionText() );
     ui.title->setText("<html><head/><body><p><span style=\" font-size:26pt;\"> Terrikon </span></p></body></html>");
 
     /* Links in a colour that reads on a light and a dark window alike */
@@ -174,7 +207,7 @@ bool AboutDialog::eventFilter(QObject *obj, QEvent *event)
             }
             else
             {
-                ui.version->setText(qtr( "Based on VLC %1" ).arg( qfu( VERSION_MESSAGE ) ) );
+                ui.version->setText( versionText() );
                 b_advanced = false;
             }
             return true;
@@ -200,6 +233,36 @@ void AboutDialog::showEvent( QShowEvent *event )
 
 #ifdef UPDATE_CHECK
 
+namespace {
+
+const char latestRelease[] = "https://api.github.com/repos/LeonovAndreww/Terrikon/releases/latest";
+
+/* What an address answers, up to limit bytes; empty if it does not */
+QByteArray fetchSmall(vlc_object_t *obj, const QString &url, qint64 limit)
+{
+    QByteArray body;
+    stream_t *s = vlc_stream_NewURL(obj, qtu(url));
+    if (!s)
+        return body;
+    char buf[16384];
+    for (;;)
+    {
+        const ssize_t n = vlc_stream_Read(s, buf, sizeof(buf));
+        if (n <= 0)
+            break;
+        body.append(buf, n);
+        if (body.size() > limit)
+        {
+            body.clear();
+            break;
+        }
+    }
+    vlc_stream_Delete(s);
+    return body;
+}
+
+}
+
 class UpdateModelPrivate
 {
 public:
@@ -209,94 +272,113 @@ public:
     {
     }
 
-    update_t* m_update = nullptr;
+    ~UpdateModelPrivate()
+    {
+        if (m_worker.joinable())
+        {
+            /* the network calls of the worker give up when interrupted */
+            vlc_interrupt_kill(m_interrupt);
+            m_cancel = true;
+            m_worker.join();
+        }
+        vlc_interrupt_destroy(m_interrupt);
+    }
 
-    const update_release_t* m_release = nullptr;
+    /* Runs work on the worker thread, with m_interrupt as its context */
+    template<class Work>
+    void run(Work work)
+    {
+        if (m_worker.joinable())
+            m_worker.join(); // done already: the status says so
+        m_cancel = false;
+        vlc_interrupt_destroy(m_interrupt);
+        m_interrupt = vlc_interrupt_create();
+        m_worker = std::thread([this, work] {
+            vlc_interrupt_set(m_interrupt);
+            work();
+            vlc_interrupt_set(nullptr);
+        });
+    }
+
+    qt_intf_t *m_intf = nullptr;
+    std::thread m_worker;
+    vlc_interrupt_t *m_interrupt = vlc_interrupt_create();
+    std::atomic<bool> m_cancel { false };
+
     UpdateModel::Status m_status = UpdateModel::Unchecked;
     UpdateModel::Status m_updateStatusOnAcknowledgment = UpdateModel::Unchecked;
     bool m_explicitCheck = false;
 
+    QString m_version;
+    QString m_description;
+    QString m_pageUrl;
+    QString m_setupUrl;
+    QString m_setupName;
+    QByteArray m_setupSum;
+    qint64 m_setupSize = 0;
+    QString m_error;
+    double m_progress = 0.;
+
     UpdateModel* q_ptr = nullptr;
 };
-
-static void UpdateCallback(void *data, bool b_ret)
-{
-    auto that = (UpdateModelPrivate*)data;
-    QMetaObject::invokeMethod(that->q_func(), [that, b_ret](){
-        if (!b_ret)
-        {
-            that->m_status = UpdateModel::CheckFailed;
-            that->m_release = nullptr;
-        }
-        else
-        {
-            bool needUpdate = update_NeedUpgrade( that->m_update );
-            if (!needUpdate)
-            {
-#if defined(UPDATE_MOCK) && !defined(NDEBUG)
-               static const update_release_t updateReleaseMock = {
-                   9,
-                   0,
-                   99,
-                   999,
-                   "",
-                   // Lorem ipsum with some "Security" to see if red coloring works:
-                   "Lorem ipsum dolor sit amet, security consectetur adipiscing elit. Sed vitae ante lobortis," \
-                   "condimentum sem et, auctor libero. Aliquam eget mi justo. <br /> <br /> Class aptent taciti sociosqu" \
-                   "ad litora Security torquent per conubia nostra, per inceptos himenaeos. Nulla id pretium ante. Nam" \
-                   "eu blandit lacus. Proin faucibus in risus quis condimentum. <br /> <br /> Pellentesque a tellus vitae" \
-                   "massa tristique cursus. Phasellus fermentum euismod mauris, at ultricies ipsum volutpat eu." \
-                   "Praesent arcu lacus, laoreet at lacinia quis, rhoncus at lectus. " \
-                   // Repeat:
-                   "Lorem ipsum dolor sit amet, security consectetur adipiscing elit. Sed vitae ante lobortis," \
-                   "condimentum sem et, auctor libero. Aliquam eget mi justo. <br /> <br /> Class aptent taciti sociosqu" \
-                   "ad litora Security torquent per conubia nostra, per inceptos himenaeos. Nulla id pretium ante. Nam" \
-                   "eu blandit lacus. Proin faucibus in risus quis condimentum. <br /> <br /> Pellentesque a tellus vitae" \
-                   "massa tristique cursus. Phasellus fermentum euismod mauris, at ultricies ipsum volutpat eu." \
-                   "Praesent arcu lacus, laoreet at lacinia quis, rhoncus at lectus. " \
-                   // Repeat:
-                   "Lorem ipsum dolor sit amet, security consectetur adipiscing elit. Sed vitae ante lobortis," \
-                   "condimentum sem et, auctor libero. Aliquam eget mi justo. <br /> <br /> Class aptent taciti sociosqu" \
-                   "ad litora Security torquent per conubia nostra, per inceptos himenaeos. Nulla id pretium ante. Nam" \
-                   "eu blandit lacus. Proin faucibus in risus quis condimentum. <br /> <br /> Pellentesque a tellus vitae" \
-                   "massa tristique cursus. Phasellus fermentum euismod mauris, at ultricies ipsum volutpat eu." \
-                   "Praesent arcu lacus, laoreet at lacinia quis, rhoncus at lectus. " \
-               };
-
-               that->m_release = &updateReleaseMock;
-               that->m_status = UpdateModel::NeedUpdate;
-#else
-               that->m_status = UpdateModel::UpToDate;
-               that->m_release = nullptr;
-#endif
-            }
-            else
-            {
-                that->m_status = UpdateModel::NeedUpdate;
-                that->m_release = update_GetRelease(that->m_update);
-            }
-        }
-        emit that->q_func()->updateStatusChanged();
-    });
-}
 
 UpdateModel::UpdateModel(qt_intf_t * p_intf)
     : d_ptr(new UpdateModelPrivate(this))
 {
     Q_D(UpdateModel);
-    d->m_update = update_New( p_intf );
+    d->m_intf = p_intf;
 }
 
 UpdateModel::~UpdateModel()
 {
+}
+
+int UpdateModel::currentRelease()
+{
+    return TERRIKON_RELEASE;
+}
+
+int UpdateModel::releaseOfTag(const QString &tag)
+{
+    static const QRegularExpression re(QStringLiteral("^v?4\\.0\\.0-terrikon\\.(\\d+)$"));
+    const QRegularExpressionMatch m = re.match(tag.trimmed());
+    return m.hasMatch() ? m.captured(1).toInt() : 0;
+}
+
+QByteArray UpdateModel::sumOf(const QByteArray &sums, const QString &name)
+{
+    /* sha256sum lines: "<64 hex digits>  <name>", a '*' before the name in
+     * binary mode */
+    for (QByteArray line : sums.split('\n'))
+    {
+        line = line.trimmed();
+        const qsizetype space = line.indexOf(' ');
+        if (space != 64)
+            continue;
+        QByteArray file = line.mid(space).trimmed();
+        if (file.startsWith('*'))
+            file.remove(0, 1);
+        if (QString::fromUtf8(file) != name)
+            continue;
+        const QByteArray hash = line.left(64).toLower();
+        static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
+        return hex.match(QString::fromLatin1(hash)).hasMatch() ? hash : QByteArray();
+    }
+    return {};
+}
+
+void UpdateModel::setStatus(Status status, const QString &error)
+{
     Q_D(UpdateModel);
-    update_Delete( d->m_update );
+    d->m_status = status;
+    d->m_error = error;
+    emit updateStatusChanged();
 }
 
 void UpdateModel::checkUpdate(bool explicitCheck)
 {
     Q_D(UpdateModel);
-    if (d->m_status == Checking)
+    if (d->m_status == Checking || d->m_status == Downloading || d->m_status == Installing)
         return;
 
     if (d->m_explicitCheck != explicitCheck)
@@ -305,40 +387,278 @@ void UpdateModel::checkUpdate(bool explicitCheck)
         emit explicitCheckChanged();
     }
 
-    d->m_release = nullptr;
-    d->m_status = Checking;
-    emit updateStatusChanged();
-    update_Check( d->m_update, UpdateCallback, d );
+    d->m_version.clear();
+    d->m_description.clear();
+    d->m_pageUrl.clear();
+    d->m_setupUrl.clear();
+    d->m_setupName.clear();
+    d->m_setupSum.clear();
+    d->m_setupSize = 0;
+    setStatus(Checking);
+
+    /* TERRIKON_UPDATE_URL points the check at another server, for tests */
+    QString url = qEnvironmentVariable("TERRIKON_UPDATE_URL");
+    if (url.isEmpty())
+        url = QString::fromLatin1(latestRelease);
+    vlc_object_t *obj = VLC_OBJECT(d->m_intf);
+    QPointer<UpdateModel> self(this);
+    d->run([self, obj, url] {
+        /* an installer downloaded before has done its work by now */
+        QDir(QDir::tempPath() + QStringLiteral("/Terrikon-update")).removeRecursively();
+
+        struct Found {
+            bool ok = false;
+            QString version, description, page, setupUrl, setupName;
+            QByteArray sum;
+            qint64 size = 0;
+            int release = 0;
+        } found;
+
+        const QByteArray json = fetchSmall(obj, url, 4 * 1024 * 1024);
+        const QJsonObject release = QJsonDocument::fromJson(json).object();
+        const QString tag = release.value(QStringLiteral("tag_name")).toString();
+        found.release = releaseOfTag(tag);
+        if (found.release > 0)
+        {
+            found.ok = true;
+            found.version = tag.mid(tag.startsWith(QLatin1Char('v')) ? 1 : 0);
+            found.description = release.value(QStringLiteral("body")).toString();
+            found.page = release.value(QStringLiteral("html_url")).toString();
+            QString sumsUrl;
+            for (const QJsonValue &v : release.value(QStringLiteral("assets")).toArray())
+            {
+                const QJsonObject asset = v.toObject();
+                const QString name = asset.value(QStringLiteral("name")).toString();
+                const QString link = asset.value(QStringLiteral("browser_download_url")).toString();
+                if (name.endsWith(QStringLiteral("-win64-setup.exe"), Qt::CaseInsensitive)
+                        && !name.contains(QLatin1Char('/')) && !name.contains(QLatin1Char('\\')))
+                {
+                    found.setupName = name;
+                    found.setupUrl = link;
+                    found.size = asset.value(QStringLiteral("size")).toInteger();
+                }
+                else if (name == QStringLiteral("SHA256SUMS.txt"))
+                    sumsUrl = link;
+            }
+            /* the hash comes with the check: no hash, no installing */
+            if (found.release > currentRelease() && !found.setupUrl.isEmpty() && !sumsUrl.isEmpty())
+                found.sum = sumOf(fetchSmall(obj, sumsUrl, 64 * 1024), found.setupName);
+        }
+
+        QMetaObject::invokeMethod(qApp, [self, found] {
+            if (!self)
+                return;
+            UpdateModelPrivate *d = self->d_func();
+            if (d->m_status != Checking)
+                return;
+            if (!found.ok)
+            {
+                self->setStatus(CheckFailed, qtr("Could not reach GitHub."));
+                return;
+            }
+            d->m_version = found.version;
+            d->m_description = found.description;
+            d->m_pageUrl = found.page;
+            if (found.release <= currentRelease())
+            {
+                self->setStatus(UpToDate);
+                return;
+            }
+            if (!found.sum.isEmpty())
+            {
+                d->m_setupUrl = found.setupUrl;
+                d->m_setupName = found.setupName;
+                d->m_setupSum = found.sum;
+                d->m_setupSize = found.size;
+            }
+            self->setStatus(NeedUpdate);
+        }, Qt::QueuedConnection);
+    });
 }
 
-bool UpdateModel::download(QString destDir)
+bool UpdateModel::canInstall() const
 {
-    Q_D(UpdateModel);
-    if (d->m_status != NeedUpdate)
+    Q_D(const UpdateModel);
+#ifdef _WIN32
+    /* the installer leaves its uninstaller next to the program; a portable
+     * copy has none and is updated by hand */
+    if (d->m_setupSum.isEmpty())
         return false;
-    update_Download( d->m_update, qtu( destDir ) );
-    return true;
+    return QFile::exists(QCoreApplication::applicationDirPath() + QStringLiteral("/uninstall.exe"));
+#else
+    Q_UNUSED(d);
+    return false;
+#endif
 }
 
 bool UpdateModel::download()
 {
-    QString dest_dir = QDir::tempPath();
-    if (Q_UNLIKELY(dest_dir.isEmpty()))
+    Q_D(UpdateModel);
+    if (d->m_status != NeedUpdate)
         return false;
 
-    dest_dir = toNativeSepNoSlash( std::move(dest_dir) ) + DIR_SEP;
-    qDebug() << "Downloading to folder:" << qtu( dest_dir );
+    if (!canInstall())
+    {
+        if (d->m_pageUrl.isEmpty())
+            return false;
+        QDesktopServices::openUrl(QUrl(d->m_pageUrl));
+        return true;
+    }
 
-    return download(dest_dir);
+    const QString folder = QDir::tempPath() + QStringLiteral("/Terrikon-update");
+    if (!QDir().mkpath(folder))
+    {
+        setStatus(NeedUpdate, qtr("Could not save the update."));
+        return false;
+    }
+    const QString path = folder + QLatin1Char('/') + d->m_setupName;
+    d->m_progress = 0.;
+    emit progressChanged();
+    setStatus(Downloading);
+
+    vlc_object_t *obj = VLC_OBJECT(d->m_intf);
+    QPointer<UpdateModel> self(this);
+    const QString url = d->m_setupUrl;
+    const QByteArray sum = d->m_setupSum;
+    const qint64 expected = d->m_setupSize;
+    std::atomic<bool> *cancel = &d->m_cancel;
+    d->run([self, obj, url, path, sum, expected, cancel] {
+        enum { Ok, NoNetwork, NoDisk, Damaged, Cancelled } result = Ok;
+        QFile out(path);
+        stream_t *s = vlc_stream_NewURL(obj, qtu(url));
+        if (!s)
+            result = NoNetwork;
+        else if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            result = NoDisk;
+        else
+        {
+            uint64_t size = 0;
+            const qint64 total = (vlc_stream_GetSize(s, &size) == VLC_SUCCESS && size > 0)
+                ? qint64(size) : expected;
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            std::vector<char> buf(256 * 1024);
+            qint64 got = 0;
+            int shown = -1;
+            for (;;)
+            {
+                if (*cancel)
+                {
+                    result = Cancelled;
+                    break;
+                }
+                const ssize_t n = vlc_stream_Read(s, buf.data(), buf.size());
+                if (n < 0)
+                {
+                    result = NoNetwork;
+                    break;
+                }
+                if (n == 0)
+                    break;
+                if (out.write(buf.data(), n) != n)
+                {
+                    result = NoDisk;
+                    break;
+                }
+                hash.addData(QByteArrayView(buf.data(), n));
+                got += n;
+                const int percent = total > 0 ? int(got * 100 / total) : 0;
+                if (percent != shown)
+                {
+                    shown = percent;
+                    QMetaObject::invokeMethod(qApp, [self, percent] {
+                        if (!self || self->d_func()->m_status != Downloading)
+                            return;
+                        self->d_func()->m_progress = std::min(percent, 100) / 100.;
+                        emit self->progressChanged();
+                    }, Qt::QueuedConnection);
+                }
+            }
+            out.close();
+            if (result == Ok && hash.result().toHex() != sum)
+                result = Damaged;
+        }
+        if (s)
+            vlc_stream_Delete(s);
+        if (result != Ok)
+            QFile::remove(path);
+
+        QMetaObject::invokeMethod(qApp, [self, result, path] {
+            if (!self || self->d_func()->m_status != Downloading)
+                return;
+            switch (result)
+            {
+            case Ok:
+                self->install(path);
+                break;
+            case NoNetwork:
+                self->setStatus(NeedUpdate, qtr("The download stopped. Check the connection and try again."));
+                break;
+            case NoDisk:
+                self->setStatus(NeedUpdate, qtr("Could not save the update."));
+                break;
+            case Damaged:
+                self->setStatus(NeedUpdate, qtr("The downloaded file is damaged (checksum mismatch)."));
+                break;
+            case Cancelled:
+                self->setStatus(NeedUpdate);
+                break;
+            }
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+void UpdateModel::cancelDownload()
+{
+    Q_D(UpdateModel);
+    if (d->m_status != Downloading)
+        return;
+    d->m_cancel = true;
+    vlc_interrupt_kill(d->m_interrupt);
+    setStatus(NeedUpdate);
+}
+
+void UpdateModel::install(const QString &setup)
+{
+#ifdef _WIN32
+    Q_D(UpdateModel);
+    /* The installer needs administrator rights and the player must be gone
+     * before it replaces its files. A hidden cmd.exe starts it through
+     * "start", which asks for the rights (UAC), waits for it, then starts the
+     * player again with the user's own rights, whether the update went
+     * through or not. The installer closes this copy if it still runs.
+     * NSIS takes /D= unquoted and last. */
+    const QString dir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
+    const QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    const QString line = QStringLiteral("cmd.exe /d /c \"start \"\" /wait \"%1\" /S /update /D=%2& start \"\" \"%3\"\"")
+            .arg(QDir::toNativeSeparators(setup), dir, exe);
+    std::wstring cmd = line.toStdWString();
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, nullptr, &si, &pi))
+    {
+        msg_Err(d->m_intf, "could not start the update: %lu", GetLastError());
+        setStatus(NeedUpdate, qtr("Could not start the installer."));
+        return;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    setStatus(Installing);
+    THEDP->quit();
+#else
+    Q_UNUSED(setup);
+    setStatus(NeedUpdate);
+#endif
 }
 
 void UpdateModel::resetStatus()
 {
     Q_D(UpdateModel);
-    if (d->m_status == Unchecked)
+    if (d->m_status == Unchecked || d->m_status == Downloading || d->m_status == Installing)
         return;
-    d->m_status = Unchecked;
-    emit updateStatusChanged();
+    setStatus(Unchecked);
 }
 
 UpdateModel::Status UpdateModel::updateStatus() const
@@ -347,47 +667,40 @@ UpdateModel::Status UpdateModel::updateStatus() const
     return d->m_status;
 }
 
-int UpdateModel::getMajor() const
+QString UpdateModel::getVersion() const
 {
     Q_D(const UpdateModel);
-    if (!d->m_release) return 0;
-    return d->m_release->i_major;
+    return d->m_version;
 }
-int UpdateModel::getMinor() const
+
+QString UpdateModel::currentVersion() const
 {
-    Q_D(const UpdateModel);
-    if (!d->m_release) return 0;
-    return d->m_release->i_minor;
+    return currentRelease() > 0
+        ? QStringLiteral("4.0.0-terrikon.%1").arg(currentRelease()) : QString();
 }
-int UpdateModel::getRevision() const
-{
-    Q_D(const UpdateModel);
-    if (!d->m_release) return 0;
-    return d->m_release->i_revision;
-}
-int UpdateModel::getExtra() const
-{
-    Q_D(const UpdateModel);
-    if (!d->m_release) return 0;
-    return d->m_release->i_extra;
-}
+
 QString UpdateModel::getDescription() const
 {
     Q_D(const UpdateModel);
-    if (!d->m_release) return 0;
-    return qfu( d->m_release->psz_desc );
+    return d->m_description;
 }
+
 QString UpdateModel::getUrl() const
 {
     Q_D(const UpdateModel);
-    if (!d->m_release) return 0;
-    return qfu( d->m_release->psz_desc );
+    return d->m_pageUrl;
+}
+
+QString UpdateModel::getError() const
+{
+    Q_D(const UpdateModel);
+    return d->m_error;
 }
 
 double UpdateModel::getProgress() const
 {
-    // TODO: Stub
-    return 0.0;
+    Q_D(const UpdateModel);
+    return d->m_progress;
 }
 
 bool UpdateModel::explicitCheck() const
@@ -440,7 +753,7 @@ UpdateDialog::UpdateDialog( qt_intf_t *_p_intf ) : QVLCFrame( _p_intf )
     ui.updateNotifyButtonBox->addButton( new QPushButton( qtr("&No"), this ),
                                          QDialogButtonBox::RejectRole );
 
-    setWindowTitle( qtr( "VLC media player updates" ) );
+    setWindowTitle( qtr( "Terrikon updates" ) );
     setWindowRole( "vlc-update" );
 
     BUTTONACT( recheckButton, &UpdateDialog::checkOrDownload );
@@ -502,8 +815,7 @@ void UpdateDialog::checkOrDownload()
     }
     case UpdateModel::NeedUpdate:
     {
-        if (m_model->download())
-            toggleVisible();
+        m_model->download();
         break;
     }
     default: // Checking
@@ -518,39 +830,25 @@ void UpdateDialog::updateUI( )
     case UpdateModel::NeedUpdate:
     {
         ui.stackedWidget->setCurrentWidget( ui.updateNotifyPage );
-        int extra = m_model->getExtra();
-        QString message = QString(
-                              qtr( "A new version of VLC (%1.%2.%3%4) is available." ) )
-                              .arg( m_model->getMajor() )
-                              .arg( m_model->getMinor() )
-                              .arg( m_model->getRevision()  )
-                              .arg( extra == 0 ? QStringLiteral("") : QStringLiteral(".") + QString::number( extra ) );
-
+        QString message = qtr( "Terrikon %1 is available." ).arg( m_model->getVersion() );
+        if ( !m_model->getError().isEmpty() )
+            message += QStringLiteral(" ") + m_model->getError();
         ui.updateNotifyLabel->setText( message );
-        message = m_model->getDescription().replace( "\n", "<br/>" );
-
-        /* Try to highlight releases featuring security changes */
-        int i_index = message.indexOf( "security", Qt::CaseInsensitive );
-        if ( i_index >= 0 )
-        {
-            message.insert( i_index + 8, "</font>" );
-            message.insert( i_index, "<font style=\"color:red\">" );
-        }
-        ui.updateNotifyTextEdit->setHtml( message );
+        ui.updateNotifyTextEdit->setMarkdown( m_model->getDescription() );
         break;
     }
     case UpdateModel::UpToDate:
     {
         ui.stackedWidget->setCurrentWidget( ui.updateDialogPage );
         ui.updateDialogLabel->setText(
-            qtr( "You have the latest version of VLC media player." ) );
+            qtr( "You have the latest version of Terrikon." ) );
         break;
     }
     case UpdateModel::CheckFailed:
     {
         ui.stackedWidget->setCurrentWidget( ui.updateDialogPage );
         ui.updateDialogLabel->setText(
-            qtr( "An error occurred while checking for updates..." ) );
+            qtr( "Could not check for updates." ) + QStringLiteral(" ") + m_model->getError() );
         break;
     }
     case UpdateModel::Checking:
@@ -564,9 +862,9 @@ void UpdateDialog::updateUI( )
         // do nothing
         break;
     case UpdateModel::Downloading:
-        // NOTE: It is not planned to implement this in the legacy dialog.
-        //       The new update pane already respects it, we are only
-        //       waiting for the core to provide this information.
+    case UpdateModel::Installing:
+        ui.stackedWidget->setCurrentWidget( ui.updateDialogPage );
+        ui.updateDialogLabel->setText( qtr( "Downloading the update..." ) );
         break;
     }
 
