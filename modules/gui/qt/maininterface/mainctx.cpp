@@ -307,9 +307,16 @@ MainCtx::MainCtx(qt_intf_t *_p_intf)
         const QDate last = getSettings()->value( "updatedate" ).toDate();
         if( !last.isValid() || QDate::currentDate() >= last.addDays( interval ) )
         {
-            /* check for update at startup */
-            getUpdateModel()->checkUpdate();
-            getSettings()->setValue( "updatedate", QDate::currentDate() );
+            /* check for update at startup; the day counts only once GitHub
+             * answered, so a check lost to a dead network or to a crash of
+             * the player is made again at the next start */
+            UpdateModel *updateModel = getUpdateModel();
+            connect( updateModel, &UpdateModel::updateStatusChanged, this, [this, updateModel]() {
+                const UpdateModel::Status status = updateModel->updateStatus();
+                if( status == UpdateModel::UpToDate || status == UpdateModel::NeedUpdate )
+                    getSettings()->setValue( "updatedate", QDate::currentDate() );
+            } );
+            updateModel->checkUpdate();
         }
     }
 #endif
