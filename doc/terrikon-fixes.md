@@ -244,6 +244,7 @@ build, or by reading when the path is taken.
 | Sound and tracks popovers hard to read: the opacity of the overlays on the picture | the panels' opacity |
 | Clip export: a black square around the progress | the bar's own background removed |
 | Main area transparency | A grey band behind the title of a page, and the rounded top-left corner fading away (the header painted opaque; the corner blended over the side bar colour) | headers left out when the main area is translucent; the corner drawn unblended by a shader |
+| Update check: a check that got no answer (no network, the player closed or crashed first) still counted, and the next came a day later | the day counts only once GitHub answered |
 ## Known upstream issues, not fixed yet
 
 - `ListViewExt.qml`: the footer's height depends on its own position ("Binding loop detected for property implicitHeight"). Harmless.
