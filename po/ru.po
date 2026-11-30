@@ -14878,14 +14878,13 @@ msgid "CABAC"
 msgstr "CABAC"
 
 #: modules/codec/x264.c:130
-#, c-format
 msgid ""
 "CABAC (Context-Adaptive Binary Arithmetic Coding). Slightly slows down "
 "encoding and decoding, but should save 10 to 15% bitrate."
 msgstr ""
-"Использовать CABAC (Context-Adaptive Binary Arithmetic Coding). "
-"Существенно замедляет процесс кодирования и декодирования, но "
-"позволяет сохранить 10-15% битрейта."
+"CABAC (контекстно-адаптивное двоичное арифметическое кодирование). "
+"Немного замедляет кодирование и декодирование, но экономит 10–15% "
+"битрейта."
 
 #: modules/codec/x264.c:135
 msgid ""
