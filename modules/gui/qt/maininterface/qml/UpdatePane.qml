@@ -79,18 +79,15 @@ T.Pane {
                 Layout.fillWidth: true
 
                 text: {
-                    const error = UpdateModel.error.length > 0
-                        ? " <font color=\"%1\">%2</font>".arg(theme.fg.negative).arg(UpdateModel.error) : ""
                     switch (UpdateModel.updateStatus) {
                         case UpdateModel.NeedUpdate:
                             return qsTr("Terrikon %1 is available.").arg("<font color=\"%1\">%2</font>".arg(theme.fg.positive).arg(UpdateModel.version))
-                                   + error
                         case UpdateModel.UpToDate:
                             return UpdateModel.currentVersion.length > 0
                                    ? qsTr("You have the latest version of Terrikon: %1.").arg(UpdateModel.currentVersion)
                                    : qsTr("You have the latest version of Terrikon.")
                         case UpdateModel.CheckFailed:
-                            return qsTr("Could not check for updates.") + error
+                            return qsTr("Could not check for updates.")
                         case UpdateModel.Checking:
                             return qsTr("Checking for updates...")
                         case UpdateModel.Downloading:
@@ -249,6 +246,20 @@ T.Pane {
                 Navigation.parentItem: root
                 Navigation.leftItem: cancelButton
             }
+        }
+
+        // Why the check or the download failed: on a line of its own, the
+        // title row is elided in a narrow window
+        Widgets.LabelExt {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            leftPadding: cone.width + VLCStyle.margin_small
+
+            visible: text.length > 0
+            text: UpdateModel.error
+            wrapMode: Text.WordWrap
+            font.pixelSize: VLCStyle.fontSize_normal
+            color: theme.fg.negative
         }
 
         Widgets.ProgressBarExt {
