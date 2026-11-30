@@ -5264,6 +5264,24 @@ dnl  Handle substvars that use $(top_srcdir)
 dnl
 CPPFLAGS="-I\$(top_srcdir)/include -I\$(top_builddir)/include ${CPPFLAGS}"
 
+dnl Terrikon: CMake-built contribs (gme, srt, x265) record g++'s implicit
+dnl libraries in their .pc files, -lgcc_s included. With a gcc mingw
+dnl toolchain that links their plugins to libgcc_s_seh-1.dll, which the
+dnl package does not ship, so Windows silently refuses to load them.
+dnl libgcc is linked statically everywhere else: drop the shared one.
+AS_IF([test "${SYS}" = "mingw32"], [
+  for vlc_libs_var in $(set | sed -n 's/^\(LIBS_[[A-Za-z0-9_]]*\)=.*/\1/p;s/^\([[A-Z0-9_]]*_LIBS\)=.*/\1/p'); do
+    eval "vlc_libs_val=\${${vlc_libs_var}}"
+    case " ${vlc_libs_val} " in
+      *" -lgcc_s "*)
+        vlc_libs_val=$(echo " ${vlc_libs_val} " | sed 's/ -lgcc_s / /g;s/ -lgcc_s / /g')
+        eval "${vlc_libs_var}=\${vlc_libs_val}"
+        AC_MSG_NOTICE([dropped -lgcc_s from ${vlc_libs_var}])
+        ;;
+    esac
+  done
+])
+
 dnl
 dnl  Configuration is finished
 dnl
