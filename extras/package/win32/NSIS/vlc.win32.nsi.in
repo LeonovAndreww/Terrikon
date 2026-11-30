@@ -4,8 +4,13 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 !define PRODUCT_NAME "Terrikon"
+; Release builds pass /DTERRIKON_VERSION=4.0.0-terrikon.N to makensis
+!ifdef TERRIKON_VERSION
+!define VERSION ${TERRIKON_VERSION}
+!else
 !define VERSION @VERSION@
-!define PRODUCT_VERSION @VERSION@
+!endif
+!define PRODUCT_VERSION ${VERSION}
 !define PRODUCT_GROUP "Terrikon"
 !define PRODUCT_PUBLISHER "Terrikon"
 !define PRODUCT_WEB_SITE "https://github.com/LeonovAndreww/Terrikon"
@@ -14,9 +19,6 @@
 !define PRODUCT_UNINST_ROOT_KEY "HKLM"
 !define PRODUCT_ID "{6f3d2b8e-5c41-4e7a-9b0d-2a7c1e9f4b63}"
 
-!define MUI_LANGDLL_REGISTRY_ROOT "HKLM"
-!define MUI_LANGDLL_REGISTRY_KEY "${PRODUCT_DIR_REGKEY}"
-!define MUI_LANGDLL_REGISTRY_VALUENAME "Language"
 
 !define MEMENTO_REGISTRY_ROOT ${PRODUCT_UNINST_ROOT_KEY}
 !define MEMENTO_REGISTRY_KEY "${PRODUCT_UNINST_KEY}"
@@ -89,16 +91,10 @@ RequestExecutionLevel admin
   !define MUI_UNICON "vlc.ico"
   !define MUI_COMPONENTSPAGE_SMALLDESC
 
-  ; Banner (welcome and finish page) for installer
+  ; Side picture of the finish page
   !define MUI_WELCOMEFINISHPAGE_BITMAP "NSIS/vlc_branding.bmp"
-  ; Banner for uninstaller
-  !define MUI_UNWELCOMEFINISHPAGE_BITMAP "NSIS/vlc_branding.bmp"
 
 ; Installer pages
-  ; Welcome page
-    !define MUI_PAGE_CUSTOMFUNCTION_PRE PageFastUpdatePre
-    !define MUI_WELCOMEPAGE_TITLE_3LINES
-    !insertmacro MUI_PAGE_WELCOME
   ; Optional update page
     Page custom PageReinstall PageLeaveReinstall
   ; License page
@@ -127,7 +123,6 @@ RequestExecutionLevel admin
     !insertmacro MUI_UNPAGE_CONFIRM
     !insertmacro MUI_UNPAGE_COMPONENTS
     !insertmacro MUI_UNPAGE_INSTFILES
-    !insertmacro MUI_UNPAGE_FINISH
 
   !addincludedir "languages"
   !define VLC_LANGFILE_FALLBACK "EnglishExtra.nsh"
@@ -136,112 +131,9 @@ RequestExecutionLevel admin
   !insertmacro MUI_LANGUAGE "English"
   !insertmacro LANGFILE_INCLUDE "EnglishExtra.nsh"
 
-  !insertmacro MUI_LANGUAGE "French"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "FrenchExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "German"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "GermanExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Spanish"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "SpanishExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "SimpChinese"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "SimpChineseExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "TradChinese"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "TradChineseExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Japanese"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "JapaneseExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Italian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "ItalianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Dutch"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "DutchExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Danish"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "DanishExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Swedish"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "SwedishExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Finnish"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "FinnishExtra.nsh" ${VLC_LANGFILE_FALLBACK}
   !insertmacro MUI_LANGUAGE "Russian"
   !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "RussianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Portuguese"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "PortugueseExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "PortugueseBR"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "PortugueseBRExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Welsh"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "WelshExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Uzbek"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "UzbekExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Ukrainian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "UkrainianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Turkish"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "TurkishExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Thai"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "ThaiExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Norwegian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "NorwegianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Malay"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "MalayExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Korean"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "KoreanExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Greek"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "GreekExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Czech"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "CzechExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Bosnian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "BosnianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Arabic"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "ArabicExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Polish"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "PolishExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Romanian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "RomanianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Slovak"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "SlovakExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Serbian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "SerbianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Hungarian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "HungarianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Catalan"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "CatalanExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Bulgarian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "BulgarianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Estonian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "EstonianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Lithuanian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "LithuanianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Basque"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "BasqueExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Galician"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "GalicianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Hebrew"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "HebrewExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Slovenian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "SlovenianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Afrikaans"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "AfrikaansExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Albanian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "AlbanianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Croatian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "CroatianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Icelandic"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "IcelandicExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Latvian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "LatvianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
-  !insertmacro MUI_LANGUAGE "Indonesian"
-  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "IndonesianExtra.nsh" ${VLC_LANGFILE_FALLBACK}
 
-; Missing upstream translations:
-;
-;  !insertmacro MUI_LANGUAGE "Sinhala"
-;  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "SinhalaExtra.nsh"
-;  !insertmacro MUI_LANGUAGE "EnglishUK"
-;  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "EnglishUKExtra.nsh"
-
-; Upstream files broken:
-;  !insertmacro MUI_LANGUAGE "Khmer"
-;  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "KhmerExtra.nsh"
-;  !insertmacro MUI_LANGUAGE "ScotsGaelic"
-;  !insertmacro LANGFILE_INCLUDE_WITHDEFAULT "ScotsGaelicExtra.nsh"
-
-; Reserve files for solid compression
-  !insertmacro MUI_RESERVEFILE_LANGDLL
 
 ;;;;;;;;;;;;;;;;;;;;;;;
 ; Macro and Functions ;
@@ -359,7 +251,7 @@ skip_uninstall32_cleanup:
   ${If} ${AtLeastWinVista}
     WriteRegStr HKLM "Software\RegisteredApplications" "Terrikon" "Software\Clients\Media\Terrikon\Capabilities"
     WriteRegStr HKLM "Software\Clients\Media\Terrikon\Capabilities" "ApplicationName" "${PRODUCT_NAME}"
-    WriteRegStr HKLM "Software\Clients\Media\Terrikon\Capabilities" "ApplicationDescription" "Terrikon - a media player for game recordings and anime"
+    WriteRegStr HKLM "Software\Clients\Media\Terrikon\Capabilities" "ApplicationDescription" "Media player"
     WriteRegStr HKLM "Software\Clients\Media\Terrikon" "" "${PRODUCT_NAME}"
     WriteRegStr HKLM "Software\Clients\Media\Terrikon\InstallInfo" "HideIconsCommand" "$\"$INSTDIR\spad-setup.exe$\" /HideIcons /S"
     WriteRegStr HKLM "Software\Clients\Media\Terrikon\InstallInfo" "ShowIconsCommand" "$\"$INSTDIR\spad-setup.exe$\" /ShowIcons /S"
@@ -370,17 +262,9 @@ ${MementoSectionEnd}
 
 ${MementoSection} "$(Name_Section02a)" SEC02a
   SectionIn 1 2 3
-  CreateDirectory "$SMPROGRAMS\${PRODUCT_PUBLISHER}"
-  CreateShortCut "$SMPROGRAMS\${PRODUCT_PUBLISHER}\${PRODUCT_NAME}.lnk" \
-    "$INSTDIR\terrikon.exe" ""
-  CreateShortCut "$SMPROGRAMS\${PRODUCT_PUBLISHER}\Documentation.lnk" \
-    "$INSTDIR\Documentation.url"
-  CreateShortCut "$SMPROGRAMS\${PRODUCT_PUBLISHER}\Release Notes.lnk" \
-    "$INSTDIR\NEWS.txt" ""
-  CreateShortCut "$SMPROGRAMS\${PRODUCT_PUBLISHER}\${PRODUCT_GROUP} Website.lnk" \
-    "$INSTDIR\${PRODUCT_GROUP} Website.url"
-  CreateShortCut "$SMPROGRAMS\${PRODUCT_PUBLISHER}\${PRODUCT_NAME} - reset preferences and cache files.lnk" \
-    "$INSTDIR\terrikon.exe" "--reset-config --reset-plugins-cache vlc://quit"
+  ; One shortcut, no folder of links
+  RMDir /r "$SMPROGRAMS\${PRODUCT_PUBLISHER}"
+  CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\terrikon.exe" ""
 ${MementoSectionEnd}
 
 ${MementoSection} "$(Name_Section02b)" SEC02b
@@ -617,8 +501,6 @@ WinOk:
     ${EndIf}
   ${EndIf}
 
-  !insertmacro MUI_LANGDLL_DISPLAY
-
 FunctionEnd
 
 ;;; Page to upgrade / downgrade or customize the installation
@@ -826,8 +708,9 @@ Section "un.$(Name_Section91)" SEC91
 !endif
 
 
-  RMDir "$SMPROGRAMS\${PRODUCT_PUBLISHER}"
-  RMDir /r $SMPROGRAMS\${PRODUCT_PUBLISHER}
+  Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
+  ; Start menu folder of older installers
+  RMDir /r "$SMPROGRAMS\${PRODUCT_PUBLISHER}"
 
   FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
   UninstallLoop:
@@ -866,6 +749,8 @@ Section "un.$(Name_Section91)" SEC91
   DeleteRegKey HKLM SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\Handlers\TerrikonPlayVideoFilesOnArrival
   DeleteRegValue HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\EventHandlers\PlayMusicFilesOnArrival" "TerrikonPlayMusicFilesOnArrival"
   DeleteRegKey HKLM SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\Handlers\TerrikonPlayMusicFilesOnArrival
+  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\EventHandlers\PlayBlurayOnArrival" "TerrikonPlayBlurayOnArrival"
+  DeleteRegKey HKLM Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\Handlers\TerrikonPlayBlurayOnArrival
 
   DeleteRegKey HKLM Software\Clients\Media\Terrikon
   DeleteRegValue HKLM "Software\RegisteredApplications" "Terrikon"
@@ -902,6 +787,5 @@ Function un.onInit
 
 @HAVE_WIN64_TRUE@ SetRegView 64
 
-  !insertmacro MUI_UNGETLANGUAGE
 
 FunctionEnd
