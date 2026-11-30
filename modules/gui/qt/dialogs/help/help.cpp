@@ -34,6 +34,7 @@
 #include <vlc_intf_strings.h>
 
 #ifdef UPDATE_CHECK
+# include <vlc_fs.h>
 # include <vlc_interrupt.h>
 # include <vlc_stream.h>
 # include "dialogs/dialogs_provider.hpp"
@@ -402,9 +403,16 @@ void UpdateModel::checkUpdate(bool explicitCheck)
         url = QString::fromLatin1(latestRelease);
     vlc_object_t *obj = VLC_OBJECT(d->m_intf);
     QPointer<UpdateModel> self(this);
-    d->run([self, obj, url] {
+    const QByteArray oldDownloads = (QDir::tempPath() + QStringLiteral("/Terrikon-update")).toUtf8();
+    d->run([self, obj, url, oldDownloads] {
         /* an installer downloaded before has done its work by now */
-        QDir(QDir::tempPath() + QStringLiteral("/Terrikon-update")).removeRecursively();
+        if (vlc_DIR *dir = vlc_opendir(oldDownloads.constData()))
+        {
+            while (const char *name = vlc_readdir(dir))
+                if (strcmp(name, ".") && strcmp(name, ".."))
+                    vlc_unlink(QByteArray(oldDownloads + '/' + name).constData());
+            vlc_closedir(dir);
+        }
 
         struct Found {
             bool ok = false;
