@@ -81,9 +81,11 @@ FunctionEnd
   ${MementoSectionEnd}
 !macroend
 
+; Terrikon: the unselected sections belong to the "Full" type only; in
+; "Recommended" too they made a fresh install show "Custom"
 !macro AssociateSkinExtensionSection TYPE EXT
   ${MementoUnselectedSection} ${EXT} SEC_EXT_SKIN_${EXT}
-    SectionIn 1 3
+    SectionIn 3
     Push $R0
     StrCpy $R0 ${EXT}
     Call AssociateExtension
@@ -93,7 +95,7 @@ FunctionEnd
 
 !macro AssociateExtensionUnselectedSection TYPE EXT
   ${MementoUnselectedSection} ${EXT} SEC_EXT_${TYPE}_${EXT}
-    SectionIn 1 3
+    SectionIn 3
     Push $R0
     StrCpy $R0 ${EXT}
     Call AssociateExtension
