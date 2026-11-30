@@ -1357,11 +1357,14 @@ FocusScope {
                                 value: centerContent.height > (albumLabel.y + albumLabel.height)
                             }
 
-                            text: Player.album
+                            // Terrikon: the song's name under the cover, as in
+                            // Spotify; the album is in the "Details" card. Files
+                            // without an album tag left this line empty.
+                            text: Player.title || Player.album
                             font.pixelSize: VLCStyle.fontSize_xxlarge
                             horizontalAlignment: Text.AlignHCenter
                             color: centerTheme.fg.primary
-                            Accessible.description: qsTr("album")
+                            Accessible.description: qsTr("Title")
 
                             property bool componentCompleted: false
 
@@ -2005,7 +2008,9 @@ FocusScope {
                   resumeVisible)
 
         focus: true
-        title: Player.title
+        // Terrikon: with music the song's name is under the cover; the top
+        // names the album it plays from, as Spotify does
+        title: MainCtx.hasEmbededVideo ? Player.title : Player.album
 
         pinControls: MainCtx.pinVideoControls
 
