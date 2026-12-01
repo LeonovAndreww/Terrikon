@@ -81,7 +81,7 @@ T.Pane {
                 text: {
                     switch (UpdateModel.updateStatus) {
                         case UpdateModel.NeedUpdate:
-                            return qsTr("Terrikon %1 is available.").arg("<font color=\"%1\">%2</font>".arg(theme.fg.positive).arg(UpdateModel.version))
+                            return qsTr("Terrikon %1 is available.").arg("<b>%1</b>".arg(UpdateModel.version))
                         case UpdateModel.UpToDate:
                             return UpdateModel.currentVersion.length > 0
                                    ? qsTr("You have the latest version of Terrikon: %1.").arg(UpdateModel.currentVersion)
