@@ -33,6 +33,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -121,6 +122,12 @@ static void messageHandler(QtMsgType type, const QMessageLogContext &context, co
  * interface thread is stuck */
 static QString writeDump(const QString &reason)
 {
+    /* Wine's dbghelp reads the DWARF of every module for this: minutes and
+     * over a GB, holding the loader lock (no module loads meanwhile, a
+     * download never starts), and it crashed once. Only the log line there. */
+    static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    if (wine)
+        return {};
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
                       + QStringLiteral("/terrikon/crashes");
     QDir().mkpath(dir);
@@ -160,6 +167,12 @@ Diagnostics::Diagnostics(qt_intf_t *intf, QObject *parent)
                                      + QStringLiteral(".log")));
     d->file.open(QIODevice::WriteOnly | QIODevice::Text);
     d->write(QStringLiteral("Terrikon %1 started").arg(QLatin1String(VERSION)));
+    /* the dumps of crashes and hangs, several MB each: the last ten too */
+    QDir dumps(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+               + QStringLiteral("/terrikon/crashes"));
+    const QFileInfoList oldDumps = dumps.entryInfoList({ QStringLiteral("*.dmp") }, QDir::Files, QDir::Time);
+    for (int i = 10; i < oldDumps.size(); ++i)
+        QFile::remove(oldDumps[i].filePath());
 }
 
 Diagnostics::~Diagnostics()
@@ -291,6 +304,9 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
     d->beat.start();
     d->watchdog = std::thread([d] {
         bool frozen = false;
+#ifdef _WIN32
+        bool dumped = false;
+#endif
         qint64 since = 0;
         for (;;)
         {
@@ -307,7 +323,12 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
                 since = d->heartbeat;
                 QString dump;
 #ifdef _WIN32
-                dump = writeDump(QStringLiteral("hang"));
+                /* one dump a run is enough to see where it sticks */
+                if (!dumped)
+                {
+                    dumped = true;
+                    dump = writeDump(QStringLiteral("hang"));
+                }
 #endif
                 d->write(QStringLiteral("NOT RESPONDING for %1 s%2").arg(late / 1000)
                              .arg(dump.isEmpty() ? QString() : QStringLiteral(", dump ") + dump));
