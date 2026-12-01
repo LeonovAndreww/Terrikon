@@ -247,6 +247,9 @@ build, or by reading when the path is taken.
 | Clip export: a black square around the progress | the bar's own background removed |
 | Main area transparency | A grey band behind the title of a page, and the rounded top-left corner fading away (the header painted opaque; the corner blended over the side bar colour) | headers left out when the main area is translucent; the corner drawn unblended by a shader |
 | Update check: a check that got no answer (no network, the player closed or crashed first) still counted, and the next came a day later | the day counts only once GitHub answered |
+| Update: "Update" pressed right after "Cancel" put the pane back to "available" while the download went on unseen; the next press froze the player until that download ended (87 s in a test); the cancelled download could delete the new one's file | each download or check is a job of its own: a cancelled one is left to end by itself, only the latest reports, each writes its own partial file |
+| Update: a dropped connection said "the downloaded file is damaged" | a download shorter than the file says that it stopped, check the connection |
+| Hang dumps (several MB each) were never deleted and were written at every freeze; under Wine one took minutes and over a GB, blocked module loading and crashed once | the last ten dumps kept, one hang dump a run, none under Wine |
 
 ## Known upstream issues, not fixed yet
 

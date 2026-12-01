@@ -50,6 +50,7 @@
 # include <QRegularExpression>
 # include <QUrl>
 # include <atomic>
+# include <memory>
 # include <thread>
 # include <vector>
 # ifdef _WIN32
@@ -273,38 +274,89 @@ public:
     {
     }
 
+    /* One check or download on a thread of its own. A cancelled job is not
+     * waited for: it may sit in a name lookup or a read for a while, and the
+     * interface must not hang on it (it did, for a whole download, when
+     * "Update" was pressed right after "Cancel"). */
+    struct Job
+    {
+        std::thread thread;
+        vlc_interrupt_t *interrupt = nullptr;
+        std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
+        std::shared_ptr<std::atomic<bool>> done = std::make_shared<std::atomic<bool>>(false);
+
+        void stop()
+        {
+            *cancel = true;
+            /* the network calls of the job give up when interrupted */
+            if (interrupt)
+                vlc_interrupt_kill(interrupt);
+        }
+        void join()
+        {
+            if (thread.joinable())
+                thread.join();
+            if (interrupt)
+                vlc_interrupt_destroy(interrupt);
+            interrupt = nullptr;
+        }
+    };
+
     ~UpdateModelPrivate()
     {
-        if (m_worker.joinable())
-        {
-            /* the network calls of the worker give up when interrupted */
-            vlc_interrupt_kill(m_interrupt);
-            m_cancel = true;
-            m_worker.join();
-        }
-        vlc_interrupt_destroy(m_interrupt);
+        m_job.stop();
+        for (Job &job : m_retired)
+            job.stop();
+        m_job.join();
+        for (Job &job : m_retired)
+            job.join();
     }
 
-    /* Runs work on the worker thread, with m_interrupt as its context */
+    /* Stops the current job without waiting for it */
+    void retire()
+    {
+        if (!m_job.thread.joinable())
+            return;
+        m_job.stop();
+        m_retired.push_back(std::move(m_job));
+        m_job = Job();
+    }
+
+    /* Runs work(cancel) on a new job thread, with its own interrupt context.
+     * Whatever a job reports back must check that m_generation is still the
+     * one it was started with (++m_generation before run()): a newer job
+     * has replaced it otherwise. */
     template<class Work>
     void run(Work work)
     {
-        if (m_worker.joinable())
-            m_worker.join(); // done already: the status says so
-        m_cancel = false;
-        vlc_interrupt_destroy(m_interrupt);
-        m_interrupt = vlc_interrupt_create();
-        m_worker = std::thread([this, work] {
-            vlc_interrupt_set(m_interrupt);
-            work();
+        retire();
+        /* the retired jobs that have ended can be joined without waiting */
+        for (auto it = m_retired.begin(); it != m_retired.end(); )
+        {
+            if (*it->done)
+            {
+                it->join();
+                it = m_retired.erase(it);
+            }
+            else
+                ++it;
+        }
+        m_job.interrupt = vlc_interrupt_create();
+        vlc_interrupt_t *interrupt = m_job.interrupt;
+        std::shared_ptr<std::atomic<bool>> cancel = m_job.cancel;
+        std::shared_ptr<std::atomic<bool>> done = m_job.done;
+        m_job.thread = std::thread([work, interrupt, cancel, done] {
+            vlc_interrupt_set(interrupt);
+            work(cancel);
             vlc_interrupt_set(nullptr);
+            *done = true;
         });
     }
 
     qt_intf_t *m_intf = nullptr;
-    std::thread m_worker;
-    vlc_interrupt_t *m_interrupt = vlc_interrupt_create();
-    std::atomic<bool> m_cancel { false };
+    Job m_job;
+    std::vector<Job> m_retired;
+    unsigned m_generation = 0;
 
     UpdateModel::Status m_status = UpdateModel::Unchecked;
     UpdateModel::Status m_updateStatusOnAcknowledgment = UpdateModel::Unchecked;
@@ -404,7 +456,8 @@ void UpdateModel::checkUpdate(bool explicitCheck)
     vlc_object_t *obj = VLC_OBJECT(d->m_intf);
     QPointer<UpdateModel> self(this);
     const QByteArray oldDownloads = (QDir::tempPath() + QStringLiteral("/Terrikon-update")).toUtf8();
-    d->run([self, obj, url, oldDownloads] {
+    const unsigned generation = ++d->m_generation;
+    d->run([self, obj, url, oldDownloads, generation](const std::shared_ptr<std::atomic<bool>> &) {
         /* an installer downloaded before has done its work by now */
         if (vlc_DIR *dir = vlc_opendir(oldDownloads.constData()))
         {
@@ -453,11 +506,11 @@ void UpdateModel::checkUpdate(bool explicitCheck)
                 found.sum = sumOf(fetchSmall(obj, sumsUrl, 64 * 1024), found.setupName);
         }
 
-        QMetaObject::invokeMethod(qApp, [self, found] {
+        QMetaObject::invokeMethod(qApp, [self, found, generation] {
             if (!self)
                 return;
             UpdateModelPrivate *d = self->d_func();
-            if (d->m_status != Checking)
+            if (d->m_generation != generation || d->m_status != Checking)
                 return;
             if (!found.ok)
             {
@@ -519,7 +572,10 @@ bool UpdateModel::download()
         setStatus(NeedUpdate, qtr("Could not save the update."));
         return false;
     }
+    const unsigned generation = ++d->m_generation;
     const QString path = folder + QLatin1Char('/') + d->m_setupName;
+    /* a download cancelled a moment ago may still be writing its own file */
+    const QString part = path + QStringLiteral(".part%1").arg(generation);
     d->m_progress = 0.;
     emit progressChanged();
     setStatus(Downloading);
@@ -529,10 +585,9 @@ bool UpdateModel::download()
     const QString url = d->m_setupUrl;
     const QByteArray sum = d->m_setupSum;
     const qint64 expected = d->m_setupSize;
-    std::atomic<bool> *cancel = &d->m_cancel;
-    d->run([self, obj, url, path, sum, expected, cancel] {
+    d->run([self, obj, url, path, part, sum, expected, generation](const std::shared_ptr<std::atomic<bool>> &cancel) {
         enum { Ok, NoNetwork, NoDisk, Damaged, Cancelled } result = Ok;
-        QFile out(path);
+        QFile out(part);
         stream_t *s = vlc_stream_NewURL(obj, qtu(url));
         if (!s)
             result = NoNetwork;
@@ -573,8 +628,9 @@ bool UpdateModel::download()
                 if (percent != shown)
                 {
                     shown = percent;
-                    QMetaObject::invokeMethod(qApp, [self, percent] {
-                        if (!self || self->d_func()->m_status != Downloading)
+                    QMetaObject::invokeMethod(qApp, [self, percent, generation] {
+                        if (!self || self->d_func()->m_generation != generation
+                                || self->d_func()->m_status != Downloading)
                             return;
                         self->d_func()->m_progress = std::min(percent, 100) / 100.;
                         emit self->progressChanged();
@@ -582,16 +638,26 @@ bool UpdateModel::download()
                 }
             }
             out.close();
+            /* a dropped connection reads as the end of the file */
+            if (result == Ok && total > 0 && got < total)
+                result = NoNetwork;
             if (result == Ok && hash.result().toHex() != sum)
                 result = Damaged;
         }
         if (s)
             vlc_stream_Delete(s);
-        if (result != Ok)
+        if (result == Ok)
+        {
             QFile::remove(path);
+            if (!QFile::rename(part, path))
+                result = NoDisk;
+        }
+        if (result != Ok)
+            QFile::remove(part);
 
-        QMetaObject::invokeMethod(qApp, [self, result, path] {
-            if (!self || self->d_func()->m_status != Downloading)
+        QMetaObject::invokeMethod(qApp, [self, result, path, generation] {
+            if (!self || self->d_func()->m_generation != generation
+                    || self->d_func()->m_status != Downloading)
                 return;
             switch (result)
             {
@@ -621,8 +687,10 @@ void UpdateModel::cancelDownload()
     Q_D(UpdateModel);
     if (d->m_status != Downloading)
         return;
-    d->m_cancel = true;
-    vlc_interrupt_kill(d->m_interrupt);
+    /* the job removes its partial file when it notices; nothing it reports
+     * matters any more */
+    d->retire();
+    ++d->m_generation;
     setStatus(NeedUpdate);
 }
 
