@@ -297,11 +297,18 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
         });
     }
 
-    /* the watchdog: the interface thread beats every half second */
-    d->heartbeat = nowMs();
+    /* the watchdog: the interface thread beats every half second, once its
+     * event loop runs. Until then the start goes on (the interface, the
+     * media library, slow on a cold disk): it is no hang, only timed. */
+    const qint64 installed = nowMs();
     d->beat.setInterval(500);
     connect(&d->beat, &QTimer::timeout, self, [d] { d->heartbeat = nowMs(); });
     d->beat.start();
+    QTimer::singleShot(0, self, [d, installed] {
+        const qint64 now = nowMs();
+        d->heartbeat = now;
+        d->write(QStringLiteral("interface ready after %1 s").arg((now - installed) / 1000., 0, 'f', 1));
+    });
     d->watchdog = std::thread([d] {
         bool frozen = false;
 #ifdef _WIN32
@@ -316,6 +323,8 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
             }
             if (d->stopping)
                 return;
+            if (d->heartbeat == 0)
+                continue; /* still starting */
             const qint64 late = nowMs() - d->heartbeat;
             if (!frozen && late > 4000)
             {
