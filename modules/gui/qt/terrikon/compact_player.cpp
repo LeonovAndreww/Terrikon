@@ -24,6 +24,8 @@
 #include "qt.hpp"
 #include "compact_player.hpp"
 #include "maininterface/mainctx.hpp"
+#include "player/player_controller.hpp"
+#include "diagnostics.hpp"
 
 #include <QCoreApplication>
 #include <QScreen>
@@ -83,29 +85,61 @@ static void setWindowCorners(QWindow *window, int preference)
 
 enum { CORNERS_DEFAULT = 0, CORNERS_SQUARE = 1, CORNERS_ROUND = 2 };
 
+/* In the diagnostics log: window troubles are reported as "it came back
+ * small", and the log has to tell from what */
+static void note(const char *what, int restore)
+{
+    static const char *const names[] = { "normal", "maximized", "interface full screen", "video full screen" };
+    if (Diagnostics *diagnostics = Diagnostics::instance())
+        diagnostics->note(QStringLiteral("picture in picture %1, %2")
+                          .arg(QLatin1String(what), QLatin1String(names[restore])));
+}
+
+unsigned CompactPlayer::fullscreenSources(const QWindow *window)
+{
+    /* Kept by WindowStateHolder::holdFullscreen() */
+    return window->property("__windowFullScreen").toUInt();
+}
+
+CompactPlayer::Restore CompactPlayer::restoreFor(Qt::WindowStates states, unsigned holds)
+{
+    if (holds & WindowStateHolder::VIDEO)
+        return Restore::VideoFullScreen;
+    if (holds & WindowStateHolder::INTERFACE)
+        return Restore::InterfaceFullScreen;
+    /* Nobody asked for full screen: Qt also calls so a maximized window
+     * covering the whole monitor (Windows with the task bar hidden) */
+    if (states & (Qt::WindowMaximized | Qt::WindowFullScreen))
+        return Restore::Maximized;
+    return Restore::Normal;
+}
+
 void CompactPlayer::enter()
 {
     QWindow *window = m_ctx->intfMainWindow();
     if (m_active || !window)
         return;
 
-    m_geometry = window->geometry();
-    m_visibility = window->visibility();
+    m_restore = restoreFor(window->windowStates(), fullscreenSources(window));
     m_minimalView = m_ctx->isMinimalView();
     m_onTop = m_ctx->isInterfaceAlwaysOnTop();
 
     /* A maximized or full screen window ignores a new geometry. Full screen
-     * goes through the interface so its own state follows. */
-    if (m_visibility == QWindow::FullScreen)
-        emit m_ctx->setInterfaceFullScreen(false);
-    if (m_visibility == QWindow::Maximized || m_visibility == QWindow::FullScreen)
+     * is left through whoever holds it, so its own state follows: the video
+     * one shows windowed in the player then, and comes back on leaving. */
+    const unsigned holds = fullscreenSources(window);
+    if (holds & WindowStateHolder::VIDEO)
     {
-        if (window->visibility() != QWindow::Windowed)
-            window->showNormal();
-        /* showNormal() brings back the size from before maximizing, which is
-         * the one to restore later */
-        m_geometry = window->geometry();
+        WindowStateHolder::holdFullscreen(window, WindowStateHolder::VIDEO, false);
+        m_ctx->getIntf()->p_mainPlayerController->setFullscreen(false);
     }
+    if (holds & WindowStateHolder::INTERFACE)
+        emit m_ctx->setInterfaceFullScreen(false);
+    if (window->windowStates() & (Qt::WindowMaximized | Qt::WindowFullScreen))
+        window->showNormal();
+    /* After showNormal(): the size from before maximizing, the one to
+     * restore later */
+    m_geometry = window->geometry();
 
     QScreen *screen = window->screen();
     const QRect area = screen ? screen->availableGeometry() : QRect(0, 0, 1280, 720);
@@ -124,6 +158,7 @@ void CompactPlayer::enter()
     /* Keys (arrows, space, frame steps) must reach it right away */
     window->requestActivate();
 
+    note("in", int(m_restore));
     m_active = true;
     m_entered.start();
     /* Maximized from the task bar or with Win+Up: the big window is wanted,
@@ -134,10 +169,40 @@ void CompactPlayer::enter()
         /* Entering goes through the state of before (maximized say) */
         if (m_entered.isValid() && m_entered.elapsed() < 700)
             return;
-        m_visibility = visibility;
+        QWindow *window = m_ctx->intfMainWindow();
+        m_restore = restoreFor(window->windowStates(), fullscreenSources(window));
+        if (m_restore == Restore::Normal)
+            m_restore = Restore::Maximized;
         QMetaObject::invokeMethod(this, &CompactPlayer::leave, Qt::QueuedConnection);
     });
     emit activeChanged();
+}
+
+void CompactPlayer::enterFromMinimized(Qt::WindowStates before)
+{
+    QWindow *window = m_ctx->intfMainWindow();
+    if (m_active || !window)
+        return;
+    const unsigned holds = fullscreenSources(window);
+    /* Full screen nobody asked for is a maximized window over the whole
+     * monitor: going back to it would make the window a real full screen
+     * one */
+    if (holds == 0)
+        before &= ~Qt::WindowFullScreen;
+    before &= ~Qt::WindowMinimized;
+    /* Through the state of before, so that the window leaves the minimized
+     * one the way Windows expects; on the way back to the screen it can be
+     * restored already (seen under Wine), so the state to go back to is
+     * the one from before minimizing */
+    const Restore restore = restoreFor(before, holds);
+    window->setWindowStates(before);
+    window->show();
+    enter();
+    if (m_active && m_restore == Restore::Normal && restore != Restore::Normal)
+    {
+        m_restore = restore;
+        note("back from minimized", int(m_restore));
+    }
 }
 
 void CompactPlayer::leave()
@@ -151,12 +216,29 @@ void CompactPlayer::leave()
     m_ctx->setMinimalView(m_minimalView);
     setWindowCorners(window, CORNERS_DEFAULT);
 
+    note("out", int(m_restore));
     window->setMinimumSize(m_minimumSize);
     window->setGeometry(m_geometry);
-    if (m_visibility == QWindow::Maximized)
+    switch (m_restore)
+    {
+    case Restore::Maximized:
         window->showMaximized();
-    else if (m_visibility == QWindow::FullScreen)
+        break;
+    case Restore::InterfaceFullScreen:
         emit m_ctx->setInterfaceFullScreen(true);
+        break;
+    case Restore::VideoFullScreen:
+    {
+        /* Through the video output, as F or a double click would; with the
+         * video gone meanwhile there is nothing to show full screen */
+        PlayerController *player = m_ctx->getIntf()->p_mainPlayerController;
+        if (player->hasVideoOutput())
+            player->setFullscreen(true);
+        break;
+    }
+    case Restore::Normal:
+        break;
+    }
 
     m_active = false;
     emit activeChanged();

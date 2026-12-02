@@ -252,6 +252,8 @@ build, or by reading when the path is taken.
 | Update: "Update" pressed right after "Cancel" put the pane back to "available" while the download went on unseen; the next press froze the player until that download ended (87 s in a test); the cancelled download could delete the new one's file | each download or check is a job of its own: a cancelled one is left to end by itself, only the latest reports, each writes its own partial file |
 | Update: a dropped connection said "the downloaded file is damaged" | a download shorter than the file says that it stopped, check the connection |
 | Hang dumps (several MB each) were never deleted and were written at every freeze; under Wine one took minutes and over a GB, blocked module loading and crashed once | the last ten dumps kept, one hang dump a run, none under Wine |
+| Picture in picture from the video's full screen: back in the player, Escape, F and double click no longer left full screen (the window went back full screen through the interface while the video was windowed) | the video leaves full screen while in picture in picture and comes back to it through the video output |
+| Picture in picture from a maximized window covering the whole screen (task bar hidden; under Wine always): coming back gave a small window, or a real full screen one | Qt calls such a window full screen; only the interface or the video asking for it counts as full screen now, the rest comes back maximized |
 
 ## Known upstream issues, not fixed yet
 

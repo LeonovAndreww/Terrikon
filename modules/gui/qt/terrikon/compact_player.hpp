@@ -54,14 +54,29 @@ public:
 
     bool active() const { return m_active; }
 
+    /* The sources holding the window full screen (WindowStateHolder::Source
+     * bits); none when Qt calls full screen a maximized window that covers
+     * the whole monitor (Windows with the task bar hidden) */
+    static unsigned fullscreenSources(const QWindow *window);
+
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void enter();
     Q_INVOKABLE void leave();
+    /* The window was minimized with a video playing: back to the screen,
+     * in picture in picture; leaving goes to the state of before */
+    void enterFromMinimized(Qt::WindowStates before);
 
 signals:
     void activeChanged();
 
 private:
+    /* The state leave() goes back to. Full screen is kept apart for the
+     * interface and for the video: each is left and entered again through
+     * its own owner, or the other one keeps holding the window full screen
+     * (Escape, F and double click then fail to leave it). */
+    enum class Restore { Normal, Maximized, InterfaceFullScreen, VideoFullScreen };
+    static Restore restoreFor(Qt::WindowStates states, unsigned fullscreenSources);
+
     static CompactPlayer *s_instance;
     MainCtx *m_ctx;
     bool m_active = false;
@@ -71,7 +86,7 @@ private:
     /* What leave() puts back */
     QRect m_geometry;
     QSize m_minimumSize;
-    QWindow::Visibility m_visibility = QWindow::Windowed;
+    Restore m_restore = Restore::Normal;
     bool m_minimalView = false;
     bool m_onTop = false;
 };
