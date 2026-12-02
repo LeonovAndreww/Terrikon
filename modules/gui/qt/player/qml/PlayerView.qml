@@ -96,6 +96,21 @@ FocusScope {
         onActivated: ClipSelection.close()
     }
 
+    // Terrikon: Escape leaves the player, as its back button does, once
+    // out of full screen (the clip panel and the queue keep their own).
+    // The key comes as VLC's leave-fullscreen hotkey (TerrikonActions),
+    // or as a cancel while the keyboard navigates in the player
+    Navigation.cancelAction: function() {
+        if (MainCtx.intfMainWindow.visibility !== Window.FullScreen && !CompactPlayer.active
+            && !ClipSelection.active)
+            rootPlayer._onNavigationCancel()
+    }
+
+    Connections {
+        target: TerrikonActions
+        function onLeavePlayerRequested() { rootPlayer._onNavigationCancel() }
+    }
+
     Keys.priority: Keys.AfterItem
     Keys.onPressed: (event) => {
         if (event.accepted)
@@ -106,7 +121,10 @@ FocusScope {
         rootPlayer.Navigation.defaultKeyAction(event)
 
         //unhandled keys are forwarded as hotkeys
-        if (!event.accepted || controlBar.state !== "visible")
+        // Terrikon: and Escape in full screen, which leaves it
+        if (!event.accepted || controlBar.state !== "visible"
+            || (event.key === Qt.Key_Escape
+                && MainCtx.intfMainWindow.visibility === Window.FullScreen))
             MainCtx.sendHotkey(event.key, event.modifiers, event.nativeScanCode);
     }
 

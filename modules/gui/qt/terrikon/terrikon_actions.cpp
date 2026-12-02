@@ -30,6 +30,7 @@
 #include "media_folders.hpp"
 #include "explorer_order.hpp"
 #include "media_tools.hpp"
+#include "maininterface/mainctx.hpp"
 
 #include <QCollator>
 #include <atomic>
@@ -40,6 +41,8 @@
 #include <vlc_input_item.h>
 
 #include <QTimer>
+#include <QThread>
+#include <QWindow>
 
 #include <vlc_actions.h>
 #include <vlc_player.h>
@@ -56,6 +59,30 @@ int TerrikonActions::keyActionCallback(vlc_object_t *, const char *, vlc_value_t
     auto *self = static_cast<TerrikonActions *>(data);
     if (action >= ACTIONID_TERRIKON_FIRST && action <= ACTIONID_TERRIKON_LAST)
         QMetaObject::invokeMethod(self, [self, action] { self->run(action); }, Qt::QueuedConnection);
+    else if (action == ACTIONID_LEAVE_FULLSCREEN)
+    {
+        /* Escape. Out of full screen and of the small window, it leaves the
+         * player, as its back button does. Whether the window was in full
+         * screen is read now: the hotkeys module is leaving it, and later on
+         * the same key would also leave the player. Keys of the window are
+         * sent from the interface thread; others leave the player alone.
+         * An open clip panel is closed by its own Escape shortcut. */
+        bool leavePlayer = false;
+        if (QThread::currentThread() == self->thread())
+        {
+            MainCtx *ctx = self->m_intf->p_mi;
+            const QWindow *window = ctx ? ctx->intfMainWindow() : nullptr;
+            leavePlayer = window && ctx->isPlayerView() && !self->m_compact->active()
+                          && !self->m_clip->active()
+                          && window->visibility() != QWindow::FullScreen;
+        }
+        QMetaObject::invokeMethod(self, [self, leavePlayer] {
+            if (self->m_compact->active())
+                self->m_compact->leave();
+            else if (leavePlayer && self->m_intf->p_mi && self->m_intf->p_mi->isPlayerView())
+                emit self->leavePlayerRequested();
+        }, Qt::QueuedConnection);
+    }
     else
         /* After the hotkeys module has acted on it */
         QMetaObject::invokeMethod(self, [self, action] {
@@ -322,11 +349,6 @@ void TerrikonActions::report(int action)
     }
     case ACTIONID_AUDIO_TRACK:
         emit osd(qtr("Audio: %1").arg(selectedTrackName(AUDIO_ES)));
-        break;
-    case ACTIONID_LEAVE_FULLSCREEN:
-        /* Esc in the small picture-in-picture window goes back to the player */
-        if (m_compact->active())
-            m_compact->leave();
         break;
     default:
         break;

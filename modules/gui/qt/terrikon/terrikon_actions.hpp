@@ -80,6 +80,8 @@ signals:
     /* A jump by a key: shown on the side it goes, in seconds (negative
      * backwards) */
     void jumped(int seconds);
+    /* Escape in the player, out of full screen: the player view leaves */
+    void leavePlayerRequested();
 
 private:
     /* Called on the thread that pressed the key */

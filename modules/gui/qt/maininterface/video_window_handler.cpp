@@ -23,6 +23,7 @@
 
 #include <vlc_window.h>
 #include "compositor.hpp"
+#include "terrikon/compact_player.hpp"
 
 VideoWindowHandler::VideoWindowHandler(qt_intf_t* intf, QObject *parent)
     : QObject(parent)
@@ -102,6 +103,15 @@ void VideoWindowHandler::setVideoSize(unsigned int w, unsigned int h, Qt::Window
     if (currentStates != states)
         return;
 
+    // Terrikon: nor the small picture-in-picture window, which keeps its
+    // own size (Escape there also leaves the video's full screen, and the
+    // core then asks for the video's size). Leaving it restores the window.
+    if (const auto compact = terrikon::CompactPlayer::instance(); compact && compact->active())
+    {
+        msg_Dbg( m_intf, "Video size %ux%u ignored in picture in picture", w, h );
+        return;
+    }
+
     if ((states & (Qt::WindowFullScreen | Qt::WindowMaximized)) == 0)
     {
         /* Resize video widget to video size, or keep it at the same
@@ -169,12 +179,19 @@ void VideoWindowHandler::setVideoSize(unsigned int w, unsigned int h, Qt::Window
 
                         const auto dW = (windowSize.width() - pslSize.width());
                         const auto dH = (windowSize.height() - pslSize.height());
-                        assert(dW >= 0 && dH >= 0); // psl can not be bigger than the window
+                        // Terrikon: psl should not be bigger than the window, but
+                        // it is for a while when the window has just been resized
+                        // and the scene not laid out yet: no compensation then
+                        if (dW >= 0 && dH >= 0)
+                        {
+                            msg_Dbg( m_intf, "Autoresize interface window size compensation: %ix%i", dW, dH );
 
-                        msg_Dbg( m_intf, "Autoresize interface window size compensation: %ix%i", dW, dH );
-
-                        w += dW;
-                        h += dH;
+                            w += dW;
+                            h += dH;
+                        }
+                        else
+                            msg_Dbg( m_intf, "Autoresize: the scene (%dx%d) is bigger than the window (%dx%d), no compensation",
+                                     pslSize.width(), pslSize.height(), windowSize.width(), windowSize.height() );
                     }
                 }
             }

@@ -132,6 +132,8 @@ build, or by reading when the path is taken.
 | Qt, Windows | A maximized window that stayed a popup the size of the screen (back from full screen) lost 8 px on each side for a sizing frame it does not have: the desktop showed unblurred all around, and the acrylic layer was shifted by as much | the frame taken off only for a window with a sizing frame (WM_NCCALCSIZE and the acrylic surface) |
 | Player bar | A video without a cover shows the note of music | the video placeholder |
 | Input clock | A seek while paused, then play: the time stood still for a while, the sound out of sync (the new clock reference, dated during the pause, shifted on resuming by the whole pause: a clock gap) | the reference of a paused input dated at the pause, as while rebuffering |
+| Qt, player | Escape in the player did nothing out of full screen: the player's cancel handler (`_onNavigationCancel`) was never connected, and the key went on as the leave-fullscreen hotkey | Escape leaves the player as its back button does; in full screen it still only leaves full screen (state read when the key is pressed), and the picture-in-picture window and the clip panel keep their own Escape |
+| Qt, picture in picture | Escape in the small picture-in-picture window also left the video's full screen, and the core then asked for the window to take the video's size: the small window was resized to it (a debug build stopped on an assertion, the scene being bigger than the window) | no resizing to the video while in picture in picture, and no negative size compensation when the scene is not laid out yet |
 
 ## 2. VLC 4's bugs brought out by Terrikon
 
