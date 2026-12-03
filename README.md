@@ -1,7 +1,5 @@
 # Terrikon
 
-[Русский](README.ru.md)
-
 Terrikon is a personal fork of VLC 4 with a new interface. It is VLC's
 engine, so it plays the same files and streams; the window around it is
 redone: the home page, the media library, the music player, the controls.
