@@ -1366,11 +1366,11 @@ libqml_module_style_a_Module = VLC.Style
 libqml_module_style_a_ModulePath = VLC/Style
 libqml_module_style_a_CXXFLAGS = $(libqt_plugin_la_CXXFLAGS)
 libqml_module_style_a_CPPFLAGS = $(libqt_plugin_la_CPPFLAGS)
-libqml_module_style_a_QML =
+libqml_module_style_a_QML = \
+	style/PlayerSurface.qml \
+	style/PlayerSurfaceTokens.qml
 libqml_module_style_a_Singleton_QML = \
 	style/AcrylicController.qml \
-	style/PlayerSurface.qml \
-	style/PlayerSurfaceTokens.qml \
 	style/VLCStyle.qml
 libqml_module_style_a_SOURCES = $(QML_MODULE_style_SRC)
 nodist_libqml_module_style_a_SOURCES = style/qmlassets.cpp $(QML_MODULE_style_NODIST_EXTRA)

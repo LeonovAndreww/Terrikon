@@ -926,10 +926,12 @@ qml_modules += {
     'name' : 'VLC.Style',
     'target' : 'style',
     'outdir' : 'VLC/Style',
-    'singletons': files(
-        'style/AcrylicController.qml',
+    'sources': files(
         'style/PlayerSurface.qml',
         'style/PlayerSurfaceTokens.qml',
+    ),
+    'singletons': files(
+        'style/AcrylicController.qml',
         'style/VLCStyle.qml',
     ),
 }
