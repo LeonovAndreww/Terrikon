@@ -37,14 +37,15 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTimer>
-#include <condition_variable>
-#include <mutex>
+#include <QEventLoop>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QUrl>
 #include <QUrlQuery>
 
 #include <vlc_common.h>
 #include <vlc_configuration.h>
-#include <vlc_stream.h>
 
 #include <algorithm>
 #include <cmath>
@@ -71,24 +72,55 @@ QString cacheFile(const QString &key)
     return folder + QLatin1Char('/') + QString::fromLatin1(hash) + QStringLiteral(".lrc");
 }
 
-/* What an address answers, up to 2 MiB; empty if it does not */
-QByteArray fetch(vlc_object_t *obj, const QUrl &url, bool *reached)
+/* The worker owns the Qt network session: it never borrows the VLC
+ * interface or logger. A wall-clock deadline also covers DNS and trickle
+ * responses, rather than waiting until there is no network activity. */
+QByteArray fetch(QNetworkAccessManager &network, const QUrl &url,
+                 const std::atomic<bool> &cancelled, bool *reached)
 {
+    constexpr qsizetype maximum = 2 * 1024 * 1024;
+    if (cancelled)
+        return {};
+    QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::SameOriginRedirectPolicy);
+    std::unique_ptr<QNetworkReply> reply(network.get(request));
+    reply->setReadBufferSize(16384);
+    QEventLoop loop;
+    QTimer deadline, cancellation;
+    deadline.setSingleShot(true);
     QByteArray body;
-    stream_t *s = vlc_stream_NewURL(obj, qtu(url.toString(QUrl::FullyEncoded)));
-    if (!s)
-        return body;
-    *reached = true;
-    char buf[16384];
-    for (;;)
-    {
-        const ssize_t n = vlc_stream_Read(s, buf, sizeof(buf));
-        if (n <= 0 || body.size() > 2 * 1024 * 1024)
-            break;
-        body.append(buf, n);
-    }
-    vlc_stream_Delete(s);
-    return body;
+    bool aborted = false;
+    const auto abort = [&] {
+        aborted = true;
+        reply->abort();
+    };
+    const auto consume = [&] {
+        const auto chunk = reply->readAll();
+        if (chunk.size() > maximum - body.size())
+            abort();
+        else
+            body.append(chunk);
+    };
+    QObject::connect(reply.get(), &QNetworkReply::readyRead, &loop, consume);
+    QObject::connect(reply.get(), &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QObject::connect(&deadline, &QTimer::timeout, &loop, abort);
+    QObject::connect(&cancellation, &QTimer::timeout, &loop, [&] {
+        if (cancelled)
+            abort();
+    });
+    deadline.start(5000);
+    cancellation.start(100);
+    if (!reply->isFinished())
+        loop.exec();
+    if (!aborted && reply->bytesAvailable())
+        consume();
+    if (aborted || cancelled)
+        return {};
+    const int http = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (http == 404 || (http == 200 && reply->error() == QNetworkReply::NoError))
+        *reached = true;
+    return http == 200 && reply->error() == QNetworkReply::NoError ? body : QByteArray();
 }
 
 /* LRC with its times multiplied by factor (a version played faster) */
@@ -119,15 +151,8 @@ QString lyricsOf(const QJsonObject &o)
 
 }
 
-struct LyricsFinder::Running
-{
-    std::mutex lock;
-    std::condition_variable idle;
-    int count = 0;
-};
-
 LyricsFinder::LyricsFinder(qt_intf_t *intf, QObject *parent)
-    : QObject(parent), m_running(std::make_shared<Running>()), m_intf(intf)
+    : QObject(parent), m_intf(intf)
 {
     PlayerController *player = intf->p_mainPlayerController;
     auto *later = new QTimer(this);
@@ -136,6 +161,7 @@ LyricsFinder::LyricsFinder(qt_intf_t *intf, QObject *parent)
     connect(later, &QTimer::timeout, this, &LyricsFinder::lookLocally);
     connect(player, &PlayerController::inputChanged, this, [this, later] {
         ++m_playing;
+        cancelSearch();
         setState(Idle);
         m_lookedAt.clear(); // played again: looked at again
         m_candidates.clear();
@@ -211,12 +237,16 @@ void LyricsFinder::lookLocally()
     });
 }
 
-/* A search holds the interface object on its thread: wait (a while at most)
- * for the searches to end before the interface goes away under them */
 LyricsFinder::~LyricsFinder()
 {
-    std::unique_lock<std::mutex> l(m_running->lock);
-    m_running->idle.wait_for(l, std::chrono::seconds(15), [this] { return m_running->count == 0; });
+    cancelSearch();
+}
+
+void LyricsFinder::cancelSearch()
+{
+    if (m_cancel)
+        *m_cancel = true;
+    m_cancel.reset();
 }
 
 void LyricsFinder::find(bool all)
@@ -233,23 +263,10 @@ void LyricsFinder::find(bool all)
     }
     setState(Searching);
 
-    vlc_object_t *obj = VLC_OBJECT(m_intf);
+    auto cancel = m_cancel = std::make_shared<std::atomic<bool>>(false);
     struct Result { QList<Candidate> found; bool reached = false; };
-    {
-        std::lock_guard<std::mutex> l(m_running->lock);
-        ++m_running->count;
-    }
-    offThread(this, [obj, song, all, running = m_running] {
-        struct Done
-        {
-            std::shared_ptr<Running> r;
-            ~Done()
-            {
-                std::lock_guard<std::mutex> l(r->lock);
-                --r->count;
-                r->idle.notify_all();
-            }
-        } done{running};
+    offThread(this, [song, all, cancel] {
+        QNetworkAccessManager network;
         Result result;
         const QString base = QStringLiteral("https://lrclib.net/api/");
 
@@ -325,13 +342,13 @@ void LyricsFinder::find(bool all)
                 q.addQueryItem(QStringLiteral("album_name"), song.album);
             q.addQueryItem(QStringLiteral("duration"), QString::number(song.seconds));
             url.setQuery(q);
-            const QJsonDocument doc = QJsonDocument::fromJson(fetch(obj, url, &result.reached));
+            const QJsonDocument doc = QJsonDocument::fromJson(fetch(network, url, *cancel, &result.reached));
             if (doc.isObject())
                 consider(doc.object());
         }
 
         /* then each way of asking, all of them when choices are wanted */
-        for (int i = 0; i < asks.size() * 2 && (all || result.found.isEmpty()); ++i)
+        for (int i = 0; i < asks.size() * 2 && !*cancel && (all || result.found.isEmpty()); ++i)
         {
             const Ask &ask = asks[i / 2];
             QUrl url(base + QStringLiteral("search"));
@@ -347,15 +364,16 @@ void LyricsFinder::find(bool all)
             else
                 continue;
             url.setQuery(q);
-            for (const QJsonValue &v : QJsonDocument::fromJson(fetch(obj, url, &result.reached)).array())
+            for (const QJsonValue &v : QJsonDocument::fromJson(fetch(network, url, *cancel, &result.reached)).array())
                 consider(v.toObject());
         }
         std::stable_sort(result.found.begin(), result.found.end(),
                          [](const Candidate &x, const Candidate &y) { return x.score < y.score; });
         return result;
-    }, [this, song, all, playing = m_playing](const Result &result) {
-        if (playing != m_playing || current().url != song.url)
+    }, [this, song, all, cancel](const Result &result) {
+        if (cancel != m_cancel || current().url != song.url)
             return;
+        m_cancel.reset();
         m_candidates = result.found;
         emit candidatesChanged();
         if (result.found.isEmpty())
