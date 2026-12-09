@@ -44674,3 +44674,9 @@ msgstr "Скрывать интерфейс сам"
 #: terrikon
 msgid "Manage"
 msgstr "Управление"
+
+msgid "Player appearance"
+msgstr "Оформление плеера"
+
+msgid "Choose the material for the player panels and overlays."
+msgstr "Материал панелей и уведомлений плеера."

@@ -27,7 +27,7 @@ Rectangle {
     property color sheetBase: tokens.floatingFill
 
     radius: role === PlayerSurface.CompactPanel ? tokens.compactRadius : tokens.panelRadius
-    color: role === PlayerSurface.EditingSheet ? sheetBase : tokens.floatingFill
+    color: role === PlayerSurface.EditingSheet ? tokens.sheetFill(sheetBase) : tokens.floatingFill
     opacity: role === PlayerSurface.EditingSheet ? tokens.sheetOpacity : 1
     border.width: role === PlayerSurface.EditingSheet ? 0 : tokens.outlineWidth
     border.color: tokens.floatingOutline

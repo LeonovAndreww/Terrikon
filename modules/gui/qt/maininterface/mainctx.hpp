@@ -149,6 +149,7 @@ class MainCtx : public QObject
     Q_PROPERTY(bool hasAcrylicSurface READ hasAcrylicSurface NOTIFY hasAcrylicSurfaceChanged FINAL)
     Q_PROPERTY(bool smoothScroll READ smoothScroll NOTIFY smoothScrollChanged FINAL)
     Q_PROPERTY(bool glassEffects READ glassEffects NOTIFY glassEffectsChanged FINAL)
+    Q_PROPERTY(QString playerSurfacePreset READ playerSurfacePreset NOTIFY playerSurfacePresetChanged FINAL)
     Q_PROPERTY(QWindow* intfMainWindow READ intfMainWindow CONSTANT FINAL)
     Q_PROPERTY(bool videoSurfaceCanHaveFractionalPosition READ videoSurfaceCanHaveFractionalPosition CONSTANT FINAL)
     Q_PROPERTY(bool useGlobalShortcuts READ getUseGlobalShortcuts WRITE setUseGlobalShortcuts NOTIFY useGlobalShortcutsChanged FINAL)
@@ -204,7 +205,8 @@ public:
     inline qt_intf_t* getIntf() const { return p_intf; }
     inline vlc_preparser_t *getNetworkPreparser() const { return m_network_preparser; };
     bool smoothScroll() const { return m_smoothScroll; }
-    bool glassEffects() const { return m_glassEffects; }
+    bool glassEffects() const { return m_glassEffects && m_playerSurfacePreset != QLatin1String("mono"); }
+    QString playerSurfacePreset() const { return m_playerSurfacePreset; }
 
     VLCSystray* getSysTray() { return m_systray.get(); }
 
@@ -544,6 +546,7 @@ protected:
 
     bool m_smoothScroll = true;
     bool m_glassEffects = true;
+    QString m_playerSurfacePreset = QStringLiteral("classic");
 
     bool m_preferHotkeys = false;
 
@@ -678,6 +681,7 @@ signals:
 
     void smoothScrollChanged();
     void glassEffectsChanged();
+    void playerSurfacePresetChanged();
 
     void preferHotkeysChanged();
 

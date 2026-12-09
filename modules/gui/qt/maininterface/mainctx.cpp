@@ -535,7 +535,17 @@ void MainCtx::loadPrefs(const bool callSignals)
 
     loadFromVLCOption(m_smoothScroll, "qt-smooth-scrolling", &MainCtx::smoothScrollChanged);
 
-    loadFromVLCOption(m_glassEffects, "qt-glass-effects", &MainCtx::glassEffectsChanged);
+    const bool previousGlass = glassEffects();
+    const auto requestedSurface = stringOption(QStringLiteral("qt-player-surface-preset"));
+    const auto surface = requestedSurface == QLatin1String("mono") ? requestedSurface
+                                                                   : QStringLiteral("classic");
+    const bool surfaceChanged = m_playerSurfacePreset != surface;
+    m_playerSurfacePreset = surface;
+    loadFromVLCOption(m_glassEffects, "qt-glass-effects", nullptr);
+    if (callSignals && surfaceChanged)
+        emit playerSurfacePresetChanged();
+    if (callSignals && glassEffects() != previousGlass)
+        emit glassEffectsChanged();
 
     loadFromVLCOption(m_maxVolume, "qt-max-volume", &MainCtx::maxVolumeChanged);
 

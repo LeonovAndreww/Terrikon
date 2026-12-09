@@ -2,7 +2,7 @@
 # Render the production QML surfaces against deterministic bright and dark frames.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-output=${1:?Pass an output directory for the two PNGs}
+output=${1:?Pass an output directory for the PNGs}
 mkdir -p "$output"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT

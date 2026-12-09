@@ -28,7 +28,7 @@ Item {
     // Terrikon: optionally also when another window is active
     property real uiTransluency: (enabled && (MainCtx.intfMainWindow.active || MainCtx.windowTransparentUnfocused)) ? 1 : 0
 
-    enabled: MainCtx.hasAcrylicSurface
+    enabled: MainCtx.hasAcrylicSurface && !VLCStyle.playerSurfaces.monochrome
 
     Behavior on uiTransluency {
         NumberAnimation {
@@ -38,7 +38,7 @@ Item {
     }
 
     Binding {
-        when: root.enabled
+        when: MainCtx.hasAcrylicSurface
         target: MainCtx
         property: "acrylicActive"
         value: root.uiTransluency != 0

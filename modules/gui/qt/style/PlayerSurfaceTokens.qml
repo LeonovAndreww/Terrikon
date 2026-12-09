@@ -24,11 +24,17 @@ QtObject {
     required property real panelOpacity
     required property real overlayOpacity
 
-    readonly property color floatingFill: Qt.rgba(0.09, 0.09, 0.09, sheetOpacity)
+    property string preset: "classic"
+    readonly property bool monochrome: preset === "mono"
+
+    readonly property color floatingFill: monochrome ? "#181818"
+                                                      : Qt.rgba(0.09, 0.09, 0.09, sheetOpacity)
     readonly property color floatingOutline: Qt.rgba(1, 1, 1, 0.10)
-    readonly property real sheetOpacity: 0.94 * boundedOpacity(panelOpacity)
-    readonly property color noticeFill: Qt.rgba(0, 0, 0, 0.73 * boundedOpacity(overlayOpacity))
-    readonly property color gestureFill: Qt.rgba(0, 0, 0, 0.50 * boundedOpacity(overlayOpacity))
+    readonly property real sheetOpacity: monochrome ? 1 : 0.94 * boundedOpacity(panelOpacity)
+    readonly property color noticeFill: monochrome ? "#111111"
+                                               : Qt.rgba(0, 0, 0, 0.73 * boundedOpacity(overlayOpacity))
+    readonly property color gestureFill: monochrome ? noticeFill
+                                                : Qt.rgba(0, 0, 0, 0.50 * boundedOpacity(overlayOpacity))
     readonly property color overlayText: "white"
 
     readonly property real panelRadius: Math.round(10 * scale)
@@ -39,6 +45,14 @@ QtObject {
     readonly property real popoverStartScale: 0.96
     readonly property int panelFadeIn: 140
     readonly property int panelFadeOut: 120
+
+    function sheetFill(base: color): color {
+        if (!monochrome)
+            return base
+        // Retain the system palette's light/dark intent and contrast rather
+        // than forcing a dark sheet underneath dark theme text.
+        return base.hslLightness >= 0.5 ? "#f5f5f5" : "#212121"
+    }
 
     function boundedOpacity(value: real): real {
         return isFinite(value) ? Math.max(0, Math.min(value, 1)) : 1

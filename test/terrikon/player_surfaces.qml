@@ -6,6 +6,7 @@ Item {
     width: 852
     height: 460
     required property bool bright
+    required property string preset
     property real panelLevel: 0.8
     property real overlayLevel: 0.9
 
@@ -13,6 +14,7 @@ Item {
         id: surfaceValues
         objectName: "surfaceTokens"
         scale: 1.25
+        preset: scene.preset
         panelOpacity: scene.panelLevel
         overlayOpacity: scene.overlayLevel
     }
@@ -52,7 +54,8 @@ Item {
     Text {
         x: 29; y: 64
         color: scene.bright ? "#282c39" : "#d9dee8"
-        text: scene.bright ? "Token fixture • Bright frame" : "Token fixture • Dark frame"
+        text: (surfaceValues.monochrome ? "Mono preset" : "Token fixture")
+              + (scene.bright ? " • Bright frame" : " • Dark frame")
         font.pixelSize: 15
     }
 

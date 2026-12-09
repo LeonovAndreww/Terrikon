@@ -28,6 +28,7 @@ QtObject {
 
     readonly property PlayerSurfaceTokens playerSurfaces: PlayerSurfaceTokens {
         scale: vlc_style.scale
+        preset: MainCtx.playerSurfacePreset
         panelOpacity: MainCtx.panelOpacity
         overlayOpacity: MainCtx.overlayOpacity
     }
