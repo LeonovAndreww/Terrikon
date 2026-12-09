@@ -58,6 +58,7 @@
 #include <utility>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <cmath>
 #if defined(__linux__)
@@ -147,13 +148,14 @@ static QProcess *watched(QProcess *process)
     return process;
 }
 
-/* Whether MP4 can take every stream a copy would keep, as ffprobe sees
- * them; true when it cannot tell (MP4 then, as before) */
-static bool probeFitsMp4(const QString &input, bool audioCopied)
+/* Only copied streams constrain the output container. Probe failures
+ * cannot certify a copy for MP4; it is still safe to use Matroska. */
+static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, bool audioCopied,
+                         bool allAudio, const QList<int> &audioTracks)
 {
     const QString ffprobe = findTool(QStringLiteral("ffprobe"));
     if (ffprobe.isEmpty())
-        return true;
+        return std::nullopt;
     QProcess process;
     process.start(ffprobe, { QStringLiteral("-v"), QStringLiteral("error"),
                              QStringLiteral("-show_entries"), QStringLiteral("stream=codec_type,codec_name:stream_disposition=attached_pic"),
@@ -162,56 +164,70 @@ static bool probeFitsMp4(const QString &input, bool audioCopied)
     {
         process.kill();
         process.waitForFinished(1000);
-        return true;
+        return std::nullopt;
     }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        return std::nullopt;
     static const QStringList videoOk = { QStringLiteral("h264"), QStringLiteral("hevc"), QStringLiteral("av1"),
                                          QStringLiteral("mpeg4"), QStringLiteral("vp9") };
     static const QStringList audioOk = { QStringLiteral("aac"), QStringLiteral("mp3"), QStringLiteral("opus"),
                                          QStringLiteral("flac"), QStringLiteral("ac3"), QStringLiteral("eac3"),
                                          QStringLiteral("alac") };
-    bool videoSeen = false;
+    bool videoSeen = false, found = false;
+    int audioIndex = 0;
     for (const QString &line : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
     {
         const QStringList f = line.trimmed().split(QLatin1Char(','));
         if (f.size() < 2)
             continue;
-        /* codec_name,codec_type[,attached_pic] */
         const QString &codec = f[0], &type = f[1];
         const bool cover = f.size() > 2 && f[2] == QLatin1String("1");
         if (type == QLatin1String("video") && !cover && !videoSeen)
         {
-            videoSeen = true;
-            if (!videoOk.contains(codec))
+            found = videoSeen = true;
+            if (videoCopied && !videoOk.contains(codec))
                 return false;
         }
-        else if (type == QLatin1String("audio") && audioCopied && !audioOk.contains(codec))
-            return false;
+        else if (type == QLatin1String("audio"))
+        {
+            found = true;
+            if (audioCopied && (allAudio || audioTracks.contains(audioIndex)) && !audioOk.contains(codec))
+                return false;
+            ++audioIndex;
+        }
     }
-    return true;
+    return found ? std::optional<bool>(true) : std::nullopt;
 }
 
-/* plan() is also called from the interface thread (default name, size
- * samples, the retry), where each ffprobe may cost up to 4 s: the answer
- * is remembered per file version */
-static bool fitsMp4(const QString &input, bool audioCopied)
+static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
+                    bool allAudio, const QList<int> &audioTracks)
 {
+    if (!videoCopied && !audioCopied)
+        return true;
     static QMutex mutex;
     static QHash<QString, bool> known;
     const QFileInfo info(input);
-    const QString key = input + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
+    QString key = input + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
         + QString::number(info.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|')
-        + QLatin1Char(audioCopied ? '1' : '0');
+        + QLatin1Char(videoCopied ? '1' : '0') + QLatin1Char(audioCopied ? '1' : '0')
+        + QLatin1Char(allAudio ? '1' : '0');
+    for (const int track : audioTracks)
+        key += QLatin1Char('|') + QString::number(track);
     {
         QMutexLocker lock(&mutex);
         if (const auto it = known.constFind(key); it != known.constEnd())
             return it.value();
     }
-    const bool fits = probeFitsMp4(input, audioCopied);
-    QMutexLocker lock(&mutex);
-    if (known.size() > 64)
-        known.clear();
-    known.insert(key, fits);
-    return fits;
+    const auto fits = probeFitsMp4(input, videoCopied, audioCopied, allAudio, audioTracks);
+    if (fits.has_value())
+    {
+        // A transient ffprobe failure or a missing component must not stick.
+        QMutexLocker lock(&mutex);
+        if (known.size() >= 64)
+            known.clear();
+        known.insert(key, *fits);
+    }
+    return fits.value_or(false);
 }
 
 /* The software encoder used for a codec, empty when the ffmpeg found has
@@ -375,6 +391,14 @@ ClipExporter::~ClipExporter()
     }
 }
 
+static bool validClipRange(double start, double end)
+{
+    // Clip bounds are in seconds. Keep the integer timestamp and FFmpeg
+    // microsecond representation in range as well as rejecting NaN.
+    return std::isfinite(start) && std::isfinite(end)
+        && start >= 0. && end > start && end <= 1e11;
+}
+
 ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &passLogPrefix)
 {
     Plan p;
@@ -387,14 +411,14 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     const double start = params.value(QStringLiteral("start")).toDouble();
     const double end = params.value(QStringLiteral("end")).toDouble();
     const double length = end - start;
-    if (input.isEmpty() || !QFileInfo::exists(input))
+    if (input.isEmpty() || !QFileInfo(input).isFile())
     {
         p.error = QStringLiteral("The source file was not found.");
         return p;
     }
-    if (length <= 0.)
+    if (!validClipRange(start, end))
     {
-        p.error = QStringLiteral("The clip end must be after its start.");
+        p.error = QStringLiteral("The clip must have a valid start and end time.");
         return p;
     }
 
@@ -412,23 +436,35 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     QVector<Track> tracks;
     /* The player's boost: the Windows output takes the volume cubed, past
      * 100% as a gain on every track (mmdevice) */
-    const double boost = std::clamp(params.value(QStringLiteral("boost"), 1.).toDouble(), 1., 2.);
+    const QVariantList trackList = params.value(QStringLiteral("tracks")).toList();
+    const double requestedBoost = params.value(QStringLiteral("boost"), 1.).toDouble();
+    if (!std::isfinite(requestedBoost))
+    {
+        p.error = QStringLiteral("The clip has an invalid volume.");
+        return p;
+    }
+    const double boost = trackList.isEmpty() ? 1. : std::clamp(requestedBoost, 1., 2.);
     const double boostGain = boost * boost * boost;
     bool audioChanged = boostGain > 1.001;
-    const QVariantList trackList = params.value(QStringLiteral("tracks")).toList();
+    QList<int> selectedAudio;
     for (const QVariant &value : trackList)
     {
         const QVariantMap track = value.toMap();
         if (!track.value(QStringLiteral("enabled"), true).toBool())
-        {
-            audioChanged = true;
             continue;
+        bool ok = false;
+        const int index = track.value(QStringLiteral("index")).toInt(&ok);
+        const double rawVolume = track.value(QStringLiteral("volume"), 1.).toDouble();
+        if (!ok || index < 0 || selectedAudio.contains(index) || !std::isfinite(rawVolume))
+        {
+            p.error = QStringLiteral("The clip has an invalid audio track.");
+            return p;
         }
-        const double volume = std::clamp(track.value(QStringLiteral("volume"), 1.).toDouble(), 0., 2.)
-                              * boostGain;
+        selectedAudio.push_back(index);
+        const double volume = std::clamp(rawVolume, 0., 2.) * boostGain;
         if (std::abs(volume - 1.) > 0.001)
             audioChanged = true;
-        tracks.push_back({ track.value(QStringLiteral("index")).toInt(), volume });
+        tracks.push_back({ index, volume });
     }
     if (merge && tracks.size() > 1)
         audioChanged = true;
@@ -441,12 +477,24 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     /* Several audio tracks need Matroska; one fits MP4, which chat apps
      * play inline, unless copied streams are ones MP4 does not take (VP8,
      * Vorbis, PCM...) */
-    const bool audioCopied = !audioChanged && preset != QLatin1String("size");
-    const QString extension = outputTracks > 1 ? QStringLiteral("mkv")
-        : (copyVideo && !fitsMp4(input, audioCopied)) ? QStringLiteral("mkv")
-        : QStringLiteral("mp4");
-
+    const bool audioCopied = !audioChanged && !sizeLimited && outputTracks > 0;
     QString output = params.value(QStringLiteral("output")).toString();
+    QString extension = QFileInfo(output).suffix().toLower();
+    const bool mp4Capable = extension != QLatin1String("mkv")
+        && (extension == QLatin1String("mp4") || outputTracks <= 1)
+        && fitsMp4(input, copyVideo, audioCopied, allAudio, selectedAudio);
+    if (extension.isEmpty())
+    {
+        extension = mp4Capable ? QStringLiteral("mp4") : QStringLiteral("mkv");
+        if (!output.isEmpty())
+            output += QLatin1Char('.') + extension;
+    }
+    else if ((extension == QLatin1String("mp4") && !mp4Capable)
+            || (extension != QLatin1String("mp4") && extension != QLatin1String("mkv")))
+    {
+        p.error = QStringLiteral("The selected format cannot contain this clip. Use an MKV file.");
+        return p;
+    }
     if (output.isEmpty())
     {
         const QFileInfo source(input);
@@ -456,7 +504,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
             ? QDir(QDir::temp().filePath(QStringLiteral("terrikon-clips")))
             : source.dir();
         QDir().mkpath(folder.absolutePath());
-        const int s = int(start);
+        const qint64 s = qint64(start);
         const QString stamp = QStringLiteral("%1-%2-%3")
             .arg(s / 3600, 2, 10, QLatin1Char('0'))
             .arg(s / 60 % 60, 2, 10, QLatin1Char('0'))
@@ -514,11 +562,18 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
          * buffer is the most the whole clip can go over */
         const double target = params.value(QStringLiteral("targetBytes"),
                                            20. * 1024 * 1024).toDouble() * 0.95;
+        const double rateScale = params.value(QStringLiteral("rateScale"), 1.).toDouble();
+        if (!std::isfinite(target) || target <= 0. || target > 1e12 || !std::isfinite(rateScale))
+        {
+            p.error = QStringLiteral("The clip has an invalid size limit.");
+            return p;
+        }
         audioKbps = 128;
         const double otherKbps = audioKbps * std::max(outputTracks, 0) + 30;
-        videoKbps = int((target * 8. / 1000. - otherKbps * length) / (length + 1.));
+        const double rate = (target * 8. / 1000. - otherKbps * length) / (length + 1.);
+        videoKbps = int(std::clamp(rate, 0., 1000000.));
         /* A second try after the first came out too big */
-        videoKbps = int(videoKbps * std::clamp(params.value(QStringLiteral("rateScale"), 1.).toDouble(), .3, 1.));
+        videoKbps = int(videoKbps * std::clamp(rateScale, .3, 1.));
         if (videoKbps < 150)
         {
             p.error = QStringLiteral("The clip is too long for this file size.");
@@ -851,7 +906,7 @@ void ClipExporter::measure(const QVariantMap &params)
     const double end = params.value(QStringLiteral("end")).toDouble();
     const double length = end - start;
     const QString preset = params.value(QStringLiteral("preset"), QStringLiteral("copy")).toString();
-    const qint64 sourceBytes = length > 0. ? sourceSize(input) : 0;
+    const qint64 sourceBytes = validClipRange(start, end) ? sourceSize(input) : 0;
     m_measureWaiting = sourceBytes < 0; /* measured again once known */
     if (sourceBytes <= 0)
     {
