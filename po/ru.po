@@ -44620,8 +44620,16 @@ msgid "Up next"
 msgstr "Далее"
 
 #: modules/gui/qt/player/qml/PlayerView.qml
-msgid "The queue ends here"
-msgstr "Дальше очередь пуста"
+msgid "Playlist order"
+msgstr "Порядок списка"
+
+#: modules/gui/qt/player/qml/PlayerView.qml
+msgid "The queue is empty"
+msgstr "Очередь пуста"
+
+#: modules/gui/qt/player/qml/PlayerView.qml
+msgid "End of playlist order"
+msgstr "Конец списка"
 
 #: modules/gui/qt/player/qml/PlayerView.qml
 msgid "Video decoded"
