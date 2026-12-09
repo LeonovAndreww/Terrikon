@@ -928,6 +928,8 @@ qml_modules += {
     'outdir' : 'VLC/Style',
     'singletons': files(
         'style/AcrylicController.qml',
+        'style/PlayerSurface.qml',
+        'style/PlayerSurfaceTokens.qml',
         'style/VLCStyle.qml',
     ),
 }

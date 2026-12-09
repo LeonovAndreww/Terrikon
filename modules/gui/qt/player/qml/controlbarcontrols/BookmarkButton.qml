@@ -70,13 +70,11 @@ Widgets.IconToolButton {
             root.requestLockUnlockAutoHide(false)
         }
 
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
-        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120 } }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: VLCStyle.playerSurfaces.panelFadeIn } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: VLCStyle.playerSurfaces.panelFadeOut } }
 
-        background: Rectangle {
-            radius: VLCStyle.dp(10, VLCStyle.scale)
-            color: Qt.rgba(0.09, 0.09, 0.09, 0.94 * MainCtx.panelOpacity)
-            border.color: Qt.rgba(1, 1, 1, 0.1)
+        background: PlayerSurface {
+            tokens: VLCStyle.playerSurfaces
         }
 
         component Section: Text {

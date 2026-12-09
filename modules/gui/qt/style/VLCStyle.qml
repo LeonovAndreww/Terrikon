@@ -26,6 +26,13 @@ QtObject {
 
     readonly property real scale: MainCtx.intfScaleFactor
 
+    readonly property PlayerSurfaceTokens playerSurfaces: PlayerSurfaceTokens {
+        scale: vlc_style.scale
+        panelOpacity: MainCtx.panelOpacity
+        overlayOpacity: MainCtx.overlayOpacity
+    }
+
+
     readonly property FontMetrics fontMetrics_xxsmall  : FontMetrics { font.pixelSize: MainCtx.dp(6, scale);  }
     readonly property FontMetrics fontMetrics_xsmall   : FontMetrics { font.pixelSize: MainCtx.dp(8, scale);  }
     readonly property FontMetrics fontMetrics_small    : FontMetrics { font.pixelSize: MainCtx.dp(10, scale); }

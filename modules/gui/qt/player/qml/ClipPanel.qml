@@ -230,11 +230,11 @@ FocusScope {
         }
     }
 
-    Rectangle {
+    PlayerSurface {
         anchors.fill: parent
-        radius: VLCStyle.dp(10, VLCStyle.scale)
-        color: theme.bg.primary
-        opacity: 0.94 * MainCtx.panelOpacity
+        tokens: VLCStyle.playerSurfaces
+        role: PlayerSurface.EditingSheet
+        sheetBase: theme.bg.primary
     }
 
     ColumnLayout {

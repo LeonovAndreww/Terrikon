@@ -314,16 +314,14 @@ FocusScope {
         }
 
         // as the other panels of the player (sound, settings)
-        background: Rectangle {
-            radius: VLCStyle.dp(10, VLCStyle.scale)
-            color: Qt.rgba(0.09, 0.09, 0.09, 0.94 * MainCtx.panelOpacity)
-            border.color: Qt.rgba(1, 1, 1, 0.1)
+        background: PlayerSurface {
+            tokens: VLCStyle.playerSurfaces
         }
 
         function _cap(text) { return text.length ? text[0].toUpperCase() + text.slice(1) : text }
 
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
-        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120 } }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: VLCStyle.playerSurfaces.panelFadeIn } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: VLCStyle.playerSurfaces.panelFadeOut } }
 
         // about what plays: another media, another panel (or none)
         Connections {
@@ -1626,10 +1624,9 @@ FocusScope {
                                     padding: VLCStyle.margin_small
                                     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
 
-                                    background: Rectangle {
-                                        radius: VLCStyle.dp(8, VLCStyle.scale)
-                                        color: Qt.rgba(0.09, 0.09, 0.09, 0.94 * MainCtx.panelOpacity)
-                                        border.color: Qt.rgba(1, 1, 1, 0.1)
+                                    background: PlayerSurface {
+                                        tokens: VLCStyle.playerSurfaces
+                                        role: PlayerSurface.CompactPanel
                                     }
 
                                     contentItem: Text {
@@ -2445,13 +2442,13 @@ FocusScope {
         width: osdLabel.implicitWidth + VLCStyle.margin_normal * 2
         height: osdLabel.implicitHeight + VLCStyle.margin_xsmall * 2
         radius: height / 2
-        color: Qt.rgba(0, 0, 0, 0.73 * MainCtx.overlayOpacity)
+        color: VLCStyle.playerSurfaces.noticeFill
 
         Text {
             id: osdLabel
             anchors.centerIn: parent
             text: osdToast.text
-            color: "white"
+            color: VLCStyle.playerSurfaces.overlayText
             font.pixelSize: VLCStyle.fontSize_large
             font.weight: Font.DemiBold
         }
@@ -2489,7 +2486,7 @@ FocusScope {
         width: Math.min(VLCStyle.dp(360, VLCStyle.scale), rootPlayer.width - VLCStyle.margin_large * 2)
         height: nextColumn.implicitHeight + VLCStyle.margin_normal * 2
         radius: VLCStyle.dp(8, VLCStyle.scale)
-        color: Qt.rgba(0, 0, 0, 0.73 * MainCtx.overlayOpacity)
+        color: VLCStyle.playerSurfaces.noticeFill
 
         PlaylistListModel {
             id: nextModel
@@ -2567,7 +2564,7 @@ FocusScope {
         width: statsColumn.implicitWidth + VLCStyle.margin_normal * 2
         height: statsColumn.implicitHeight + VLCStyle.margin_normal * 2
         radius: VLCStyle.dp(8, VLCStyle.scale)
-        color: Qt.rgba(0, 0, 0, 0.73 * MainCtx.overlayOpacity)
+        color: VLCStyle.playerSurfaces.noticeFill
 
         Column {
             id: statsColumn
@@ -2637,7 +2634,7 @@ FocusScope {
         width: seekHintRow.implicitWidth + VLCStyle.margin_normal * 2
         height: seekHintRow.implicitHeight + VLCStyle.margin_small * 2
         radius: height / 2
-        color: Qt.rgba(0, 0, 0, 0.5 * MainCtx.overlayOpacity)
+        color: VLCStyle.playerSurfaces.gestureFill
 
         Row {
             id: seekHintRow
@@ -2742,13 +2739,13 @@ FocusScope {
         width: speedLabel.implicitWidth + VLCStyle.margin_normal * 2
         height: speedLabel.implicitHeight + VLCStyle.margin_xsmall * 2
         radius: height / 2
-        color: Qt.rgba(0, 0, 0, 0.73 * MainCtx.overlayOpacity)
+        color: VLCStyle.playerSurfaces.noticeFill
 
         Text {
             id: speedLabel
             anchors.centerIn: parent
             text: "2×  ▶▶"
-            color: "white"
+            color: VLCStyle.playerSurfaces.overlayText
             font.pixelSize: VLCStyle.fontSize_large
             font.weight: Font.DemiBold
         }
