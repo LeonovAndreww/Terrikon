@@ -39,6 +39,7 @@
 # include "dialogs/dialogs_provider.hpp"
 # include <QCoreApplication>
 # include <QCryptographicHash>
+# include <QDateTime>
 # include <QDesktopServices>
 # include <QDir>
 # include <QFile>
@@ -239,6 +240,36 @@ void AboutDialog::showEvent( QShowEvent *event )
 namespace {
 
 const char latestRelease[] = "https://api.github.com/repos/LeonovAndreww/Terrikon/releases/latest";
+/* Only collect previously handed-off installers, not an active job or
+ * the contents of a shared download directory. Windows won't remove an
+ * executable still in use; it can be retried on the next update check. */
+void collectOldInstallers()
+{
+    const auto temp = QDir::temp();
+    static const QRegularExpression directory(QStringLiteral("^Terrikon-update-[A-Za-z0-9]{6}$"));
+    static const QRegularExpression installer(QStringLiteral("^Terrikon-4\\.0\\.0-terrikon\\.[0-9]+-win64-setup\\.exe$"));
+    const auto now = QDateTime::currentDateTimeUtc();
+    for (const auto &candidate : temp.entryInfoList({QStringLiteral("Terrikon-update-*")},
+                                                    QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot))
+    {
+        if (!directory.match(candidate.fileName()).hasMatch())
+            continue;
+        const QDir staging(candidate.absoluteFilePath());
+        const QString marker = staging.filePath(QStringLiteral(".installer-handoff"));
+        const QFileInfo receipt(marker);
+        if (receipt.isSymLink() || !receipt.isFile() || receipt.lastModified().secsTo(now) < 7 * 86400)
+            continue;
+        const auto files = staging.entryInfoList({QStringLiteral("Terrikon-*-win64-setup.exe")},
+                                                 QDir::Files | QDir::NoSymLinks);
+        if (files.size() == 1 && installer.match(files.front().fileName()).hasMatch()
+                && QFile::remove(files.front().absoluteFilePath()))
+        {
+            QFile::remove(marker);
+            QDir().rmdir(staging.absolutePath());
+        }
+    }
+}
+
 /* What an address answers, up to limit bytes; empty if it does not */
 QByteArray fetchSmall(vlc_object_t *obj, const QString &url, qint64 limit)
 {
@@ -459,6 +490,7 @@ void UpdateModel::checkUpdate(bool explicitCheck)
     QPointer<UpdateModel> self(this);
     const unsigned generation = ++d->m_generation;
     d->run([self, obj, url, generation](const std::shared_ptr<std::atomic<bool>> &) {
+        collectOldInstallers();
         struct Found {
             bool ok = false;
             QString version, description, page, setupUrl, setupName;
@@ -642,10 +674,19 @@ bool UpdateModel::download()
             switch (result)
             {
             case Ok:
+            {
+                QFile receipt(staging->filePath(QStringLiteral(".installer-handoff")));
+                if (!receipt.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+                {
+                    self->setStatus(NeedUpdate, qtr("Could not save the update."));
+                    break;
+                }
+                receipt.close();
                 self->install(path);
                 if (self->d_func()->m_status == Installing)
-                    staging->setAutoRemove(false); // the installer is now owned by the launcher
+                    staging->setAutoRemove(false);
                 break;
+            }
             case NoNetwork:
                 self->setStatus(NeedUpdate, qtr("The download stopped. Check the connection and try again."));
                 break;
