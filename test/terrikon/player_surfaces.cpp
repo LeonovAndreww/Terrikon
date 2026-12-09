@@ -10,6 +10,51 @@
 
 static bool near(qreal a, qreal b) { return std::abs(a - b) < 0.005; }
 
+static qreal luminance(const QColor &color)
+{
+    const auto linear = [](qreal channel) {
+        return channel <= 0.04045 ? channel / 12.92
+                                  : std::pow((channel + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF())
+         + 0.0722 * linear(color.blueF());
+}
+
+static QColor overWhite(const QColor &color)
+{
+    const auto mix = [alpha = color.alphaF()](qreal channel) {
+        return channel * alpha + (1 - alpha);
+    };
+    return QColor::fromRgbF(mix(color.redF()), mix(color.greenF()), mix(color.blueF()));
+}
+
+static void checkControls(QQuickItem *root, QObject *tokens)
+{
+    const auto color = [tokens](const char *name) {
+        return tokens->property(name).value<QColor>();
+    };
+    for (const char *preset : {"classic", "mono", "frosted", "fluid", "layered"})
+    {
+        assert(root->setProperty("preset", QString::fromLatin1(preset)));
+        for (int level : {0, 1})
+        {
+            assert(tokens->setProperty("transparency", level));
+            const auto idle = color("mediaControlFill");
+            const auto hover = color("mediaControlHoverFill");
+            assert(idle != hover);
+            assert(near(idle.alphaF(), hover.alphaF()));
+            if (level == 0 || QString::fromLatin1(preset) != "classic")
+                assert(near(idle.alphaF(), 1));
+            assert((luminance(color("overlayText")) + 0.05)
+                   / (luminance(overWhite(hover)) + 0.05) >= 4.5);
+            assert((luminance(color("optionSelectedFill")) + 0.05)
+                   / (luminance(color("optionSelectedText")) + 0.05) >= 4.5);
+            assert(color("optionFill") != color("optionHoverFill"));
+        }
+    }
+}
+
+
 int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
@@ -61,5 +106,6 @@ int main(int argc, char **argv)
             const auto prefix = mono ? QStringLiteral("mono") : QStringLiteral("surfaces");
             const auto suffix = bright ? QStringLiteral("-bright.png") : QStringLiteral("-dark.png");
             assert(shot.save(output.filePath(prefix + suffix)));
+            checkControls(root, tokens);
         }
 }

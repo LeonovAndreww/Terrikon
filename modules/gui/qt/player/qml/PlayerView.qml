@@ -342,9 +342,10 @@ FocusScope {
             implicitWidth: chipRow.implicitWidth + VLCStyle.margin_small * 2
             implicitHeight: VLCStyle.dp(30, VLCStyle.scale)
             radius: height / 2
-            color: on ? Qt.rgba(1, 1, 1, 0.92)
-                      : (chipHover.hovered ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08))
-            Behavior on color { ColorAnimation { duration: 120 } }
+            readonly property var tokens: VLCStyle.playerSurfaces
+            property color passiveFill: chipHover.hovered ? tokens.optionHoverFill : tokens.optionFill
+            Behavior on passiveFill { ColorAnimation { duration: chip.tokens.controlTransition } }
+            color: on ? tokens.optionSelectedFill : passiveFill
 
             Row {
                 id: chipRow
@@ -357,12 +358,12 @@ FocusScope {
                     height: width
                     radius: width / 2
                     color: chip.swatch
-                    border.color: Qt.rgba(0, 0, 0, 0.3)
+                    border.color: chip.tokens.swatchOutline
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: chip.label
-                    color: chip.on ? "#111111" : "white"
+                    color: chip.on ? chip.tokens.optionSelectedText : chip.tokens.overlayText
                     font.pixelSize: VLCStyle.fontSize_normal
                 }
             }
@@ -371,7 +372,7 @@ FocusScope {
         }
 
         component Section: Text {
-            color: Qt.rgba(1, 1, 1, 0.6)
+            color: VLCStyle.playerSurfaces.overlaySecondaryText
             font.pixelSize: VLCStyle.fontSize_small
             font.weight: Font.DemiBold
             topPadding: VLCStyle.margin_xsmall

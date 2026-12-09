@@ -68,6 +68,26 @@ QtObject {
     readonly property color gestureFill: (monochrome || usesBackdrop) ? noticeFill
                                             : Qt.rgba(0, 0, 0, 1 - strength * (1 - 0.50 * boundedOpacity(overlayOpacity)))
     readonly property color overlayText: "white"
+    readonly property color overlaySecondaryText: "#d5d5d5"
+
+    // Options drawn inside a dark, shared player surface.
+    readonly property color optionFill: Qt.alpha(overlayText, monochrome ? 0.14 : 0.09)
+    readonly property color optionHoverFill: Qt.alpha(overlayText, monochrome ? 0.23 : 0.18)
+    readonly property color optionSelectedFill: overlayText
+    readonly property color optionSelectedText: "#111111"
+    readonly property color swatchOutline: Qt.rgba(0, 0, 0, 0.45)
+
+    // Compact controls can sit directly on arbitrary artwork or a desktop.
+    // Keep their white icons legible even over a white image at full strength.
+    readonly property color mediaControlFill: Qt.alpha(noticeFill, Math.max(0.76, noticeFill.a))
+    readonly property color mediaControlHoverFill: Qt.rgba(
+        mediaControlFill.r + (1 - mediaControlFill.r) * 0.12,
+        mediaControlFill.g + (1 - mediaControlFill.g) * 0.12,
+        mediaControlFill.b + (1 - mediaControlFill.b) * 0.12,
+        mediaControlFill.a)
+    readonly property color mediaProgressTrack: Qt.alpha(overlayText, 0.27)
+    readonly property color artworkScrim: Qt.rgba(0, 0, 0, 0.58)
+    readonly property int controlTransition: 120
 
     readonly property real panelRadius: Math.round((usesBackdrop ? material.radius : 10) * scale)
     readonly property real compactRadius: Math.round((usesBackdrop ? material.radius - 2 : 8) * scale)

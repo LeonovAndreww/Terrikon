@@ -29,7 +29,7 @@ Rectangle {
     property ShaderEffectSource backdrop
     // Load only in eligible surfaces, and never bind a texture from another window.
     readonly property bool drawMaterial: tokens.capturesBackdrop && role !== PlayerSurface.EditingSheet
-        && visible && width > 0 && height > 0 && backdrop?.sourceItem
+        && visible && width > 0 && height > 0 && !!backdrop?.sourceItem
         && Window.window !== null && backdrop.Window.window === Window.window
         && GraphicsInfo.shaderType === GraphicsInfo.RhiShader
 
