@@ -118,9 +118,12 @@ FocusScope {
     }
 
     function saveAs() {
-        const path = exporter.askSavePath(exporter.defaultOutput(_params({})))
-        if (path !== "")
-            _start(_params({ output: path }))
+        const params = _params({})
+        const path = exporter.askSavePath(exporter.defaultOutput(params))
+        if (path !== "") {
+            params.output = path
+            _start(params)
+        }
     }
 
     function copy() {
@@ -184,22 +187,6 @@ FocusScope {
             root._error = ""
         }
     }
-
-    // While the clip is made, the player shows where the encoder is
-    // (at most twice a second, so that the seeks do not pile up)
-    Connections {
-        target: exporter
-        enabled: root._running && ClipSelection.mediaLength > 0
-
-        function onEncoderTimeChanged() {
-            const now = Date.now()
-            if (now - root._lastFollow < 500)
-                return
-            root._lastFollow = now
-            Player.position = Math.min(1, (ClipSelection.start + exporter.encoderTime) / ClipSelection.mediaLength)
-        }
-    }
-    property double _lastFollow: 0
 
     // Loop the range: past its end, back to its start. A seek far beyond the
     // end (on purpose, on the seek bar) is left alone.
