@@ -843,6 +843,20 @@ bool ControlbarProfileModel::reload()
 
     m_settings->beginGroup(groupName);
 
+    /* Terrikon: which one-time changes of the bars are done; the marks are
+     * in the group, not in the array of profiles (read inside it, they were
+     * never seen, and the changes came back at every start) */
+    const auto done = [this](const char *key) {
+        return m_settings->value(QLatin1String(key)).toBool();
+    };
+    const bool langMerged = done("langMergedIntoSubtitles");
+    const bool playerSettingsAdded = done("playerSettingsButtonAdded");
+    const bool subtitleAdded = done("subtitleButtonAdded");
+    const bool musicPipAdded = done("musicPipButtonAdded");
+    /* the bars changed below are saved, or they would be read unchanged
+     * at the next start, the change marked as done */
+    const bool migrated = !(langMerged && playerSettingsAdded && subtitleAdded && musicPipAdded);
+
     const int size = m_settings->beginReadArray(SETTINGS_ARRAYNAME_PROFILES);
 
     if (size <= 0)
@@ -854,13 +868,6 @@ bool ControlbarProfileModel::reload()
     }
 
     beginResetModel();
-
-    /* Terrikon: the bars changed below once are saved, or they would be
-     * read unchanged at the next start, the change marked as done */
-    bool migrated = false;
-    for (const char *done : { "subtitleButtonAdded", "playerSettingsButtonAdded",
-                              "langMergedIntoSubtitles", "musicPipButtonAdded" })
-        migrated = migrated || !m_settings->value(QLatin1String(done)).toBool();
 
     decltype (m_profiles) profiles;
     for (int i = 0; i < size; ++i)
@@ -917,7 +924,7 @@ bool ControlbarProfileModel::reload()
 
             /* Terrikon: the subtitles button took over the language one
              * (its menu opens from it): it goes, once */
-            if (!m_settings->value(QStringLiteral("langMergedIntoSubtitles")).toBool())
+            if (!langMerged)
             {
                 bool hasSubtitles = false;
                 for (const auto &list : data)
@@ -939,7 +946,7 @@ bool ControlbarProfileModel::reload()
 
             /* Terrikon: the effects button gives its place to the player
              * settings one (effects and filters open from it), once */
-            if (!m_settings->value(QStringLiteral("playerSettingsButtonAdded")).toBool())
+            if (!playerSettingsAdded)
             {
                 bool has = false;
                 for (const auto &list : data)
@@ -957,7 +964,7 @@ bool ControlbarProfileModel::reload()
 
             /* Terrikon: bars saved before the subtitles button existed get
              * it, before the language button, once */
-            if (!m_settings->value(QStringLiteral("subtitleButtonAdded")).toBool())
+            if (!subtitleAdded)
             {
                 bool has = false;
                 for (const auto &list : data)
@@ -977,7 +984,7 @@ bool ControlbarProfileModel::reload()
             /* Terrikon: music has its picture in picture too (the mini
              * window): its bars saved without the button get it, next to
              * the full screen or the player switch, once */
-            if (!m_settings->value(QStringLiteral("musicPipButtonAdded")).toBool()
+            if (!musicPipAdded
                 && (identifier == PlayerControlbarModel::Audioplayer
                     || identifier == PlayerControlbarModel::Miniplayer))
             {
