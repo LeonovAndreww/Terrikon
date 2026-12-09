@@ -431,6 +431,7 @@ qt_plugin_sources = files(
     'player/delay_estimator.cpp',
     'player/input_models.hpp',
     'terrikon/audio_visualizer.cpp',
+    'terrikon/cover_palette.hpp',
     'terrikon/audio_visualizer.hpp',
     'terrikon/autoplay.cpp',
     'terrikon/autoplay.hpp',

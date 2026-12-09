@@ -34,7 +34,6 @@
 #include <QSGGeometryNode>
 #include <QSGVertexColorMaterial>
 #include <QImage>
-#include <QImageReader>
 #include <QColorDialog>
 #include <QtMath>
 
@@ -389,105 +388,23 @@ QColor Visualizer::color2() const
                             float(c.blueF() + (1. - c.blueF()) * .6));
 }
 
-/* The most telling colour of the cover: of its pixels, the vivid and not too
- * dark ones count most, so a red title on a grey photo still wins */
 void Visualizer::readCoverColor()
 {
     const QUrl url = m_intf->p_mainPlayerController->getArtwork();
     if (url == m_coverUrl)
         return;
     m_coverUrl = url;
-    QColor found;
-    QList<QColor> colors;
-    QImage image;
-    if (url.isLocalFile())
-    {
-        /* read small from the start: a large cover is not decoded whole on
-         * the interface thread */
-        QImageReader reader(url.toLocalFile());
-        if (reader.size().isValid())
-            reader.setScaledSize(QSize(24, 24));
-        image = reader.read();
-    }
-    if (!image.isNull())
-    {
-        const QImage small = image.scaled(24, 24, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-                                  .convertToFormat(QImage::Format_RGB32);
-        double r = 0., g = 0., b = 0., total = 0.;
-        for (int y = 0; y < small.height(); ++y)
-            for (int x = 0; x < small.width(); ++x)
-            {
-                const QColor pixel = QColor::fromRgb(small.pixel(x, y));
-                const double weight = .02 + pixel.hsvSaturationF() * pixel.hsvSaturationF()
-                                            * std::min(1., pixel.valueF() * 1.6);
-                r += pixel.redF() * weight;
-                g += pixel.greenF() * weight;
-                b += pixel.blueF() * weight;
-                total += weight;
-            }
-        /* The main colours: the hues that weigh most, apart from each
-         * other, for the gradient */
-        struct Bucket { double r = 0., g = 0., b = 0., weight = 0.; } buckets[24];
-        for (int y = 0; y < small.height(); ++y)
-            for (int x = 0; x < small.width(); ++x)
-            {
-                const QColor pixel = QColor::fromRgb(small.pixel(x, y));
-                const float sat = pixel.hsvSaturationF(), val = pixel.valueF();
-                if (sat < .18f || val < .18f)
-                    continue;
-                const double weight = sat * sat * std::min(1., val * 1.6);
-                Bucket &bucket = buckets[int(std::max(0.f, pixel.hsvHueF()) * 24) % 24];
-                bucket.r += pixel.redF() * weight;
-                bucket.g += pixel.greenF() * weight;
-                bucket.b += pixel.blueF() * weight;
-                bucket.weight += weight;
-            }
-        QList<int> chosen;
-        for (int pick = 0; pick < 3; ++pick)
-        {
-            int best = -1;
-            for (int i = 0; i < 24; ++i)
-            {
-                bool adjacent = false;
-                for (int other : chosen)
-                    adjacent = adjacent || (i - other + 24) % 24 <= 1 || (other - i + 24) % 24 <= 1;
-                if (!adjacent && buckets[i].weight > 0.
-                    && (best < 0 || buckets[i].weight > buckets[best].weight))
-                    best = i;
-            }
-            if (best < 0 || (!chosen.isEmpty() && buckets[best].weight < buckets[chosen.first()].weight * .12))
-                break;
-            chosen << best;
-        }
-        for (int i : chosen)
-        {
-            const Bucket &bucket = buckets[i];
-            QColor color = QColor::fromRgbF(float(bucket.r / bucket.weight), float(bucket.g / bucket.weight),
-                                            float(bucket.b / bucket.weight));
-            float hue, saturation, value;
-            color.getHsvF(&hue, &saturation, &value);
-            colors << QColor::fromHsvF(hue, saturation, std::max(value, .85f));
-        }
-        if (total > 0.)
-        {
-            found = QColor::fromRgbF(float(r / total), float(g / total), float(b / total));
-            /* Light enough to show on the dark player */
-            float hue, saturation, value;
-            found.getHsvF(&hue, &saturation, &value);
-            found = QColor::fromHsvF(hue, saturation, std::max(value, .85f));
-        }
-    }
-    /* One colour only (a grey cover with a touch of it): it and a paler one */
-    if (colors.size() == 1)
-    {
-        float hue, saturation, value;
-        colors.first().getHsvF(&hue, &saturation, &value);
-        colors << QColor::fromHsvF(std::fmod(hue + .08f, 1.f), saturation * .55f, 1.f);
-    }
-    if (found == m_coverColor && colors == m_coverColors)
+    m_coverLoader.request(url.isLocalFile() ? url.toLocalFile() : QString(),
+                          [this](CoverPalette palette) { applyCoverPalette(std::move(palette)); });
+    applyCoverPalette({});
+}
+
+void Visualizer::applyCoverPalette(CoverPalette palette)
+{
+    if (palette.color == m_coverColor && palette.shades == m_coverColors)
         return;
-    m_coverColor = found;
-    m_coverColors = colors;
+    m_coverColor = std::move(palette.color);
+    m_coverColors = std::move(palette.shades);
     if (m_colorMode == CoverColor || m_colorMode == CoverGradient || m_colorMode == CoverHeight)
         emit colorsChanged();
 }

@@ -287,7 +287,7 @@ libqt_plugin_la_SOURCES = \
 	style/defaultthemeproviders.hpp \
 	style/systempalettethemeprovider.cpp \
 	player/input_models.cpp player/input_models.hpp \
-	terrikon/audio_visualizer.cpp terrikon/audio_visualizer.hpp \
+	terrikon/audio_visualizer.cpp terrikon/audio_visualizer.hpp terrikon/cover_palette.hpp \
 	terrikon/autoplay.cpp terrikon/autoplay.hpp \
 	terrikon/autoscroll.cpp terrikon/autoscroll.hpp \
 	terrikon/automation.cpp terrikon/automation.hpp \

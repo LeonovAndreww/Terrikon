@@ -21,6 +21,7 @@
 #define TERRIKON_AUDIO_VISUALIZER_HPP
 
 #include "qt.hpp"
+#include "cover_palette.hpp"
 
 #include <QColor>
 #include <QVariant>
@@ -206,6 +207,7 @@ private:
     qreal m_bottomGap = 0;
     void listen();
     void readCoverColor();
+    void applyCoverPalette(CoverPalette palette);
 
     static Visualizer *s_instance;
     qt_intf_t *m_intf;
@@ -224,6 +226,7 @@ private:
     QColor m_coverColor;
     QList<QColor> m_coverColors;   // the main ones, the most telling first
     QUrl m_coverUrl;
+    CoverPaletteLoader m_coverLoader{this};
 };
 
 /* Draws what the tap heard, in step with the playing time */
