@@ -77,3 +77,6 @@ ${LangFileString} Reinstall_OptionDowngrade "Install this version, keep the curr
 ${LangFileString} Reinstall_OptionComponents "Add or remove components"
 ${LangFileString} Reinstall_OptionAdvanced "Choose components"
 ${LangFileString} Reinstall_OptionUninstall "Uninstall Terrikon"
+
+${LangFileString} MessageBox_CloseBeforeSetup "Close any running Terrikon windows, then select Retry. Setup has not changed the program files."
+${LangFileString} MessageBox_UpdateTargetUnavailable "No older registered Terrikon installation was found. Download the installer and open it manually."

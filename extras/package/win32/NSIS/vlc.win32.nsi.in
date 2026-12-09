@@ -110,8 +110,7 @@ RequestExecutionLevel admin
     !insertmacro MUI_PAGE_DIRECTORY
   ; Instfiles page
     !insertmacro MUI_PAGE_INSTFILES
-  ; Finish page
-    !define MUI_PAGE_CUSTOMFUNCTION_PRE PageFastUpdatePre
+  ; Finish page (also offered after an in-app update).
     !define MUI_FINISHPAGE_RUN
     !define MUI_FINISHPAGE_RUN_FUNCTION AppExecAs
     !define MUI_FINISHPAGE_LINK "$(Link_VisitWebsite)"
@@ -489,16 +488,20 @@ WinOk:
   ; See if previous version exists
   Call ReadPreviousVersion
 
-  ${If} $PreviousVersion == ""
-    StrCpy $PerformUpdate 0
-  ${Else}
+  ${If} $PreviousVersion != ""
     Push "${VERSION}"
     Push $PreviousVersion
     Call VersionCompare
-
-    ${If} $PreviousVersionState != "newer"
-      StrCpy $PerformUpdate 0
+  ${EndIf}
+  ${If} $PerformUpdate == 1
+    ${If} $PreviousVersion == ""
+    ${OrIf} $PreviousVersionState != "newer"
+      MessageBox MB_OK|MB_ICONSTOP "$(MessageBox_UpdateTargetUnavailable)" /SD IDOK
+      SetErrorLevel 2
+      Abort
     ${EndIf}
+    StrCpy $INSTDIR "$PreviousInstallDir"
+    StrCpy $ReinstallType 1
   ${EndIf}
 
 FunctionEnd
