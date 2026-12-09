@@ -98,6 +98,7 @@ class ClipExporter : public QObject
     /* Changes when the size of a source file becomes known: read it in
      * bindings that call estimateBytes() so they are worked out again */
     Q_PROPERTY(int sourceRevision READ sourceRevision NOTIFY sourceChanged FINAL)
+    Q_PROPERTY(int encoderRevision READ encoderRevision NOTIFY encodersChanged FINAL)
 
 public:
     explicit ClipExporter(QObject *parent = nullptr);
@@ -140,7 +141,8 @@ public:
     double progress() const { return m_progress; }
     double encoderTime() const { return m_encoderTime; }
     double measuredBytes() const { return m_measuredBytes; }
-    bool measuring() const { return m_meter != nullptr || m_measureWaiting; }
+    bool measuring() const { return m_meter != nullptr || m_measureWaiting || m_samplePlanning; }
+    int encoderRevision() const { return m_encoderRevision; }
     double secondsLeft() const { return m_secondsLeft; }
     double overLimitBytes() const { return double(m_overLimitBytes); }
 
@@ -162,6 +164,7 @@ signals:
     void secondsLeftChanged();
     void finished(bool ok, const QString &output, const QString &error);
     void sourceChanged();
+    void encodersChanged();
 
 private:
     /* Size of a source file, 0 if it does not exist, -1 while it is being
@@ -173,6 +176,7 @@ private:
     void onFinished(int exitCode, QProcess::ExitStatus status);
     void finish(bool ok, const QString &error);
     void setProgress(double progress);
+    void refreshEncoders();
     void stopMeasuring();
     void measureNextSample();
     void onProbed(int exitCode, QProcess::ExitStatus status);
@@ -198,6 +202,11 @@ private:
     std::unique_ptr<QTemporaryDir> m_tmp;
 
     QProcess *m_meter = nullptr;
+    QStringList m_encoders;
+    int m_encoderRevision = 0;
+    quint64 m_encoderRequest = 0;
+    quint64 m_measureRequest = 0;
+    bool m_samplePlanning = false;
     double m_measuredBytes = 0.;
     double m_bestBytes = 0.; /* full quality, measured, for the size limit */
     QVariantMap m_params;     /* of the clip being made */
@@ -206,8 +215,7 @@ private:
     QList<QPair<double, double>> m_samples; /* start, length still to encode */
     double m_sampledSeconds = 0.;
     double m_sampledBytes = 0.;
-    QString m_sampleOutput;
-    std::unique_ptr<QTemporaryDir> m_meterTmp;
+    std::shared_ptr<QTemporaryDir> m_meterTmp;
     int m_copiedAudioTracks = -1; /* -1: all, else how many are copied */
     QList<int> m_copiedAudio;
     double m_extraAudioBytes = 0.;
