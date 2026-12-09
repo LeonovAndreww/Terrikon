@@ -48,7 +48,6 @@
 # include <QJsonObject>
 # include <QPointer>
 # include <QRegularExpression>
-# include <QSettings>
 # include <QUrl>
 # include <atomic>
 # include <memory>
@@ -74,6 +73,7 @@
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QDate>
+#include <QSettings>
 #include <QPushButton>
 
 #include <cassert>
