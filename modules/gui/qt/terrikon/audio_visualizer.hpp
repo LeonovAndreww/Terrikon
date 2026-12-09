@@ -75,8 +75,38 @@ class Visualizer : public QObject
     Q_PROPERTY(QColor color2 READ color2 NOTIFY colorsChanged FINAL)
     // The colours along the drawing, in a gradient mode; empty otherwise
     Q_PROPERTY(QVariantList gradient READ gradient NOTIFY colorsChanged FINAL)
+    // The gradient goes with the height of each bar, not along the drawing
+    Q_PROPERTY(bool colorByHeight READ colorByHeight NOTIFY colorsChanged FINAL)
+    // Music and video each keep their own style: what plays now has a
+    // video (set from the player)
+    Q_PROPERTY(bool forVideo READ forVideo WRITE setForVideo NOTIFY styleChanged FINAL)
+    // The music player: the cards under the cover, and the interface
+    // hiding by itself as in a video
+    Q_PROPERTY(bool musicCards READ musicCards WRITE setMusicCards NOTIFY musicLookChanged FINAL)
+    Q_PROPERTY(bool musicAutoHide READ musicAutoHide WRITE setMusicAutoHide NOTIFY musicLookChanged FINAL)
+    // The mini window asked for by the picture in picture button, until
+    // the player is back
+    Q_PROPERTY(bool miniAsked READ miniAsked WRITE setMiniAsked NOTIFY miniAskedChanged FINAL)
 
 public:
+    bool colorByHeight() const { return m_colorMode == CoverHeight; }
+    bool forVideo() const { return m_forVideo; }
+    void setForVideo(bool video);
+    bool musicCards() const { return m_musicCards; }
+    void setMusicCards(bool on);
+    bool musicAutoHide() const { return m_musicAutoHide; }
+    void setMusicAutoHide(bool on);
+    bool miniAsked() const { return m_miniAsked; }
+    void setMiniAsked(bool asked)
+    {
+        if (asked == m_miniAsked)
+            return;
+        m_miniAsked = asked;
+        emit miniAskedChanged();
+    }
+    /* Where a window of this size at this place goes to be whole on the
+     * screen it is mostly on, clear of the task bar */
+    Q_INVOKABLE QPoint miniClamp(const QPoint &position, const QSize &size) const;
     bool echoes() const { return m_echoes; }
     bool roundCover() const { return m_roundCover; }
     bool onTimeLine() const { return m_onTimeLine; }
@@ -129,7 +159,8 @@ public:
     QStringList styleNames() const;
     QStringList backgroundNames() const;
 
-    enum ColorMode { White = 0, CoverColor, Custom, CoverGradient, CustomGradient, ColorModeCount };
+    enum ColorMode { White = 0, CoverColor, Custom, CoverGradient, CustomGradient, CoverHeight,
+                     ColorModeCount };
     Q_ENUM(ColorMode)
     int colorMode() const { return m_colorMode; }
     void setColorMode(int mode);
@@ -143,6 +174,8 @@ public:
     Q_INVOKABLE void pickCustomGradient();
     // Asks for a colour of one's own and draws with it
     Q_INVOKABLE void pickCustomColor();
+    // The music player hides its interface until the mouse moves
+    Q_INVOKABLE void hideMusicInterface() { emit hideMusicInterfaceRequested(); }
 
     qt_intf_t *intf() const { return m_intf; }
     terrikon_tap *tap() const { return m_tap; }
@@ -158,10 +191,17 @@ signals:
     void miniShapeChanged();
     void colorsChanged();
     void miniDismissedChanged();
+    void musicLookChanged();
+    void miniAskedChanged();
+    void hideMusicInterfaceRequested();
 
 private:
     bool m_echoes = true;
-    bool m_roundCover = false;
+    bool m_roundCover = true;
+    bool m_forVideo = false;
+    bool m_musicCards = true;
+    bool m_musicAutoHide = false;
+    bool m_miniAsked = false;
     bool m_onTimeLine = true;
     qreal m_bottomGap = 0;
     void listen();
@@ -205,8 +245,12 @@ class AudioVisualizer : public QQuickItem
     // The bottom corners of what holds it are rounded so much: what would
     // stick out is drawn on their curve
     Q_PROPERTY(qreal bottomRadius READ bottomRadius WRITE setBottomRadius NOTIFY bottomRadiusChanged FINAL)
+    // Each bar takes its colour from the gradient by its height
+    Q_PROPERTY(bool byHeight READ byHeight WRITE setByHeight NOTIFY colorChanged FINAL)
 
 public:
+    bool byHeight() const { return m_byHeight; }
+    void setByHeight(bool on);
     explicit AudioVisualizer(QQuickItem *parent = nullptr);
 
     int style() const { return m_style; }
@@ -248,6 +292,12 @@ private:
     /* The colour at t (0..1) along the gradient, and its paler one */
     QColor tint(qreal t) const;
     QColor paleTint(qreal t) const;
+    /* Where along the gradient: the place, or by height the value */
+    qreal along(qreal place, qreal value) const
+    {
+        return m_byHeight ? qBound(0.0, value * 1.25, 1.0) : place;
+    }
+    bool m_byHeight = false;
     QPointer<QQuickItem> m_cover;
     QRectF m_coverRect;
     qreal m_level = 0;

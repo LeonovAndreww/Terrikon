@@ -254,6 +254,14 @@ build, or by reading when the path is taken.
 | Hang dumps (several MB each) were never deleted and were written at every freeze; under Wine one took minutes and over a GB, blocked module loading and crashed once | the last ten dumps kept, one hang dump a run, none under Wine |
 | Picture in picture from the video's full screen: back in the player, Escape, F and double click no longer left full screen (the window went back full screen through the interface while the video was windowed) | the video leaves full screen while in picture in picture and comes back to it through the video output |
 | Picture in picture from a maximized window covering the whole screen (task bar hidden; under Wine always): coming back gave a small window, or a real full screen one | Qt calls such a window full screen; only the interface or the video asking for it counts as full screen now, the rest comes back maximized |
+| The music mini window drew a visualization with the visualizer off, and a line instead of the chosen ring | it fell back to the ring, and its card and strip had no ring of their own |
+| A song played from an artist, an album or all songs was added to the end of the queue: next and previous did not go through the list | a double click queued the one song; now the list is queued, starting from it |
+| The visualization's panel closed and opened again on a second click of its button | the press outside closed it before the click |
+| Panels over the player had different opacities (the visualization's ignored the setting; bookmarks were a system menu) | each set its own colour |
+| Buttons added to saved toolbars on an update were gone again at the next start | the changed toolbars were not saved, the change was marked as done |
+| The music mini window could stay under the Windows task bar | a saved place was only checked to be partly on a screen |
+| The visualization stopped short of the edges of the player (bars, mirror) | a margin of 6% of the width on each side |
+| A visualization turned on for music stayed on for videos | music and video now keep their own choice |
 
 ## Known upstream issues, not fixed yet
 

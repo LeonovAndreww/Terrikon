@@ -19,13 +19,15 @@
  *****************************************************************************/
 
 import QtQuick
-
+import QtQuick.Layouts
+import QtQuick.Templates as T
 
 import VLC.MainInterface
 import VLC.Player
 import VLC.Widgets as Widgets
 import VLC.Style
 import VLC.Util
+import VLC.Dialogs
 
 Widgets.IconToolButton {
     id: root
@@ -37,24 +39,168 @@ Widgets.IconToolButton {
 
     AccessibleCompat.id: "bookmarkButton"
 
-    // NOTE: We want to pop the menu above the button.
-    onClicked: menu.popup(this.mapToGlobal(0, 0), true)
+    // Terrikon: a panel over the button, as the sound and the settings ones
+    // (it was a menu of the system); the button again closes it
+    property double _closedAt: 0
+    onClicked: {
+        if (popup.opened)
+            popup.close()
+        else if (Date.now() - _closedAt > 300)
+            popup.open()
+    }
 
     enabled: !paintOnly && (Player.hasChapters || Player.hasTitles || MainCtx.mediaLibraryAvailable)
 
-    QmlBookmarkMenu {
-        id: menu
+    T.Popup {
+        id: popup
 
-        ctx: MainCtx
+        parent: root
+        x: 0
+        y: -height - VLCStyle.margin_small
+        width: VLCStyle.dp(300, VLCStyle.scale)
+        height: Math.min(implicitContentHeight + topPadding + bottomPadding,
+                         VLCStyle.dp(420, VLCStyle.scale))
+        padding: VLCStyle.margin_xsmall
+        focus: true
+        closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
 
-        player: Player
+        onOpened: root.requestLockUnlockAutoHide(true)
+        onClosed: {
+            root._closedAt = Date.now()
+            root.requestLockUnlockAutoHide(false)
+        }
 
-        onAboutToShow: root.requestLockUnlockAutoHide(true)
-        onAboutToHide: root.requestLockUnlockAutoHide(false)
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120 } }
+
+        background: Rectangle {
+            radius: VLCStyle.dp(10, VLCStyle.scale)
+            color: Qt.rgba(0.09, 0.09, 0.09, 0.94 * MainCtx.panelOpacity)
+            border.color: Qt.rgba(1, 1, 1, 0.1)
+        }
+
+        component Section: Text {
+            Layout.fillWidth: true
+            leftPadding: VLCStyle.margin_small
+            topPadding: VLCStyle.margin_xsmall
+            bottomPadding: VLCStyle.margin_xxsmall
+            color: Qt.rgba(1, 1, 1, 0.6)
+            font.pixelSize: VLCStyle.fontSize_small
+            font.weight: Font.DemiBold
+        }
+
+        component Row: T.ItemDelegate {
+            id: row
+            property bool current: false
+            property string value: ""
+            Layout.fillWidth: true
+            implicitHeight: VLCStyle.dp(34, VLCStyle.scale)
+            leftPadding: VLCStyle.margin_small
+            rightPadding: VLCStyle.margin_small
+            background: Rectangle {
+                radius: VLCStyle.dp(6, VLCStyle.scale)
+                color: row.current ? Qt.rgba(1, 1, 1, 0.1)
+                     : row.hovered ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
+            }
+            contentItem: RowLayout {
+                spacing: VLCStyle.margin_small
+                Text {
+                    Layout.fillWidth: true
+                    text: row.text
+                    color: "white"
+                    elide: Text.ElideRight
+                    font.pixelSize: VLCStyle.fontSize_normal
+                    font.weight: row.current ? Font.DemiBold : Font.Normal
+                }
+                Text {
+                    visible: row.value !== ""
+                    text: row.value
+                    color: Qt.rgba(1, 1, 1, 0.6)
+                    font.pixelSize: VLCStyle.fontSize_normal
+                }
+            }
+            HoverHandler { cursorShape: VLCStyle.pointerCursor }
+        }
+
+        contentItem: Flickable {
+            implicitHeight: column.implicitHeight
+            contentHeight: column.implicitHeight
+            clip: contentHeight > height
+            boundsBehavior: Flickable.StopAtBounds
+
+            ColumnLayout {
+                id: column
+                width: parent.width
+                spacing: 0
+
+                Section { text: qsTr("Titles"); visible: Player.hasTitles }
+                Repeater {
+                    model: Player.hasTitles ? Player.titles : null
+                    delegate: Row {
+                        // checked, display and index are the button's own: the
+                        // roles through the delegate's context (model, index)
+                        text: model.display
+                        current: model.checked === true || model.checked === Qt.Checked
+                        onClicked: {
+                            Player.titles.setData(Player.titles.index(index, 0), true, Qt.CheckStateRole)
+                            popup.close()
+                        }
+                    }
+                }
+
+                Section { text: qsTr("Chapters"); visible: Player.hasChapters }
+                Repeater {
+                    model: Player.hasChapters ? Player.chapters : null
+                    delegate: Row {
+                        text: model.display
+                        value: model.time
+                        current: model.checked === true || model.checked === Qt.Checked
+                        onClicked: {
+                            Player.chapters.setData(Player.chapters.index(index, 0), true, Qt.CheckStateRole)
+                            popup.close()
+                        }
+                    }
+                }
+
+                Section { text: qsTr("Bookmarks"); visible: MainCtx.mediaLibraryAvailable }
+                Loader {
+                    Layout.fillWidth: true
+                    active: popup.visible && MainCtx.mediaLibraryAvailable
+                    sourceComponent: ColumnLayout {
+                        id: bookmarkList
+                        spacing: 0
+                        // made here: the module of the media library is
+                        // there only with it, an import would break the button
+                        readonly property var bookmarks: Qt.createQmlObject(
+                            "import VLC.MediaLibrary\nimport VLC.Player\n"
+                            + "MLBookmarkModel { player: Player; ml: MediaLib }", bookmarkList)
+                        Repeater {
+                            model: bookmarkList.bookmarks
+                            delegate: Row {
+                                text: model.name
+                                value: model.time
+                                onClicked: {
+                                    bookmarkList.bookmarks.select(bookmarkList.bookmarks.index(index, 0))
+                                    popup.close()
+                                }
+                            }
+                        }
+                    }
+                }
+                Row {
+                    visible: MainCtx.mediaLibraryAvailable
+                    text: qsTr("Manage")
+                    value: "Ctrl+B"
+                    onClicked: {
+                        popup.close()
+                        DialogsProvider.bookmarksDialog()
+                    }
+                }
+            }
+        }
     }
 
     function forceUnlock() {
-        if(menu)
-            menu.close()
+        popup.close()
     }
 }

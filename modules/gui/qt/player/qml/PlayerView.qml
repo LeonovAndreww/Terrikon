@@ -277,6 +277,12 @@ FocusScope {
     property Item _visItem: null
 
     function chooseVisualization(globalPos) {
+        // the button again closes it: the press on it (outside the panel)
+        // closed it a moment ago, the click must not open it again
+        if (visPanel.visible || Date.now() - visPanel.closedAt < 400) {
+            visPanel.close()
+            return
+        }
         const p = rootPlayer.mapFromGlobal(globalPos.x, globalPos.y)
         visPanel.x = Math.max(VLCStyle.margin_small,
                               Math.min(rootPlayer.width - visPanel.width - VLCStyle.margin_small, p.x - visPanel.width + VLCStyle.dp(40, VLCStyle.scale)))
@@ -298,17 +304,20 @@ FocusScope {
         focus: true
         closePolicy: T.Popup.CloseOnEscape   // outside: see visMover
 
+        property double closedAt: 0
+        onClosed: closedAt = Date.now()
+
         readonly property ColorContext colorContext: ColorContext {
             id: visTheme
             colorSet: ColorContext.Window
             palette: VLCStyle.darkPalette
         }
 
+        // as the other panels of the player (sound, settings)
         background: Rectangle {
-            radius: VLCStyle.dp(12, VLCStyle.scale)
-            color: Qt.rgba(0.11, 0.11, 0.11, 0.96)
-            border.color: Qt.rgba(1, 1, 1, 0.12)
-            border.width: 1
+            radius: VLCStyle.dp(10, VLCStyle.scale)
+            color: Qt.rgba(0.09, 0.09, 0.09, 0.94 * MainCtx.panelOpacity)
+            border.color: Qt.rgba(1, 1, 1, 0.1)
         }
 
         function _cap(text) { return text.length ? text[0].toUpperCase() + text.slice(1) : text }
@@ -495,6 +504,9 @@ FocusScope {
     PlayerToolbarVisibilityFSM {
         id: playerToolbarVisibilityFSM
 
+        // Terrikon: music too, when asked to
+        hidesItself: MainCtx.hasEmbededVideo || Visualizer.musicAutoHide
+
         onForceUnlock:{
             controlBar.forceUnlock()
 
@@ -518,6 +530,30 @@ FocusScope {
         }
         function onAskShow() {
             playerToolbarVisibilityFSM.askShow()
+        }
+    }
+
+    // Terrikon: the music player's interface hides by itself, or now
+    Connections {
+        target: Visualizer
+        function onMusicLookChanged() { playerToolbarVisibilityFSM.updateVideoEmbed() }
+        function onHideMusicInterfaceRequested() {
+            if (!MainCtx.hasEmbededVideo)
+                playerToolbarVisibilityFSM.hideNow()
+        }
+    }
+
+    // and comes back when the mouse moves (a video has its own)
+    HoverHandler {
+        enabled: !MainCtx.hasEmbededVideo
+        // a real move: the scene sends hovers of its own when items change
+        property point _last
+        onPointChanged: {
+            const p = point.scenePosition
+            if (Math.abs(p.x - _last.x) + Math.abs(p.y - _last.y) < 2)
+                return
+            _last = p
+            playerToolbarVisibilityFSM.mouseMove()
         }
     }
 
@@ -872,6 +908,7 @@ FocusScope {
                     color: Visualizer.color
                     color2: Visualizer.color2
                     gradient: Visualizer.gradient
+                    byHeight: Visualizer.colorByHeight
                     cover: videoScope._ring ? videoCircle : null
                     // Terrikon: moved up or down (not the ring), see visMover
                     transform: Translate {
@@ -964,6 +1001,12 @@ FocusScope {
 
                 property real topPadding: playerSpecializationLoader.topPadding
                 property real bottomPadding: playerSpecializationLoader.bottomPadding
+
+                // Terrikon: the titles, the buttons and the cards go with
+                // the toolbars when they hide; the cover and the
+                // visualization stay
+                property real chromeOpacity: playerToolbarVisibilityFSM.isVisible ? 1 : 0
+                Behavior on chromeOpacity { NumberAnimation { duration: VLCStyle.duration_long } }
 
                 // Whether the full lyrics view is active
                 readonly property bool lyricsMode: MainCtx.lyricsMode
@@ -1099,6 +1142,7 @@ FocusScope {
                     color: Visualizer.color
                     color2: Visualizer.color2
                     gradient: Visualizer.gradient
+                    byHeight: Visualizer.colorByHeight
 
                     cover: roundCoverImage.visible ? roundCoverImage : cover
                     // Terrikon: moved up or down (not the ring), see visMover
@@ -1365,6 +1409,7 @@ FocusScope {
 
                         Widgets.SubtitleLabel {
                             id: albumLabel
+                            opacity: audioFocusScope.chromeOpacity
 
                             Layout.alignment: Qt.AlignHCenter
                             Layout.topMargin: VLCStyle.margin_xxlarge
@@ -1393,6 +1438,7 @@ FocusScope {
 
                         Widgets.MenuLabel {
                             id: artistLabel
+                            opacity: audioFocusScope.chromeOpacity
 
                             Layout.alignment: Qt.AlignHCenter
                             Layout.topMargin: VLCStyle.margin_small
@@ -1503,6 +1549,7 @@ FocusScope {
 
                         Widgets.NavigableRow {
                             id: audioControls
+                            opacity: audioFocusScope.chromeOpacity
 
                             Layout.alignment: Qt.AlignHCenter
                             Layout.topMargin: VLCStyle.margin_large
@@ -1581,9 +1628,8 @@ FocusScope {
 
                                     background: Rectangle {
                                         radius: VLCStyle.dp(8, VLCStyle.scale)
-                                        color: Qt.rgba(0.11, 0.11, 0.11, 0.96)
-                                        border.color: Qt.rgba(1, 1, 1, 0.12)
-                                        border.width: 1
+                                        color: Qt.rgba(0.09, 0.09, 0.09, 0.94 * MainCtx.panelOpacity)
+                                        border.color: Qt.rgba(1, 1, 1, 0.1)
                                     }
 
                                     contentItem: Text {
@@ -1705,7 +1751,12 @@ FocusScope {
                         // what the song is, and what comes next (a click plays)
                         RowLayout {
                             id: infoCards
+                            opacity: audioFocusScope.chromeOpacity
 
+                            // the cards' colour without the glass: the opposite of the text, as the glass
+                            readonly property color flatTint: (0.299 * centerTheme.fg.primary.r + 0.587 * centerTheme.fg.primary.g
+                                                               + 0.114 * centerTheme.fg.primary.b) > 0.5
+                                                              ? Qt.rgba(0, 0, 0, 0.32) : Qt.rgba(1, 1, 1, 0.40)
                             readonly property int cardWidth: Math.min(VLCStyle.dp(320, VLCStyle.scale),
                                                                       (centerContent.width - VLCStyle.margin_xlarge * 3) / 2)
                             readonly property var details: {
@@ -1726,6 +1777,7 @@ FocusScope {
                                 delayed: true
                                 when: infoCards.componentCompleted
                                 value: !audioFocusScope.lyricsLayoutActive
+                                       && Visualizer.musicCards
                                        && Player.videoTracks.count === 0
                                        && infoCards.cardWidth > VLCStyle.dp(160, VLCStyle.scale)
                                        && centerContent.height > (infoCards.y + infoCards.implicitHeight)
@@ -1739,8 +1791,10 @@ FocusScope {
                                 Layout.alignment: Qt.AlignTop
                                 implicitHeight: Math.max(detailsColumn.implicitHeight, queueColumn.implicitHeight) + VLCStyle.margin_normal * 2
                                 radius: VLCStyle.dp(10, VLCStyle.scale)
-                                color: glass.visible ? "transparent"
-                                                     : Qt.rgba(centerTheme.fg.primary.r, centerTheme.fg.primary.g, centerTheme.fg.primary.b, 0.08)
+                                // without the glass: the same tint, flat, with a thin rim
+                                color: glass.visible ? "transparent" : infoCards.flatTint
+                                border.width: glass.visible ? 0 : 1
+                                border.color: Qt.rgba(centerTheme.fg.primary.r, centerTheme.fg.primary.g, centerTheme.fg.primary.b, 0.14)
 
                                 // liquid glass over the blurred cover
                                 GlassPanel {
@@ -1812,8 +1866,10 @@ FocusScope {
                                 Layout.alignment: Qt.AlignTop
                                 implicitHeight: Math.max(detailsColumn.implicitHeight, queueColumn.implicitHeight) + VLCStyle.margin_normal * 2
                                 radius: VLCStyle.dp(10, VLCStyle.scale)
-                                color: glass2.visible ? "transparent"
-                                                     : Qt.rgba(centerTheme.fg.primary.r, centerTheme.fg.primary.g, centerTheme.fg.primary.b, 0.08)
+                                // without the glass: the same tint, flat, with a thin rim
+                                color: glass2.visible ? "transparent" : infoCards.flatTint
+                                border.width: glass2.visible ? 0 : 1
+                                border.color: Qt.rgba(centerTheme.fg.primary.r, centerTheme.fg.primary.g, centerTheme.fg.primary.b, 0.14)
 
                                 // liquid glass over the blurred cover
                                 GlassPanel {

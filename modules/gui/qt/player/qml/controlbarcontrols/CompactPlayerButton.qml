@@ -22,6 +22,7 @@ import VLC.Style
 import VLC.Player
 import VLC.Util
 import VLC.Terrikon
+import VLC.MainInterface
 
 // Picture in picture
 Widgets.ImageToolButton {
@@ -39,9 +40,13 @@ Widgets.ImageToolButton {
     description: qsTr("Picture in picture") + TerrikonActions.hint("pip-toggle")
 
     onClicked: {
-        if (pipBtn._music)
-            Visualizer.miniWindow = !Visualizer.miniWindow
-        else
+        // music: the player goes away and its mini window comes, as a
+        // video goes to picture in picture; back with its button
+        if (pipBtn._music) {
+            Visualizer.miniDismissed = false
+            Visualizer.miniAsked = true
+            MainCtx.intfMainWindow.showMinimized()
+        } else
             CompactPlayer.toggle()
     }
 

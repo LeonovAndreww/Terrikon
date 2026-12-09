@@ -241,6 +241,28 @@ T.Popup {
                 opensPage: true
                 onClicked: stack.push(opacityPage)
             }
+            // Terrikon: the music player's own
+            Row {
+                visible: root.settingsOnly && !MainCtx.hasEmbededVideo
+                text: qsTr("Cards under the cover")
+                checkMark: Visualizer.musicCards
+                onClicked: Visualizer.musicCards = !Visualizer.musicCards
+            }
+            Row {
+                visible: root.settingsOnly && !MainCtx.hasEmbededVideo
+                text: qsTr("Hide the interface by itself")
+                checkMark: Visualizer.musicAutoHide
+                onClicked: Visualizer.musicAutoHide = !Visualizer.musicAutoHide
+            }
+            Row {
+                visible: root.settingsOnly && !MainCtx.hasEmbededVideo
+                text: qsTr("Hide the interface")
+                noCheckMark: true
+                onClicked: {
+                    root.close()
+                    Visualizer.hideMusicInterface()
+                }
+            }
             Row {
                 visible: root.settingsOnly
                 text: qsTr("Effects and filters…")
@@ -503,13 +525,13 @@ T.Popup {
             }
 
             OpacitySlider {
-                text: qsTr("See-through parts: these menus, messages over the video")
+                text: qsTr("See-through parts: messages over the video")
                 value: MainCtx.overlayOpacity
                 onMoved: (v) => MainCtx.overlayOpacity = v
             }
 
             OpacitySlider {
-                text: qsTr("Solid parts: the queue, the clip panel")
+                text: qsTr("Solid parts: menus, the queue, the clip panel")
                 value: MainCtx.panelOpacity
                 onMoved: (v) => MainCtx.panelOpacity = v
             }

@@ -44,6 +44,7 @@
 namespace terrikon {
 
 static const char styleKey[] = "Terrikon/visualizer-style";
+static const char videoStyleKey[] = "Terrikon/visualizer-style-video";
 static const char backgroundKey[] = "Terrikon/visualizer-background";
 static const char miniKey[] = "Terrikon/visualizer-mini";
 static const char miniPositionKey[] = "Terrikon/visualizer-mini-position";
@@ -78,7 +79,9 @@ Visualizer::Visualizer(qt_intf_t *intf, QObject *parent)
 
     m_miniWindow = m_intf->mainSettings->value(QString::fromLatin1(miniKey), false).toBool();
     m_echoes = m_intf->mainSettings->value(QStringLiteral("Visualizer/echoes"), true).toBool();
-    m_roundCover = m_intf->mainSettings->value(QStringLiteral("Visualizer/roundCover"), false).toBool();
+    m_roundCover = m_intf->mainSettings->value(QStringLiteral("Visualizer/roundCover"), true).toBool();
+    m_musicCards = m_intf->mainSettings->value(QStringLiteral("Visualizer/musicCards"), true).toBool();
+    m_musicAutoHide = m_intf->mainSettings->value(QStringLiteral("Visualizer/musicAutoHide"), false).toBool();
     m_onTimeLine = m_intf->mainSettings->value(QStringLiteral("Visualizer/onTimeLine"), true).toBool();
     m_bottomGap = m_intf->mainSettings->value(QStringLiteral("Visualizer/bottomGap"), 0).toReal();
     m_hasMiniPosition = m_intf->mainSettings->contains(QString::fromLatin1(miniPositionKey));
@@ -146,9 +149,38 @@ void Visualizer::setStyle(int style)
     if (style == m_style)
         return;
     m_style = style;
-    m_intf->mainSettings->setValue(QString::fromLatin1(styleKey), style);
+    m_intf->mainSettings->setValue(QString::fromLatin1(m_forVideo ? videoStyleKey : styleKey), style);
     listen();
     emit styleChanged();
+}
+
+void Visualizer::setForVideo(bool video)
+{
+    if (video == m_forVideo)
+        return;
+    m_forVideo = video;
+    /* a video starts without one, until chosen for videos */
+    m_style = qBound(0, m_intf->mainSettings->value(QString::fromLatin1(video ? videoStyleKey : styleKey), 0).toInt(),
+                     StyleCount - 1);
+    emit styleChanged();
+}
+
+void Visualizer::setMusicCards(bool on)
+{
+    if (on == m_musicCards)
+        return;
+    m_musicCards = on;
+    m_intf->mainSettings->setValue(QStringLiteral("Visualizer/musicCards"), on);
+    emit musicLookChanged();
+}
+
+void Visualizer::setMusicAutoHide(bool on)
+{
+    if (on == m_musicAutoHide)
+        return;
+    m_musicAutoHide = on;
+    m_intf->mainSettings->setValue(QStringLiteral("Visualizer/musicAutoHide"), on);
+    emit musicLookChanged();
 }
 
 void Visualizer::setMiniWindow(bool on)
@@ -161,17 +193,40 @@ void Visualizer::setMiniWindow(bool on)
     emit miniWindowChanged();
 }
 
+QPoint Visualizer::miniClamp(const QPoint &position, const QSize &size) const
+{
+    const QRect window(position, size);
+    const QScreen *best = nullptr;
+    qint64 bestArea = -1;
+    for (const QScreen *screen : QGuiApplication::screens())
+    {
+        const QRect seen = screen->geometry().intersected(window);
+        const qint64 area = seen.isEmpty() ? 0 : qint64(seen.width()) * seen.height();
+        if (area > bestArea)
+        {
+            best = screen;
+            bestArea = area;
+        }
+    }
+    if (!best)
+        return position;
+    const QRect area = best->availableGeometry();
+    return QPoint(std::clamp(position.x(), area.left(), std::max(area.left(), area.right() + 1 - size.width())),
+                  std::clamp(position.y(), area.top(), std::max(area.top(), area.bottom() + 1 - size.height())));
+}
+
 QPoint Visualizer::miniPlace(const QSize &size) const
 {
     if (m_hasMiniPosition)
     {
-        /* enough of it on a screen to be grabbed */
+        /* enough of it on a screen to be grabbed: there, whole and clear
+         * of the task bar */
         const QRect window(m_miniPosition, size);
         for (const QScreen *screen : QGuiApplication::screens())
         {
             const QRect seen = screen->availableGeometry().intersected(window);
             if (seen.width() >= 60 && seen.height() >= 40)
-                return m_miniPosition;
+                return miniClamp(m_miniPosition, size);
         }
     }
     const QScreen *screen = QGuiApplication::primaryScreen();
@@ -246,7 +301,7 @@ void Visualizer::setColorMode(int mode)
 QStringList Visualizer::colorModeNames() const
 {
     return { qtr("White"), qtr("Colour of the cover"), qtr("My colour"),
-             qtr("Gradient of the cover"), qtr("My gradient") };
+             qtr("Gradient of the cover"), qtr("My gradient"), qtr("Cover colour by height") };
 }
 
 void Visualizer::setCustomColor(const QColor &color)
@@ -292,6 +347,16 @@ QVariantList Visualizer::gradient() const
             stops << QVariant::fromValue(color);
     else if (m_colorMode == CustomGradient)
         stops << QVariant::fromValue(m_customColor) << QVariant::fromValue(m_customColor2);
+    else if (m_colorMode == CoverHeight)
+    {
+        /* low bars white, the high ones in the colour of the cover */
+        const QColor top = color();
+        stops << QVariant::fromValue(QColor(Qt::white))
+              << QVariant::fromValue(QColor::fromRgbF(float(top.redF() + (1. - top.redF()) * .45),
+                                                      float(top.greenF() + (1. - top.greenF()) * .45),
+                                                      float(top.blueF() + (1. - top.blueF()) * .45)))
+              << QVariant::fromValue(top);
+    }
     return stops;
 }
 
@@ -299,6 +364,7 @@ QColor Visualizer::color() const
 {
     switch (m_colorMode)
     {
+    case CoverHeight:
     case CoverGradient:
         if (!m_coverColors.isEmpty())
             return m_coverColors.first();
@@ -422,7 +488,7 @@ void Visualizer::readCoverColor()
         return;
     m_coverColor = found;
     m_coverColors = colors;
-    if (m_colorMode == CoverColor || m_colorMode == CoverGradient)
+    if (m_colorMode == CoverColor || m_colorMode == CoverGradient || m_colorMode == CoverHeight)
         emit colorsChanged();
 }
 
@@ -583,6 +649,15 @@ void AudioVisualizer::setStyle(int style)
     update();
 }
 
+void AudioVisualizer::setByHeight(bool on)
+{
+    if (on == m_byHeight)
+        return;
+    m_byHeight = on;
+    emit colorChanged();
+    update();
+}
+
 void AudioVisualizer::setFill(bool fill)
 {
     if (fill == m_fill)
@@ -646,6 +721,8 @@ QColor AudioVisualizer::paleTint(qreal t) const
 {
     if (m_stops.size() < 2)
         return m_color2;
+    if (m_byHeight)   /* the height gives the shade already */
+        return tint(t);
     const QColor c = tint(t);
     return QColor::fromRgbF(float(c.redF() + (1. - c.redF()) * .6),
                             float(c.greenF() + (1. - c.greenF()) * .6),
@@ -842,7 +919,7 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
             const QPointF dir(std::cos(angle), std::sin(angle));
             const qreal len = 3 + v * std::max(reach, 8.0);
             /* from the top both ways, as the bands */
-            const qreal t = qreal(b) / (bands - 1);
+            const qreal t = along(qreal(b) / (bands - 1), v);
             const QColor k1 = tint(t), k2 = paleTint(t);
             mesh.bar(c + dir * r0, c + dir * (r0 + len), hw,
                      mix(k1, k2, v * .3, .9), mix(k1, k2, v, .95));
@@ -868,7 +945,7 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     }
     case Visualizer::Bars:
     {
-        const qreal margin = m_fill ? 3 : w * .06;
+        const qreal margin = 3; // to the edges, as the others
         const qreal slot = (w - 2 * margin) / bands;
         const qreal hw = std::max(.8, slot * .32);
         const qreal top = m_fill ? h - 12 : h * .24;
@@ -878,7 +955,7 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
             const qreal x = margin + (b + .5) * slot;
             const float v = m_bands[b];
             const qreal y = base - 2 - v * top;
-            const qreal t = qreal(b) / (bands - 1);
+            const qreal t = along(qreal(b) / (bands - 1), v);
             const QColor k1 = tint(t), k2 = paleTint(t);
             mesh.bar(QPointF(x, base), QPointF(x, y), hw,
                      mix(k1, k1, 0, .4), mix(k1, k2, v, .75));
@@ -904,14 +981,16 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         };
         const QColor glow = mix(m_color, m_color, 0, .16 + m_level * .2);
         const QColor core = mix(m_color, m_color2, m_level, .95);
+        /* by height: how far the line is from its middle */
+        auto waveAt = [&](int i) { return along(qreal(i) / (n - 1), std::abs(m_wave[i]) * 2.2); };
         for (int i = 0; extras && i < n - 1; i++)
         {
-            const QColor g = mix(tint(qreal(i) / (n - 1)), m_color, 0, glow.alphaF());
+            const QColor g = mix(tint(waveAt(i)), m_color, 0, glow.alphaF());
             mesh.bar(point(i), point(i + 1), 5, g, g);
         }
         for (int i = 0; i < n - 1; i++)
         {
-            const qreal t = qreal(i) / (n - 1);
+            const qreal t = waveAt(i);
             const QColor k = m_stops.size() < 2 ? core : mix(tint(t), paleTint(t), m_level, .95);
             mesh.bar(point(i), point(i + 1), 1.4, k, k);
         }
@@ -933,7 +1012,7 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
             const qreal dx = w / (n - 1);
             for (int i = 0; i < n - 1; i++)
             {
-                const qreal t = qreal(i) / (n - 1);
+                const qreal t = along(qreal(i) / (n - 1), curve[i] * layer.lift);
                 const QColor k1 = tint(t), k2 = paleTint(t);
                 const QColor hi = mix(k1, k2, .2, layer.alpha);
                 const QColor lo = mix(k1, k1, 0, layer.alpha * .15);
@@ -951,7 +1030,7 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         /* The spectrum both ways from a middle line, low in the middle */
         const qreal half = m_fill ? h / 2 - 3 : h * .11;
         const qreal mid = m_fill ? h / 2 : h - half - 6;
-        const qreal margin = m_fill ? 3 : w * .06;
+        const qreal margin = 3; // to the edges, as the others
         const int count = bands * 2;
         const qreal slot = (w - 2 * margin) / count;
         const qreal hw = std::max(.8, slot * .3);
@@ -961,7 +1040,7 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
             const float v = m_bands[b];
             const qreal x = margin + (i + .5) * slot;
             const qreal len = 1 + v * half;
-            const qreal t = qreal(i) / (count - 1);
+            const qreal t = along(qreal(i) / (count - 1), v);
             const QColor tip = mix(tint(t), paleTint(t), v, .9);
             const QColor core = mix(tint(t), tint(t), 0, .55);
             mesh.bar(QPointF(x, mid), QPointF(x, mid - len), hw, core, tip);
@@ -983,12 +1062,12 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         const QColor core = mix(m_color, m_color2, m_level, .95);
         for (int i = 0; extras && i < n - 1; i++)
         {
-            const QColor g = mix(tint(qreal(i) / (n - 1)), m_color, 0, glow.alphaF());
+            const QColor g = mix(tint(along(qreal(i) / (n - 1), curve[i])), m_color, 0, glow.alphaF());
             mesh.bar(point(i), point(i + 1), 4, g, g);
         }
         for (int i = 0; i < n - 1; i++)
         {
-            const qreal t = qreal(i) / (n - 1);
+            const qreal t = along(qreal(i) / (n - 1), curve[i]);
             const QColor k = m_stops.size() < 2 ? core : mix(tint(t), paleTint(t), m_level, .95);
             mesh.bar(point(i), point(i + 1), 1.3, k, k);
         }

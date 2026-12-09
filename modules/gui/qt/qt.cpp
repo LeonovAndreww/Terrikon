@@ -315,9 +315,9 @@ static void ShowDialog   ( intf_thread_t *, int, int, intf_dialog_args_t * );
 #define WINDOW_TRANSPARENCY_TEXT N_( "Window transparency" )
 #define WINDOW_TRANSPARENCY_LONGTEXT N_( "How much of the desktop shows through the side bar and the other translucent parts of the window (Windows; 0: opaque)." )
 #define OVERLAY_OPACITY_TEXT N_( "Opacity of the see-through parts of the player" )
-#define OVERLAY_OPACITY_LONGTEXT N_( "How opaque the menus over the video and the messages on it are." )
+#define OVERLAY_OPACITY_LONGTEXT N_( "How opaque the messages over the video are." )
 #define PANEL_OPACITY_TEXT N_( "Opacity of the solid parts of the player" )
-#define PANEL_OPACITY_LONGTEXT N_( "How opaque the queue and the clip panel over the video are." )
+#define PANEL_OPACITY_LONGTEXT N_( "How opaque the menus of the player, the queue and the clip panel are." )
 #define WAVEFORM_STYLE_TEXT N_( "Sound waves along the seek bar" )
 #define WAVEFORM_STYLE_LONGTEXT N_( "How the sound of the playing audio tracks is drawn along the seek bar." )
 static const char *const waveform_style_values[] = { "curve", "bars", "mirror", "split" };

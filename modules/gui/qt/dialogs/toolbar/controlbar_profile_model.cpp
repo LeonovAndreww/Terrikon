@@ -141,6 +141,7 @@ decltype (ControlbarProfileModel::m_defaults)
                                 },
                                 {
                                     ControlListModel::VOLUME,
+                                    ControlListModel::COMPACT_PLAYER_BUTTON,
                                     ControlListModel::FULLSCREEN_BUTTON
                                 }
                             }
@@ -162,6 +163,7 @@ decltype (ControlbarProfileModel::m_defaults)
                                 },
                                 {
                                     ControlListModel::VOLUME,
+                                    ControlListModel::COMPACT_PLAYER_BUTTON,
                                     ControlListModel::PLAYER_SWITCH_BUTTON
                                 }
                             }
@@ -507,6 +509,7 @@ decltype (ControlbarProfileModel::m_defaults)
                                     ControlListModel::RANDOM_BUTTON,
                                     ControlListModel::LOOP_BUTTON,
                                     ControlListModel::PLAYER_SETTINGS_BUTTON,
+                                    ControlListModel::COMPACT_PLAYER_BUTTON,
                                     ControlListModel::FULLSCREEN_BUTTON
                                 }
                             }
@@ -528,6 +531,7 @@ decltype (ControlbarProfileModel::m_defaults)
                                 },
                                 {
                                     ControlListModel::VOLUME,
+                                    ControlListModel::COMPACT_PLAYER_BUTTON,
                                     ControlListModel::PLAYER_SWITCH_BUTTON
                                 }
                             }
@@ -779,6 +783,10 @@ void ControlbarProfileModel::save(bool clearDirty) const
 
     m_settings->beginGroup(groupName);
     m_settings->remove(""); // clear the group before save
+    // Terrikon: what reload() changes once is done in what is saved
+    for (const char *done : { "subtitleButtonAdded", "playerSettingsButtonAdded",
+                              "langMergedIntoSubtitles", "musicPipButtonAdded" })
+        m_settings->setValue(QLatin1String(done), true);
 
     m_settings->setValue(SETTINGS_KEY_SELECTEDPROFILE, selectedProfile());
 
@@ -846,6 +854,13 @@ bool ControlbarProfileModel::reload()
     }
 
     beginResetModel();
+
+    /* Terrikon: the bars changed below once are saved, or they would be
+     * read unchanged at the next start, the change marked as done */
+    bool migrated = false;
+    for (const char *done : { "subtitleButtonAdded", "playerSettingsButtonAdded",
+                              "langMergedIntoSubtitles", "musicPipButtonAdded" })
+        migrated = migrated || !m_settings->value(QLatin1String(done)).toBool();
 
     decltype (m_profiles) profiles;
     for (int i = 0; i < size; ++i)
@@ -959,6 +974,31 @@ bool ControlbarProfileModel::reload()
                     }
             }
 
+            /* Terrikon: music has its picture in picture too (the mini
+             * window): its bars saved without the button get it, next to
+             * the full screen or the player switch, once */
+            if (!m_settings->value(QStringLiteral("musicPipButtonAdded")).toBool()
+                && (identifier == PlayerControlbarModel::Audioplayer
+                    || identifier == PlayerControlbarModel::Miniplayer))
+            {
+                bool has = false;
+                for (const auto &list : data)
+                    has = has || list.contains(ControlListModel::COMPACT_PLAYER_BUTTON);
+                for (auto &list : data)
+                {
+                    if (has)
+                        break;
+                    int at = list.indexOf(ControlListModel::FULLSCREEN_BUTTON);
+                    if (at < 0)
+                        at = list.indexOf(ControlListModel::PLAYER_SWITCH_BUTTON);
+                    if (at >= 0)
+                    {
+                        list.insert(at, ControlListModel::COMPACT_PLAYER_BUTTON);
+                        has = true;
+                    }
+                }
+            }
+
             ptrNewProfile->setModelData(identifier, data);
             ptrNewProfile->resetDirty(); // Newly loaded model can not be dirty
         }
@@ -970,6 +1010,7 @@ bool ControlbarProfileModel::reload()
     m_settings->setValue(QStringLiteral("subtitleButtonAdded"), true);
     m_settings->setValue(QStringLiteral("playerSettingsButtonAdded"), true);
     m_settings->setValue(QStringLiteral("langMergedIntoSubtitles"), true);
+    m_settings->setValue(QStringLiteral("musicPipButtonAdded"), true);
 
     m_selectedProfile = -1;
     std::for_each(m_profiles.begin(), m_profiles.end(), [](auto i) { delete i; });
@@ -1013,6 +1054,9 @@ bool ControlbarProfileModel::reload()
         setSelectedProfile(index);
     else
         setSelectedProfile(0);
+
+    if (migrated)
+        save(false);
 
     return true;
 }

@@ -377,9 +377,18 @@ Item {
         Connections {
             target: MainCtx.intfMainWindow
             function onActiveChanged() {
-                if (MainCtx.intfMainWindow.active)
+                if (MainCtx.intfMainWindow.active) {
                     Visualizer.miniDismissed = false
+                    Visualizer.miniAsked = false
+                }
             }
+        }
+
+        // Music and video each keep their own visualization
+        Binding {
+            target: Visualizer
+            property: "forVideo"
+            value: Player.videoTracks.count > 0
         }
         Connections {
             target: Player
@@ -399,7 +408,7 @@ Item {
                 const away = window.visibility === Window.Minimized
                              || window.visibility === Window.Hidden || !window.active
                 if (away)
-                    return MainCtx.pipOnMinimizeMusic || Visualizer.miniWindow
+                    return MainCtx.pipOnMinimizeMusic || Visualizer.miniWindow || Visualizer.miniAsked
                 return Visualizer.miniWindow && !MainCtx.playerView
             }
             source: "qrc:///qt/qml/VLC/Player/MiniVisualizer.qml"

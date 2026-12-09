@@ -40,9 +40,10 @@ import VLC.Terrikon
 Window {
     id: root
 
-    readonly property int shape: Visualizer.miniShape
-    // The visualization chosen in the player, the ring when there is none
-    readonly property int chosenStyle: Visualizer.style !== 0 ? Visualizer.style : 1
+    // The visualization alone has nothing to show without one: the card
+    readonly property int shape: (Visualizer.miniShape === 3 && chosenStyle === 0) ? 0 : Visualizer.miniShape
+    // The visualization chosen in the player, none included
+    readonly property int chosenStyle: Visualizer.style
     readonly property bool hovered: hover.hovered
     readonly property bool playing: Player.playingState === Player.PLAYING_STATE_PLAYING
     readonly property url coverSource: (Player.artwork && Player.artwork.toString())
@@ -79,8 +80,25 @@ Window {
     }
 
     // The size is kept a moment after resizing stops
-    onWidthChanged: sizeSaver.restart()
-    onHeightChanged: sizeSaver.restart()
+    onWidthChanged: { sizeSaver.restart(); placeKeeper.restart() }
+    onHeightChanged: { sizeSaver.restart(); placeKeeper.restart() }
+    onXChanged: placeKeeper.restart()
+    onYChanged: placeKeeper.restart()
+
+    // Once moved or resized: whole on its screen, clear of the task bar
+    // (which would cover it otherwise), and kept there
+    Timer {
+        id: placeKeeper
+        interval: 600
+        onTriggered: {
+            const p = Visualizer.miniClamp(Qt.point(root.x, root.y), Qt.size(root.width, root.height))
+            if (p.x !== root.x || p.y !== root.y) {
+                root.x = p.x
+                root.y = p.y
+            }
+            Visualizer.miniPosition = p
+        }
+    }
     Timer {
         id: sizeSaver
         interval: 500
@@ -408,8 +426,44 @@ Window {
                 source: root.coverSource
             }
 
+            // The ring: around the cover cut round, over the cover darkened
+            Rectangle {
+                anchors.fill: parent
+                radius: 10
+                visible: root.chosenStyle === 1
+                color: Qt.rgba(0, 0, 0, 0.55)
+            }
+            AudioVisualizer {
+                id: cardRing
+                anchors.centerIn: parent
+                width: Math.min(parent.width, parent.height)
+                height: width
+                visible: root.chosenStyle === 1
+                style: 1
+                cover: cardRoundCover
+                color: root.accent
+                color2: root.accent2
+                gradient: Visualizer.gradient
+                byHeight: Visualizer.colorByHeight
+            }
+            Widgets.ImageExt {
+                id: cardRoundCover
+                anchors.centerIn: parent
+                visible: root.chosenStyle === 1
+                width: Math.round(Math.min(parent.width, parent.height) * 0.48)
+                height: width
+                radius: width / 2
+                scale: 1 + cardRing.level * 0.05
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                cache: false
+                sourceSize: Qt.size(640, 640)
+                source: visible ? root.coverSource : ""
+            }
+
             // The visualization along the bottom, over a shade
             Rectangle {
+                visible: root.chosenStyle > 1
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -426,12 +480,14 @@ Window {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: parent.height * 0.3
+                visible: root.chosenStyle > 1
                 fill: true
                 bottomRadius: 10
-                style: root.chosenStyle === 1 ? 6 : root.chosenStyle // no ring in a card: the line
+                style: root.chosenStyle
                 color: root.accent
                 color2: root.accent2
                 gradient: Visualizer.gradient
+                byHeight: Visualizer.colorByHeight
             }
 
             // On hover: the title, the buttons, the time
@@ -476,11 +532,12 @@ Window {
                 anchors.centerIn: parent
                 width: parent.side
                 height: parent.side
-                style: 1
+                style: root.chosenStyle !== 0 ? 1 : 0 // round: a ring, if any
                 cover: roundCover
                 color: root.accent
                 color2: root.accent2
                 gradient: Visualizer.gradient
+                byHeight: Visualizer.colorByHeight
             }
 
             Rectangle {
@@ -547,19 +604,36 @@ Window {
                 anchors.margins: 4
                 opacity: 0.45
                 fill: true
-                style: root.chosenStyle === 1 ? 5 : root.chosenStyle // no ring in a strip: the mirror
+                visible: root.chosenStyle > 1
+                style: root.chosenStyle
                 color: root.accent
                 color2: root.accent2
                 gradient: Visualizer.gradient
+                byHeight: Visualizer.colorByHeight
+            }
+            // the ring around the cover, made round and smaller for it
+            AudioVisualizer {
+                id: stripRing
+                visible: root.chosenStyle === 1
+                anchors.centerIn: stripCover
+                width: parent.height
+                height: width
+                style: 1
+                cover: stripCover
+                color: root.accent
+                color2: root.accent2
+                gradient: Visualizer.gradient
+                byHeight: Visualizer.colorByHeight
             }
             Widgets.ImageExt {
                 id: stripCover
+                readonly property bool round: root.chosenStyle === 1
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: 8
-                width: parent.height - 16
+                anchors.leftMargin: round ? parent.height * 0.25 + 4 : 8
+                width: round ? Math.round(parent.height * 0.5) : parent.height - 16
                 height: width
-                radius: 6
+                radius: round ? width / 2 : 6
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 cache: false
@@ -576,7 +650,7 @@ Window {
             Titles {
                 anchors.left: stripCover.right
                 anchors.right: stripControls.left
-                anchors.leftMargin: 10
+                anchors.leftMargin: stripCover.round ? parent.height * 0.25 + 6 : 10
                 anchors.rightMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
                 size: Math.max(10, Math.min(15, root.height / 5.5))
@@ -613,6 +687,7 @@ Window {
                 color: root.accent
                 color2: root.accent2
                 gradient: Visualizer.gradient
+                byHeight: Visualizer.colorByHeight
             }
         }
     }

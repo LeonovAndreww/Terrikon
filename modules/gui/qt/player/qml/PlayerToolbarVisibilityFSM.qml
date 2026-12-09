@@ -55,12 +55,17 @@ FSM {
     signal forceUnlock()
     signal timeout()
     signal updateVideoEmbed()
+    // Terrikon: hide the toolbars now, until the mouse moves
+    signal hideNow()
  
     //exposed internal states
     property alias isVisible: fsmVisible.active
 
     property int lockCount: 0 // Track the number of locks
     property int timeoutDuration: MainCtx.mouseHideTimeout
+    // Terrikon: the toolbars hide by themselves in a video, and in music
+    // when asked to (the player settings)
+    property bool hidesItself: MainCtx.hasEmbededVideo
 
     initialState: ((Player.isInteractive && MainCtx.hasEmbededVideo))
                   ? fsmHidden : fsmVisible
@@ -73,17 +78,24 @@ FSM {
         timeout: fsm.timeout,
         unlock: fsm.unlock,
         updateVideoEmbed: fsm.updateVideoEmbed,
+        hideNow: fsm.hideNow,
     })
  
     FSMState {
         id: fsmVisible
 
         initialState: fsmNormalVisible
+
+        transitions: ({
+            hideNow: {
+                target: fsmHidden
+            }
+        })
  
         FSMState {
             id: fsmNormalVisible
 
-            initialState: MainCtx.hasEmbededVideo ? fsmVideoMode : fsmAudioMode
+            initialState: fsm.hidesItself ? fsmVideoMode : fsmAudioMode
  
             transitions: ({
                 lock: {
@@ -97,7 +109,7 @@ FSM {
  
                 transitions: ({
                     updateVideoEmbed: {
-                        guard: () => MainCtx.hasEmbededVideo,
+                        guard: () => fsm.hidesItself,
                         target: fsmVideoMode
                     }
                 })
@@ -119,7 +131,7 @@ FSM {
  
                 transitions: ({
                     updateVideoEmbed: {
-                        guard: () => !MainCtx.hasEmbededVideo,
+                        guard: () => !fsm.hidesItself,
                         target: fsmAudioMode
                     },
                     askShow: {
@@ -193,7 +205,7 @@ FSM {
                 target: fsmVisible
             },
             updateVideoEmbed: {
-                guard: () => !MainCtx.hasEmbededVideo,
+                guard: () => !fsm.hidesItself,
                 target: fsmVisible
             },
         })
