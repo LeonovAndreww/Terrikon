@@ -37,6 +37,10 @@ function Start-Tk([string]$File, [switch]$RealProfile, [string[]]$ExtraArgs = @(
     $exe = if ($RealProfile) { "$script:Installed\terrikon.exe" } else { if (-not (Test-Path $script:Exe)) { Sync-TkCopy }; $script:Exe }
     # the interface driven by Send-TkUi (terrikon/automation.cpp)
     $env:TERRIKON_AUTOMATION = '4213'
+    $token = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($token) } finally { $rng.Dispose() }
+    $env:TERRIKON_AUTOMATION_TOKEN = [BitConverter]::ToString($token).Replace('-', '')
     Start-Process $exe -WorkingDirectory (Split-Path $exe) -ArgumentList (@(
         '--no-qt-video-autoresize', '--extraintf=rc', '--rc-host=127.0.0.1:4212', '--rc-quiet',
         '--file-logging', '--log-verbose=1', "--logfile=$script:Log") + $ExtraArgs) | Out-Null
@@ -78,13 +82,15 @@ function Send-TkUi([string[]]$Commands, [switch]$Raw) {
                     $script:Ui = $c
                     $script:UiW = New-Object IO.StreamWriter($s, (New-Object Text.UTF8Encoding $false)); $script:UiW.AutoFlush = $true
                     $script:UiR = New-Object IO.StreamReader($s, [Text.Encoding]::UTF8)
+                    $script:UiW.WriteLine("auth $env:TERRIKON_AUTOMATION_TOKEN")
+                    if (-not ($script:UiR.ReadLine() | ConvertFrom-Json).ok) { throw 'authentication failed' }
                 }
                 $script:UiW.WriteLine($cmd)
                 $line = $script:UiR.ReadLine()
                 if ($null -eq $line) { throw 'closed' }
                 if ($Raw) { $line } else { $line | ConvertFrom-Json }
                 break
-            } catch { $script:Ui = $null }
+            } catch { if ($script:Ui) { $script:Ui.Close() }; $script:Ui = $null }
         }
     }
     $answers

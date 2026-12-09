@@ -14,7 +14,7 @@ qt_link_args = [gc_sections_linkargs]
 qt6_dep = dependency('qt6',
     version: '>=6.8',
     modules: [
-        'Core', 'Gui', 'Widgets', 'Qml',
+        'Core', 'Gui', 'Network', 'Widgets', 'Qml',
         'Quick', 'QuickControls2'
         ],
     private_headers: true,

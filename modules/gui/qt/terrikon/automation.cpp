@@ -24,7 +24,6 @@
 #include "automation.hpp"
 
 #include <vlc_common.h>
-#include <vlc_network.h>
 #include <vlc_player.h>
 #include <vlc_input_item.h>
 #include <vlc_interface.h>
@@ -63,23 +62,19 @@
 #include <QRegularExpression>
 #include <QWheelEvent>
 #include <QWidget>
+#include <QHostAddress>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTimer>
 #include <QWindow>
 
 #include <algorithm>
-#include <atomic>
-#include <condition_variable>
-#include <mutex>
-#include <thread>
 
 namespace terrikon {
 
 struct Automation::Private
 {
     qt_intf_t *intf = nullptr;
-    int listenFd = -1;
-    std::atomic<int> clientFd{-1};
-    std::atomic<bool> stopping{false};
-    std::thread thread;
     /* the items of the last listing, for "ref:N" */
     QVector<QPointer<QObject>> refs;
     int window = -1;
@@ -755,99 +750,110 @@ Automation::Automation(qt_intf_t *intf, QObject *parent)
 
 Automation::~Automation()
 {
-    d->stopping = true;
-    /* shutdown() first: on Linux, closing a socket does not wake a thread
-     * blocked in accept() or recv() on it, and the join below never ends */
-    if (int fd = d->clientFd.exchange(-1); fd >= 0)
-    {
-        shutdown(fd, SHUT_RDWR);
-        net_Close(fd);
-    }
-    if (d->listenFd >= 0)
-    {
-        shutdown(d->listenFd, SHUT_RDWR);
-        net_Close(d->listenFd);
-    }
-    if (d->thread.joinable())
-        d->thread.join();
     delete d;
 }
 
 void Automation::install(qt_intf_t *intf, QGuiApplication &app)
 {
-    const QByteArray port = qgetenv("TERRIKON_AUTOMATION");
-    if (port.isEmpty() || port.toInt() <= 0)
+    bool validPort = false;
+    const int port = qgetenv("TERRIKON_AUTOMATION").toInt(&validPort);
+    if (!validPort || port < 1 || port > 65535)
         return;
 
-    int fd = vlc_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP, false);
-    if (fd < 0)
-        return;
-    struct sockaddr_in addr = {};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port.toInt());
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); /* never from elsewhere */
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 4) != 0)
+    const QByteArray token = qgetenv("TERRIKON_AUTOMATION_TOKEN");
+    static const QRegularExpression tokenFormat(QStringLiteral("^[a-fA-F0-9]{32,128}$"));
+    if (!tokenFormat.match(QString::fromLatin1(token)).hasMatch())
     {
-        msg_Warn(intf->intf, "automation: cannot listen on port %s", port.constData());
-        net_Close(fd);
+        msg_Warn(intf->intf, "automation disabled: set TERRIKON_AUTOMATION_TOKEN to a random hex token");
         return;
     }
-    msg_Info(intf->intf, "automation on 127.0.0.1:%s", port.constData());
-
     auto *self = new Automation(intf, &app);
-    Private *d = self->d;
-    d->listenFd = fd;
-    d->thread = std::thread([self, d] {
-        for (;;)
-        {
-            int client = accept(d->listenFd, nullptr, nullptr);
-            if (client < 0 || d->stopping)
-                return;
-            d->clientFd = client;
-            QByteArray pending;
-            char buf[4096];
-            for (;;)
-            {
-                const int n = recv(client, buf, sizeof(buf), 0);
-                if (n <= 0 || d->stopping)
-                    break;
-                pending.append(buf, n);
-                int eol;
-                while ((eol = pending.indexOf('\n')) >= 0)
-                {
-                    const QString line = QString::fromUtf8(pending.left(eol)).trimmed();
-                    pending.remove(0, eol + 1);
-                    if (line.isEmpty())
-                        continue;
+    auto *server = new QTcpServer(self);
+    server->setMaxPendingConnections(8);
+    if (!server->listen(QHostAddress::LocalHost, quint16(port)))
+    {
+        msg_Warn(intf->intf, "automation: cannot listen on port %d", port);
+        delete self;
+        return;
+    }
+    msg_Info(intf->intf, "automation on 127.0.0.1:%d", port);
 
-                    /* on the interface thread; given up when closing */
-                    struct Call { std::mutex lock; std::condition_variable done; bool finished = false; QByteArray reply; };
-                    auto call = std::make_shared<Call>();
-                    QMetaObject::invokeMethod(self, [d, line, call] {
-                        QJsonObject r;
-                        try { r = Commands(d).run(line); }
-                        catch (...) { r = error(QStringLiteral("failed")); }
-                        std::lock_guard<std::mutex> lock(call->lock);
-                        call->reply = QJsonDocument(r).toJson(QJsonDocument::Compact);
-                        call->finished = true;
-                        call->done.notify_one();
-                    }, Qt::QueuedConnection);
-                    std::unique_lock<std::mutex> lock(call->lock);
-                    while (!call->finished && !d->stopping)
-                        call->done.wait_for(lock, std::chrono::milliseconds(100));
-                    if (d->stopping)
-                        break;
-                    QByteArray reply = call->reply + '\n';
-                    send(client, reply.constData(), reply.size(), 0);
-                }
-                if (d->stopping)
-                    break;
-            }
-            if (int fd = d->clientFd.exchange(-1); fd >= 0)
-                net_Close(fd);
-            if (d->stopping)
-                return;
+    connect(&app, &QCoreApplication::aboutToQuit, self, [server] {
+        server->close();
+        for (auto *client : server->findChildren<QTcpSocket *>())
+            client->abort();
+    });
+    connect(server, &QTcpServer::newConnection, self, [self, server, token] {
+        constexpr qint64 maxLine = 64 * 1024;
+        constexpr qint64 maxQueuedReply = 4 * 1024 * 1024;
+        auto *client = server->nextPendingConnection();
+        if (!client)
+            return;
+        if (server->findChildren<QTcpSocket *>().size() > 8)
+        {
+            client->abort();
+            client->deleteLater();
+            return;
         }
+        client->setReadBufferSize(maxLine + 1);
+        connect(client, &QTcpSocket::disconnected, client, &QObject::deleteLater);
+        auto *idle = new QTimer(client);
+        idle->setSingleShot(true);
+        idle->setInterval(5000);
+        connect(idle, &QTimer::timeout, client, &QTcpSocket::abort);
+        idle->start();
+
+        connect(client, &QTcpSocket::readyRead, self,
+            [self, client, token, idle, authenticated = false, dispatching = false]() mutable {
+            if (dispatching)
+                return;
+            dispatching = true;
+            while (client->canReadLine() && client->state() == QAbstractSocket::ConnectedState)
+            {
+                QByteArray line = client->readLine(maxLine + 1);
+                if (!line.endsWith('\n') || client->bytesToWrite() > maxQueuedReply)
+                {
+                    client->abort();
+                    break;
+                }
+                line = line.trimmed();
+                if (!authenticated)
+                {
+                    if (line != QByteArrayLiteral("auth ") + token)
+                    {
+                        client->write("{\"error\":\"authentication required\"}\n");
+                        client->disconnectFromHost();
+                        break;
+                    }
+                    authenticated = true;
+                    idle->setInterval(60000);
+                    idle->start();
+                    client->write("{\"ok\":true}\n");
+                    continue;
+                }
+                idle->start();
+                if (line.isEmpty())
+                    continue;
+                /* A command can run a nested event loop; the peer may have
+                 * disconnected and been destroyed by the time it returns. */
+                QPointer<QTcpSocket> alive(client);
+                QJsonObject response;
+                try { response = Commands(self->d).run(QString::fromUtf8(line)); }
+                catch (...) { response = error(QStringLiteral("failed")); }
+                if (!alive)
+                    return;
+                QByteArray reply = QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n';
+                if (reply.size() > maxQueuedReply - client->bytesToWrite())
+                {
+                    client->abort();
+                    break;
+                }
+                client->write(reply);
+            }
+            if (client->bytesAvailable() > maxLine)
+                client->abort();
+            dispatching = false;
+        });
     });
 }
 
