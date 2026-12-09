@@ -22,6 +22,7 @@
 #endif
 
 #include "moment_marks.hpp"
+#include "qt.hpp"
 #include "media_tools.hpp"
 
 #include <vlc_common.h>
@@ -33,6 +34,8 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMessageBox>
+#include <QApplication>
 #include <QSaveFile>
 
 #include <algorithm>
@@ -103,64 +106,66 @@ void MomentMarks::loadFile(const QString &file)
     emit changed();
 }
 
-void MomentMarks::save() const
+/* Save a complete new state before changing what the player displays.
+ * This also handles deletion of the last mark as an atomic write. */
+bool MomentMarks::save(const QVector<double> &times) const
 {
     if (m_file.isEmpty())
-        return;
-
-    if (m_times.isEmpty())
-    {
-        QFile::remove(m_file);
-        return;
-    }
-
-    QDir().mkpath(QFileInfo(m_file).absolutePath());
+        return false;
+    if (!QDir().mkpath(QFileInfo(m_file).absolutePath()))
+        return false;
     QJsonArray array;
-    for (double time : m_times)
+    for (double time : times)
         array.append(time);
-
-    /* Written aside and renamed, so a crash never leaves half a file */
+    const QByteArray data = QJsonDocument(array).toJson(QJsonDocument::Compact);
     QSaveFile out(m_file);
-    if (out.open(QIODevice::WriteOnly))
-    {
-        out.write(QJsonDocument(array).toJson(QJsonDocument::Compact));
-        out.commit();
-    }
+    return out.open(QIODevice::WriteOnly) && out.write(data) == data.size() && out.commit();
 }
 
-void MomentMarks::toggle(double seconds)
+bool MomentMarks::persist(QVector<double> times)
 {
-    if (m_file.isEmpty() || seconds < 0.)
-        return;
+    if (!save(times))
+    {
+        auto *box = new QMessageBox(QMessageBox::Warning, qtr("Bookmarks"),
+            qtr("The bookmarks could not be saved. No changes were made."),
+            QMessageBox::Ok, QApplication::activeWindow());
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+        return false;
+    }
+    m_times = std::move(times);
+    emit changed();
+    return true;
+}
 
-    auto near = std::find_if(m_times.begin(), m_times.end(), [seconds](double time) {
+bool MomentMarks::toggle(double seconds)
+{
+    if (m_file.isEmpty() || !std::isfinite(seconds) || seconds < 0.)
+        return false;
+
+    auto times = m_times;
+    const auto near = std::find_if(times.begin(), times.end(), [seconds](double time) {
         return std::abs(time - seconds) < sameMoment;
     });
-    if (near != m_times.end())
-        m_times.erase(near);
+    if (near != times.end())
+        times.erase(near);
     else
-        m_times.insert(std::lower_bound(m_times.begin(), m_times.end(), seconds), seconds);
-
-    save();
-    emit changed();
+        times.insert(std::lower_bound(times.begin(), times.end(), seconds), seconds);
+    return persist(std::move(times));
 }
 
-void MomentMarks::removeAt(int index)
+bool MomentMarks::removeAt(int index)
 {
     if (index < 0 || index >= m_times.size())
-        return;
-    m_times.remove(index);
-    save();
-    emit changed();
+        return false;
+    auto times = m_times;
+    times.remove(index);
+    return persist(std::move(times));
 }
 
-void MomentMarks::clearAll()
+bool MomentMarks::clearAll()
 {
-    if (m_times.isEmpty())
-        return;
-    m_times.clear();
-    save();
-    emit changed();
+    return m_times.isEmpty() || persist({});
 }
 
 double MomentMarks::snap(double seconds, double tolerance) const

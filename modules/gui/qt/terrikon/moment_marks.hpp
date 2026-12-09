@@ -48,9 +48,9 @@ public:
     Q_INVOKABLE void loadUrl(const QUrl &url);
 
     /* Adds a mark at "seconds", or removes the one already there */
-    Q_INVOKABLE void toggle(double seconds);
-    Q_INVOKABLE void removeAt(int index);
-    Q_INVOKABLE void clearAll();
+    Q_INVOKABLE bool toggle(double seconds);
+    Q_INVOKABLE bool removeAt(int index);
+    Q_INVOKABLE bool clearAll();
 
     /* The mark within "tolerance" of "seconds" if any, else "seconds" */
     Q_INVOKABLE double snap(double seconds, double tolerance) const;
@@ -67,7 +67,8 @@ signals:
     void changed();
 
 private:
-    void save() const;
+    bool save(const QVector<double> &times) const;
+    bool persist(QVector<double> times);
     void loadFile(const QString &file);
 
     QString m_file; /* where the marks of the current media are stored */
