@@ -298,13 +298,13 @@ libqt_plugin_la_SOURCES = \
 	terrikon/video_preview.cpp terrikon/video_preview.hpp \
 	terrikon/link_resolver.cpp terrikon/link_resolver.hpp \
 	terrikon/clip_selection.cpp terrikon/clip_selection.hpp \
+	terrikon/clip_packets.hpp \
 	terrikon/compact_player.cpp terrikon/compact_player.hpp \
 	terrikon/media_folders.cpp terrikon/media_folders.hpp \
 	terrikon/explorer_order.cpp terrikon/explorer_order.hpp \
 	terrikon/lyrics_finder.cpp terrikon/lyrics_finder.hpp \
 	terrikon/folder_tree.cpp terrikon/folder_tree.hpp \
 	terrikon/media_tools.cpp terrikon/media_tools.hpp \
-	terrikon/clip_packets.hpp \
 	terrikon/moment_marks.cpp terrikon/moment_marks.hpp \
 	terrikon/selftest.cpp terrikon/selftest.hpp \
 	terrikon/subtitle_style.cpp terrikon/subtitle_style.hpp \
