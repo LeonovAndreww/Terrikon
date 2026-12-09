@@ -358,7 +358,7 @@ void Components::install(const QString &id)
     /* curl's meter: "% Total % Received ...", rows rewritten after \r */
     connect(curl, &QProcess::readyReadStandardError, this, [this, id, curl] {
         const QString text = QString::fromUtf8(curl->readAllStandardError());
-        curl->setProperty("log", QVariant((curl->property("log").toString() + text).right(8192)));
+        curl->setProperty("log", QVariant(QString(curl->property("log").toString() + text).right(8192)));
         const QStringList rows = text.split(QRegularExpression(QStringLiteral("[\\r\\n]")), Qt::SkipEmptyParts);
         for (auto it = rows.crbegin(); it != rows.crend(); ++it)
         {
