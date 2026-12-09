@@ -31,4 +31,23 @@ int main()
     // A selected group that contributes several entries starts at its first one.
     assert(resolve({{1, 2}, {}, {3, 4}, {5}}, 2, media) == 2);
     assert((media == std::vector<int>{1, 2, 3, 4, 5}));
+
+    using Rows = std::vector<std::optional<int>>;
+    const auto resolveIds = [](const Rows &rows, int selected, int expected, std::vector<int> &out) {
+        return terrikon::appendSelectedQueueIds(static_cast<int>(rows.size()), selected, expected, out,
+            [&rows](int i) { return rows[i]; }, [](int id) { return id; });
+    };
+    std::vector<int> staged;
+
+    // Removing a middle relation shifts a different song into the old row.
+    assert(!resolveIds({10, 30, 40}, 1, 20, staged) && staged.empty());
+    assert(!resolveIds({10, std::nullopt, 40}, 1, 20, staged) && staged.empty());
+    assert(!resolveIds({10, 20}, 2, 30, staged) && staged.empty());
+
+    // Do not search for a matching duplicate at a different position.
+    assert(!resolveIds({20, 30, 40}, 1, 20, staged) && staged.empty());
+
+    // Preserve the second occurrence and skip unavailable neighboring rows.
+    assert(resolveIds({20, std::nullopt, 20, 40}, 2, 20, staged) == 1);
+    assert((staged == std::vector<int>{20, 20, 40}));
 }

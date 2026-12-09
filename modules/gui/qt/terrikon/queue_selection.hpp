@@ -50,5 +50,21 @@ std::optional<int> appendSelectedQueue(int count, int selected, Output &out, App
     return start;
 }
 
+// Rows in the view can outlive a change to the underlying query. Match the
+// displayed identity at the same position; searching elsewhere would pick
+// a different occurrence when the playlist contains duplicate media.
+template<class Id, class Output, class IdAt, class ToValue>
+std::optional<int> appendSelectedQueueIds(int count, int selected, const Id &expected,
+                                          Output &out, IdAt idAt, ToValue toValue)
+{
+    if (selected < 0 || selected >= count || idAt(selected) != expected)
+        return std::nullopt;
+
+    return appendSelectedQueue(count, selected, out, [&](int i, Output &target) {
+        if (auto id = idAt(i))
+            target.push_back(toValue(*id));
+    });
+}
+
 }
 #endif

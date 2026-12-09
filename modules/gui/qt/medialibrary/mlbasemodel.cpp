@@ -366,20 +366,29 @@ void MLBaseModel::playFrom(int row)
     const int count = rowCount();
     if (row < 0 || row >= count)
         return;
+    // Capture what was displayed before a fresh positional query can see a
+    // different row. A cache miss cannot safely identify the user's selection.
+    const auto *selected = itemCache(row);
+    if (!selected || !selected->getId().isValid())
+        return;
+
     QVector<int> indx(count);
     std::iota(indx.begin(), indx.end(), 0);
 
-    ItemCallback play = [this, row](quint64, std::vector<std::unique_ptr<MLItem>> &items)
+    ItemCallback play = [this, row, expected = selected->getId()](quint64,
+                                                                 std::vector<std::unique_ptr<MLItem>> &items)
     {
         if (!m_mediaLib)
             return;
 
         QVariantList ids;
-        const auto start = terrikon::appendSelectedQueue(static_cast<int>(items.size()), row, ids,
-            [&items](int i, QVariantList &out) {
-                if (items[i])
-                    out << QVariant::fromValue(items[i]->getId());
-            });
+        const auto start = terrikon::appendSelectedQueueIds(static_cast<int>(items.size()), row, expected, ids,
+            [&items](int i) -> std::optional<MLItemId> {
+                if (!items[i])
+                    return std::nullopt;
+                return items[i]->getId();
+            },
+            [](const MLItemId &id) { return QVariant::fromValue(id); });
         if (start)
             m_mediaLib->playFrom(ids, *start);
     };
