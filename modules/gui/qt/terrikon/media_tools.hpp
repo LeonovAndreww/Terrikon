@@ -35,6 +35,7 @@ class QTemporaryDir;
 
 #include <QCoreApplication>
 #include <QPointer>
+#include "worker_reply.hpp"
 #include <QHash>
 #include <thread>
 
@@ -66,14 +67,10 @@ bool writableSoon(const QString &file, const QString &folder);
 template<class Work, class Done>
 void offThread(QObject *context, Work work, Done done)
 {
-    QPointer<QObject> ctx(context);
+    auto *receiver = new WorkerReply(context);
     keepPluginLoaded();
-    std::thread([ctx, work, done] {
-        auto result = work();
-        QMetaObject::invokeMethod(qApp, [ctx, done, result] {
-            if (ctx)
-                done(result);
-        }, Qt::QueuedConnection);
+    std::thread([inbox = receiver->inbox(), work, done] {
+        inbox->post(work(), done);
     }).detach();
 }
 
