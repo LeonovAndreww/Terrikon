@@ -308,6 +308,8 @@ private:
     void startPass(bool dense);
     void startQuickPass();
     void onFinished(int exitCode, QProcess::ExitStatus status);
+    void readProcessLog();
+    bool beginStage(const QString &cacheDir);
     void stop();
 
     QString m_path;
@@ -319,7 +321,11 @@ private:
     bool m_densePass = false;
     bool m_quickPass = false;
     double m_duration = 0.;
+    std::shared_ptr<QTemporaryDir> m_stage;
     QVector<double> m_quickTimes;
+    QVector<double> m_decodedTimes;
+    QByteArray m_logLine;
+    bool m_badIndex = false;
     QVector<double> m_times;
     bool m_ready = false;
     QProcess *m_process = nullptr;

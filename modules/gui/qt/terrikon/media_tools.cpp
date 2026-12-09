@@ -49,10 +49,13 @@
 #include "clip_packets.hpp"
 #include <QMutex>
 #include <QWaitCondition>
+#include <QLockFile>
+#include "thumbnail_index.hpp"
 #include <QTextStream>
 #include <QUrl>
 
 #include <algorithm>
+#include <utility>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -1440,11 +1443,19 @@ void ThumbnailStrip::stop()
 {
     if (!m_process)
         return;
-    m_process->disconnect(this);
-    m_process->kill();
-    m_process->waitForFinished(2000);
-    m_process->deleteLater();
-    m_process = nullptr;
+    auto *process = std::exchange(m_process, nullptr);
+    process->disconnect(this);
+    auto stage = std::move(m_stage);
+    if (process->state() == QProcess::NotRunning)
+    {
+        process->deleteLater();
+        return;
+    }
+    /* Keep private sheets alive until the old writer actually exits.
+     * Changing media never waits for a process blocked on its input. */
+    connect(process, &QProcess::finished, process, [process, stage] { process->deleteLater(); });
+    connect(process, &QProcess::readyReadStandardError, process, [process] { process->readAllStandardError(); });
+    process->kill();
 }
 
 void ThumbnailStrip::clear()
@@ -1476,7 +1487,7 @@ void ThumbnailStrip::load(const QString &path)
     m_path = path;
     const quint64 load = ++m_loads;
     offThread(this, [path] {
-                  return QStringList{ cacheDirFor(path, QStringLiteral("thumbnails")),
+                  return QStringList{ cacheDirFor(path, QStringLiteral("thumbnails-v2")),
                                       slowToReadThrough(path) ? QStringLiteral("1") : QString() };
               },
               [this, load](const QStringList &r) {
@@ -1501,7 +1512,7 @@ void ThumbnailStrip::loadFrom(const QString &dir)
         emit readyChanged();
         return;
     }
-    if (readIndex(m_cacheDir))
+    if (readIndex(QDir(m_cacheDir).filePath(QStringLiteral("key"))))
     {
         m_ready = true;
         emit readyChanged();
@@ -1523,36 +1534,48 @@ void ThumbnailStrip::loadFrom(const QString &dir)
         startPass(false);
 }
 
+bool ThumbnailStrip::beginStage(const QString &cacheDir)
+{
+    m_stage = std::make_shared<QTemporaryDir>(QDir(cacheDir).filePath(QStringLiteral("staging-XXXXXX")));
+    m_logLine.clear();
+    m_decodedTimes.clear();
+    m_badIndex = false;
+    return m_stage->isValid();
+}
+
 void ThumbnailStrip::startQuickPass()
 {
     const QString ffmpeg = findTool(QStringLiteral("ffmpeg"));
     if (ffmpeg.isEmpty())
         return;
-    const QString dir = quickDir(m_cacheDir);
-    QDir().mkpath(dir);
+    if (!beginStage(m_cacheDir))
+        return;
+    const QString dir = m_stage->path();
 
     /* A few frames, each read by seeking to it (no going through the file),
      * side by side in one sheet like the other passes */
     const int count = 16;
     QStringList args = { QStringLiteral("-hide_banner"), QStringLiteral("-nostdin"),
-                         QStringLiteral("-y"), QStringLiteral("-loglevel"), QStringLiteral("error") };
+                         QStringLiteral("-y"), QStringLiteral("-loglevel"), QStringLiteral("info"),
+                         QStringLiteral("-filter_complex_threads"), QStringLiteral("1") };
     QString graph;
     m_quickTimes.clear();
     for (int i = 0; i < count; ++i)
     {
         const double t = m_duration * (i + 0.5) / count;
         m_quickTimes.push_back(t);
-        args << QStringLiteral("-skip_frame") << QStringLiteral("nokey")
+        args << QStringLiteral("-threads") << QStringLiteral("1")
+             << QStringLiteral("-noaccurate_seek") << QStringLiteral("-skip_frame") << QStringLiteral("nokey")
              << QStringLiteral("-ss") << QString::number(t, 'f', 2)
              << QStringLiteral("-i") << m_path;
-        graph += QStringLiteral("[%1:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,"
+        graph += QStringLiteral("[%1:V:0]trim=end_frame=1,setpts=PTS-STARTPTS,"
                                 "scale=%2:%3:force_original_aspect_ratio=decrease,"
                                 "pad=%2:%3:(ow-iw)/2:(oh-ih)/2,setsar=1[v%1];")
                      .arg(i).arg(cellWidth).arg(cellHeight);
     }
     for (int i = 0; i < count; ++i)
         graph += QStringLiteral("[v%1]").arg(i);
-    graph += QStringLiteral("concat=n=%1:v=1:a=0,tile=%2x%3").arg(count).arg(columns).arg(rows);
+    graph += QStringLiteral("concat=n=%1:v=1:a=0,showinfo,tile=%2x%3").arg(count).arg(columns).arg(rows);
     args << QStringLiteral("-filter_complex") << graph
          << QStringLiteral("-frames:v") << QStringLiteral("1")
          << QStringLiteral("-q:v") << QStringLiteral("6")
@@ -1568,6 +1591,8 @@ void ThumbnailStrip::startQuickPass()
         a->flags |= BELOW_NORMAL_PRIORITY_CLASS;
     });
 #endif
+    m_process->setStandardOutputFile(QProcess::nullDevice());
+    connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
     connect(m_process, &QProcess::finished, this, &ThumbnailStrip::onFinished);
     m_process->start();
 }
@@ -1578,8 +1603,11 @@ void ThumbnailStrip::startPass(bool dense)
     if (ffmpeg.isEmpty())
         return;
 
-    const QString dir = dense ? denseDir(m_cacheDir) : m_cacheDir;
-    QDir().mkpath(dir);
+    if (!beginStage(m_cacheDir))
+        return;
+    const QString dir = m_stage->path();
+    const double spacing = std::max(dense ? denseSpacing : keySpacing,
+                                    m_duration > 0. ? m_duration / (thumbnailIndexLimit - 1.) : 0.);
 
     /* At most one frame per spacing, letterboxed into equal cells; showinfo
      * logs each kept frame's time in the same order as the cells */
@@ -1587,7 +1615,7 @@ void ThumbnailStrip::startPass(bool dense)
         "select='isnan(prev_selected_t)+gte(t-prev_selected_t,%1)',"
         "scale=%2:%3:force_original_aspect_ratio=decrease,"
         "pad=%2:%3:(ow-iw)/2:(oh-ih)/2,showinfo,tile=%4x%5")
-        .arg(dense ? denseSpacing : keySpacing)
+        .arg(spacing)
         .arg(cellWidth).arg(cellHeight).arg(columns).arg(rows);
 
     QStringList args = { QStringLiteral("-hide_banner"), QStringLiteral("-nostdin"),
@@ -1598,10 +1626,12 @@ void ThumbnailStrip::startPass(bool dense)
     else
         /* Key frames only: no real decoding, ready in a moment */
         args << QStringLiteral("-skip_frame") << QStringLiteral("nokey");
-    args << QStringLiteral("-i") << m_path << QStringLiteral("-an") << QStringLiteral("-sn")
+    args << QStringLiteral("-i") << m_path << QStringLiteral("-map") << QStringLiteral("0:V:0")
+         << QStringLiteral("-an") << QStringLiteral("-sn")
          << QStringLiteral("-vf") << filters
          << QStringLiteral("-fps_mode") << QStringLiteral("vfr")
          << QStringLiteral("-q:v") << QStringLiteral("5")
+         << QStringLiteral("-frames:v") << QString::number(thumbnailIndexLimit / (columns * rows))
          << QDir(dir).filePath(QStringLiteral("sheet-%03d.jpg"));
 
     m_densePass = dense;
@@ -1615,82 +1645,103 @@ void ThumbnailStrip::startPass(bool dense)
         a->flags |= BELOW_NORMAL_PRIORITY_CLASS;
     });
 #endif
+    m_process->setStandardOutputFile(QProcess::nullDevice());
+    connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
     connect(m_process, &QProcess::finished, this, &ThumbnailStrip::onFinished);
     m_process->start();
 }
 
 bool ThumbnailStrip::readIndex(const QString &dir)
 {
-    QFile index(QDir(dir).filePath(QStringLiteral("index.txt")));
-    if (!index.open(QIODevice::ReadOnly | QIODevice::Text))
-        return false;
-    QVector<double> times;
-    while (!index.atEnd())
-    {
-        bool ok = false;
-        const double time = index.readLine().trimmed().toDouble(&ok);
-        if (ok)
-            times.push_back(time);
-    }
-    if (times.isEmpty() || !QFileInfo::exists(QDir(dir).filePath(QStringLiteral("sheet-001.jpg"))))
+    const auto times = readThumbnailIndex(dir, columns * rows);
+    if (times.isEmpty())
         return false;
     m_times = times;
     m_sheetDir = dir;
     return true;
 }
 
+void ThumbnailStrip::readProcessLog()
+{
+    static const QRegularExpression ptsTime(QStringLiteral("Parsed_showinfo.*pts_time:\\s*(\\S+)"));
+    const QByteArray chunk = m_process->readAllStandardError();
+    if (m_badIndex)
+        return;
+    qsizetype start = 0;
+    while (start < chunk.size())
+    {
+        const qsizetype eol = chunk.indexOf('\n', start);
+        const qsizetype end = eol < 0 ? chunk.size() : eol;
+        if (end - start > 16384 - m_logLine.size())
+        {
+            m_badIndex = true;
+            m_logLine.clear();
+            return;
+        }
+        m_logLine.append(chunk.constData() + start, end - start);
+        if (eol < 0)
+            return;
+        if (const auto match = ptsTime.match(QString::fromLatin1(m_logLine)); match.hasMatch())
+        {
+            bool ok = false;
+            const double time = match.captured(1).toDouble(&ok);
+            if (!ok || !std::isfinite(time) || m_decodedTimes.size() >= thumbnailIndexLimit)
+            {
+                m_badIndex = true;
+                return;
+            }
+            m_decodedTimes.push_back(time);
+        }
+        m_logLine.clear();
+        start = eol + 1;
+    }
+}
+
 void ThumbnailStrip::onFinished(int exitCode, QProcess::ExitStatus status)
 {
-    const QString log = QString::fromUtf8(m_process->readAllStandardError());
+    const quint64 load = m_loads;
+    readProcessLog();
     m_process->deleteLater();
     m_process = nullptr;
-    if (m_quickPass)
-    {
-        m_quickPass = false;
-        const QString dir = quickDir(m_cacheDir);
-        if (status == QProcess::NormalExit && exitCode == 0)
-        {
-            QFile index(QDir(dir).filePath(QStringLiteral("index.txt")));
-            if (index.open(QIODevice::WriteOnly | QIODevice::Text))
-            {
-                QTextStream out(&index);
-                for (double t : m_quickTimes)
-                    out << t << '\n';
-                index.close();
-                if (readIndex(dir))
-                {
-                    m_ready = true;
-                    emit readyChanged();
-                }
-            }
-        }
-        /* then the key frames, finer: not through a slow share */
-        if (!m_slow)
-            startPass(false);
-        return;
-    }
-    if (status != QProcess::NormalExit || exitCode != 0)
-        return;
-
+    const auto stage = std::move(m_stage);
+    const bool quick = m_quickPass;
     const bool dense = m_densePass;
-    const QString dir = dense ? denseDir(m_cacheDir) : m_cacheDir;
-    static const QRegularExpression ptsTime(QStringLiteral("Parsed_showinfo.*pts_time:\\s*([-\\d.]+)"));
-    QFile index(QDir(dir).filePath(QStringLiteral("index.txt")));
-    if (!index.open(QIODevice::WriteOnly | QIODevice::Text))
-        return;
-    QTextStream out(&index);
-    for (auto it = ptsTime.globalMatch(log); it.hasNext(); )
-        out << it.next().captured(1) << '\n';
-    index.close();
+    m_quickPass = false;
+    const QString dir = quick ? quickDir(m_cacheDir) : dense ? denseDir(m_cacheDir)
+                      : QDir(m_cacheDir).filePath(QStringLiteral("key"));
 
-    if (readIndex(dir))
+    QVector<double> times = quick ? m_quickTimes : m_decodedTimes;
+    /* A partial quick pass cannot tell which original seeks supplied frames. */
+    if (stage && !m_badIndex && status == QProcess::NormalExit && exitCode == 0
+            && (!quick || m_decodedTimes.size() == times.size())
+            && writeThumbnailIndex(stage->path(), times, columns * rows))
     {
-        /* Also sent when the dense set replaces the quick one, so frames
-         * asked for again come from it */
-        m_ready = true;
-        emit readyChanged();
+        /* Stage and cache live on the same volume. Other windows may have
+         * prepared the same pass; the first complete cache wins. */
+        QLockFile lock(dir + QStringLiteral(".lock"));
+        if (lock.tryLock(0) && !readIndex(dir))
+        {
+            // A directory without a complete index is never used by a reader.
+            if (QFileInfo::exists(dir) && !QFileInfo(dir).isSymLink())
+            {
+                QTemporaryDir corrupt(QDir(m_cacheDir).filePath(QStringLiteral("corrupt-XXXXXX")));
+                if (corrupt.isValid())
+                    QDir().rename(dir, corrupt.filePath(QStringLiteral("entry")));
+            }
+            if (QDir().rename(stage->path(), dir))
+                stage->setAutoRemove(false);
+        }
+        if (readIndex(dir))
+        {
+            m_ready = true;
+            emit readyChanged();
+        }
     }
-    if (!dense && !m_keyFramesOnly)
+    if (load != m_loads)
+        return;
+    if (quick && !m_slow)
+        startPass(false);
+    else if (!quick && !dense && !m_keyFramesOnly && status == QProcess::NormalExit && exitCode == 0)
         startPass(true);
 }
 
