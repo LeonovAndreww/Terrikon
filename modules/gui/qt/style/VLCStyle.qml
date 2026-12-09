@@ -212,7 +212,8 @@ QtObject {
 
     readonly property int artistGridCover_radius: MainCtx.dp(90, scale)
 
-    readonly property real mainView_topLeftRadius: MainCtx.dp(8, scale)
+    // Terrikon: square, as the side bar and the top bar around it
+    readonly property real mainView_topLeftRadius: 0
 
     //GridItem
     readonly property int gridItemTitle_topMargin: margin_xsmall + margin_xxxsmall
