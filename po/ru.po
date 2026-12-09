@@ -43941,28 +43941,28 @@ msgid "watched %1"
 msgstr "просмотрено %1"
 
 #: terrikon
-msgid "See-through parts: these menus, messages over the video"
-msgstr "Полупрозрачное (меню, сообщения)"
+msgid "See-through parts: messages over the video"
+msgstr "Полупрозрачное (сообщения поверх видео)"
 
 #: terrikon
-msgid "Solid parts: the queue, the clip panel"
-msgstr "Сплошное (очередь, клип)"
+msgid "Solid parts: menus, the queue, the clip panel"
+msgstr "Сплошное (меню, очередь, клип)"
 
 #: terrikon
 msgid "Opacity of the see-through parts of the player"
 msgstr "Непрозрачность полупрозрачных частей плеера"
 
 #: terrikon
-msgid "How opaque the menus over the video and the messages on it are."
-msgstr "Насколько непрозрачны меню поверх видео и сообщения на нём."
+msgid "How opaque the messages over the video are."
+msgstr "Насколько непрозрачны сообщения поверх видео."
 
 #: terrikon
 msgid "Opacity of the solid parts of the player"
 msgstr "Непрозрачность сплошных частей плеера"
 
 #: terrikon
-msgid "How opaque the queue and the clip panel over the video are."
-msgstr "Насколько непрозрачны очередь и панель клипа поверх видео."
+msgid "How opaque the menus of the player, the queue and the clip panel are."
+msgstr "Насколько непрозрачны меню плеера, очередь и панель клипа."
 
 #: terrikon
 msgid "Ring around the cover"
@@ -44654,3 +44654,23 @@ msgstr "Задержка звука %1"
 #: modules/gui/qt/player/qml/PlayerView.qml
 msgid "Subtitle delay %1"
 msgstr "Задержка субтитров %1"
+
+#: terrikon
+msgid "Cover colour by height"
+msgstr "цвет обложки по высоте"
+
+#: terrikon
+msgid "Cards under the cover"
+msgstr "Карточки под обложкой"
+
+#: terrikon
+msgid "Hide the interface"
+msgstr "Скрыть интерфейс"
+
+#: terrikon
+msgid "Hide the interface by itself"
+msgstr "Скрывать интерфейс сам"
+
+#: terrikon
+msgid "Manage"
+msgstr "Управление"
