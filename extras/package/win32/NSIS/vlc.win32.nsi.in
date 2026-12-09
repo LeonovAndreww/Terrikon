@@ -632,13 +632,6 @@ Function PageSkipPre
   ${EndIf}
 FunctionEnd
 
-;;; Used during upgrade to skip most pages
-Function PageFastUpdatePre
-  ${If} $PerformUpdate == 1
-    Abort
-  ${EndIf}
-FunctionEnd
-
 Function PageComponentsPre
   ClearErrors
   ReadRegStr $0 ${MEMENTO_REGISTRY_ROOT} `${MEMENTO_REGISTRY_KEY}` MementoSectionUsed
