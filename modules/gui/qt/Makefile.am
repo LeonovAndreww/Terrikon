@@ -310,6 +310,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/window_theme.cpp terrikon/window_theme.hpp \
 	terrikon/terrikon_actions.cpp terrikon/terrikon_actions.hpp \
 	terrikon/waveform_view.cpp terrikon/waveform_view.hpp \
+	terrikon/thumbnail_index.hpp \
 	player/delay_estimator.cpp \
 	player/delay_estimator.hpp \
 	player/player_controller.cpp player/player_controller.hpp player/player_controller_p.hpp \

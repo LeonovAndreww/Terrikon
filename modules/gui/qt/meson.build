@@ -464,6 +464,7 @@ qt_plugin_sources = files(
     'terrikon/terrikon_actions.cpp',
     'terrikon/terrikon_actions.hpp',
     'terrikon/waveform_view.cpp',
+    'terrikon/thumbnail_index.hpp',
     'terrikon/waveform_view.hpp',
     'player/player_controller.cpp',
     'player/player_controller.hpp',
