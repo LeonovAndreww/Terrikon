@@ -29,11 +29,9 @@
 #include <QProcess>
 #include <QDesktopServices>
 #include <QDir>
-#include <thread>
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QMimeData>
-#include <QPointer>
 #include <QMenu>
 #include <QDirIterator>
 #include <QFileDialog>
@@ -183,26 +181,17 @@ void MediaFolders::requestSuggestions(const QStringList &have)
         return;
     }
     m_suggestBusy = true;
-    QPointer<MediaFolders> self(this);
-    /* the thread may outlive the interface: the code it comes back to stays */
-    terrikon::keepPluginLoaded();
-    std::thread([self, have, serial] {
-        const QVariantList found = collectSuggestions(have);
-        /* back on the interface thread, if it is still there */
-        QMetaObject::invokeMethod(qApp, [self, found, serial] {
-            if (!self)
-                return;
-            self->m_suggestBusy = false;
-            if (self->m_suggestAgain)
-            {
-                self->m_suggestAgain = false;
-                --self->m_suggestSerial;
-                self->requestSuggestions(self->m_suggestHave);
-            }
-            else if (serial == self->m_suggestSerial)
-                emit self->suggestionsReady(found);
-        }, Qt::QueuedConnection);
-    }).detach();
+    offThread(this, [have] { return collectSuggestions(have); },
+              [this, serial](const QVariantList &found) {
+        m_suggestBusy = false;
+        if (m_suggestAgain)
+        {
+            m_suggestAgain = false;
+            requestSuggestions(m_suggestHave);
+        }
+        else if (serial == m_suggestSerial)
+            emit suggestionsReady(found);
+    });
 }
 
 static QVariantList collectSuggestions(const QStringList &have)
@@ -281,9 +270,7 @@ void MediaFolders::revealFile(const QUrl &url) const
 
 void MediaFolders::classifyDrop(const QVariantList &urls)
 {
-    QPointer<MediaFolders> self(this);
-    terrikon::keepPluginLoaded();
-    std::thread([self, urls] {
+    offThread(this, [urls] {
         QVariantList folders;
         for (const QVariant &v : urls)
         {
@@ -291,11 +278,10 @@ void MediaFolders::classifyDrop(const QVariantList &urls)
             if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isDir())
                 folders.append(v);
         }
-        QMetaObject::invokeMethod(qApp, [self, urls, folders] {
-            if (self)
-                emit self->dropClassified(urls, folders);
-        }, Qt::QueuedConnection);
-    }).detach();
+        return folders;
+    }, [this, urls](const QVariantList &folders) {
+        emit dropClassified(urls, folders);
+    });
 }
 
 int MediaFolders::askDropAction() const
