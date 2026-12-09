@@ -454,6 +454,7 @@ qt_plugin_sources = files(
     'terrikon/folder_tree.hpp',
     'terrikon/media_tools.cpp',
     'terrikon/worker_reply.hpp',
+    'terrikon/clip_packets.hpp',
     'terrikon/media_tools.hpp',
     'terrikon/moment_marks.cpp',
     'terrikon/window_theme.cpp',
