@@ -181,8 +181,14 @@ Widgets.TableViewExt {
 
     rowContextMenu: contextMenu
 
-    onActionForSelection: (selection) => model.addAndPlay(selection)
-    onItemDoubleClicked: (index, model) => MediaLib.addAndPlay(model.id)
+    // Terrikon: one song plays with the list around it in the queue
+    onActionForSelection: (selection) => {
+        if (selection.length === 1)
+            rootmodel.playFrom(selection[0].row)
+        else
+            rootmodel.addAndPlay(selection)
+    }
+    onItemDoubleClicked: (index, model) => rootmodel.playFrom(index)
     onRightClick: (_,_, globalMousePos) => {
         contextMenu.popup(selectionModel.selectedIndexes, globalMousePos)
     }

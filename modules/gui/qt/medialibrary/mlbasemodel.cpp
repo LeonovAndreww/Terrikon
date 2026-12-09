@@ -17,6 +17,7 @@
  *****************************************************************************/
 
 #include <algorithm>
+#include <numeric>
 #include <cassert>
 #include "medialib.hpp"
 #include <vlc_cxx_helpers.hpp>
@@ -354,6 +355,35 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
                        , [](const std::unique_ptr<MLItem> &item) { return item ? QVariant::fromValue(item->getId()) : QVariant {}; });
 
         m_mediaLib->addAndPlay(ids, options);
+    };
+
+    loadItems(indx, play);
+}
+
+void MLBaseModel::playFrom(int row)
+{
+    const int count = rowCount();
+    if (row < 0 || row >= count)
+        return;
+    QVector<int> indx(count);
+    std::iota(indx.begin(), indx.end(), 0);
+
+    ItemCallback play = [this, row](quint64, std::vector<std::unique_ptr<MLItem>> &items)
+    {
+        if (!m_mediaLib)
+            return;
+
+        QVariantList ids;
+        int start = 0;
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+            if (!items[i])
+                continue;
+            if (int(i) == row)
+                start = ids.size();
+            ids << QVariant::fromValue(items[i]->getId());
+        }
+        m_mediaLib->playFrom(ids, start);
     };
 
     loadItems(indx, play);

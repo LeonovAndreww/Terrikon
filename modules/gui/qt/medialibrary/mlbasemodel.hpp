@@ -104,6 +104,8 @@ public:
     void setFavoriteOnly(const bool favoriteOnly);
 
     Q_INVOKABLE void addAndPlay(const QModelIndexList &list, const QStringList &options = {});
+    /* Terrikon: the whole list in the queue, playing from this row */
+    Q_INVOKABLE void playFrom(int row);
 
     vlc_ml_sorting_criteria_t getMLSortingCriteria() const;
 

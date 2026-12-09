@@ -324,6 +324,37 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
     });
 }
 
+void MediaLib::playFrom(const QVariantList &itemIdList, int start)
+{
+    struct Context {
+        QVector<vlc::playlist::Media> medias;
+        int start = 0;
+    };
+    runOnMLThread<Context>(this,
+    //ML thread
+    [itemIdList, start]
+    (vlc_medialibrary_t* ml, Context& ctx)
+    {
+        for (int i = 0; i < itemIdList.size(); ++i)
+        {
+            if (!itemIdList[i].canConvert<MLItemId>())
+                continue;
+            if (i == start)
+                ctx.start = ctx.medias.size();
+            convertMLItemToPlaylistMedias(ml, itemIdList[i].value<MLItemId>(), {}, ctx.medias);
+        }
+    },
+    //UI thread
+    [this](quint64, Context& ctx){
+        if (ctx.medias.empty())
+            return;
+        m_playlistController->clear();
+        terrikon::LibraryAppend fromLibrary;
+        m_playlistController->append(ctx.medias, false);
+        m_playlistController->goTo(std::min<int>(ctx.start, ctx.medias.size() - 1), true);
+    });
+}
+
 void MediaLib::addAndPlay(const QString& mrl, const QStringList &options)
 {
     vlc::playlist::Media media{ mrl, mrl, options };

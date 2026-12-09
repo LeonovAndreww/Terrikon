@@ -58,6 +58,10 @@ public:
      * it, in the order of the file manager, so next and previous go through
      * the folder. Falls back to the video alone when not a local file. */
     Q_INVOKABLE void playWithFolder(const MLItemId &itemId);
+    /* Terrikon: the queue becomes these items, playing from the one at
+     * start: a song clicked in a list (an artist, an album, all the songs)
+     * comes with the list, so next and previous go through it */
+    Q_INVOKABLE void playFrom(const QVariantList &itemIdList, int start);
     /* Terrikon: whether a folder is in the media library, as a folder of
      * its own or inside one; answers with folderLookedUp() */
     Q_INVOKABLE void lookUpFolder(const QUrl &url);

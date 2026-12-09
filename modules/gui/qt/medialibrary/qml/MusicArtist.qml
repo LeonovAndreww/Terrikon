@@ -677,8 +677,12 @@ FocusScope {
 
             model: trackModel
 
+            // Terrikon: one song plays with the artist's others in the queue
             onActionForSelection: (selection) => {
-                model.addAndPlay(selection)
+                if (selection.length === 1)
+                    trackModel.playFrom(selection[0].row)
+                else
+                    trackModel.addAndPlay(selection)
             }
 
             rowHeight: VLCStyle.tableCoverRow_height
@@ -1013,7 +1017,7 @@ FocusScope {
 
             Navigation.cancelAction: root._onNavigationCancel
 
-            onItemDoubleClicked: MediaLib.addAndPlay(model.id)
+            onItemDoubleClicked: (index, model) => trackModel.playFrom(index)
             onRightClick: trackContextMenu.popup(tableView_id.selectionModel.selectedIndexes, globalMousePos)
 
             onDragItemChanged: console.assert(tableView_id.dragItem === tableDragItem)

@@ -118,8 +118,14 @@ Widgets.TableViewExt {
     // Events
     //---------------------------------------------------------------------------------------------
 
-    onActionForSelection: (selection) => model.addAndPlay( selection )
-    onItemDoubleClicked: (index, model) => MediaLib.addAndPlay(model.id)
+    // Terrikon: one song plays with the list around it in the queue
+    onActionForSelection: (selection) => {
+        if (selection.length === 1)
+            root.model.playFrom(selection[0].row)
+        else
+            root.model.addAndPlay(selection)
+    }
+    onItemDoubleClicked: (index, model) => root.model.playFrom(index)
 
     //---------------------------------------------------------------------------------------------
     // Functions
