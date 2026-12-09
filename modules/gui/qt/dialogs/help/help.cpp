@@ -50,7 +50,6 @@
 # include <QRegularExpression>
 # include <QTemporaryDir>
 # include "terrikon/update_assets.hpp"
-# include <QSettings>
 # include <QUrl>
 # include <atomic>
 # include <memory>
@@ -76,6 +75,7 @@
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QDate>
+#include <QSettings>
 #include <QPushButton>
 
 #include <cassert>
