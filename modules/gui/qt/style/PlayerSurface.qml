@@ -28,16 +28,16 @@ Rectangle {
     property color sheetBase: tokens.floatingFill
     property ShaderEffectSource backdrop
     // Load only in eligible surfaces, and never bind a texture from another window.
-    readonly property bool drawFrost: tokens.frosted && role !== PlayerSurface.EditingSheet
+    readonly property bool drawMaterial: tokens.usesBackdrop && role !== PlayerSurface.EditingSheet
         && visible && width > 0 && height > 0 && backdrop?.sourceItem
         && Window.window !== null && backdrop.Window.window === Window.window
         && GraphicsInfo.shaderType === GraphicsInfo.RhiShader
 
     radius: role === PlayerSurface.CompactPanel ? tokens.compactRadius : tokens.panelRadius
     color: role === PlayerSurface.EditingSheet ? tokens.sheetFill(sheetBase)
-           : drawFrost ? "transparent" : tokens.floatingFill
+           : drawMaterial ? "transparent" : tokens.floatingFill
     opacity: role === PlayerSurface.EditingSheet ? tokens.sheetOpacity : 1
-    border.width: role === PlayerSurface.EditingSheet || drawFrost ? 0 : tokens.outlineWidth
+    border.width: role === PlayerSurface.EditingSheet || drawMaterial ? 0 : tokens.outlineWidth
     border.color: tokens.floatingOutline
 
     // Reading the visual parent chain makes the map reactive to the ordinary
@@ -54,15 +54,18 @@ Rectangle {
         anchors.fill: parent
         // Borders and fill replace the rectangle, earlier than its normal content.
         z: -1
-        active: root.drawFrost
+        active: root.drawMaterial
         sourceComponent: ShaderEffect {
-            id: frost
+            id: surfaceMaterial
             readonly property ShaderEffectSource source: root.backdrop
-            readonly property color tint: root.tokens.frostTint
-            readonly property color fallback: root.tokens.frostFallback
+            readonly property color tint: root.tokens.materialTint
+            readonly property color fallback: root.tokens.materialFallback
             readonly property color outline: root.tokens.floatingOutline
             readonly property vector2d bounds: Qt.vector2d(width, height)
             readonly property real corner: root.radius
+            readonly property real opticalBand: root.tokens.opticalBand
+            readonly property real opticalDisplacement: root.tokens.opticalDisplacement
+            readonly property real opticalHighlight: root.tokens.opticalHighlight
             readonly property real outlineWidth: root.tokens.outlineWidth
             readonly property var sampleMap: {
                 const item = source?.sourceItem

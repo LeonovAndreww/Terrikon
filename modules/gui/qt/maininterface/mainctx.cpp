@@ -537,11 +537,15 @@ void MainCtx::loadPrefs(const bool callSignals)
 
     const bool previousGlass = glassEffects();
     const auto requestedSurface = stringOption(QStringLiteral("qt-player-surface-preset"));
-    const bool knownSurface = requestedSurface == QLatin1String("mono")
-                           || requestedSurface == QLatin1String("frosted");
-    const auto surface = knownSurface ? requestedSurface : QStringLiteral("classic");
+    auto surface = QLatin1String(playerSurfacePresetValues[0]);
+    for (const char *id : playerSurfacePresetValues)
+        if (requestedSurface == QLatin1String(id))
+        {
+            surface = QLatin1String(id);
+            break;
+        }
     const bool surfaceChanged = m_playerSurfacePreset != surface;
-    m_playerSurfacePreset = surface;
+    m_playerSurfacePreset = QString(surface);
     loadFromVLCOption(m_glassEffects, "qt-glass-effects", nullptr);
     if (callSignals && surfaceChanged)
         emit playerSurfacePresetChanged();

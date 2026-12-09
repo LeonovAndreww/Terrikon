@@ -19,6 +19,17 @@
 
 namespace
 {
+struct Profile
+{
+    const char *id;
+    const char *fallback;
+};
+
+constexpr Profile profiles[] = {
+    {"frosted", "#202631"},
+    {"fluid", "#1a2534"},
+    {"layered", "#262a38"},
+};
 double channel(int value)
 {
     const double s = value / 255.0;
@@ -50,9 +61,13 @@ int main(int argc, char **argv)
         assert(panel);
         view.show();
         QCoreApplication::processEvents();
-        assert(!panel->property("drawFrost").toBool());
-        const auto shot = view.grabWindow();
-        assert(!shot.isNull() && shot.pixelColor(56, 302) == QColor("#202631"));
+        for (const auto &profile : profiles)
+        {
+            assert(view.rootObject()->setProperty("testPreset", QString::fromLatin1(profile.id)));
+            assert(!panel->property("drawMaterial").toBool());
+            const auto shot = view.grabWindow();
+            assert(!shot.isNull() && shot.pixelColor(56, 302) == QColor(profile.fallback));
+        }
         return 0;
     }
     QVulkanInstance instance;
@@ -112,45 +127,67 @@ int main(int argc, char **argv)
     };
 
     const QDir output(QString::fromLocal8Bit(argv[2]));
-    QImage bright;
-    for (bool light : {true, false})
+    for (const auto &profile : profiles)
     {
-        assert(root->setProperty("bright", light));
-        const auto picture = render();
-        assert(panel->property("drawFrost").toBool());
-        const auto left = picture.pixelColor(56, 302);
-        const auto right = picture.pixelColor(604, 287);
-        assert(separation(left, right) > 7);
-        assert(1.05 / (luminance(left) + 0.05) >= 4.5);
-        assert(1.05 / (luminance(right) + 0.05) >= 4.5);
-        assert(picture.save(output.filePath(light ? "frosted-bright.png" : "frosted-dark.png")));
-        if (light)
-            bright = picture;
+        const QString preset = QString::fromLatin1(profile.id);
+        const bool layered = preset == QStringLiteral("layered");
+        assert(root->setProperty("testPreset", preset));
+        assert(root->setProperty("hasBackdrop", true));
+        QImage bright;
+        for (bool light : {true, false})
+        {
+            assert(root->setProperty("bright", light));
+            const auto picture = render();
+            assert(panel->property("drawMaterial").toBool());
+            const auto left = picture.pixelColor(56, 302);
+            const auto right = picture.pixelColor(604, 287);
+            assert(separation(left, right) > (layered ? 2 : 7));
+            assert(1.05 / (luminance(left) + 0.05) >= 4.5);
+            assert(1.05 / (luminance(right) + 0.05) >= 4.5);
+            const auto suffix = light ? QStringLiteral("-bright.png") : QStringLiteral("-dark.png");
+            assert(picture.save(output.filePath(preset + suffix)));
+            if (light)
+                bright = picture;
+        }
+        assert(root->setProperty("whiteBackdrop", true));
+        const auto whiteGlass = render();
+        for (int y : {125, 302})
+            for (int x : {49, 56, 170, 315})
+                assert(1.05 / (luminance(whiteGlass.pixelColor(x, y)) + 0.05) >= 4.5);
+        assert(root->setProperty("whiteBackdrop", false));
+        assert(root->setProperty("bright", true));
+        const auto originalMap = render();
+        assert(root->setProperty("sceneShift", 80));
+        const auto shifted = render();
+        int maxDifference = 0;
+        for (int x = 375; x < 675; x += 10)
+            maxDifference = std::max(maxDifference, separation(shifted.pixelColor(x, 251),
+                                                               originalMap.pixelColor(x, 251)));
+        assert(maxDifference > (layered ? 4 : 14));
+        assert(root->setProperty("sceneShift", 0));
+        host->setX(85);
+        const auto moved = render();
+        // At its center the panel leaves its scene-space sample fixed.
+        assert(separation(moved.pixelColor(210, 310), bright.pixelColor(210, 310)) <= 3);
+        host->setX(30);
+        assert(root->setProperty("hasBackdrop", false));
+        const auto fallback = render();
+        assert(!panel->property("drawMaterial").toBool());
+        assert(fallback.pixelColor(56, 302) == QColor(profile.fallback));
+        assert(fallback.save(output.filePath(preset + QStringLiteral("-fallback.png"))));
     }
+
+    assert(root->setProperty("hasBackdrop", true));
+    assert(root->setProperty("testPreset", QStringLiteral("fluid")));
+    assert(root->setProperty("refractionTarget", true));
+    const auto refracted = render();
+    assert(root->setProperty("refractionTarget", false));
     assert(root->setProperty("whiteBackdrop", true));
-    const auto whiteGlass = render().pixelColor(56, 302);
-    assert(1.05 / (luminance(whiteGlass) + 0.05) >= 4.5);
-    assert(root->setProperty("whiteBackdrop", false));
-    assert(root->setProperty("bright", true));
-    const auto originalMap = render();
-    assert(root->setProperty("sceneShift", 80));
-    const auto shifted = render();
-    int maxDifference = 0;
-    for (int x = 375; x < 675; x += 10)
-        maxDifference = std::max(maxDifference, separation(shifted.pixelColor(x, 251),
-                                                           originalMap.pixelColor(x, 251)));
-    assert(maxDifference > 14);
-    assert(root->setProperty("sceneShift", 0));
-    host->setX(85);
-    const auto moved = render();
-    // Moving the panel leaves the backdrop sample fixed in scene coordinates.
-    assert(separation(moved.pixelColor(210, 310), bright.pixelColor(210, 310)) <= 3);
-    host->setX(30);
-    assert(root->setProperty("hasBackdrop", false));
-    const auto fallback = render();
-    assert(!panel->property("drawFrost").toBool());
-    assert(fallback.pixelColor(56, 302) == QColor("#202631"));
-    assert(fallback.save(output.filePath("frosted-fallback.png")));
+    const auto white = render();
+    // The light sample has bent inward under the left rim: a plain tint
+    // at x=33 would see black. The center still samples the same white.
+    assert(separation(refracted.pixelColor(33, 274), white.pixelColor(33, 274)) < 35);
+    assert(separation(refracted.pixelColor(90, 274), white.pixelColor(90, 274)) <= 3);
 
     root.reset();
     scene.setRenderTarget(QQuickRenderTarget());

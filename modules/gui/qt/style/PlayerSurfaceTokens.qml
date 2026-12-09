@@ -26,27 +26,47 @@ QtObject {
 
     property string preset: "classic"
     readonly property bool monochrome: preset === "mono"
-    readonly property bool frosted: preset === "frosted"
-    readonly property color frostTint: Qt.rgba(0.08, 0.10, 0.14, 0.72)
-    readonly property color frostFallback: "#202631"
+    // Each profile feeds the same material. Values are in logical pixels;
+    // tint and rim carry their own alpha, independent of legacy opacity.
+    readonly property var material: {
+        switch (preset) {
+        case "frosted":
+            return { tint: Qt.rgba(0.08, 0.10, 0.14, 0.72), fallback: "#202631",
+                     rim: 0.24, band: 0, displacement: 0, specular: 0, radius: 10 }
+        case "fluid":
+            return { tint: Qt.rgba(0.05, 0.08, 0.13, 0.74), fallback: "#1a2534",
+                     rim: 0.20, band: 15, displacement: 7, specular: 0.14, radius: 17 }
+        case "layered":
+            return { tint: Qt.rgba(0.12, 0.14, 0.19, 0.92), fallback: "#262a38",
+                     rim: 0.16, band: 0, displacement: 0, specular: 0, radius: 8 }
+        default:
+            return null
+        }
+    }
+    readonly property bool usesBackdrop: material !== null
+    readonly property color materialTint: usesBackdrop ? material.tint : "transparent"
+    readonly property color materialFallback: usesBackdrop ? material.fallback : "transparent"
+    readonly property real opticalBand: usesBackdrop ? material.band * scale : 0
+    readonly property real opticalDisplacement: usesBackdrop ? material.displacement * scale : 0
+    readonly property real opticalHighlight: usesBackdrop ? material.specular : 0
 
     readonly property color floatingFill: {
         if (monochrome)
             return "#181818"
-        if (frosted)
-            return frostFallback
+        if (usesBackdrop)
+            return materialFallback
         return Qt.rgba(0.09, 0.09, 0.09, sheetOpacity)
     }
-    readonly property color floatingOutline: Qt.rgba(1, 1, 1, frosted ? 0.24 : 0.10)
-    readonly property real sheetOpacity: (monochrome || frosted) ? 1 : 0.94 * boundedOpacity(panelOpacity)
-    readonly property color noticeFill: monochrome ? "#111111" : frosted ? frostFallback
+    readonly property color floatingOutline: Qt.rgba(1, 1, 1, usesBackdrop ? material.rim : 0.10)
+    readonly property real sheetOpacity: (monochrome || usesBackdrop) ? 1 : 0.94 * boundedOpacity(panelOpacity)
+    readonly property color noticeFill: monochrome ? "#111111" : usesBackdrop ? materialFallback
                                             : Qt.rgba(0, 0, 0, 0.73 * boundedOpacity(overlayOpacity))
-    readonly property color gestureFill: (monochrome || frosted) ? noticeFill
+    readonly property color gestureFill: (monochrome || usesBackdrop) ? noticeFill
                                             : Qt.rgba(0, 0, 0, 0.50 * boundedOpacity(overlayOpacity))
     readonly property color overlayText: "white"
 
-    readonly property real panelRadius: Math.round(10 * scale)
-    readonly property real compactRadius: Math.round(8 * scale)
+    readonly property real panelRadius: Math.round((usesBackdrop ? material.radius : 10) * scale)
+    readonly property real compactRadius: Math.round((usesBackdrop ? material.radius - 2 : 8) * scale)
     readonly property real outlineWidth: 1
     readonly property int popoverEnter: 150
     readonly property int popoverExit: 110

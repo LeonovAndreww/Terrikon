@@ -9,13 +9,16 @@ Item {
     property bool hasBackdrop: true
     property bool whiteBackdrop: false
     property real sceneShift: 0
+    property string testPreset: "frosted"
+    property bool refractionTarget: false
+    readonly property var materialNames: ({ frosted: "Frosted", fluid: "Fluid", layered: "Layered" })
 
     Skin.PlayerSurfaceTokens {
         id: surfaceTokens
         scale: 1.3
         panelOpacity: 0.8
         overlayOpacity: 0.9
-        preset: "frosted"
+        preset: scene.testPreset
     }
 
     Item {
@@ -38,6 +41,12 @@ Item {
         }
         Rectangle {
             anchors.fill: parent
+            color: "black"
+            visible: scene.refractionTarget
+            Rectangle { x: 37; width: parent.width - x; height: parent.height; color: "white" }
+        }
+        Rectangle {
+            anchors.fill: parent
             color: "white"
             visible: scene.whiteBackdrop
         }
@@ -54,7 +63,7 @@ Item {
     Text {
         x: 30; y: 26
         color: scene.bright ? "#1a212d" : "#f4f4f6"
-        text: "Terrikon • Frosted"
+        text: "Terrikon • " + scene.materialNames[scene.testPreset]
         font.pixelSize: 28
         font.weight: Font.DemiBold
     }

@@ -1107,10 +1107,10 @@ FocusScope {
                 // Reuse the existing artwork blur. This bounded capture is
                 // shared by all player popovers and never includes UI overlays.
                 ShaderEffectSource {
-                    id: frostedBackdrop
+                    id: materialBackdrop
                     sourceItem: sourceReady ? blurredBackground : null
                     readonly property bool sourceReady: audioFocusScope.visible
-                        && VLCStyle.playerSurfaces.frosted
+                        && VLCStyle.playerSurfaces.usesBackdrop
                         && MainCtx.glassEffects
                         && GraphicsInfo.shaderType === GraphicsInfo.RhiShader
                         && Visualizer.background !== 1 && Visualizer.background !== 2
@@ -1125,8 +1125,8 @@ FocusScope {
                 Binding {
                     target: VLCStyle
                     property: "playerBackdrop"
-                    when: frostedBackdrop.sourceReady
-                    value: frostedBackdrop
+                    when: materialBackdrop.sourceReady
+                    value: materialBackdrop
                 }
 
                 // Terrikon: the chosen background behind the visualizer
