@@ -15,19 +15,25 @@ grabWindow gives a null image); 'shot' is the way to see it there.
 Each argument-line is one command; several commands can be given with
 --cmd. The raw JSON line is printed for each. As a module: send(cmd).
 """
-import argparse, socket, sys, json
+import argparse, socket, sys, json, os, re
 
 def send(cmd, port=4213, host="127.0.0.1", timeout=15.0):
-    with socket.create_connection((host, port), timeout=timeout) as s:
-        s.settimeout(timeout)
-        s.sendall(cmd.rstrip("\n").encode() + b"\n")
-        buf = b""
-        while b"\n" not in buf:
-            chunk = s.recv(65536)
-            if not chunk:
-                break
-            buf += chunk
-    return buf.split(b"\n", 1)[0].decode(errors="replace")
+    token = os.environ.get("TERRIKON_AUTOMATION_TOKEN", "")
+    if re.fullmatch(r"[a-fA-F0-9]{32,128}", token) is None:
+        raise ValueError("Set TERRIKON_AUTOMATION_TOKEN to the token used to start Terrikon")
+    if host != "127.0.0.1":
+        raise ValueError("Automation is only supported on loopback")
+    if "\n" in cmd or "\r" in cmd:
+        raise ValueError("The command must be a single line")
+    with socket.create_connection((host, port), timeout=timeout) as s, s.makefile("rb") as reply:
+        s.sendall(b"auth " + token.encode("ascii") + b"\n")
+        answer = reply.readline(4096)
+        if not answer:
+            raise OSError("Automation closed the connection before authentication")
+        if not json.loads(answer).get("ok"):
+            raise OSError("Automation authentication failed")
+        s.sendall(cmd.encode() + b"\n")
+        return reply.readline(4 * 1024 * 1024).decode(errors="replace").rstrip("\n")
 
 def shot(args):
     import os, subprocess
@@ -63,7 +69,7 @@ def main():
     for c in cmds:
         try:
             out = send(c, a.port, timeout=a.timeout)
-        except OSError as e:
+        except (OSError, ValueError) as e:
             print(f"tk.py: {e}", file=sys.stderr); return 2
         print(out)
         try:

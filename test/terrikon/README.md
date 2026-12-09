@@ -44,7 +44,8 @@ the size shown beforehand next to the size made.
 
 ## Driving the interface (automation)
 
-Started with `TERRIKON_AUTOMATION=<port>` in the environment (Start-Tk uses
+Started with `TERRIKON_AUTOMATION=<port>` and a random hex
+`TERRIKON_AUTOMATION_TOKEN` in the environment (Start-Tk generates one and uses
 4213), Terrikon listens on 127.0.0.1 for one command per line and answers
 one line of JSON: `items`, `at X Y`, `hover`, `click`, `wheel`, `key`, `type`,
 `get`/`set`/`props`, `eval`, `grab`, `player`, `widgets`, `windows`; `help`

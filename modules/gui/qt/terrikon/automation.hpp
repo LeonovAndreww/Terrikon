@@ -31,7 +31,8 @@ namespace terrikon {
 /* Test scripts and assistants drive the interface through this rather than
  * through screenshots and a borrowed mouse: on 127.0.0.1, one command per
  * line, one line of JSON back. Only with TERRIKON_AUTOMATION=<port> in the
- * environment; see test/terrikon/README.md for the commands. */
+ * environment and an explicit random hex TERRIKON_AUTOMATION_TOKEN;
+ * see test/terrikon/README.md for the commands. */
 class Automation : public QObject
 {
     Q_OBJECT
