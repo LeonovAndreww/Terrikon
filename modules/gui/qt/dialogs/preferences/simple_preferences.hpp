@@ -98,9 +98,15 @@ public:
     SPrefsPanel( qt_intf_t *, QWidget *, int );
     virtual ~SPrefsPanel();
     void apply();
+    void resetAppearanceControls();
+
 #ifdef _WIN32
     void cleanLang();
 #endif
+
+protected:
+    void showEvent(QShowEvent *) override;
+    void hideEvent(QHideEvent *) override;
 
 private:
     template<typename ControlType, typename WidgetType>
@@ -149,6 +155,7 @@ private:
 
     // used to revert properties on cancel which are immediately set
     bool m_isApplied = false;
+    bool m_hasAppearanceDraft = false;
     std::vector<std::unique_ptr<class PropertyResetter>> m_resetters;
 
     Ui::SPrefsInterface m_interfaceUI;
@@ -176,6 +183,7 @@ private slots:
     void MLBanFolder( );
 
     void configML();
+    void updateAppearancePreview();
     void changeStyle( );
 
     void clean();

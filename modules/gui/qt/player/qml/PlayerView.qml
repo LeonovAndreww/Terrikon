@@ -1110,7 +1110,7 @@ FocusScope {
                     id: materialBackdrop
                     sourceItem: sourceReady ? blurredBackground : null
                     readonly property bool sourceReady: audioFocusScope.visible
-                        && VLCStyle.playerSurfaces.usesBackdrop
+                        && VLCStyle.playerSurfaces.capturesBackdrop
                         && MainCtx.glassEffects
                         && GraphicsInfo.shaderType === GraphicsInfo.RhiShader
                         && Visualizer.background !== 1 && Visualizer.background !== 2

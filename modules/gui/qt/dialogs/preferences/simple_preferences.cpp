@@ -889,11 +889,29 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             m_resetters.push_back(std::make_unique<PropertyResetter>(ui.pinVideoControlsCheckbox, "checked"));
             QObject::connect( ui.pinVideoControlsCheckbox, &QtCheckboxChanged, p_intf->p_mi, &MainCtx::setPinVideoControls );
 
-            ui.colorSchemeComboBox->setModel( p_intf->p_mi->getColorScheme() );
-            ui.colorSchemeComboBox->setCurrentText( p_intf->p_mi->getColorScheme()->currentText() );
-            m_resetters.push_back(std::make_unique<PropertyResetter>( ui.colorSchemeComboBox, "currentIndex" ));
-            QObject::connect( ui.colorSchemeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged)
-                              , p_intf->p_mi->getColorScheme(), &ColorSchemeModel::setCurrentIndex );
+            ui.colorSchemeComboBox->setModel(p_intf->p_mi->getColorScheme());
+            ui.colorSchemeComboBox->setCurrentIndex(p_intf->p_mi->getColorScheme()->currentIndex());
+            m_resetters.push_back(std::make_unique<PropertyResetter>(ui.colorSchemeComboBox, "currentIndex"));
+            connect(ui.colorSchemeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                    p_intf->p_mi->getColorScheme(), &ColorSchemeModel::setCurrentIndex);
+
+            configGeneric<StringListConfigControl>("qt-player-surface-preset",
+                ui.playerSurfacePresetLabel, ui.playerSurfacePresetCombo);
+            configGeneric<IntegerRangeConfigControl>("qt-player-transparency",
+                ui.playerTransparencyLabel, ui.playerTransparencySpin);
+            configBool("qt-glass-effects", ui.playerBlurCheck);
+            configBool("qt-player-reduce-transparency", ui.playerReduceTransparencyCheck);
+
+            const auto previewAppearance = [this] {
+                m_hasAppearanceDraft = true;
+                updateAppearancePreview();
+            };
+            connect(ui.playerSurfacePresetCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                    this, previewAppearance);
+            connect(ui.playerTransparencySpin, QOverload<int>::of(&QSpinBox::valueChanged),
+                    this, previewAppearance);
+            connect(ui.playerBlurCheck, &QCheckBox::toggled, this, previewAppearance);
+            connect(ui.playerReduceTransparencyCheck, &QCheckBox::toggled, this, previewAppearance);
 
             const double intfScaleFloatFactor = 100;
             const auto updateIntfUserScaleFactorFromControls =
@@ -1247,8 +1265,64 @@ void SPrefsPanel::updateAudioOptions( int number )
 }
 
 
+void SPrefsPanel::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (number == SPrefsInterface)
+        updateAppearancePreview();
+}
+
+void SPrefsPanel::hideEvent(QHideEvent *event)
+{
+    if (number == SPrefsInterface && p_intf->p_mi)
+        p_intf->p_mi->setPlayerAppearancePreview(std::nullopt);
+    QWidget::hideEvent(event);
+}
+
+void SPrefsPanel::updateAppearancePreview()
+{
+    const auto &ui = m_interfaceUI;
+    const QString preset = ui.playerSurfacePresetCombo->currentData().toString();
+    if (preset.isEmpty())
+        return;
+
+    const bool translucent = preset != QLatin1String("mono") && !ui.playerReduceTransparencyCheck->isChecked();
+    ui.playerTransparencyLabel->setEnabled(translucent);
+    ui.playerTransparencySpin->setEnabled(translucent);
+    ui.playerBlurCheck->setEnabled(translucent && ui.playerTransparencySpin->value() > 0);
+    if (m_hasAppearanceDraft && isVisible() && p_intf->p_mi)
+        p_intf->p_mi->setPlayerAppearancePreview(MainCtx::PlayerAppearance {
+            preset, ui.playerTransparencySpin->value(), ui.playerBlurCheck->isChecked(),
+            ui.playerReduceTransparencyCheck->isChecked()
+        });
+}
+
+void SPrefsPanel::resetAppearanceControls()
+{
+    if (number != SPrefsInterface || !p_intf->p_mi)
+        return;
+    auto &ui = m_interfaceUI;
+    {
+        const QSignalBlocker presetBlocker(ui.playerSurfacePresetCombo);
+        const QSignalBlocker valueBlocker(ui.playerTransparencySpin);
+        const QSignalBlocker blurBlocker(ui.playerBlurCheck);
+        const QSignalBlocker reduceBlocker(ui.playerReduceTransparencyCheck);
+        const auto *ctx = p_intf->p_mi;
+        ui.playerSurfacePresetCombo->setCurrentIndex(
+            ui.playerSurfacePresetCombo->findData(ctx->playerSurfacePreset()));
+        ui.playerTransparencySpin->setValue(ctx->playerTransparency());
+        ui.playerBlurCheck->setChecked(config_GetInt("qt-glass-effects"));
+        ui.playerReduceTransparencyCheck->setChecked(ctx->playerReduceTransparency());
+        ui.colorSchemeComboBox->setCurrentIndex(ctx->getColorScheme()->currentIndex());
+    }
+    m_hasAppearanceDraft = false;
+    updateAppearancePreview();
+}
+
 SPrefsPanel::~SPrefsPanel()
 {
+    if (number == SPrefsInterface && p_intf->p_mi)
+        p_intf->p_mi->setPlayerAppearancePreview(std::nullopt);
     if (!m_isApplied)
         clean();
 
@@ -1361,6 +1435,7 @@ void SPrefsPanel::apply()
     /* Interfaces */
     case SPrefsInterface:
     {
+        getSettings()->setValue("MainWindow/color-scheme-index", m_interfaceUI.colorSchemeComboBox->currentIndex());
         if( m_interfaceUI.skins->isChecked() )
             config_PutPsz( "intf", "skins2,any" );
         else

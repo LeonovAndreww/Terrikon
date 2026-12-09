@@ -16,6 +16,7 @@ layout(binding = 0, std140) uniform Params
     float opticalBand;
     float opticalDisplacement;
     float opticalHighlight;
+    float strength;
     vec2 sourceOrigin;
     vec2 sourceRight;
     vec2 sourceDown;
@@ -54,6 +55,7 @@ void main()
     // QML color uniforms and the captured scene are premultiplied.
     vec3 glass = tint.rgb * scene.a + scene.rgb * (1.0 - tint.a)
                  + fallback.rgb * (1.0 - scene.a);
+    glass = mix(fallback.rgb, glass, strength);
     float rim = smoothstep(-outlineWidth - 0.5 * aa, -outlineWidth + 0.5 * aa, distanceToEdge);
     vec3 color = outline.rgb * rim + glass * (1.0 - outline.a * rim);
     color = mix(color, vec3(1.0), specular * (1.0 - rim));

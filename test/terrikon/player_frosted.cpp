@@ -13,6 +13,7 @@
 #include <rhi/qrhi.h>
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <memory>
@@ -188,6 +189,30 @@ int main(int argc, char **argv)
     // at x=33 would see black. The center still samples the same white.
     assert(separation(refracted.pixelColor(33, 274), white.pixelColor(33, 274)) < 35);
     assert(separation(refracted.pixelColor(90, 274), white.pixelColor(90, 274)) <= 3);
+
+    // Keep the selected material while moving its visual strength towards
+    // the opaque palette, then restore it without rebuilding the surface.
+    const QPoint sample(56, 302);
+    const QColor opaque("#1a2534");
+    const auto full = white.pixelColor(sample);
+    assert(root->setProperty("testTransparency", 0.5));
+    const auto halfway = render().pixelColor(sample);
+    assert(panel->property("drawMaterial").toBool());
+    for (const auto channels : {std::array{full.red(), opaque.red(), halfway.red()},
+                                std::array{full.green(), opaque.green(), halfway.green()},
+                                std::array{full.blue(), opaque.blue(), halfway.blue()}})
+        assert(std::abs((channels[0] + channels[1]) / 2.0 - channels[2]) <= 1.5);
+    assert(root->setProperty("testTransparency", 0.0));
+    assert(render().pixelColor(sample) == opaque);
+    assert(!panel->property("drawMaterial").toBool());
+    assert(root->setProperty("testTransparency", 1.0));
+    assert(render().pixelColor(sample) == full);
+    assert(panel->property("drawMaterial").toBool());
+
+    assert(root->setProperty("testPreset", QStringLiteral("classic")));
+    assert(root->setProperty("testTransparency", 0.0));
+    assert(render().pixelColor(sample) == QColor(23, 23, 23));
+    assert(!panel->property("drawMaterial").toBool());
 
     root.reset();
     scene.setRenderTarget(QQuickRenderTarget());

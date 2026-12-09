@@ -28,7 +28,7 @@ Rectangle {
     property color sheetBase: tokens.floatingFill
     property ShaderEffectSource backdrop
     // Load only in eligible surfaces, and never bind a texture from another window.
-    readonly property bool drawMaterial: tokens.usesBackdrop && role !== PlayerSurface.EditingSheet
+    readonly property bool drawMaterial: tokens.capturesBackdrop && role !== PlayerSurface.EditingSheet
         && visible && width > 0 && height > 0 && backdrop?.sourceItem
         && Window.window !== null && backdrop.Window.window === Window.window
         && GraphicsInfo.shaderType === GraphicsInfo.RhiShader
@@ -58,14 +58,15 @@ Rectangle {
         sourceComponent: ShaderEffect {
             id: surfaceMaterial
             readonly property ShaderEffectSource source: root.backdrop
+            readonly property real strength: root.tokens.strength
             readonly property color tint: root.tokens.materialTint
             readonly property color fallback: root.tokens.materialFallback
             readonly property color outline: root.tokens.floatingOutline
             readonly property vector2d bounds: Qt.vector2d(width, height)
             readonly property real corner: root.radius
             readonly property real opticalBand: root.tokens.opticalBand
-            readonly property real opticalDisplacement: root.tokens.opticalDisplacement
-            readonly property real opticalHighlight: root.tokens.opticalHighlight
+            readonly property real opticalDisplacement: root.tokens.opticalDisplacement * strength
+            readonly property real opticalHighlight: root.tokens.opticalHighlight * strength
             readonly property real outlineWidth: root.tokens.outlineWidth
             readonly property var sampleMap: {
                 const item = source?.sourceItem

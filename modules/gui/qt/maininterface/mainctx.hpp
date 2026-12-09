@@ -30,6 +30,7 @@
 #include <QApplication>
 #include <QQuickItem>
 #include <QTimer>
+#include <optional>
 
 Q_MOC_INCLUDE( "dialogs/toolbar/controlbar_profile_model.hpp" )
 Q_MOC_INCLUDE( "util/csdbuttonmodel.hpp" )
@@ -148,8 +149,10 @@ class MainCtx : public QObject
     Q_PROPERTY(ControlbarProfileModel* controlbarProfileModel READ controlbarProfileModel CONSTANT FINAL)
     Q_PROPERTY(bool hasAcrylicSurface READ hasAcrylicSurface NOTIFY hasAcrylicSurfaceChanged FINAL)
     Q_PROPERTY(bool smoothScroll READ smoothScroll NOTIFY smoothScrollChanged FINAL)
-    Q_PROPERTY(bool glassEffects READ glassEffects NOTIFY glassEffectsChanged FINAL)
-    Q_PROPERTY(QString playerSurfacePreset READ playerSurfacePreset NOTIFY playerSurfacePresetChanged FINAL)
+    Q_PROPERTY(bool glassEffects READ glassEffects NOTIFY playerAppearanceChanged FINAL)
+    Q_PROPERTY(QString playerSurfacePreset READ playerSurfacePreset NOTIFY playerAppearanceChanged FINAL)
+    Q_PROPERTY(int playerTransparency READ playerTransparency NOTIFY playerAppearanceChanged FINAL)
+    Q_PROPERTY(bool playerReduceTransparency READ playerReduceTransparency NOTIFY playerAppearanceChanged FINAL)
     Q_PROPERTY(QWindow* intfMainWindow READ intfMainWindow CONSTANT FINAL)
     Q_PROPERTY(bool videoSurfaceCanHaveFractionalPosition READ videoSurfaceCanHaveFractionalPosition CONSTANT FINAL)
     Q_PROPERTY(bool useGlobalShortcuts READ getUseGlobalShortcuts WRITE setUseGlobalShortcuts NOTIFY useGlobalShortcutsChanged FINAL)
@@ -205,8 +208,25 @@ public:
     inline qt_intf_t* getIntf() const { return p_intf; }
     inline vlc_preparser_t *getNetworkPreparser() const { return m_network_preparser; };
     bool smoothScroll() const { return m_smoothScroll; }
-    bool glassEffects() const { return m_glassEffects && m_playerSurfacePreset != QLatin1String("mono"); }
-    QString playerSurfacePreset() const { return m_playerSurfacePreset; }
+    bool glassEffects() const;
+    QString playerSurfacePreset() const { return playerAppearance().preset; }
+    int playerTransparency() const { return playerAppearance().transparency; }
+    bool playerReduceTransparency() const { return playerAppearance().reduceTransparency; }
+
+    struct PlayerAppearance
+    {
+        QString preset = QStringLiteral("classic");
+        int transparency = 100;
+        bool blur = true;
+        bool reduceTransparency = false;
+
+        bool operator==(const PlayerAppearance &other) const
+        {
+            return preset == other.preset && transparency == other.transparency
+                && blur == other.blur && reduceTransparency == other.reduceTransparency;
+        }
+    };
+    void setPlayerAppearancePreview(std::optional<PlayerAppearance> appearance);
 
     VLCSystray* getSysTray() { return m_systray.get(); }
 
@@ -545,8 +565,13 @@ protected:
     bool m_acrylicActive = false;
 
     bool m_smoothScroll = true;
-    bool m_glassEffects = true;
-    QString m_playerSurfacePreset = QStringLiteral("classic");
+    const PlayerAppearance &playerAppearance() const
+    {
+        return m_playerAppearancePreview ? *m_playerAppearancePreview : m_playerAppearance;
+    }
+
+    PlayerAppearance m_playerAppearance;
+    std::optional<PlayerAppearance> m_playerAppearancePreview;
 
     bool m_preferHotkeys = false;
 
@@ -680,8 +705,7 @@ signals:
     void acrylicActiveChanged();
 
     void smoothScrollChanged();
-    void glassEffectsChanged();
-    void playerSurfacePresetChanged();
+    void playerAppearanceChanged();
 
     void preferHotkeysChanged();
 

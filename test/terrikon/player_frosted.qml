@@ -10,8 +10,9 @@ Item {
     property bool whiteBackdrop: false
     property real sceneShift: 0
     property string testPreset: "frosted"
+    property real testTransparency: 1
     property bool refractionTarget: false
-    readonly property var materialNames: ({ frosted: "Frosted", fluid: "Fluid", layered: "Layered" })
+    readonly property var materialNames: ({ classic: "Classic", frosted: "Frosted", fluid: "Fluid", layered: "Layered" })
 
     Skin.PlayerSurfaceTokens {
         id: surfaceTokens
@@ -19,6 +20,7 @@ Item {
         panelOpacity: 0.8
         overlayOpacity: 0.9
         preset: scene.testPreset
+        transparency: scene.testTransparency
     }
 
     Item {

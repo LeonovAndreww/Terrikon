@@ -23,3 +23,18 @@ three materials on a displayless Vulkan target with a synthetic scene.
 It checks scene alignment, white-background contrast, Fluid refraction and
 fallback. The PNGs show the actual surfaces, not full playback.
 The script also checks their opaque colors with Qt Quick software rendering.
+
+## Appearance preferences
+
+In Main Preferences, open Interface → Appearance. The player material,
+transparency level and blur preview while the Interface panel is visible.
+Save applies the values through the existing VLC options. Cancel discards
+the preview. Reduce player transparency makes the player surfaces opaque
+without resetting the material or transparency level. It does not change
+the separate window/desktop transparency settings.
+
+`test/terrikon/check_player_appearance.sh <meson-build> <output-directory>`
+opens the packaged Qt preferences under the offscreen backend, exercises
+the preview and Cancel, and reopens the player in a new process after
+Save. Its two screenshots are the actual Appearance settings, not a
+mock-up.

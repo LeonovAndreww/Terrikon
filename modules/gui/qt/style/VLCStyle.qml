@@ -34,6 +34,7 @@ QtObject {
         preset: MainCtx.playerSurfacePreset
         panelOpacity: MainCtx.panelOpacity
         overlayOpacity: MainCtx.overlayOpacity
+        transparency: MainCtx.playerReduceTransparency ? 0 : MainCtx.playerTransparency / 100
     }
 
 

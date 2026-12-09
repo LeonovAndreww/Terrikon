@@ -25,6 +25,8 @@ QtObject {
     required property real overlayOpacity
 
     property string preset: "classic"
+    property real transparency: 1
+    readonly property real strength: boundedOpacity(transparency)
     readonly property bool monochrome: preset === "mono"
     // Each profile feeds the same material. Values are in logical pixels;
     // tint and rim carry their own alpha, independent of legacy opacity.
@@ -44,6 +46,7 @@ QtObject {
         }
     }
     readonly property bool usesBackdrop: material !== null
+    readonly property bool capturesBackdrop: usesBackdrop && strength > 0
     readonly property color materialTint: usesBackdrop ? material.tint : "transparent"
     readonly property color materialFallback: usesBackdrop ? material.fallback : "transparent"
     readonly property real opticalBand: usesBackdrop ? material.band * scale : 0
@@ -58,11 +61,12 @@ QtObject {
         return Qt.rgba(0.09, 0.09, 0.09, sheetOpacity)
     }
     readonly property color floatingOutline: Qt.rgba(1, 1, 1, usesBackdrop ? material.rim : 0.10)
-    readonly property real sheetOpacity: (monochrome || usesBackdrop) ? 1 : 0.94 * boundedOpacity(panelOpacity)
+    readonly property real sheetOpacity: (monochrome || usesBackdrop) ? 1
+        : 1 - strength * (1 - 0.94 * boundedOpacity(panelOpacity))
     readonly property color noticeFill: monochrome ? "#111111" : usesBackdrop ? materialFallback
-                                            : Qt.rgba(0, 0, 0, 0.73 * boundedOpacity(overlayOpacity))
+                                            : Qt.rgba(0, 0, 0, 1 - strength * (1 - 0.73 * boundedOpacity(overlayOpacity)))
     readonly property color gestureFill: (monochrome || usesBackdrop) ? noticeFill
-                                            : Qt.rgba(0, 0, 0, 0.50 * boundedOpacity(overlayOpacity))
+                                            : Qt.rgba(0, 0, 0, 1 - strength * (1 - 0.50 * boundedOpacity(overlayOpacity)))
     readonly property color overlayText: "white"
 
     readonly property real panelRadius: Math.round((usesBackdrop ? material.radius : 10) * scale)
