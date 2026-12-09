@@ -23,8 +23,12 @@
 
 #include "components.hpp"
 #include "media_tools.hpp"
+#include "component_integrity.hpp"
 
 #include <QDateTime>
+#include <QTemporaryDir>
+#include <QLockFile>
+#include <QCryptographicHash>
 #include <QVBoxLayout>
 #include <QUrl>
 #include <QRegularExpression>
@@ -58,6 +62,9 @@ struct Spec
     const char *name;
     const char *what;
     const char *url;     /* the file to download */
+    const char *checksumUrl;
+    const char *asset;
+    bool bareHash;
     bool zip;            /* ffmpeg comes in a zip, its programs in bin/ */
     QStringList exes;
 };
@@ -68,19 +75,51 @@ const QList<Spec> &specs()
         { "ffmpeg", "FFmpeg", N_("Clips, waveforms and the frames of the seek bar"),
 #ifdef _WIN32
           /* the "essentials" release build, LGPL/GPL, about 90 MB */
-          "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip", true,
+          "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+          "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256",
+          "ffmpeg-release-essentials.zip", true, true,
           { QStringLiteral("ffmpeg.exe"), QStringLiteral("ffprobe.exe") } },
 #else
-          /* a static build, one folder with ffmpeg and ffprobe (tar.xz) */
-          "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz", true,
+          /* Use an upstream build with SHA-256 sums and architecture-specific assets. */
+# if defined(Q_PROCESSOR_ARM_64)
+#  define TERRIKON_FFMPEG_ASSET "ffmpeg-master-latest-linuxarm64-gpl.tar.xz"
+# elif defined(Q_PROCESSOR_X86_64)
+#  define TERRIKON_FFMPEG_ASSET "ffmpeg-master-latest-linux64-gpl.tar.xz"
+# else
+#  define TERRIKON_FFMPEG_ASSET ""
+# endif
+          "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/" TERRIKON_FFMPEG_ASSET,
+          "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/checksums.sha256",
+          TERRIKON_FFMPEG_ASSET, false, true,
+# undef TERRIKON_FFMPEG_ASSET
           { QStringLiteral("ffmpeg"), QStringLiteral("ffprobe") } },
 #endif
         { "yt-dlp", "yt-dlp", N_("Links to YouTube, TikTok, Bilibili and other sites"),
 #ifdef _WIN32
-          "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", false,
+# if defined(Q_PROCESSOR_ARM_64)
+#  define TERRIKON_YTDLP_ASSET "yt-dlp_arm64.exe"
+# elif defined(Q_PROCESSOR_X86_32)
+#  define TERRIKON_YTDLP_ASSET "yt-dlp_x86.exe"
+# else
+#  define TERRIKON_YTDLP_ASSET "yt-dlp.exe"
+# endif
+          "https://github.com/yt-dlp/yt-dlp/releases/latest/download/" TERRIKON_YTDLP_ASSET,
+          "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS",
+          TERRIKON_YTDLP_ASSET, false, false,
+# undef TERRIKON_YTDLP_ASSET
           { QStringLiteral("yt-dlp.exe") } },
 #else
-          "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux", false,
+# if defined(Q_PROCESSOR_ARM_64)
+#  define TERRIKON_YTDLP_ASSET "yt-dlp_linux_aarch64"
+# elif defined(Q_PROCESSOR_X86_64)
+#  define TERRIKON_YTDLP_ASSET "yt-dlp_linux"
+# else
+#  define TERRIKON_YTDLP_ASSET ""
+# endif
+          "https://github.com/yt-dlp/yt-dlp/releases/latest/download/" TERRIKON_YTDLP_ASSET,
+          "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS",
+          TERRIKON_YTDLP_ASSET, false, false,
+# undef TERRIKON_YTDLP_ASSET
           { QStringLiteral("yt-dlp") } },
 #endif
     };
@@ -269,26 +308,57 @@ void Components::install(const QString &id)
     m_busy.insert(id, true);
     emit changed(id);
 
-    QDir().mkpath(toolsDir());
-    const QString download = QDir(toolsDir()).filePath(
-        QStringLiteral("%1.download%2").arg(id, spec->zip ? QStringLiteral(".archive") : QStringLiteral(".bin")));
-    QFile::remove(download);
+    if (!*spec->asset)
+    {
+        finish(id, qtr("Install this component using your distribution's package manager."));
+        return;
+    }
+    const QDir tools(toolsDir());
+    if (!QDir().mkpath(tools.absolutePath()))
+    {
+        finish(id, qtr("The file could not be put in place."));
+        return;
+    }
+    auto lock = std::make_shared<QLockFile>(tools.filePath(id + QStringLiteral(".lock")));
+    lock->setStaleLockTime(0);
+    if (!lock->tryLock(0))
+    {
+        finish(id, qtr("This component is being changed by another Terrikon instance."));
+        return;
+    }
+    auto stage = std::make_shared<QTemporaryDir>(tools.filePath(QStringLiteral(".component-XXXXXX")));
+    if (!stage->isValid())
+    {
+        finish(id, qtr("The file could not be put in place."));
+        return;
+    }
+    const QString download = stage->filePath(QStringLiteral("download"));
+    const QString checksum = stage->filePath(QStringLiteral("sha256"));
+    const auto curlArgs = [](const QString &url, const QString &path, const QString &maximum) {
+        return QStringList{ QStringLiteral("--location"), QStringLiteral("--fail"),
+             QStringLiteral("--proto"), QStringLiteral("=https"),
+             QStringLiteral("--proto-redir"), QStringLiteral("=https"),
+             QStringLiteral("--retry"), QStringLiteral("2"),
+             QStringLiteral("--connect-timeout"), QStringLiteral("30"),
+             QStringLiteral("--speed-limit"), QStringLiteral("1000"),
+             QStringLiteral("--speed-time"), QStringLiteral("60"),
+             QStringLiteral("--max-time"), QStringLiteral("300"),
+             QStringLiteral("--max-filesize"), maximum,
+             QStringLiteral("-o"), path, url };
+    };
 
     auto curl = new QProcess(this);
     curl->setProgram(systemTool("curl"));
-    curl->setArguments({ QStringLiteral("-L"), QStringLiteral("-f"),
-                         QStringLiteral("--retry"), QStringLiteral("2"),
-                         /* a dead connection must end, not hang the install forever */
-                         QStringLiteral("--connect-timeout"), QStringLiteral("30"),
-                         QStringLiteral("--speed-limit"), QStringLiteral("1000"),
-                         QStringLiteral("--speed-time"), QStringLiteral("60"),
-                         QStringLiteral("-o"), download, QString::fromLatin1(spec->url) });
+    curl->setArguments(QStringList{QStringLiteral("--disable"), QStringLiteral("--fail-early")}
+                       + curlArgs(QString::fromLatin1(spec->checksumUrl), checksum, QStringLiteral("65536"))
+                       + QStringList{QStringLiteral("--next")}
+                       + curlArgs(QString::fromLatin1(spec->url), download, QStringLiteral("268435456")));
     m_progress.insert(id, -1.);
     m_progressText.remove(id);
     /* curl's meter: "% Total % Received ...", rows rewritten after \r */
     connect(curl, &QProcess::readyReadStandardError, this, [this, id, curl] {
         const QString text = QString::fromUtf8(curl->readAllStandardError());
-        curl->setProperty("log", QVariant(QString(curl->property("log").toString() + text)));
+        curl->setProperty("log", QVariant((curl->property("log").toString() + text).right(8192)));
         const QStringList rows = text.split(QRegularExpression(QStringLiteral("[\\r\\n]")), Qt::SkipEmptyParts);
         for (auto it = rows.crbegin(); it != rows.crend(); ++it)
         {
@@ -315,7 +385,7 @@ void Components::install(const QString &id)
         finish(id, qtr("curl could not be started; install the curl package."));
 #endif
     });
-    connect(curl, &QProcess::finished, this, [this, id, spec, curl, download](int code, QProcess::ExitStatus status) {
+    connect(curl, &QProcess::finished, this, [this, id, spec, curl, download, checksum, stage, lock](int code, QProcess::ExitStatus status) {
         /* the message, not the meter */
         QString error;
         for (const QString &line : QString(curl->property("log").toString() + QString::fromUtf8(curl->readAllStandardError()))
@@ -329,64 +399,72 @@ void Components::install(const QString &id)
             finish(id, error.isEmpty() ? qtr("The download failed.") : error);
             return;
         }
-        if (!spec->zip)
-        {
-            /* replaced only once complete: a running copy keeps working */
-            const QString target = QDir(toolsDir()).filePath(spec->exes.first());
-            /* a program downloaded has no execute bit on Unix */
-            QFile(download).setPermissions(QFile::permissions(download) | QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther);
-            const bool placed = replaceFiles({ { download, target } });
-            if (!placed)
-                QFile::remove(download);
-            finish(id, placed ? QString() : qtr("The file could not be put in place."));
-            return;
-        }
-        /* a zip: unpacked aside, its programs taken from bin/ */
-        const QString unpacked = QDir(toolsDir()).filePath(id + QStringLiteral(".unpacked"));
-        QDir(unpacked).removeRecursively();
-        QDir().mkpath(unpacked);
-        auto tar = new QProcess(this);
-        tar->setProgram(systemTool("tar"));
-        tar->setArguments({ QStringLiteral("-xf"), download, QStringLiteral("-C"), unpacked });
-        connect(tar, &QProcess::errorOccurred, this, [this, id, tar, download, unpacked](QProcess::ProcessError e) {
-            /* no finished() after this one */
-            if (e != QProcess::FailedToStart)
-                return;
-            tar->deleteLater();
-            QFile::remove(download);
-            QDir(unpacked).removeRecursively();
-#ifdef _WIN32
-            finish(id, qtr("tar, which comes with Windows, could not be started."));
-#else
-            finish(id, qtr("tar could not be started; install the tar and xz packages."));
-#endif
-        });
-        connect(tar, &QProcess::finished, this, [this, id, spec, tar, download, unpacked](int code, QProcess::ExitStatus status) {
-            tar->deleteLater();
-            QFile::remove(download);
-            QString error;
-            if (code != 0 || status != QProcess::NormalExit)
-                error = qtr("The archive could not be unpacked.");
-            QList<QPair<QString, QString>> fromTo;
-            for (const QString &exe : spec->exes)
+        offThread(this, [download, checksum, spec, stage, lock] {
+            return matchesComponentChecksum(download, checksum, QByteArray(spec->asset), spec->bareHash);
+        }, [this, id, spec, download, stage, lock](bool verified) {
+            if (!verified)
             {
-                if (!error.isEmpty())
-                    break;
-                QDirIterator it(unpacked, { exe }, QDir::Files, QDirIterator::Subdirectories);
-                if (!it.hasNext())
-                {
-                    error = qtr("%1 is not in the archive.").arg(exe);
-                    break;
-                }
-                fromTo.append({ it.next(), QDir(toolsDir()).filePath(exe) });
+                finish(id, qtr("The downloaded component did not match its SHA-256 checksum."));
+                return;
             }
-            /* all the programs or none: they are one release */
-            if (error.isEmpty() && !replaceFiles(fromTo))
-                error = qtr("The file could not be put in place.");
-            QDir(unpacked).removeRecursively();
-            finish(id, error);
+            if (!spec->zip)
+            {
+                /* replaced only once complete: a running copy keeps working */
+                const QString target = QDir(toolsDir()).filePath(spec->exes.first());
+                /* a program downloaded has no execute bit on Unix */
+                QFile(download).setPermissions(QFile::permissions(download) | QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther);
+                const bool placed = replaceFiles({ { download, target } });
+                if (!placed)
+                    QFile::remove(download);
+                finish(id, placed ? QString() : qtr("The file could not be put in place."));
+                return;
+            }
+            /* a zip: unpacked aside, its programs taken from bin/ */
+            const QString unpacked = stage->filePath(QStringLiteral("unpacked"));
+            QDir().mkpath(unpacked);
+            auto tar = new QProcess(this);
+            tar->setProgram(systemTool("tar"));
+            tar->setArguments({ QStringLiteral("-xf"), download, QStringLiteral("-C"), unpacked });
+            connect(tar, &QProcess::errorOccurred, this, [this, id, tar, download, unpacked, stage, lock](QProcess::ProcessError e) {
+                /* no finished() after this one */
+                if (e != QProcess::FailedToStart)
+                    return;
+                tar->deleteLater();
+                QFile::remove(download);
+                QDir(unpacked).removeRecursively();
+    #ifdef _WIN32
+                finish(id, qtr("tar, which comes with Windows, could not be started."));
+    #else
+                finish(id, qtr("tar could not be started; install the tar and xz packages."));
+    #endif
+            });
+            connect(tar, &QProcess::finished, this, [this, id, spec, tar, download, unpacked, stage, lock](int code, QProcess::ExitStatus status) {
+                tar->deleteLater();
+                QFile::remove(download);
+                QString error;
+                if (code != 0 || status != QProcess::NormalExit)
+                    error = qtr("The archive could not be unpacked.");
+                QList<QPair<QString, QString>> fromTo;
+                for (const QString &exe : spec->exes)
+                {
+                    if (!error.isEmpty())
+                        break;
+                    QDirIterator it(unpacked, { exe }, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
+                    if (!it.hasNext())
+                    {
+                        error = qtr("%1 is not in the archive.").arg(exe);
+                        break;
+                    }
+                    fromTo.append({ it.next(), QDir(toolsDir()).filePath(exe) });
+                }
+                /* all the programs or none: they are one release */
+                if (error.isEmpty() && !replaceFiles(fromTo))
+                    error = qtr("The file could not be put in place.");
+                QDir(unpacked).removeRecursively();
+                finish(id, error);
+            });
+            tar->start();
         });
-        tar->start();
     });
     curl->start();
 }
@@ -433,6 +511,10 @@ void Components::remove(const QString &id)
     const Spec *spec = specOf(id);
     if (!spec || m_busy.contains(id))
         return;
+    QLockFile lock(QDir(toolsDir()).filePath(id + QStringLiteral(".lock")));
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock(0))
+        return;
     for (const QString &exe : spec->exes)
         QFile::remove(QDir(toolsDir()).filePath(exe));
     m_versions.remove(id);
@@ -465,21 +547,29 @@ void Components::updateYtdlpInBackground()
     const QDateTime last = settings.value(QStringLiteral("Components/yt-dlp-checked")).toDateTime();
     if (last.isValid() && last.secsTo(QDateTime::currentDateTime()) < 24 * 3600)
         return;
-    settings.setValue(QStringLiteral("Components/yt-dlp-checked"), QDateTime::currentDateTime());
+    auto lock = std::make_shared<QLockFile>(QDir(toolsDir()).filePath(QStringLiteral("yt-dlp.lock")));
+    lock->setStaleLockTime(0);
+    if (!lock->tryLock(0))
+        return;
+    const QString id = QStringLiteral("yt-dlp");
+    m_busy.insert(id, true);
+    emit changed(id);
     /* yt-dlp replaces its own file with the latest release */
     auto process = new QProcess(this);
-    connect(process, &QProcess::finished, this, [this, process] {
+    connect(process, &QProcess::finished, this, [this, process, lock, id](int code, QProcess::ExitStatus status) {
         msg_Dbg(m_intf, "yt-dlp -U: %s", qtu(QString::fromUtf8(process->readAllStandardOutput()).trimmed()));
+        if (status == QProcess::NormalExit && code == 0)
+            componentSettings().setValue(QStringLiteral("Components/yt-dlp-checked"), QDateTime::currentDateTime());
         process->deleteLater();
-        m_versions.remove(QStringLiteral("yt-dlp"));
-        emit changed(QStringLiteral("yt-dlp"));
+        lock->unlock();
+        finish(id, {});
     });
-    connect(process, &QProcess::errorOccurred, this, [process](QProcess::ProcessError e) {
-        /* no finished() after this one; asked again at the next start */
+    connect(process, &QProcess::errorOccurred, this, [this, process, lock, id](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart)
             return;
-        componentSettings().remove(QStringLiteral("Components/yt-dlp-checked"));
         process->deleteLater();
+        lock->unlock();
+        finish(id, {});
     });
     /* a download that hangs must not keep the process for the whole session;
      * kill() ends in finished(), which deletes it */
