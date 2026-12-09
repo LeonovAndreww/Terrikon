@@ -114,6 +114,7 @@ MainUI::MainUI(qt_intf_t *p_intf, MainCtx *mainCtx, QWindow* interfaceWindow,  Q
     assert(m_mainCtx);
     assert(m_interfaceWindow);
 
+    terrikon::VideoPreview::setInterface(m_intf);
     registerQMLTypes();
 
     terrikon::runSelfTestIfRequested(this);
@@ -466,7 +467,6 @@ void MainUI::registerQMLTypes()
         qmlRegisterType<terrikon::ClipExporter>(uri, versionMajor, versionMinor, "ClipExporter");
         qmlRegisterType<terrikon::WaveformLoader>(uri, versionMajor, versionMinor, "WaveformLoader");
         qmlRegisterType<terrikon::ThumbnailStrip>(uri, versionMajor, versionMinor, "ThumbnailStrip");
-        terrikon::VideoPreview::setInterface(m_mainCtx->getIntf());
         qmlRegisterType<terrikon::VideoPreview>(uri, versionMajor, versionMinor, "VideoPreview");
         qmlRegisterType<terrikon::WaveformView>(uri, versionMajor, versionMinor, "WaveformView");
         qmlRegisterType<terrikon::AudioVisualizer>(uri, versionMajor, versionMinor, "AudioVisualizer");
