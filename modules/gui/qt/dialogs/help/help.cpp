@@ -50,6 +50,7 @@
 # include <QRegularExpression>
 # include <QTemporaryDir>
 # include "terrikon/update_assets.hpp"
+# include <QSettings>
 # include <QUrl>
 # include <atomic>
 # include <memory>
@@ -57,6 +58,7 @@
 # include <vector>
 # ifdef _WIN32
 #  include <windows.h>
+#  include <shellapi.h>
 # endif
 #endif
 
@@ -559,12 +561,18 @@ void UpdateModel::checkUpdate(bool explicitCheck)
 bool UpdateModel::canInstall() const
 {
     Q_D(const UpdateModel);
-#ifdef _WIN32
-    /* the installer leaves its uninstaller next to the program; a portable
-     * copy has none and is updated by hand */
+#ifdef _WIN64
     if (d->m_setupSum.isEmpty())
         return false;
-    return QFile::exists(QCoreApplication::applicationDirPath() + QStringLiteral("/uninstall.exe"));
+    const QSettings registry(QStringLiteral("HKEY_LOCAL_MACHINE\\Software\\Terrikon"),
+                             QSettings::Registry64Format);
+    const QString install = registry.value(QStringLiteral("InstallDir")).toString();
+    if (install.isEmpty())
+        return false;
+    const QString registered = QDir(install).canonicalPath();
+    const QString running = QDir(QCoreApplication::applicationDirPath()).canonicalPath();
+    return !registered.isEmpty() && registered.compare(running, Qt::CaseInsensitive) == 0
+        && QFile::exists(QDir(registered).filePath(QStringLiteral("uninstall.exe")));
 #else
     Q_UNUSED(d);
     return false;
@@ -721,29 +729,23 @@ void UpdateModel::install(const QString &setup)
 {
 #ifdef _WIN32
     Q_D(UpdateModel);
-    /* The installer needs administrator rights and the player must be gone
-     * before it replaces its files. A hidden cmd.exe starts it through
-     * "start", which asks for the rights (UAC), waits for it, then starts the
-     * player again with the user's own rights, whether the update went
-     * through or not. The installer closes this copy if it still runs.
-     * NSIS takes /D= unquoted and last. */
-    const QString dir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
-    const QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
-    const QString line = QStringLiteral("cmd.exe /d /c \"start \"\" /wait \"%1\" /S /update /D=%2& start \"\" \"%3\"\"")
-            .arg(QDir::toNativeSeparators(setup), dir, exe);
-    std::wstring cmd = line.toStdWString();
-    STARTUPINFOW si = {};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi = {};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
-                        CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, nullptr, &si, &pi))
+    /* Pass only the fixed update switch directly to Windows. The installer
+     * resolves its destination from its own registry entry. Its final page
+     * offers to reopen the updated player using Explorer. */
+    const std::wstring file = QDir::toNativeSeparators(setup).toStdWString();
+    SHELLEXECUTEINFOW request = {};
+    request.cbSize = sizeof(request);
+    request.fMask = SEE_MASK_NOASYNC;
+    request.lpVerb = L"runas";
+    request.lpFile = file.c_str();
+    request.lpParameters = L"/update";
+    request.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&request))
     {
         msg_Err(d->m_intf, "could not start the update: %lu", GetLastError());
         setStatus(NeedUpdate, qtr("Could not start the installer."));
         return;
     }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
     setStatus(Installing);
     THEDP->quit();
 #else

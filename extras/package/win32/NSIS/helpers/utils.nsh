@@ -292,22 +292,16 @@ FunctionEnd
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 Function CheckRunningProcesses
+  retry:
     ${nsProcess::FindProcess} "terrikon.exe" $R0
-    StrCmp $R0 0 0 end
-    IfSilent +3
+    ${If} $R0 == 603
+        Return
+    ${EndIf}
+    ; Do not terminate playback or continue writing when the check fails.
+    IfSilent stop
     BringToFront
-    MessageBox MB_OKCANCEL|MB_ICONQUESTION "$(MessageBox_VLCRunning)" IDCANCEL stop
-
-    ${nsProcess::CloseProcess} "terrikon.exe" $R0
-    IfSilent end
-    StrCmp $R0 0 end 0      ; Success
-    StrCmp $R0 603 end 0    ; Not running
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(MessageBox_VLCUnableToClose)"
-    goto end
-
-    stop:
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(MessageBox_InstallAborted)"
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(MessageBox_CloseBeforeSetup)" IDRETRY retry
+  stop:
+    SetErrorLevel 2
     Quit
-
-    end:
 FunctionEnd
