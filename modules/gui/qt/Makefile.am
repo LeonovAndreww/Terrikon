@@ -304,6 +304,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/lyrics_finder.cpp terrikon/lyrics_finder.hpp \
 	terrikon/folder_tree.cpp terrikon/folder_tree.hpp \
 	terrikon/media_tools.cpp terrikon/media_tools.hpp \
+	terrikon/worker_reply.hpp \
 	terrikon/moment_marks.cpp terrikon/moment_marks.hpp \
 	terrikon/selftest.cpp terrikon/selftest.hpp \
 	terrikon/subtitle_style.cpp terrikon/subtitle_style.hpp \
