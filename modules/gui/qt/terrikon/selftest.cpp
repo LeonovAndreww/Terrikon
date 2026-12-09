@@ -27,6 +27,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -49,19 +50,33 @@ public:
         QFile file(configPath);
         if (file.open(QIODevice::ReadOnly))
             m_config = QJsonDocument::fromJson(file.readAll()).object();
+        if (m_config.isEmpty())
+            m_report.insert(QStringLiteral("error"), QStringLiteral("Missing or invalid self-test configuration."));
         m_input = m_config.value(QStringLiteral("input")).toString();
         m_report.insert(QStringLiteral("ffmpeg"), findTool(QStringLiteral("ffmpeg")));
         m_report.insert(QStringLiteral("ffprobe"), findTool(QStringLiteral("ffprobe")));
     }
 
-    void start() { testWaveforms(); }
+    void start()
+    {
+        if (m_report.contains(QStringLiteral("error")))
+            writeReport();
+        else
+        {
+            QTimer::singleShot(15 * 60 * 1000, this, [this] {
+                m_report.insert(QStringLiteral("error"), QStringLiteral("Self-test deadline exceeded."));
+                writeReport();
+            });
+            testWaveforms();
+        }
+    }
 
 private:
     void testWaveforms()
     {
         m_timer.start();
-        connect(&m_waveforms, &WaveformLoader::loadingChanged, this, [this] {
-            if (m_waveforms.loading() || m_waveformsDone)
+        const auto finish = [this](const QString &error) {
+            if (m_waveformsDone)
                 return;
             m_waveformsDone = true;
             QJsonArray tracks;
@@ -71,8 +86,26 @@ private:
                 { QStringLiteral("tracks"), m_waveforms.trackCount() },
                 { QStringLiteral("peaks"), tracks },
                 { QStringLiteral("ms"), qint64(m_timer.elapsed()) },
+                { QStringLiteral("error"), error },
             });
             QTimer::singleShot(0, this, [this] { testThumbnails(); });
+        };
+        if (m_input.isEmpty() || m_report.value(QStringLiteral("ffprobe")).toString().isEmpty()
+                || m_report.value(QStringLiteral("ffmpeg")).toString().isEmpty())
+        {
+            finish(QStringLiteral("Missing media input, ffmpeg or ffprobe."));
+            return;
+        }
+        connect(&m_waveforms, &WaveformLoader::loadingChanged, this, [this, finish] {
+            if (!m_waveforms.loading())
+                finish({});
+        });
+        QTimer::singleShot(120000, this, [this, finish] {
+            if (!m_waveformsDone)
+            {
+                finish(QStringLiteral("Waveform generation did not finish before the deadline."));
+                m_waveforms.clear();
+            }
         });
         m_waveforms.load(m_input);
     }
@@ -92,6 +125,11 @@ private:
             });
             QTimer::singleShot(0, this, [this] { testClip(0); });
         };
+        if (m_input.isEmpty() || m_report.value(QStringLiteral("ffmpeg")).toString().isEmpty())
+        {
+            done();
+            return;
+        }
         connect(&m_thumbnails, &ThumbnailStrip::readyChanged, this, done);
         QTimer::singleShot(120000, this, done);
         m_thumbnails.load(m_input);
@@ -112,9 +150,9 @@ private:
         params.insert(QStringLiteral("input"), m_input);
         m_timer.start();
 
-        auto exporter = std::make_shared<ClipExporter>();
+        auto *exporter = new ClipExporter(this);
         auto estimate = std::make_shared<double>(0.);
-        connect(exporter.get(), &ClipExporter::finished, this,
+        connect(exporter, &ClipExporter::finished, this,
                 [this, i, exporter, estimate](bool ok, const QString &output, const QString &error) {
             m_clips.append(QJsonObject{
                 { QStringLiteral("ok"), ok },
@@ -125,7 +163,8 @@ private:
                 { QStringLiteral("overLimit"), exporter->overLimitBytes() },
                 { QStringLiteral("ms"), qint64(m_timer.elapsed()) },
             });
-            QTimer::singleShot(0, this, [this, i, exporter] { testClip(i + 1); });
+            exporter->deleteLater();
+            QTimer::singleShot(0, this, [this, i] { testClip(i + 1); });
         });
 
         /* The size shown before making the clip, measured as the panel does,
@@ -140,19 +179,23 @@ private:
             m_timer.start();
             exporter->start(params);
         };
-        connect(exporter.get(), &ClipExporter::measuredChanged, this, go);
+        connect(exporter, &ClipExporter::measuredChanged, this, go);
         QVariantMap measured = params;
         measured.remove(QStringLiteral("output"));
         exporter->measure(measured);
-        QTimer::singleShot(0, this, go);
+        QTimer::singleShot(0, exporter, go);
     }
 
     void writeReport()
     {
+        if (m_reportWritten)
+            return;
+        m_reportWritten = true;
         m_report.insert(QStringLiteral("clips"), m_clips);
-        QFile out(m_configPath + QStringLiteral(".result.json"));
-        if (out.open(QIODevice::WriteOnly))
-            out.write(QJsonDocument(m_report).toJson());
+        QSaveFile out(m_configPath + QStringLiteral(".result.json"));
+        const auto data = QJsonDocument(m_report).toJson();
+        if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit())
+            qWarning() << "Could not save the Terrikon self-test report" << out.errorString();
         deleteLater();
     }
 
@@ -164,6 +207,7 @@ private:
     QElapsedTimer m_timer;
     WaveformLoader m_waveforms;
     ThumbnailStrip m_thumbnails;
+    bool m_reportWritten = false;
     bool m_waveformsDone = false;
     bool m_thumbnailsDone = false;
 };
