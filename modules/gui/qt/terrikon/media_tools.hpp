@@ -148,7 +148,8 @@ public:
     {
         QList<QStringList> passes; /* ffmpeg arguments of each pass */
         QString output;
-        QString part;   /* what ffmpeg writes, renamed to output when done */
+        QString part;   /* what ffmpeg writes, published when done */
+        std::shared_ptr<QTemporaryDir> staging;
         QString error;
     };
     static Plan plan(const QVariantMap &params, const QString &passLogPrefix);

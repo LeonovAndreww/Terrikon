@@ -297,6 +297,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/components.cpp terrikon/components.hpp \
 	terrikon/video_preview.cpp terrikon/video_preview.hpp \
 	terrikon/link_resolver.cpp terrikon/link_resolver.hpp \
+	terrikon/clip_publish.hpp \
 	terrikon/clip_selection.cpp terrikon/clip_selection.hpp \
 	terrikon/compact_player.cpp terrikon/compact_player.hpp \
 	terrikon/media_folders.cpp terrikon/media_folders.hpp \
