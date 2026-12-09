@@ -56,6 +56,9 @@ FocusScope{
     // back to the cover and to the other visualizers
     property bool showVisualization: false
     signal visualizationRequested(point globalPos)
+    property bool showTrackDetails: false
+    readonly property alias trackDetailsAnchor: trackDetailsButton
+    signal trackDetailsRequested()
 
     readonly property ColorContext colorContext: ColorContext {
         id: theme
@@ -481,7 +484,7 @@ FocusScope{
 
             Navigation.parentItem: root
             Navigation.leftItem: backBtn
-            Navigation.rightItem: playlistButton
+            Navigation.rightItem: trackDetailsButton.visible ? trackDetailsButton : playlistButton
 
             onClicked: contextMenu.popup(this.mapToGlobal(0, height))
 
@@ -505,6 +508,26 @@ FocusScope{
             }
         }
 
+        Widgets.IconToolButton {
+            id: trackDetailsButton
+
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.showTrackDetails
+            width: VLCStyle.bannerButton_width
+            height: VLCStyle.bannerButton_height
+            font.pixelSize: VLCStyle.icon_banner
+            text: VLCIcons.info
+            description: qsTr("Details")
+            AccessibleCompat.id: "compactAudioDetailsButton"
+
+            Navigation.parentItem: root
+            Navigation.leftItem: menuSelector.visible ? menuSelector : backBtn
+            Navigation.rightItem: playlistButton
+
+            onClicked: root.trackDetailsRequested()
+            onHoveredChanged: root.requestLockUnlockAutoHide(hovered)
+        }
+
         PlaylistPane.PlaylistToggleButton {
             id: playlistButton
 
@@ -524,7 +547,8 @@ FocusScope{
             plListView: root.plListView
             
             Navigation.parentItem: root
-            Navigation.leftItem: menuSelector.visible ? menuSelector : backBtn
+            Navigation.leftItem: trackDetailsButton.visible ? trackDetailsButton
+                                 : menuSelector.visible ? menuSelector : backBtn
 
             onClicked: togglePlaylistVisibility()
 

@@ -66,7 +66,16 @@ FocusScope {
 
     // Terrikon: the counters of the input over the player, key Alt+I
     property bool statsVisible: false
-    property T.Popup _musicDetailsPopup: null
+    readonly property T.Popup _musicDetailsPopup: compactDetails
+    readonly property var _trackDetails: {
+        const details = []
+        if (Player.artist) details.push([qsTr("Artist"), Player.artist])
+        if (Player.album) details.push([qsTr("Album"), Player.album])
+        const date = Player.date.trim()
+        if (date) details.push([/^\d{4}$/.test(date) ? qsTr("Year") : qsTr("Date"), date])
+        if (Player.genre) details.push([qsTr("Genre"), Player.genre])
+        return details
+    }
 
     // Settings
 
@@ -994,6 +1003,9 @@ FocusScope {
                 property real chromeOpacity: playerToolbarVisibilityFSM.isVisible ? 1 : 0
                 Behavior on chromeOpacity { NumberAnimation { duration: VLCStyle.duration_long } }
 
+                // Keep fallback actions outside the height-gated artwork controls.
+                readonly property bool showTrackDetails: Visualizer.musicCards && !infoCards.visible
+
                 // Whether the full lyrics view is active
                 readonly property bool lyricsMode: MainCtx.lyricsMode
                 readonly property bool lyricsLayoutActive: lyricsMode
@@ -1706,58 +1718,6 @@ FocusScope {
                                 AccessibleCompat.id: "compactAudioPlayQueueButton"
                             }
 
-                            Widgets.ButtonExt {
-                                id: compactDetailsButton
-
-                                visible: Visualizer.musicCards && !infoCards.visible
-                                text: qsTr("Details")
-                                onClicked: {
-                                    if (compactDetails.opened)
-                                        compactDetails.close()
-                                    else
-                                        compactDetails.open()
-                                }
-                                onVisibleChanged: {
-                                    if (!visible && compactDetails?.opened)
-                                        compactDetails.close()
-                                }
-                                AccessibleCompat.id: "compactAudioDetailsButton"
-
-                                T.Popup {
-                                    id: compactDetails
-
-                                    width: Math.min(VLCStyle.dp(320, VLCStyle.scale),
-                                                    centerContent.width - 2 * VLCStyle.margin_normal)
-                                    implicitHeight: implicitContentHeight + topPadding + bottomPadding
-                                    x: (compactDetailsButton.width - width) / 2
-                                    y: -height - VLCStyle.margin_xsmall
-                                    padding: VLCStyle.margin_normal
-                                    focus: true
-                                    modal: true
-                                    dim: false
-                                    closePolicy: T.Popup.CloseOnPressOutside
-
-                                    onClosed: {
-                                        if (compactDetailsButton.visible)
-                                            compactDetailsButton.forceActiveFocus(Qt.PopupFocusReason)
-                                    }
-
-                                    background: PlayerSurface {
-                                        tokens: VLCStyle.playerSurfaces
-                                        backdrop: materialBackdrop
-                                        role: PlayerSurface.CompactPanel
-                                    }
-
-                                    contentItem: TrackDetailsContent { details: infoCards.details }
-                                }
-
-                                Binding {
-                                    target: rootPlayer
-                                    property: "_musicDetailsPopup"
-                                    value: compactDetails
-                                    when: compactDetails.visible
-                                }
-                            }
                         }
 
                         // "Sync to Playback" checkbox pinned to bottom of right panel
@@ -1828,16 +1788,6 @@ FocusScope {
 
                             readonly property int cardWidth: Math.min(VLCStyle.dp(320, VLCStyle.scale),
                                                                       (centerContent.width - VLCStyle.margin_xlarge * 3) / 2)
-                            readonly property var details: {
-                                var d = []
-                                if (Player.artist) d.push([qsTr("Artist"), Player.artist])
-                                if (Player.album) d.push([qsTr("Album"), Player.album])
-                                const date = Player.date.trim()
-                                if (date) d.push([/^\d{4}$/.test(date) ? qsTr("Year") : qsTr("Date"), date])
-                                if (Player.genre) d.push([qsTr("Genre"), Player.genre])
-                                return d
-                            }
-
                             Layout.alignment: Qt.AlignHCenter
                             Layout.topMargin: VLCStyle.margin_large
                             spacing: VLCStyle.margin_normal
@@ -1866,7 +1816,7 @@ FocusScope {
                                     id: detailsColumn
                                     anchors.fill: parent
                                     anchors.margins: VLCStyle.margin_normal
-                                    details: infoCards.details
+                                    details: rootPlayer._trackDetails
                                 }
                             }
 
@@ -1997,12 +1947,54 @@ FocusScope {
         }
     }
 
+    T.Popup {
+        id: compactDetails
+
+        parent: topBar.trackDetailsAnchor
+        width: Math.max(0, Math.min(VLCStyle.dp(320, VLCStyle.scale),
+                                    rootPlayer.width - 2 * margins))
+        implicitHeight: implicitContentHeight + topPadding + bottomPadding
+        x: parent.width - width
+        y: parent.height + VLCStyle.margin_xsmall
+        margins: VLCStyle.margin_small
+        padding: VLCStyle.margin_normal
+        focus: true
+        modal: true
+        dim: false
+        closePolicy: T.Popup.CloseOnPressOutside
+
+        onAboutToShow: rootPlayer.lockUnlockAutoHide(true)
+        onAboutToHide: rootPlayer.lockUnlockAutoHide(false)
+        onClosed: {
+            if (parent.visible)
+                parent.forceActiveFocus(Qt.PopupFocusReason)
+        }
+
+        background: PlayerSurface {
+            tokens: VLCStyle.playerSurfaces
+            backdrop: VLCStyle.playerBackdrop
+            role: PlayerSurface.CompactPanel
+        }
+        contentItem: TrackDetailsContent { details: rootPlayer._trackDetails }
+
+        Connections {
+            target: topBar.trackDetailsAnchor
+            function onVisibleChanged() {
+                if (!target.visible && compactDetails.visible)
+                    compactDetails.close()
+            }
+        }
+    }
+
     TopBar {
         id: topBar
 
         // Terrikon: the one visualization button, for any music
         showVisualization: true   // a video too: drawn over it
         onVisualizationRequested: (globalPos) => rootPlayer.chooseVisualization(globalPos)
+        showTrackDetails: !MainCtx.hasEmbededVideo && Player.videoTracks.count === 0
+                          && playerSpecializationLoader.item?.showTrackDetails === true
+        onTrackDetailsRequested: compactDetails.open()
 
         anchors.top: parent.top
         anchors.left: parent.left
