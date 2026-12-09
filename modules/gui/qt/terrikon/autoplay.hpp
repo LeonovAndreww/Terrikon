@@ -26,10 +26,8 @@
 
 namespace terrikon {
 
-/* At the end of a video, go on with the next one in the queue only when
- * autoplay is on and there is one; otherwise stay paused on the last frame
- * rather than closing the video, so it can still be looked at, clipped or
- * replayed. */
+/* Hold at EOF when autoplay is disabled or the playlist will not continue.
+ * This keeps the last frame available without overriding enabled repeat. */
 class Autoplay : public QObject
 {
     Q_OBJECT
@@ -45,7 +43,7 @@ signals:
     void enabledChanged();
 
 private:
-    /* Tells the player whether to pause at the end of the current video */
+    /* Tells the player whether to pause at the end of the current media */
     void apply();
 
     qt_intf_t *m_intf;

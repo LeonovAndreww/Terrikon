@@ -25,6 +25,7 @@
 #endif
 
 #include <stdio.h>
+#include "control.h"
 #include "item.h"
 #include "playlist.h"
 #include "preparse.h"
@@ -943,6 +944,41 @@ test_playback_repeat_changed_callbacks(void)
 
     callback_ctx_destroy(&ctx);
     vlc_playlist_RemoveListener(playlist, listener);
+    vlc_playlist_Delete(playlist);
+}
+
+static void
+test_repeat_updates_next_media(void)
+{
+    vlc_playlist_t *playlist = vlc_playlist_New(NULL, VLC_PLAYLIST_PREPARSING_DISABLED, 0, 0);
+    assert(playlist);
+
+    input_item_t *media[2];
+    CreateDummyMediaArray(media, 2);
+    assert(vlc_playlist_Append(playlist, media, 2) == VLC_SUCCESS);
+    assert(vlc_playlist_GoTo(playlist, 1) == VLC_SUCCESS);
+    /* The mock player does not emit the current-media change callback. */
+    vlc_playlist_UpdateNextMedia(playlist);
+
+    vlc_player_t *player = vlc_playlist_GetPlayer(playlist);
+    assert(!vlc_playlist_HasNext(playlist));
+    assert(vlc_player_GetNextMedia(player) == NULL);
+
+    vlc_playlist_SetPlaybackRepeat(playlist, VLC_PLAYLIST_PLAYBACK_REPEAT_CURRENT);
+    assert(!vlc_playlist_HasNext(playlist));
+    assert(vlc_player_GetNextMedia(player) == media[1]);
+
+    vlc_playlist_SetMediaStoppedAction(playlist, VLC_PLAYLIST_MEDIA_STOPPED_STOP);
+    vlc_playlist_SetPlaybackRepeat(playlist, VLC_PLAYLIST_PLAYBACK_REPEAT_ALL);
+    assert(vlc_player_GetNextMedia(player) == NULL);
+
+    vlc_playlist_SetMediaStoppedAction(playlist, VLC_PLAYLIST_MEDIA_STOPPED_CONTINUE);
+    assert(vlc_player_GetNextMedia(player) == media[0]);
+
+    vlc_playlist_SetPlaybackRepeat(playlist, VLC_PLAYLIST_PLAYBACK_REPEAT_NONE);
+    assert(vlc_player_GetNextMedia(player) == NULL);
+
+    DestroyMediaArray(media, 2);
     vlc_playlist_Delete(playlist);
 }
 
@@ -2438,6 +2474,7 @@ int main(void)
     test_items_removed_callbacks();
     test_items_reset_callbacks();
     test_playback_repeat_changed_callbacks();
+    test_repeat_updates_next_media();
     test_playback_order_changed_callbacks();
     test_callbacks_on_add_listener();
     test_index_of();
