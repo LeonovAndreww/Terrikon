@@ -474,6 +474,7 @@ qt_plugin_sources = files(
     'terrikon/selftest.cpp',
     'terrikon/selftest.hpp',
     'terrikon/subtitle_style.cpp',
+    'terrikon/waveform_peaks.hpp',
     'terrikon/subtitle_style.hpp',
     'terrikon/terrikon_actions.cpp',
     'terrikon/terrikon_actions.hpp',
