@@ -110,6 +110,7 @@ T.Popup {
 
     background: PlayerSurface {
         tokens: VLCStyle.playerSurfaces
+        backdrop: VLCStyle.playerBackdrop
 
         HoverHandler {
             id: popoverHover

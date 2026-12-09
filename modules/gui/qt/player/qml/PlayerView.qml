@@ -316,6 +316,7 @@ FocusScope {
         // as the other panels of the player (sound, settings)
         background: PlayerSurface {
             tokens: VLCStyle.playerSurfaces
+            backdrop: VLCStyle.playerBackdrop
         }
 
         function _cap(text) { return text.length ? text[0].toUpperCase() + text.slice(1) : text }
@@ -1103,6 +1104,31 @@ FocusScope {
                     }
                 }
 
+                // Reuse the existing artwork blur. This bounded capture is
+                // shared by all player popovers and never includes UI overlays.
+                ShaderEffectSource {
+                    id: frostedBackdrop
+                    sourceItem: sourceReady ? blurredBackground : null
+                    readonly property bool sourceReady: audioFocusScope.visible
+                        && VLCStyle.playerSurfaces.frosted
+                        && MainCtx.glassEffects
+                        && GraphicsInfo.shaderType === GraphicsInfo.RhiShader
+                        && Visualizer.background !== 1 && Visualizer.background !== 2
+                        && blurredBackground.ready && blurredBackground.sourceTextureIsValid
+                        && blurredBackground.width > 0 && blurredBackground.height > 0
+                    textureSize: Qt.size(Math.max(1, Math.min(768, Math.ceil(blurredBackground.width / 3))),
+                                         Math.max(1, Math.min(768, Math.ceil(blurredBackground.height / 3))))
+                    visible: false
+                    smooth: true
+                }
+
+                Binding {
+                    target: VLCStyle
+                    property: "playerBackdrop"
+                    when: frostedBackdrop.sourceReady
+                    value: frostedBackdrop
+                }
+
                 // Terrikon: the chosen background behind the visualizer
                 Rectangle {
                     anchors.fill: parent
@@ -1626,6 +1652,7 @@ FocusScope {
 
                                     background: PlayerSurface {
                                         tokens: VLCStyle.playerSurfaces
+                                        backdrop: VLCStyle.playerBackdrop
                                         role: PlayerSurface.CompactPanel
                                     }
 

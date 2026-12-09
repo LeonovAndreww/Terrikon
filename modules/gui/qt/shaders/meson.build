@@ -18,6 +18,7 @@ shader_sources = [
     'CircleHole.frag',
     'RoundCorner.frag',
     'GlassPanel.frag',
+    'PlayerFrost.frag',
     'FastBlend_additive.frag',
     'FastBlend_multiply.frag',
     'FastBlend_screen.frag',

@@ -75,6 +75,7 @@ Widgets.IconToolButton {
 
         background: PlayerSurface {
             tokens: VLCStyle.playerSurfaces
+            backdrop: VLCStyle.playerBackdrop
         }
 
         component Section: Text {

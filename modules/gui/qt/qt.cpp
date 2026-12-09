@@ -321,8 +321,8 @@ static void ShowDialog   ( intf_thread_t *, int, int, intf_dialog_args_t * );
 #define PANEL_OPACITY_LONGTEXT N_( "How opaque the menus of the player, the queue and the clip panel are." )
 #define WAVEFORM_STYLE_TEXT N_( "Sound waves along the seek bar" )
 #define WAVEFORM_STYLE_LONGTEXT N_( "How the sound of the playing audio tracks is drawn along the seek bar." )
-static const char *const player_surface_values[] = { "classic", "mono" };
-static const char *const player_surface_texts[] = { N_("Classic"), N_("Mono") };
+static const char *const player_surface_values[] = { "classic", "mono", "frosted" };
+static const char *const player_surface_texts[] = { N_("Classic"), N_("Mono"), N_("Frosted") };
 
 static const char *const waveform_style_values[] = { "curve", "bars", "mirror", "split" };
 static const char *const waveform_style_texts[] = {

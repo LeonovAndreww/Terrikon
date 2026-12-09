@@ -26,6 +26,9 @@ QtObject {
 
     readonly property real scale: MainCtx.intfScaleFactor
 
+    // The active player scene supplies this texture; visual tokens stay source-independent.
+    property ShaderEffectSource playerBackdrop
+
     readonly property PlayerSurfaceTokens playerSurfaces: PlayerSurfaceTokens {
         scale: vlc_style.scale
         preset: MainCtx.playerSurfacePreset

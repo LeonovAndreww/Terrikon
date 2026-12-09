@@ -90,6 +90,7 @@ T.Popup {
 
     background: PlayerSurface {
         tokens: VLCStyle.playerSurfaces
+        backdrop: VLCStyle.playerBackdrop
     }
 
     // One row of a list: a check (or nothing), the label, the value, and
