@@ -29,6 +29,7 @@
 #include <QTemporaryDir>
 #include <QLockFile>
 #include <QCryptographicHash>
+#include <QCoreApplication>
 #include <QVBoxLayout>
 #include <QUrl>
 #include <QRegularExpression>
@@ -164,20 +165,47 @@ void Components::installAskedByInstaller()
      * QSettings would make a file named after it in the profile */
     return;
 #else
-    QSettings installer(QStringLiteral("HKEY_CURRENT_USER\\Software\\Terrikon"), QSettings::NativeFormat);
-    if (installer.value(QStringLiteral("InstallComponents")).toString() != QLatin1String("1"))
+    const QSettings machine(QStringLiteral("HKEY_LOCAL_MACHINE\\Software\\Terrikon"),
+                            sizeof(void *) == 8 ? QSettings::Registry64Format : QSettings::Registry32Format);
+    const QString installDir = machine.value(QStringLiteral("InstallDir")).toString();
+    const QString registered = installDir.isEmpty() ? QString() : QDir(installDir).canonicalPath();
+    if (registered.isEmpty() || registered.compare(QDir(QCoreApplication::applicationDirPath()).canonicalPath(),
+                                                   Qt::CaseInsensitive) != 0)
+        return; // a test or portable copy must not consume the installed copy's choice
+
+    const QString registryUser = QStringLiteral("HKEY_CURRENT_USER\\Software\\Terrikon");
+    QSettings legacy(registryUser, QSettings::NativeFormat);
+    const QVariant requested = machine.value(QStringLiteral("InstallComponents"));
+    if (!(requested.isValid() ? requested.toInt() != 0
+                             : legacy.value(QStringLiteral("InstallComponents")).toInt() != 0))
         return;
-    installer.setValue(QStringLiteral("InstallComponents"), QStringLiteral("0"));
+    const auto stateKey = QStringLiteral("Components/installer-request-completed");
+    QSettings profile(QSettings::IniFormat, QSettings::UserScope,
+                      QStringLiteral("terrikon"), QStringLiteral("library"));
+    if (profile.value(stateKey).toBool())
+        return;
+
+    const auto completed = [this, stateKey, registryUser] {
+        if (busy(QStringLiteral("ffmpeg")) || busy(QStringLiteral("yt-dlp"))
+                || !installed(QStringLiteral("ffmpeg")) || !installed(QStringLiteral("yt-dlp")))
+            return;
+        QSettings profile(QSettings::IniFormat, QSettings::UserScope,
+                          QStringLiteral("terrikon"), QStringLiteral("library"));
+        profile.setValue(stateKey, true);
+        QSettings legacy(registryUser, QSettings::NativeFormat);
+        legacy.remove(QStringLiteral("InstallComponents"));
+    };
+    connect(this, &Components::changed, this, completed);
     bool any = false;
-    for (const char *id : { "ffmpeg", "yt-dlp" })
+    for (const auto &tool : { QStringLiteral("ffmpeg"), QStringLiteral("yt-dlp") })
     {
-        const QString tool = QString::fromLatin1(id);
         if (!installed(tool))
         {
             install(tool);
             any = true;
         }
     }
+    completed();
     if (any)
         showDialog();
 #endif

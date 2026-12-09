@@ -75,6 +75,7 @@ RequestExecutionLevel admin
 !include nsProcess.nsh
 !include WinVer.nsh
 !include FileFunc.nsh
+!include Sections.nsh
 !include MUI2.nsh
 !include Memento.nsh
 
@@ -417,11 +418,6 @@ ${MementoSectionEnd}
 ; start (always their current versions), into the user's folder
 ${MementoSection} "$(Name_Section09)" SEC09
   SectionIn 1 3
-  WriteRegStr HKCU "Software\Terrikon" "InstallComponents" "1"
-${MementoSectionEnd}
-
-${MementoUnselectedSection} "$(Name_Section08)" SEC08
-  !insertmacro delprefs
 ${MementoSectionEnd}
 
 ${MementoSectionDone}
@@ -437,7 +433,6 @@ ${MementoSectionDone}
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC05} "$(Desc_Section05)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC06} "$(Desc_Section06)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC07} "$(Desc_Section07)"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC08} "$(Desc_Section08)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC09} "$(Desc_Section09)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -661,6 +656,11 @@ Section -Post
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "Version" "${VERSION}"
+  ; Setup may run as another account. Publish the option with the
+  ; installation; each unelevated player profile handles its own tools.
+  SectionGetFlags ${SEC09} $0
+  IntOp $0 $0 & ${SF_SELECTED}
+  WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "InstallComponents" "$0"
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "" "$INSTDIR\terrikon.exe"
 
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" \
@@ -769,14 +769,9 @@ Section "un.$(Name_Section91)" SEC91
   SetAutoClose true
 SectionEnd
 
-Section /o "un.$(Name_Section92)" SEC92
-  !insertmacro delprefs
-SectionEnd
-
 ; Uninstaller section descriptions
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC91} "$(Desc_Section91)"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC92} "$(Desc_Section92)"
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_END
 
 Function un.onInit

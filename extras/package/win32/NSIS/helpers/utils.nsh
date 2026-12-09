@@ -3,29 +3,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-; Delete prefs Macro                ;
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-!macro delprefs
-  StrCpy $0 0
-  !define Index 'Line${__LINE__}'
-  "${Index}-Loop:"
-  ; FIXME
-  ; this will loop through all the logged users and "virtual" windows users
-  ; (it looks like users are only present in HKEY_USERS when they are logged in)
-    ClearErrors
-    EnumRegKey $1 HKU "" $0
-    StrCmp $1 "" "${Index}-End"
-    IntOp $0 $0 + 1
-    ReadRegStr $2 HKU "$1\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders" AppData
-    StrCmp $2 "" "${Index}-Loop"
-    RMDir /r "$2\terrikon"
-    Goto "${Index}-Loop"
-  "${Index}-End:"
-  !undef Index
-!macroend
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ; Start VLC with dropped privileges ;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
