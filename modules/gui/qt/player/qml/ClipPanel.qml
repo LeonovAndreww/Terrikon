@@ -400,7 +400,10 @@ FocusScope {
                 Choice {
                     required property var modelData
                     // The ffmpeg found may lack an encoder (AV1 in some builds)
-                    readonly property bool available: exporter.canEncode(modelData.key)
+                    readonly property bool available: {
+                        void exporter.encoderRevision
+                        return exporter.canEncode(modelData.key)
+                    }
                     text: modelData.name
                     current: root.codec === modelData.key
                     enabled: !root._running && available

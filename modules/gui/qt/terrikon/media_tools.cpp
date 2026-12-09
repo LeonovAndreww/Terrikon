@@ -91,31 +91,47 @@ QString findTool(const QString &name)
     return QStandardPaths::findExecutable(name);
 }
 
-/* The video encoders of the ffmpeg found, asked once: builds differ (the
- * "essentials" one has libaom-av1, not libsvtav1) */
-static const QStringList &ffmpegEncoders()
+/* Cache successful probes by executable identity. A missing component,
+ * a timed-out launch or a subsequently installed build must not determine
+ * encoder choices for the rest of the session. Called from workers. */
+static QStringList probeEncoders()
 {
-    static QStringList encoders;
-    /* asked from the interface (what the popover offers) and from the
-     * thread planning an export: once, whoever comes first */
-    static std::once_flag asked;
-    std::call_once(asked, [] {
-        const QString ffmpeg = findTool(QStringLiteral("ffmpeg"));
-        if (ffmpeg.isEmpty())
-            return;
-        QProcess process;
-        process.start(ffmpeg, { QStringLiteral("-hide_banner"), QStringLiteral("-encoders") });
-        if (!process.waitForFinished(5000))
-        {
-            process.kill();
-            process.waitForFinished(1000);
-            return;
-        }
-        static const QRegularExpression line(QStringLiteral("^\\s*V\\S*\\s+(\\S+)"));
-        for (const QString &text : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
-            if (const auto match = line.match(text); match.hasMatch())
-                encoders << match.captured(1);
-    });
+    const QString ffmpeg = findTool(QStringLiteral("ffmpeg"));
+    if (ffmpeg.isEmpty())
+        return {};
+    const QFileInfo info(ffmpeg);
+    const QString key = ffmpeg + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
+                      + QString::number(info.lastModified().toMSecsSinceEpoch());
+    static QMutex mutex;
+    static QHash<QString, QStringList> cache;
+    {
+        QMutexLocker locker(&mutex);
+        if (const auto hit = cache.constFind(key); hit != cache.constEnd())
+            return hit.value();
+    }
+    QProcess process;
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.start(ffmpeg, { QStringLiteral("-hide_banner"), QStringLiteral("-encoders") });
+    if (!process.waitForFinished(5000))
+    {
+        process.kill();
+        process.waitForFinished(1000);
+        return {};
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        return {};
+    QStringList encoders;
+    static const QRegularExpression line(QStringLiteral("^\\s*V\\S*\\s+(\\S+)"));
+    for (const QString &text : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
+        if (const auto match = line.match(text); match.hasMatch())
+            encoders << match.captured(1);
+    if (!encoders.isEmpty())
+    {
+        QMutexLocker locker(&mutex);
+        if (cache.size() >= 16)
+            cache.clear();
+        cache.insert(key, encoders);
+    }
     return encoders;
 }
 
@@ -201,9 +217,8 @@ static bool fitsMp4(const QString &input, bool audioCopied)
 /* The software encoder used for a codec, empty when the ffmpeg found has
  * none. Hardware ones are left out: whether they work depends on the
  * graphics card, not on the build. */
-static QString videoEncoder(const QString &codec)
+static QString videoEncoder(const QString &codec, const QStringList &encoders)
 {
-    const QStringList &encoders = ffmpegEncoders();
     const QStringList wanted = codec == QLatin1String("av1")
         ? QStringList{ QStringLiteral("libsvtav1"), QStringLiteral("libaom-av1") }
         : codec == QLatin1String("hevc") ? QStringList{ QStringLiteral("libx265") }
@@ -329,9 +344,24 @@ static QString seconds(double value)
 ClipExporter::ClipExporter(QObject *parent)
     : QObject(parent)
 {
-    /* ffmpeg is asked for its encoders now, aside: the popover showing them
-     * then need not wait for it on the interface thread */
-    offThread(this, [] { ffmpegEncoders(); return 0; }, [](int) {});
+    if (auto *components = Components::instance())
+        connect(components, &Components::changed, this, [this, components](const QString &id) {
+            if (id == QLatin1String("ffmpeg") && !components->busy(id))
+                refreshEncoders();
+        });
+    refreshEncoders();
+}
+
+void ClipExporter::refreshEncoders()
+{
+    const quint64 request = ++m_encoderRequest;
+    offThread(this, probeEncoders, [this, request](const QStringList &encoders) {
+        if (request != m_encoderRequest || m_encoders == encoders)
+            return;
+        m_encoders = encoders;
+        ++m_encoderRevision;
+        emit encodersChanged();
+    });
 }
 
 ClipExporter::~ClipExporter()
@@ -468,7 +498,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         p.part = p.staging->filePath(QStringLiteral("clip.") + out.suffix());
     }
 
-    const QString encoder = copyVideo ? QString() : videoEncoder(codec);
+    const QString encoder = copyVideo ? QString() : videoEncoder(codec, probeEncoders());
     if (!copyVideo && encoder.isEmpty())
     {
         p.error = QStringLiteral("This ffmpeg has no encoder for this codec.");
@@ -634,7 +664,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
 
 bool ClipExporter::canEncode(const QString &codec) const
 {
-    return !videoEncoder(codec).isEmpty();
+    return !videoEncoder(codec, m_encoders).isEmpty();
 }
 
 qint64 ClipExporter::sourceSize(const QString &path) const
@@ -659,6 +689,14 @@ qint64 ClipExporter::sourceSize(const QString &path) const
     return -1;
 }
 
+static QVariantMap measurementKey(QVariantMap params)
+{
+    params.remove(QStringLiteral("output"));
+    params.remove(QStringLiteral("temporary"));
+    params.remove(QStringLiteral("copyToClipboard"));
+    return params;
+}
+
 bool ClipExporter::start(const QVariantMap &params)
 {
     if (m_process)
@@ -679,12 +717,17 @@ bool ClipExporter::start(const QVariantMap &params)
 
     m_tmp = std::make_unique<QTemporaryDir>();
     QVariantMap planned = params;
-    if (!planned.contains(QStringLiteral("bestBytes")) && m_bestBytes > 0.)
+    if (!planned.contains(QStringLiteral("bestBytes")) && m_bestBytes > 0.
+            && measurementKey(planned) == measurementKey(m_measureParams))
         planned.insert(QStringLiteral("bestBytes"), m_bestBytes);
+    const bool wasMeasuring = measuring();
+    stopMeasuring();
     m_params = planned;
     m_retried = false;
     m_starting = true;
     emit runningChanged();
+    if (wasMeasuring)
+        emit measuredChanged();
     /* making the plan looks at the files and may run ffprobe: not on the
      * interface thread */
     const quint64 start = ++m_starts;
@@ -757,6 +800,10 @@ double ClipExporter::estimateBytes(const QVariantMap &params) const
 
 void ClipExporter::stopMeasuring()
 {
+    ++m_measureRequest;
+    m_samplePlanning = false;
+    m_measureWaiting = false;
+    auto scratch = std::move(m_meterTmp);
     if (!m_meter)
         return;
     /* not waited for: it goes away by itself once it has ended */
@@ -768,7 +815,7 @@ void ClipExporter::stopMeasuring()
         meter->deleteLater();
         return;
     }
-    connect(meter, &QProcess::finished, meter, &QObject::deleteLater);
+    connect(meter, &QProcess::finished, meter, [meter, scratch] { meter->deleteLater(); });
     connect(meter, &QProcess::errorOccurred, meter, [meter](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart)
             meter->deleteLater();
@@ -790,6 +837,8 @@ static void lowPriority(QProcess *process)
 
 void ClipExporter::measure(const QVariantMap &params)
 {
+    if (running())
+        return;
     stopMeasuring();
     m_measuredBytes = 0.;
     m_bestBytes = 0.;
@@ -893,7 +942,7 @@ void ClipExporter::measure(const QVariantMap &params)
     else
         for (double at : { 1. / 6., 3. / 6., 5. / 6. })
             m_samples << qMakePair(start + length * at - 1., 2.);
-    m_meterTmp = std::make_unique<QTemporaryDir>();
+    m_meterTmp = std::make_shared<QTemporaryDir>();
     measureNextSample();
 }
 
@@ -912,9 +961,7 @@ void ClipExporter::measureNextSample()
         if (m_measureParams.value(QStringLiteral("preset")).toString() == QLatin1String("size"))
             m_measuredBytes = std::min(m_measuredBytes,
                                        m_measureParams.value(QStringLiteral("targetBytes")).toDouble() * 0.95);
-        if (m_meter)
-            m_meter->deleteLater();
-        m_meter = nullptr;
+        m_meterTmp.reset();
         emit measuredChanged();
         return;
     }
@@ -923,39 +970,59 @@ void ClipExporter::measureNextSample()
     QVariantMap params = m_measureParams;
     params[QStringLiteral("start")] = start;
     params[QStringLiteral("end")] = start + length;
+    if (params.value(QStringLiteral("preset")).toString() == QLatin1String("size"))
+        params[QStringLiteral("preset")] = QStringLiteral("quality");
     params[QStringLiteral("output")] = QString();
     params[QStringLiteral("temporary")] = false;
-    const Plan p = plan(params, QString());
-    if (!p.error.isEmpty() || p.passes.size() != 1 || !m_meterTmp || !m_meterTmp->isValid())
-    {
-        m_samples.clear();
-        m_sampledSeconds = 0.;
-        measureNextSample();
-        return;
-    }
-
-    /* Same arguments, written to a scratch file instead */
-    QStringList args = p.passes.first();
-    m_sampleOutput = m_meterTmp->filePath(QStringLiteral("sample.") + QFileInfo(p.output).suffix());
-    args.last() = m_sampleOutput;
-
-    if (m_meter)
-        m_meter->deleteLater();
-    m_meter = watched(new QProcess(this));
-    m_meter->setProgram(findTool(QStringLiteral("ffmpeg")));
-    m_meter->setArguments(args);
-    lowPriority(m_meter);
-    connect(m_meter, &QProcess::finished, this, [this, length](int exitCode, QProcess::ExitStatus status) {
-        if (status == QProcess::NormalExit && exitCode == 0)
-        {
-            m_sampledBytes += QFileInfo(m_sampleOutput).size();
-            m_sampledSeconds += length;
-        }
-        QFile::remove(m_sampleOutput);
-        measureNextSample();
-    });
-    m_meter->start();
+    const quint64 request = m_measureRequest;
+    m_samplePlanning = true;
     emit measuredChanged();
+    offThread(this, [params] { return plan(params, QString()); }, [this, length, request](const Plan &p) {
+        if (request != m_measureRequest)
+            return;
+        m_samplePlanning = false;
+        if (!p.error.isEmpty() || p.passes.size() != 1 || !m_meterTmp || !m_meterTmp->isValid())
+        {
+            m_samples.clear();
+            m_sampledSeconds = 0.;
+            measureNextSample();
+            return;
+        }
+
+        QStringList args = p.passes.first();
+        const auto scratch = m_meterTmp;
+        const QString output = scratch->filePath(QStringLiteral("sample.") + QFileInfo(p.output).suffix());
+        args.last() = output;
+        auto *meter = m_meter = watched(new QProcess(this));
+        meter->setProgram(findTool(QStringLiteral("ffmpeg")));
+        meter->setArguments(args);
+        meter->setStandardOutputFile(QProcess::nullDevice());
+        meter->setStandardErrorFile(QProcess::nullDevice());
+        lowPriority(meter);
+        connect(meter, &QProcess::finished, this,
+                [this, meter, scratch, output, length](int code, QProcess::ExitStatus status) {
+            meter->deleteLater();
+            m_meter = nullptr;
+            const qint64 bytes = QFileInfo(output).size();
+            if (status == QProcess::NormalExit && code == 0 && bytes > 0)
+            {
+                m_sampledBytes += bytes;
+                m_sampledSeconds += length;
+            }
+            else
+            {
+                m_samples.clear();
+                m_sampledSeconds = 0.; // don't extrapolate from a biased subset
+            }
+            QFile::remove(output);
+            measureNextSample();
+        });
+        QTimer::singleShot(30000, meter, [meter] {
+            if (meter->state() != QProcess::NotRunning)
+                meter->kill();
+        });
+        meter->start();
+    });
 }
 
 QString ClipExporter::defaultOutput(const QVariantMap &params) const
