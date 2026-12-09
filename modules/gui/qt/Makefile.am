@@ -296,6 +296,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/update_assets.hpp \
 	terrikon/diagnostics.cpp terrikon/diagnostics.hpp \
 	terrikon/components.cpp terrikon/components.hpp \
+	terrikon/component_integrity.hpp \
 	terrikon/video_preview.cpp terrikon/video_preview.hpp \
 	terrikon/link_resolver.cpp terrikon/link_resolver.hpp \
 	terrikon/clip_publish.hpp \
