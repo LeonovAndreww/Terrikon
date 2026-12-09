@@ -632,10 +632,20 @@ if have_wayland and cpp.has_header('qpa/qplatformnativeinterface.h', dependencie
     )
 endif
 
-qrc_files = files('assets.qrc')
+# Meson can interpret relative RCC dependencies in the build tree, even
+# though RCC reads the manifest from the source tree. Normalize the two
+# checked-in manifests once, keeping their public Qt resource aliases.
+qrc_names = ['assets']
 if host_system == 'windows'
-  qrc_files += files('windows.qrc')
+    qrc_names += ['windows']
 endif
+qrc_files = []
+qrc_normalize = find_program('python3')
+foreach name : qrc_names
+    qrc_files += [configure_file(input: name + '.qrc',
+        output: name + '-meson.qrc',
+        command: [qrc_normalize, files('scripts/absoluteqrc.py'), '@INPUT@', '@OUTPUT@'])]
+endforeach
 
 ui_sources = files(
     'dialogs/extended/equalizer.ui',
