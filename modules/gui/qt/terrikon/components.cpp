@@ -29,7 +29,6 @@
 #include <QTemporaryDir>
 #include <QLockFile>
 #include <QCryptographicHash>
-#include <QCoreApplication>
 #include <QVBoxLayout>
 #include <QUrl>
 #include <QRegularExpression>
@@ -39,6 +38,7 @@
 #include <QDesktopServices>
 #include <QCheckBox>
 #include <QDialog>
+#include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
