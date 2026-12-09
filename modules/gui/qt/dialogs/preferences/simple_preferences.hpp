@@ -156,6 +156,8 @@ private:
     // used to revert properties on cancel which are immediately set
     bool m_isApplied = false;
     bool m_hasAppearanceDraft = false;
+    bool m_accentEdited = false;
+    QColor m_customAccent{QStringLiteral("#4c8ff0")};
     std::vector<std::unique_ptr<class PropertyResetter>> m_resetters;
 
     Ui::SPrefsInterface m_interfaceUI;
@@ -184,6 +186,8 @@ private slots:
 
     void configML();
     void updateAppearancePreview();
+    void setAccentControls(const QString &accent);
+    QString accentOption() const;
     void changeStyle( );
 
     void clean();

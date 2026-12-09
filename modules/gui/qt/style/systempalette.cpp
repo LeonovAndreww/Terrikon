@@ -16,6 +16,9 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
  *****************************************************************************/
 #include "systempalette.hpp"
+#include <algorithm>
+#include <cmath>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QPalette>
 #include <QSettings>
@@ -304,41 +307,16 @@ SystemPalette::SystemPalette(QObject* parent)
 
 void SystemPalette::componentComplete()
 {
-    {
-        assert(m_ctx);
-        char* accentColor = var_InheritString(m_ctx->getIntf(), "qt-accent-color");
-        assert(accentColor);
-
-        if (!strcmp(accentColor, "default"))
-        {
-            // Use default
-        }
-        else if (!strcmp(accentColor, "mono"))
-        {
-            orange500 = QColor("#ededed");
-            orange800 = QColor("#1f1f1f");
-            m_mono = true;
-        }
-        else if (!strcmp(accentColor, "system"))
-        {
-            assert(qApp);
-            const auto palette = qApp->palette();
-
-            orange500 = palette.color(QPalette::Normal, QPalette::Accent);
-            orange800 = orange500.lighter(150);
-            m_accentChosen = true;
-        }
-        else
-        {
-            orange500 = QColor(accentColor);
-            orange800 = orange500.lighter(150);
-            m_accentChosen = true;
-        }
-
-        free(accentColor);
-    }
-
+    qGuiApp->installEventFilter(this);
     updatePalette();
+}
+
+bool SystemPalette::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == qGuiApp && event->type() == QEvent::ApplicationPaletteChange
+        && m_ctx && m_ctx->accentColor() == QLatin1String("system"))
+        refreshAccentColors();
+    return QObject::eventFilter(watched, event);
 }
 
 ColorSchemeModel::ColorScheme SystemPalette::source() const
@@ -383,7 +361,11 @@ void SystemPalette::setCtx(MainCtx* ctx)
 {
     if (ctx == m_ctx)
         return;
+    if (m_ctx)
+        disconnect(m_ctx, &MainCtx::accentColorChanged, this, &SystemPalette::refreshAccentColors);
     m_ctx = ctx;
+    if (m_ctx)
+        connect(m_ctx, &MainCtx::accentColorChanged, this, &SystemPalette::refreshAccentColors);
     emit ctxChanged();
     updatePalette();
 }
@@ -415,7 +397,7 @@ void SystemPalette::updatePalette()
             m_palettePriv.get(), &ExternalPaletteImpl::CSDMetricsChanged,
             this, &SystemPalette::CSDMetricsChanged);
     }
-    emit paletteChanged();
+    refreshAccentColors();
 
     bool hasCSDImage = m_palettePriv && m_palettePriv->hasCSDImages();
     if (m_hasCSDImage != hasCSDImage)
@@ -447,17 +429,113 @@ void SystemPalette::setColor(ColorContext::ColorSet colorSet,  ColorContext::Col
 }
 
 
+namespace {
+double luminance(const QColor &color)
+{
+    const auto linear = [](double value) {
+        return value <= .04045 ? value / 12.92 : std::pow((value + .055) / 1.055, 2.4);
+    };
+    return .2126 * linear(color.redF()) + .7152 * linear(color.greenF()) + .0722 * linear(color.blueF());
+}
+
+double contrast(const QColor &first, const QColor &second)
+{
+    const auto a = luminance(first);
+    const auto b = luminance(second);
+    return (std::max(a, b) + .05) / (std::min(a, b) + .05);
+}
+
+QColor readableInk(const QColor &background)
+{
+    return contrast(Qt::white, background) > contrast(Qt::black, background) ? Qt::white : Qt::black;
+}
+
+QColor mixRgb(const QColor &from, const QColor &to, double t)
+{
+    return QColor::fromRgbF(from.redF() + (to.redF() - from.redF()) * t,
+                            from.greenF() + (to.greenF() - from.greenF()) * t,
+                            from.blueF() + (to.blueF() - from.blueF()) * t);
+}
+
+QColor ensureContrast(const QColor &color, const QColor &background, double minimum)
+{
+    if (contrast(color, background) >= minimum)
+        return color;
+    const QColor target = readableInk(background);
+    double low = 0, high = 1;
+    for (int i = 0; i < 10; ++i)
+    {
+        const double mid = (low + high) / 2;
+        if (contrast(mixRgb(color, target, mid), background) >= minimum)
+            high = mid;
+        else
+            low = mid;
+    }
+    return mixRgb(color, target, high);
+}
+} // namespace
+
+void SystemPalette::refreshAccentColors()
+{
+    using C = ColorContext;
+    // Keep provider backgrounds and disabled colors intact. Changing the
+    // accent replaces only these semantic roles, without reopening the provider.
+    m_accentMap.clear();
+    const auto option = m_ctx ? m_ctx->accentColor() : QStringLiteral("mono");
+    const bool useTerrikonOrange = option == QLatin1String("default");
+    const bool mono = option == QLatin1String("mono");
+    const QColor fill = useTerrikonOrange ? (m_isDark ? orange500 : orange800)
+        : mono ? QColor(m_isDark ? "#ededed" : "#1f1f1f")
+        : option == QLatin1String("system") ? qGuiApp->palette().color(QPalette::Normal, QPalette::Accent)
+        : QColor::fromString(option);
+    const QColor background = getColor(C::View, C::Bg, C::Primary, C::Normal);
+    const QColor ink = readableInk(fill);
+    auto pressed = mixRgb(fill, ink, .15);
+    if (mono)
+        pressed = QColor(m_isDark ? "#c8c8c8" : "#3a3a3a");
+    else if (contrast(ink, pressed) < 4.5)
+        pressed = mixRgb(fill, ink == Qt::white ? Qt::black : Qt::white, .15);
+    const auto put = [this](C::ColorSet set, C::ColorSection section, C::ColorName name,
+                           QColor color, C::ColorState state = C::Normal) {
+        m_accentMap.insert(makeKey(set, section, name, state), color);
+    };
+    put(C::View, C::Decoration, C::Accent, fill);
+    put(C::View, C::Fg, C::Link, ensureContrast(fill, background, 4.5));
+    if (mono)
+        put(C::View, C::Fg, C::Neutral, fill);
+    const QColor focus = ensureContrast(fill, background, 3.0);
+    put(C::TextField, C::Decoration, C::Border, focus, C::Focused);
+    put(C::SpinBox, C::Decoration, C::Border, focus, C::Focused);
+    if (!useTerrikonOrange)
+        put(C::Slider, C::Fg, C::Primary, mono ? (m_isDark ? sliderDark : sliderLight) : focus);
+    put(C::Switch, C::Bg, C::Secondary, fill);
+    put(C::Switch, C::Fg, C::Secondary, readableInk(fill));
+    for (auto state : {C::Normal, C::Focused, C::Hovered, C::Pressed})
+    {
+        const QColor button = state == C::Pressed ? pressed : fill;
+        put(C::ButtonAccent, C::Bg, C::Primary, button, state);
+        put(C::ButtonAccent, C::Fg, C::Primary, readableInk(button), state);
+    }
+    emit paletteChanged();
+}
+
 QColor SystemPalette::getColor(ColorContext::ColorSet colorSet, ColorContext::ColorSection section,
                                ColorContext::ColorName name, ColorContext::ColorState state) const
 {
     typedef ColorContext C;
 
     quint64 key = makeKey(colorSet, section, name, state);
+    const auto option = m_accentMap.constFind(key);
+    if (option != m_accentMap.cend())
+        return *option;
     auto it = m_colorMap.find(key);
     if (it != m_colorMap.cend())
         return *it;
     //we don't have the role explicitly set, fallback to the normal state
     key = makeKey(colorSet, section, name, C::Normal);
+    const auto normalOption = m_accentMap.constFind(key);
+    if (state != C::Disabled && normalOption != m_accentMap.cend())
+        return *normalOption;
     it = m_colorMap.find(key);
     if (it != m_colorMap.cend())
         return *it;
@@ -599,7 +677,7 @@ void SystemPalette::makeLightPalette()
     {
         C::ColorSet CS = C::ButtonAccent;
         setColor(CS, C::Bg, C::Primary, C::Normal, orange800);
-        setColor(CS, C::Bg, C::Primary, C::Pressed, m_mono ? QColor("#3a3a3a") : QColor("#e65609"));  //FIXME not a predef
+        setColor(CS, C::Bg, C::Primary, C::Pressed, QColor("#e65609"));  //FIXME not a predef
         setColor(CS, C::Bg, C::Primary, C::Disabled, setColorAlpha(Qt::black, 0.2));
 
         setColor(CS, C::Fg, C::Primary, C::Normal, Qt::white);
@@ -639,7 +717,7 @@ void SystemPalette::makeLightPalette()
         C::ColorSet CS = C::Slider;
         setColor(CS, C::Bg, C::Primary, C::Normal, lightGrey400); //#EEEEEE on the designs
         setColor(CS, C::Bg, C::Secondary, C::Normal, setColorAlpha(lightGrey400, 0.2));
-        setColor(CS, C::Fg, C::Primary, C::Normal, m_accentChosen ? orange800 : sliderLight);
+        setColor(CS, C::Fg, C::Primary, C::Normal, sliderLight);
         setColor(CS, C::Fg, C::Positive, C::Normal, "#0F7B0F");  //FIXME
         setColor(CS, C::Fg, C::Neutral, C::Normal, "#9D5D00");  //FIXME
         setColor(CS, C::Fg, C::Negative, C::Normal, "#C42B1C");  //FIXME
@@ -811,10 +889,10 @@ void SystemPalette::makeDarkPalette()
     {
         C::ColorSet CS = C::ButtonAccent;
         setColor(CS, C::Bg, C::Primary, C::Normal, orange500);
-        setColor(CS, C::Bg, C::Primary, C::Pressed, m_mono ? QColor("#c8c8c8") : QColor("#e67a30"));  //FIXME not a predef
+        setColor(CS, C::Bg, C::Primary, C::Pressed, QColor("#e67a30"));  //FIXME not a predef
         setColor(CS, C::Bg, C::Primary, C::Disabled, setColorAlpha(Qt::white, 0.2));
 
-        setColor(CS, C::Fg, C::Primary, C::Normal, m_mono ? QColor("#141414") : QColor(Qt::white));
+        setColor(CS, C::Fg, C::Primary, C::Normal, Qt::white);
         setColor(CS, C::Fg, C::Primary, C::Disabled, setColorAlpha(Qt::white, 0.3));
 
         setColor(CS, C::Decoration, C::Border, C::Normal, Qt::transparent);
@@ -853,7 +931,7 @@ void SystemPalette::makeDarkPalette()
         setColor(CS, C::Bg, C::Primary, C::Focused, setColorAlpha("#929292", 0.4));
         setColor(CS, C::Bg, C::Primary, C::Hovered, setColorAlpha("#929292", 0.4));
 
-        setColor(CS, C::Fg, C::Primary, C::Normal, m_accentChosen ? orange500 : sliderDark);
+        setColor(CS, C::Fg, C::Primary, C::Normal, sliderDark);
         setColor(CS, C::Fg, C::Positive, C::Normal, "#0F7B0F");  //FIXME
         setColor(CS, C::Fg, C::Neutral, C::Normal, "#9D5D00");  //FIXME
         setColor(CS, C::Fg, C::Negative, C::Normal, "#C42B1C");  //FIXME

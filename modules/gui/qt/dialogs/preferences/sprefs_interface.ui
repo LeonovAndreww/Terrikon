@@ -572,6 +572,24 @@ with no client-side decoration.</string>
         <property name="text"><string>Reduce player transparency</string></property>
        </widget>
       </item>
+      <item row="5" column="0">
+       <widget class="QLabel" name="accentColorLabel">
+        <property name="text"><string>Accent color:</string></property>
+        <property name="buddy"><cstring>accentColorMode</cstring></property>
+       </widget>
+      </item>
+      <item row="5" column="1">
+       <layout class="QHBoxLayout" name="accentColorLayout">
+        <item>
+         <widget class="QComboBox" name="accentColorMode"/>
+        </item>
+        <item>
+         <widget class="QPushButton" name="accentColorButton">
+          <property name="accessibleName"><string>Choose custom accent color</string></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
      </layout>
     </widget>
    </item>
@@ -807,6 +825,8 @@ with no client-side decoration.</string>
   <tabstop>playerTransparencySpin</tabstop>
   <tabstop>playerBlurCheck</tabstop>
   <tabstop>playerReduceTransparencyCheck</tabstop>
+  <tabstop>accentColorMode</tabstop>
+  <tabstop>accentColorButton</tabstop>
   <tabstop>OneInterfaceMode</tabstop>
   <tabstop>EnqueueOneInterfaceMode</tabstop>
   <tabstop>oneInstanceFromFile</tabstop>

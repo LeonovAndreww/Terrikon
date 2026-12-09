@@ -58,6 +58,8 @@
 
 #include <QSpinBox>
 #include <QCheckBox>
+#include <QColorDialog>
+#include <QPainter>
 #include <QLabel>
 #include <QPushButton>
 #include <QGridLayout>
@@ -902,6 +904,26 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             configBool("qt-glass-effects", ui.playerBlurCheck);
             configBool("qt-player-reduce-transparency", ui.playerReduceTransparencyCheck);
 
+            ui.accentColorMode->addItem(qtr("Monochrome"), QStringLiteral("mono"));
+            ui.accentColorMode->addItem(qtr("Terrikon orange"), QStringLiteral("default"));
+            ui.accentColorMode->addItem(qtr("System accent"), QStringLiteral("system"));
+            ui.accentColorMode->addItem(qtr("Custom"), QStringLiteral("custom"));
+            setAccentControls(p_intf->p_mi->accentColor());
+            connect(ui.accentColorMode, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] {
+                m_accentEdited = true;
+                m_hasAppearanceDraft = true;
+                updateAppearancePreview();
+            });
+            connect(ui.accentColorButton, &QPushButton::clicked, this, [this] {
+                const QColor color = QColorDialog::getColor(m_customAccent, this, qtr("Choose accent color"));
+                if (!color.isValid() || color == m_customAccent)
+                    return;
+                m_customAccent = color;
+                m_accentEdited = true;
+                m_hasAppearanceDraft = true;
+                updateAppearancePreview();
+            });
+
             const auto previewAppearance = [this] {
                 m_hasAppearanceDraft = true;
                 updateAppearancePreview();
@@ -1279,6 +1301,27 @@ void SPrefsPanel::hideEvent(QHideEvent *event)
     QWidget::hideEvent(event);
 }
 
+QString SPrefsPanel::accentOption() const
+{
+    const auto mode = m_interfaceUI.accentColorMode->currentData().toString();
+    return mode == QLatin1String("custom") ? m_customAccent.name() : mode;
+}
+
+void SPrefsPanel::setAccentControls(const QString &accent)
+{
+    auto *combo = m_interfaceUI.accentColorMode;
+    const QSignalBlocker blocker(combo);
+    int index = combo->findData(accent);
+    if (index < 0)
+    {
+        const QColor color = QColor::fromString(accent);
+        if (color.isValid())
+            m_customAccent = color;
+        index = combo->findData(QStringLiteral("custom"));
+    }
+    combo->setCurrentIndex(index);
+}
+
 void SPrefsPanel::updateAppearancePreview()
 {
     const auto &ui = m_interfaceUI;
@@ -1286,6 +1329,18 @@ void SPrefsPanel::updateAppearancePreview()
     if (preset.isEmpty())
         return;
 
+    ui.accentColorButton->setEnabled(ui.accentColorMode->currentData() == QStringLiteral("custom"));
+    if (ui.accentColorButton->text() != m_customAccent.name().toUpper())
+    {
+        QPixmap swatch(16, 16);
+        swatch.fill(m_customAccent);
+        QPainter painter(&swatch);
+        painter.setPen(ui.accentColorButton->palette().color(QPalette::Mid));
+        painter.drawRect(swatch.rect().adjusted(0, 0, -1, -1));
+        painter.end();
+        ui.accentColorButton->setIcon(QIcon(swatch));
+        ui.accentColorButton->setText(m_customAccent.name().toUpper());
+    }
     const bool translucent = preset != QLatin1String("mono") && !ui.playerReduceTransparencyCheck->isChecked();
     ui.playerTransparencyLabel->setEnabled(translucent);
     ui.playerTransparencySpin->setEnabled(translucent);
@@ -1293,7 +1348,7 @@ void SPrefsPanel::updateAppearancePreview()
     if (m_hasAppearanceDraft && isVisible() && p_intf->p_mi)
         p_intf->p_mi->setPlayerAppearancePreview(MainCtx::PlayerAppearance {
             preset, ui.playerTransparencySpin->value(), ui.playerBlurCheck->isChecked(),
-            ui.playerReduceTransparencyCheck->isChecked()
+            ui.playerReduceTransparencyCheck->isChecked(), accentOption()
         });
 }
 
@@ -1314,7 +1369,9 @@ void SPrefsPanel::resetAppearanceControls()
         ui.playerBlurCheck->setChecked(config_GetInt("qt-glass-effects"));
         ui.playerReduceTransparencyCheck->setChecked(ctx->playerReduceTransparency());
         ui.colorSchemeComboBox->setCurrentIndex(ctx->getColorScheme()->currentIndex());
+        setAccentControls(ctx->accentColor());
     }
+    m_accentEdited = false;
     m_hasAppearanceDraft = false;
     updateAppearancePreview();
 }
@@ -1436,6 +1493,8 @@ void SPrefsPanel::apply()
     case SPrefsInterface:
     {
         getSettings()->setValue("MainWindow/color-scheme-index", m_interfaceUI.colorSchemeComboBox->currentIndex());
+        if (m_accentEdited)
+            config_PutPsz("qt-accent-color", qtu(accentOption()));
         if( m_interfaceUI.skins->isChecked() )
             config_PutPsz( "intf", "skins2,any" );
         else

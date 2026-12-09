@@ -153,6 +153,7 @@ class MainCtx : public QObject
     Q_PROPERTY(QString playerSurfacePreset READ playerSurfacePreset NOTIFY playerAppearanceChanged FINAL)
     Q_PROPERTY(int playerTransparency READ playerTransparency NOTIFY playerAppearanceChanged FINAL)
     Q_PROPERTY(bool playerReduceTransparency READ playerReduceTransparency NOTIFY playerAppearanceChanged FINAL)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY accentColorChanged FINAL)
     Q_PROPERTY(QWindow* intfMainWindow READ intfMainWindow CONSTANT FINAL)
     Q_PROPERTY(bool videoSurfaceCanHaveFractionalPosition READ videoSurfaceCanHaveFractionalPosition CONSTANT FINAL)
     Q_PROPERTY(bool useGlobalShortcuts READ getUseGlobalShortcuts WRITE setUseGlobalShortcuts NOTIFY useGlobalShortcutsChanged FINAL)
@@ -213,17 +214,22 @@ public:
     int playerTransparency() const { return playerAppearance().transparency; }
     bool playerReduceTransparency() const { return playerAppearance().reduceTransparency; }
 
+    QString accentColor() const { return playerAppearance().accent; }
+    static QString normalizeAccentColor(const QString &value);
+
     struct PlayerAppearance
     {
         QString preset = QStringLiteral("classic");
         int transparency = 100;
         bool blur = true;
         bool reduceTransparency = false;
+        QString accent = QStringLiteral("mono");
 
         bool operator==(const PlayerAppearance &other) const
         {
             return preset == other.preset && transparency == other.transparency
-                && blur == other.blur && reduceTransparency == other.reduceTransparency;
+                && blur == other.blur && reduceTransparency == other.reduceTransparency
+                && accent == other.accent;
         }
     };
     void setPlayerAppearancePreview(std::optional<PlayerAppearance> appearance);
@@ -706,6 +712,7 @@ signals:
 
     void smoothScrollChanged();
     void playerAppearanceChanged();
+    void accentColorChanged();
 
     void preferHotkeysChanged();
 

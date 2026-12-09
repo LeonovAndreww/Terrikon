@@ -396,10 +396,21 @@ bool MainCtx::glassEffects() const
         && appearance.preset != QLatin1String("mono");
 }
 
+QString MainCtx::normalizeAccentColor(const QString &value)
+{
+    const auto option = value.trimmed().toLower();
+    if (option == QLatin1String("mono") || option == QLatin1String("default") || option == QLatin1String("system"))
+        return option;
+    const QColor color = QColor::fromString(option);
+    return color.isValid() && color.alpha() == 255 ? color.name() : QStringLiteral("mono");
+}
+
 void MainCtx::setPlayerAppearancePreview(std::optional<PlayerAppearance> appearance)
 {
     const auto previous = playerAppearance();
     m_playerAppearancePreview = std::move(appearance);
+    if (previous.accent != accentColor())
+        emit accentColorChanged();
     if (!(previous == playerAppearance()))
         emit playerAppearanceChanged();
 }
@@ -565,6 +576,9 @@ void MainCtx::loadPrefs(const bool callSignals)
         var_InheritInteger(p_intf, "qt-player-transparency"), 0, 100);
     m_playerAppearance.blur = var_InheritBool(p_intf, "qt-glass-effects");
     m_playerAppearance.reduceTransparency = var_InheritBool(p_intf, "qt-player-reduce-transparency");
+    m_playerAppearance.accent = normalizeAccentColor(stringOption(QStringLiteral("qt-accent-color")));
+    if (callSignals && previousAppearance.accent != accentColor())
+        emit accentColorChanged();
     if (callSignals && !(previousAppearance == playerAppearance()))
         emit playerAppearanceChanged();
 

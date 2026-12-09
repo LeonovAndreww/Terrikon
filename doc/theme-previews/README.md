@@ -38,3 +38,8 @@ opens the packaged Qt preferences under the offscreen backend, exercises
 the preview and Cancel, and reopens the player in a new process after
 Save. Its two screenshots are the actual Appearance settings, not a
 mock-up.
+
+Accent color uses the same preview and Save. Pick Monochrome, Terrikon
+orange, the system accent, or a custom color. System, Day and Night keep
+their own backgrounds; the shared palette adjusts text and link contrast
+for the selected accent. The color picker keeps changes only when accepted.
