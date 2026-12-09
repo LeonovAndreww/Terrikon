@@ -70,6 +70,7 @@ public:
     ~VideoPreview() override;
 
     static void setInterface(qt_intf_t *intf);
+    static void shutdown(qt_intf_t *intf);
     /* Where the preview of a media was left (seconds), 0 if none; take
      * forgets it (opening the media starts there once). Any thread. */
     static double resumeTime(const QString &mrl, bool take = false);
@@ -122,7 +123,7 @@ private:
     vlc_player_t *m_player = nullptr;
     vlc_object_t *m_owner = nullptr;
     std::shared_ptr<PreviewFrames> m_frames;
-    QTimer m_poll;
+    QTimer m_poll, m_retry;
     double m_position = 0., m_time = 0., m_length = 0.;
     bool m_hasFrame = false;
     double m_volume = 1.;

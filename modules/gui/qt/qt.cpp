@@ -92,6 +92,7 @@ extern "C" char **environ;
 #include "dialogs/extensions/extensions_manager.hpp" /* Extensions manager */
 #include "dialogs/help/help.hpp"     /* Launch Update */
 #include "terrikon/window_theme.hpp"
+#include "terrikon/video_preview.hpp"
 #include "terrikon/autoscroll.hpp"
 #include "terrikon/automation.hpp"
 #include "terrikon/qt_strings.hpp"
@@ -1544,6 +1545,8 @@ static void *ThreadCleanup( qt_intf_t *p_intf, CleanupReason cleanupReason )
         else // CLEANUP_APP_TERMINATED
             p_intf->p_compositor->destroyMainInterface();
     }
+
+    terrikon::VideoPreview::shutdown(p_intf);
 
     /* */
     ExtensionsManager::killInstance();
