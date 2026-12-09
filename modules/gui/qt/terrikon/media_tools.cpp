@@ -23,6 +23,7 @@
 
 #include "qt.hpp"
 #include "media_tools.hpp"
+#include "clip_publish.hpp"
 #include "components.hpp"
 
 #include <vlc_configuration.h>
@@ -337,8 +338,6 @@ ClipExporter::~ClipExporter()
         m_process->disconnect(this);
         m_process->kill();
         m_process->waitForFinished(2000);
-        if (!m_plan.part.isEmpty())
-            QFile::remove(m_plan.part);
     }
 }
 
@@ -451,15 +450,18 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
             return p;
         }
     }
-    /* ffmpeg writes a file of its own next to the output (same disk, so
-     * the rename at the end is a rename); the output only appears, or is
-     * replaced, once the clip is complete */
+    if (!passLogPrefix.isEmpty())
     {
+        /* Encoding only. A private directory on the output volume
+         * owns every intermediate file, including an abandoned plan. */
         const QFileInfo out(output);
-        const QString tag = QString::number(QDateTime::currentMSecsSinceEpoch(), 36)
-                          + QString::number(QCoreApplication::applicationPid(), 36);
-        p.part = out.dir().filePath(out.completeBaseName() + QStringLiteral(".part-") + tag
-                                    + QLatin1Char('.') + out.suffix());
+        p.staging = std::make_shared<QTemporaryDir>(out.dir().filePath(QStringLiteral(".terrikon-clip-XXXXXX")));
+        if (!p.staging->isValid())
+        {
+            p.error = QStringLiteral("Could not create a temporary folder for the clip.");
+            return p;
+        }
+        p.part = p.staging->filePath(QStringLiteral("clip.") + out.suffix());
     }
 
     const QString encoder = copyVideo ? QString() : videoEncoder(codec);
@@ -1002,7 +1004,8 @@ QString ClipExporter::askSavePath(const QString &suggested) const
     const QString filter = extension.isEmpty()
         ? QString()
         : QStringLiteral("%1 (*.%2)").arg(extension.toUpper(), extension);
-    return QFileDialog::getSaveFileName(nullptr, qtr("Save clip as"), suggested, filter);
+    return QFileDialog::getSaveFileName(nullptr, qtr("Save clip as"), suggested, filter,
+                                        nullptr, QFileDialog::DontConfirmOverwrite);
 }
 
 void ClipExporter::reveal(const QString &path) const
@@ -1122,7 +1125,7 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
         finish(false, QStringLiteral("ffmpeg made an empty file."));
         return;
     }
-    if (m_targetBytes > 0. && size > m_targetBytes && !m_retried && QFile::remove(m_plan.part))
+    if (m_targetBytes > 0. && size > m_targetBytes && !m_retried)
     {
         m_retried = true;
         QVariantMap again = m_params;
@@ -1146,31 +1149,40 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
     finish(error.isEmpty(), error);
 }
 
-/* Moves the finished part to the output. A file already there (Save As,
- * replacing confirmed) is set aside first and put back if the move fails. */
+/* The name can have been claimed at any time since planning. Keep the
+ * existing file and publish under the first free sibling name instead. */
 QString ClipExporter::publish()
 {
-    const QString &part = m_plan.part, &output = m_plan.output;
-    if (!QFileInfo::exists(output))
-        return QFile::rename(part, output) ? QString()
-             : QStringLiteral("The clip could not be saved as %1.").arg(QDir::toNativeSeparators(output));
-    const QString old = part + QStringLiteral(".old");
-    if (!QFile::rename(output, old))
-        return QStringLiteral("%1 could not be replaced (is it open somewhere?).").arg(QDir::toNativeSeparators(output));
-    if (!QFile::rename(part, output))
+    const auto nativePath = [](const QString &path) -> std::filesystem::path {
+#ifdef _WIN32
+        return QDir::toNativeSeparators(path).toStdWString();
+#else
+        return QFile::encodeName(path).constData();
+#endif
+    };
+
+    const auto part = nativePath(m_plan.part);
+    const QFileInfo requested(m_plan.output);
+    for (int i = 1; i <= 100; ++i)
     {
-        QFile::rename(old, output);
-        return QStringLiteral("The clip could not be saved as %1.").arg(QDir::toNativeSeparators(output));
+        const QString output = i == 1 ? m_plan.output : requested.dir().filePath(
+            requested.completeBaseName() + QStringLiteral("_%1").arg(i)
+            + (requested.suffix().isEmpty() ? QString() : QLatin1Char('.') + requested.suffix()));
+        const auto result = publishNewClip(part, nativePath(output));
+        if (result == ClipPublish::Published)
+        {
+            m_plan.output = output;
+            return {};
+        }
+        if (result != ClipPublish::Occupied)
+            break;
     }
-    QFile::remove(old);
-    return {};
+    return QStringLiteral("The clip could not be saved as %1.").arg(QDir::toNativeSeparators(m_plan.output));
 }
 
 void ClipExporter::finish(bool ok, const QString &error)
 {
-    /* whatever this export made and did not publish; nothing else */
-    if (!m_plan.part.isEmpty() && QFileInfo::exists(m_plan.part))
-        QFile::remove(m_plan.part);
+    m_plan.staging.reset();
     m_progressLine.clear();
     m_secondsLeft = -1.;
     emit secondsLeftChanged();
