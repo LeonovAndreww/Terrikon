@@ -1708,6 +1708,16 @@ FocusScope {
 
                                 AccessibleCompat.id: "audioStepForwardButton"
                             }
+
+                            Widgets.IconToolButton {
+                                visible: !infoCards.visible
+                                text: VLCIcons.playlist
+                                font.pixelSize: VLCStyle.icon_audioPlayerButton
+                                description: qsTr("Play Queue")
+                                onClicked: playlistVisibility.togglePlaylistVisibility()
+
+                                AccessibleCompat.id: "compactAudioPlayQueueButton"
+                            }
                         }
 
                         // "Sync to Playback" checkbox pinned to bottom of right panel
@@ -1771,8 +1781,7 @@ FocusScope {
                             }
                         }
 
-                        // Terrikon: two cards under the cover, as in Spotify:
-                        // what the song is, and what comes next (a click plays)
+                        // Terrikon: track details and a short view of the play queue.
                         RowLayout {
                             id: infoCards
                             opacity: audioFocusScope.chromeOpacity
@@ -1879,12 +1888,9 @@ FocusScope {
                             Rectangle {
                                 id: queueCard
 
-                                readonly property int shown: 3
-                                readonly property int cur: MainPlaylistController.currentIndex
-                                // the wheel over the card scrolls the list of upcoming tracks
-                                property int scrollOffset: 0
-                                readonly property int first: cur + 1 + scrollOffset
-                                onCurChanged: scrollOffset = 0
+                                readonly property bool orderedPlayback: !MainPlaylistController.random
+                                    && MainPlaylistController.repeatMode === PlaylistController.PLAYBACK_REPEAT_NONE
+                                    && MainPlaylistController.mediaStopAction === PlaylistController.MEDIA_STOPPED_CONTINUE
 
                                 Layout.preferredWidth: infoCards.cardWidth
                                 Layout.alignment: Qt.AlignTop
@@ -1905,18 +1911,14 @@ FocusScope {
                                           ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(1, 1, 1, 0.35)
                                 }
 
-                                WheelHandler {
-                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                                    onWheel: (event) => {
-                                        const maxOff = Math.max(0, MainPlaylistController.count - 1 - queueCard.cur - queueCard.shown)
-                                        const step = event.angleDelta.y < 0 ? 1 : -1
-                                        queueCard.scrollOffset = Math.max(0, Math.min(maxOff, queueCard.scrollOffset + step))
-                                    }
-                                }
-
                                 PlaylistListModel {
                                     id: queueModel
                                     playlist: MainPlaylistController.playlist
+                                }
+
+                                MusicQueuePreview {
+                                    id: queuePreview
+                                    source: queueModel
                                 }
 
                                 ColumnLayout {
@@ -1925,106 +1927,50 @@ FocusScope {
                                     anchors.margins: VLCStyle.margin_normal
                                     spacing: VLCStyle.margin_xxsmall
 
-                                    Widgets.MenuLabel {
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        text: qsTr("Next in queue")
-                                        font.weight: Font.Bold
-                                        color: centerTheme.fg.primary
+
+                                        Widgets.MenuLabel {
+                                            Layout.fillWidth: true
+                                            text: queueCard.orderedPlayback ? qsTr("Next in queue") : qsTr("Playlist order")
+                                            font.weight: Font.Bold
+                                            color: centerTheme.fg.primary
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Widgets.IconToolButton {
+                                            text: VLCIcons.playlist
+                                            description: qsTr("Play Queue")
+                                            onClicked: playlistVisibility.togglePlaylistVisibility()
+                                            AccessibleCompat.id: "audioPreviewPlayQueueButton"
+                                        }
                                     }
                                     Repeater {
-                                        model: queueModel
-                                        delegate: Item {
-                                            id: queueRow
-                                            required property int index
-                                            required property string title
-                                            required property string artist
-                                            required property vlcDuration duration
+                                        model: queuePreview.entries
+                                        delegate: RowLayout {
+                                            required property var modelData
 
-                                            readonly property bool inRange: index >= queueCard.first
-                                                                            && index < queueCard.first + queueCard.shown
-                                            visible: inRange
-                                            property real dragDy: 0
-                                            z: dragDy !== 0 ? 10 : 0
-                                            transform: Translate { y: queueRow.dragDy }
                                             Layout.fillWidth: true
-                                            Layout.preferredHeight: inRange ? rowText.implicitHeight + VLCStyle.margin_xxsmall * 2 : 0
+                                            spacing: VLCStyle.margin_small
 
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                radius: VLCStyle.dp(6, VLCStyle.scale)
+                                            Text {
+                                                text: modelData.title + (modelData.artist ? " — " + modelData.artist : "")
                                                 color: centerTheme.fg.primary
-                                                opacity: rowMouse.containsMouse ? 0.12 : 0
+                                                font.pixelSize: VLCStyle.fontSize_normal
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
                                             }
-                                            RowLayout {
-                                                id: rowText
-                                                anchors.fill: parent
-                                                anchors.leftMargin: VLCStyle.margin_xxsmall
-                                                anchors.rightMargin: VLCStyle.margin_xxsmall
-                                                spacing: VLCStyle.margin_small
-                                                Text {
-                                                    text: queueRow.title + (queueRow.artist ? " — " + queueRow.artist : "")
-                                                    color: centerTheme.fg.primary
-                                                    font.pixelSize: VLCStyle.fontSize_normal
-                                                    elide: Text.ElideRight
-                                                    Layout.fillWidth: true
-                                                }
-                                                Text {
-                                                    text: queueRow.duration.formatHMS()
-                                                    color: centerTheme.fg.primary
-                                                    opacity: 0.6
-                                                    font.pixelSize: VLCStyle.fontSize_normal
-                                                }
-                                            }
-                                            MouseArea {
-                                                id: rowMouse
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: VLCStyle.pointerCursor
-                                                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                                // right click removes the track from the queue;
-                                                // dragging a row up or down moves it
-                                                property real pressY: 0
-                                                property bool dragging: false
-                                                property bool wasDrag: false
-                                                // the row itself moves while dragged: measure in the card, not in the row
-                                                function stableY(mouse) { return rowMouse.mapToItem(queueColumn, mouse.x, mouse.y).y }
-                                                readonly property real rowStep: queueRow.height + VLCStyle.margin_xxsmall
-                                                onPressed: (mouse) => { pressY = stableY(mouse); dragging = false; wasDrag = false }
-                                                onPositionChanged: (mouse) => {
-                                                    if (!pressed || !(pressedButtons & Qt.LeftButton))
-                                                        return
-                                                    if (Math.abs(stableY(mouse) - pressY) > VLCStyle.dp(6, VLCStyle.scale))
-                                                        dragging = true
-                                                    if (dragging)
-                                                        queueRow.dragDy = stableY(mouse) - pressY
-                                                }
-                                                onCanceled: { dragging = false; queueRow.dragDy = 0 }
-                                                onReleased: (mouse) => {
-                                                    const wasDragging = dragging
-                                                    // before the row snaps back: mouse is in its moved frame
-                                                    const n = Math.round((stableY(mouse) - pressY) / rowStep)
-                                                    dragging = false
-                                                    wasDrag = wasDragging
-                                                    queueRow.dragDy = 0
-                                                    if (!wasDragging || mouse.button !== Qt.LeftButton)
-                                                        return
-                                                    const target = Math.max(queueCard.cur + 1,
-                                                                            Math.min(MainPlaylistController.count - 1, queueRow.index + n))
-                                                    if (target !== queueRow.index)
-                                                        queueModel.moveItemsPost([queueRow.index], target)
-                                                }
-                                                onClicked: (mouse) => {
-                                                    if (mouse.button === Qt.RightButton)
-                                                        queueModel.removeItems([queueRow.index])
-                                                    else if (!rowMouse.wasDrag)
-                                                        MainPlaylistController.goTo(queueRow.index, true)
-                                                }
+                                            Text {
+                                                text: modelData.duration.formatHMS()
+                                                color: centerTheme.fg.primary
+                                                opacity: 0.6
+                                                font.pixelSize: VLCStyle.fontSize_normal
                                             }
                                         }
                                     }
                                     Text {
-                                        visible: queueCard.cur >= MainPlaylistController.count - 1
-                                        text: qsTr("The queue ends here")
+                                        visible: queuePreview.entries.length === 0
+                                        text: queueModel.count === 0 ? qsTr("The queue is empty") : qsTr("End of playlist order")
                                         color: centerTheme.fg.primary
                                         opacity: 0.6
                                         font.pixelSize: VLCStyle.fontSize_normal
