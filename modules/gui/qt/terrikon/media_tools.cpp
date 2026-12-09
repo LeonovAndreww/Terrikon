@@ -45,6 +45,7 @@
 #include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QDeadlineTimer>
+#include "clip_packets.hpp"
 #include <QMutex>
 #include <QWaitCondition>
 #include <QTextStream>
@@ -843,19 +844,37 @@ void ClipExporter::measure(const QVariantMap &params)
         }
 
         /* Reading from the keyframe before the start, as the copy does */
-        m_meter = watched(new QProcess(this));
-        m_meter->setProgram(findTool(QStringLiteral("ffprobe")));
-        m_meter->setArguments({
+        auto *meter = m_meter = watched(new QProcess(this));
+        auto packets = std::make_shared<ClipPackets>(end);
+        meter->setProgram(findTool(QStringLiteral("ffprobe")));
+        meter->setArguments({
             QStringLiteral("-v"), QStringLiteral("error"),
             QStringLiteral("-read_intervals"),
             QStringLiteral("%1%%2").arg(seconds(start), seconds(end)),
-            QStringLiteral("-show_entries"), QStringLiteral("packet=codec_type,stream_index,pts_time,size"),
-            QStringLiteral("-of"), QStringLiteral("csv=p=0"),
+            QStringLiteral("-show_entries"),
+            QStringLiteral("packet=codec_type,stream_index,pts_time,size:stream=index,codec_type:stream_disposition=attached_pic"),
+            QStringLiteral("-of"), QStringLiteral("compact=p=1:nk=0"),
             input,
         });
-        lowPriority(m_meter);
-        connect(m_meter, &QProcess::finished, this, &ClipExporter::onProbed);
-        m_meter->start();
+        meter->setStandardErrorFile(QProcess::nullDevice());
+        lowPriority(meter);
+        connect(meter, &QProcess::readyReadStandardOutput, this, [meter, packets] {
+            packets->add(meter->readAllStandardOutput());
+        });
+        connect(meter, &QProcess::finished, this, [this, meter, packets](int code, QProcess::ExitStatus status) {
+            packets->add(meter->readAllStandardOutput());
+            m_meter = nullptr;
+            meter->deleteLater();
+            const double bytes = status == QProcess::NormalExit && code == 0
+                                 ? packets->bytes(m_copiedAudio, m_copiedAudioTracks) : -1.;
+            m_measuredBytes = bytes < 0. ? estimateBytes(m_measureParams) : (bytes + m_extraAudioBytes) * 1.01;
+            emit measuredChanged();
+        });
+        QTimer::singleShot(30000, meter, [meter] {
+            if (meter->state() != QProcess::NotRunning)
+                meter->kill(); // a long/sleeping probe falls back to the rough size
+        });
+        meter->start();
         emit measuredChanged();
         return;
     }
@@ -932,62 +951,6 @@ void ClipExporter::measureNextSample()
         measureNextSample();
     });
     m_meter->start();
-    emit measuredChanged();
-}
-
-void ClipExporter::onProbed(int exitCode, QProcess::ExitStatus status)
-{
-    QProcess *probe = m_meter;
-    m_meter = nullptr;
-    probe->deleteLater();
-    if (status != QProcess::NormalExit || exitCode != 0)
-    {
-        m_measuredBytes = estimateBytes(m_measureParams);
-        emit measuredChanged();
-        return;
-    }
-
-    const double end = m_measureParams.value(QStringLiteral("end")).toDouble();
-    /* Audio streams by order of their index: track N is the Nth of them */
-    QList<int> audioStreams;
-    struct Packet { bool video; int stream; double pts; qint64 size; };
-    QList<Packet> packets;
-    const QList<QByteArray> lines = probe->readAllStandardOutput().split('\n');
-    for (const QByteArray &line : lines)
-    {
-        const QList<QByteArray> f = line.trimmed().split(',');
-        if (f.size() < 4)
-            continue;
-        const bool video = f[0] == "video";
-        if (!video && f[0] != "audio")
-            continue;
-        bool ok = false;
-        const double pts = f[2].toDouble(&ok);
-        if (!ok)
-            continue;
-        const int stream = f[1].toInt();
-        if (!video && !audioStreams.contains(stream))
-            audioStreams << stream;
-        packets.push_back({ video, stream, pts, f[3].toLongLong() });
-    }
-    std::sort(audioStreams.begin(), audioStreams.end());
-
-    double bytes = m_extraAudioBytes;
-    for (const Packet &packet : packets)
-    {
-        if (packet.pts > end)
-            continue;
-        if (!packet.video)
-        {
-            if (m_copiedAudioTracks == 0)
-                continue;
-            if (m_copiedAudioTracks > 0 && !m_copiedAudio.contains(audioStreams.indexOf(packet.stream)))
-                continue;
-        }
-        bytes += packet.size;
-    }
-    /* The container adds a little on top of the packets */
-    m_measuredBytes = bytes * 1.01;
     emit measuredChanged();
 }
 

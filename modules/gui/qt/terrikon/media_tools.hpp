@@ -175,7 +175,6 @@ private:
     void setProgress(double progress);
     void stopMeasuring();
     void measureNextSample();
-    void onProbed(int exitCode, QProcess::ExitStatus status);
 
     QProcess *m_process = nullptr;
     bool m_starting = false;      /* the plan is being made */
