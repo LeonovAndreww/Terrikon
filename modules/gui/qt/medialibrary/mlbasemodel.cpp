@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include "terrikon/queue_selection.hpp"
 #include <cassert>
 #include "medialib.hpp"
 #include <vlc_cxx_helpers.hpp>
@@ -374,16 +375,13 @@ void MLBaseModel::playFrom(int row)
             return;
 
         QVariantList ids;
-        int start = 0;
-        for (size_t i = 0; i < items.size(); ++i)
-        {
-            if (!items[i])
-                continue;
-            if (int(i) == row)
-                start = ids.size();
-            ids << QVariant::fromValue(items[i]->getId());
-        }
-        m_mediaLib->playFrom(ids, start);
+        const auto start = terrikon::appendSelectedQueue(static_cast<int>(items.size()), row, ids,
+            [&items](int i, QVariantList &out) {
+                if (items[i])
+                    out << QVariant::fromValue(items[i]->getId());
+            });
+        if (start)
+            m_mediaLib->playFrom(ids, *start);
     };
 
     loadItems(indx, play);

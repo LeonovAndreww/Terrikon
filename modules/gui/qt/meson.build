@@ -437,6 +437,7 @@ qt_plugin_sources = files(
     'terrikon/clip_publish.hpp',
     'terrikon/clip_selection.cpp',
     'terrikon/clip_packets.hpp',
+    'terrikon/queue_selection.hpp',
     'terrikon/clip_selection.hpp',
     'terrikon/compact_player.cpp',
     'terrikon/component_integrity.hpp',

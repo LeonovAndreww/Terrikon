@@ -1,0 +1,54 @@
+/*****************************************************************************
+ * queue_selection.hpp: resolve the exact selected queue entry
+ *****************************************************************************
+ * Copyright (C) 2026 Terrikon authors
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
+ *****************************************************************************/
+
+#ifndef TERRIKON_QUEUE_SELECTION_HPP
+#define TERRIKON_QUEUE_SELECTION_HPP
+
+#include <limits>
+#include <optional>
+
+namespace terrikon {
+
+// Append in list order, but only return a playable start if the selected row
+// itself contributed an entry. An empty group must never fall through to a
+// different track. Callers keep staged output private until this succeeds.
+template<class Output, class Append>
+std::optional<int> appendSelectedQueue(int count, int selected, Output &out, Append append)
+{
+    if (selected < 0 || selected >= count)
+        return std::nullopt;
+
+    std::optional<int> start;
+    for (int i = 0; i < count; ++i)
+    {
+        const auto before = out.size();
+        append(i, out);
+        if (i == selected)
+        {
+            if (out.size() == before || before > std::numeric_limits<int>::max())
+                return std::nullopt;
+            start = static_cast<int>(before);
+        }
+    }
+    return start;
+}
+
+}
+#endif

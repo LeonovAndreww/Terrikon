@@ -17,6 +17,7 @@
  *****************************************************************************/
 
 #include "medialib.hpp"
+#include "terrikon/queue_selection.hpp"
 #include "mlhelper.hpp"
 #include "playlist/playlist_controller.hpp"
 #include "util/shared_input_item.hpp"
@@ -328,30 +329,24 @@ void MediaLib::playFrom(const QVariantList &itemIdList, int start)
 {
     struct Context {
         QVector<vlc::playlist::Media> medias;
-        int start = 0;
+        std::optional<int> start;
     };
     runOnMLThread<Context>(this,
-    //ML thread
-    [itemIdList, start]
-    (vlc_medialibrary_t* ml, Context& ctx)
+    [itemIdList, start](vlc_medialibrary_t* ml, Context& ctx)
     {
-        for (int i = 0; i < itemIdList.size(); ++i)
-        {
-            if (!itemIdList[i].canConvert<MLItemId>())
-                continue;
-            if (i == start)
-                ctx.start = ctx.medias.size();
-            convertMLItemToPlaylistMedias(ml, itemIdList[i].value<MLItemId>(), {}, ctx.medias);
-        }
+        ctx.start = terrikon::appendSelectedQueue(static_cast<int>(itemIdList.size()), start, ctx.medias,
+            [&](int i, QVector<vlc::playlist::Media> &out) {
+                if (itemIdList[i].canConvert<MLItemId>())
+                    convertMLItemToPlaylistMedias(ml, itemIdList[i].value<MLItemId>(), {}, out);
+            });
     },
-    //UI thread
     [this](quint64, Context& ctx){
-        if (ctx.medias.empty())
+        if (!ctx.start)
             return;
         m_playlistController->clear();
         terrikon::LibraryAppend fromLibrary;
         m_playlistController->append(ctx.medias, false);
-        m_playlistController->goTo(std::min<int>(ctx.start, ctx.medias.size() - 1), true);
+        m_playlistController->goTo(*ctx.start, true);
     });
 }
 
