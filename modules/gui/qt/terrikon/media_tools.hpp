@@ -237,7 +237,7 @@ public:
     Q_INVOKABLE bool isLoaded(int track) const;
 
     int trackCount() const { return m_tracks.size(); }
-    bool loading() const { return m_process != nullptr; }
+    bool loading() const { return m_loading; }
 
 signals:
     void tracksChanged();
@@ -250,18 +250,20 @@ private:
     void onDecodeOutput();
     void onDecodeFinished(int exitCode, QProcess::ExitStatus status);
     void stop();
-    QString cacheFile(int track) const;
 
     QString m_path;
     QString m_cacheDir;
     quint64 m_loads = 0;
     QVector<QVector<float>> m_tracks;
     QVector<bool> m_loaded;
+    QVector<bool> m_attempted;
+    bool m_loading = false;
     int m_current = -1;
     QProcess *m_process = nullptr;
     QByteArray m_pending;
     float m_peak = 0.f;
-    int m_samplesInPeak = 0;
+    quint64 m_samplesInPeak = 0;
+    quint64 m_samplesPerPeak = 0;
 };
 
 /* Thumbnails of a file, tiled into JPEG sheets, so the seek bar preview

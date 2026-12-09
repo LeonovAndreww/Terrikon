@@ -307,6 +307,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/moment_marks.cpp terrikon/moment_marks.hpp \
 	terrikon/selftest.cpp terrikon/selftest.hpp \
 	terrikon/subtitle_style.cpp terrikon/subtitle_style.hpp \
+	terrikon/waveform_peaks.hpp \
 	terrikon/window_theme.cpp terrikon/window_theme.hpp \
 	terrikon/terrikon_actions.cpp terrikon/terrikon_actions.hpp \
 	terrikon/waveform_view.cpp terrikon/waveform_view.hpp \

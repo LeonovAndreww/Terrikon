@@ -48,6 +48,7 @@
 #include <QMutex>
 #include <QWaitCondition>
 #include <QTextStream>
+#include "waveform_peaks.hpp"
 #include <QUrl>
 
 #include <algorithm>
@@ -1214,14 +1215,21 @@ WaveformLoader::~WaveformLoader()
 
 void WaveformLoader::stop()
 {
-    if (!m_process)
-        return;
-    m_process->disconnect(this);
-    m_process->kill();
-    m_process->waitForFinished(2000);
-    m_process->deleteLater();
+    auto *process = m_process;
     m_process = nullptr;
-    emit loadingChanged();
+    if (!process)
+        return;
+    process->disconnect(this);
+    if (process->state() == QProcess::NotRunning)
+    {
+        process->deleteLater();
+        return;
+    }
+    connect(process, &QProcess::finished, process, &QObject::deleteLater);
+    connect(process, &QProcess::readyReadStandardOutput, process, [process] {
+        process->readAllStandardOutput();
+    });
+    process->kill();
 }
 
 void WaveformLoader::clear()
@@ -1231,7 +1239,13 @@ void WaveformLoader::clear()
     m_path.clear();
     m_tracks.clear();
     m_loaded.clear();
+    m_attempted.clear();
     m_current = -1;
+    if (m_loading)
+    {
+        m_loading = false;
+        emit loadingChanged();
+    }
     emit tracksChanged();
 }
 
@@ -1278,16 +1292,25 @@ static bool slowToReadThrough(const QString &path)
 void WaveformLoader::load(const QString &path)
 {
     clear();
-    if (path.isEmpty() || findTool(QStringLiteral("ffprobe")).isEmpty())
+    if (path.isEmpty() || findTool(QStringLiteral("ffprobe")).isEmpty()
+            || findTool(QStringLiteral("ffmpeg")).isEmpty())
         return;
     m_path = path;
     const quint64 load = ++m_loads;
+    m_loading = true;
+    emit loadingChanged();
     /* Cheap even on a slow share: the other streams are seeked over
      * (1 MB read out of 140 for a phone video) */
-    offThread(this, [path] { return cacheDirFor(path, QStringLiteral("waveforms")); },
+    offThread(this, [path] { return cacheDirFor(path, QStringLiteral("waveforms-v2")); },
               [this, load](const QString &dir) {
-        if (load != m_loads || dir.isEmpty())
+        if (load != m_loads)
             return;
+        if (dir.isEmpty())
+        {
+            m_loading = false;
+            emit loadingChanged();
+            return;
+        }
         m_cacheDir = dir;
         probe();
     });
@@ -1301,7 +1324,9 @@ void WaveformLoader::probe()
                               QStringLiteral("-select_streams"), QStringLiteral("a"),
                               QStringLiteral("-show_entries"), QStringLiteral("stream=index"),
                               QStringLiteral("-of"), QStringLiteral("csv=p=0"), m_path });
-    connect(m_process, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
+    const quint64 load = m_loads;
+    m_process->setStandardErrorFile(QProcess::nullDevice());
+    connect(m_process, &QProcess::finished, this, [this, load](int exitCode, QProcess::ExitStatus status) {
         const QByteArray out = m_process->readAllStandardOutput();
         m_process->deleteLater();
         m_process = nullptr;
@@ -1309,48 +1334,55 @@ void WaveformLoader::probe()
         int count = 0;
         if (status == QProcess::NormalExit && exitCode == 0)
             for (const QByteArray &line : out.split('\n'))
-                if (!line.trimmed().isEmpty())
-                    ++count;
-
-        m_tracks = QVector<QVector<float>>(count);
-        m_loaded = QVector<bool>(count, false);
-        for (int track = 0; track < count; ++track)
-        {
-            QFile cache(cacheFile(track));
-            if (!cache.open(QIODevice::ReadOnly))
-                continue;
-            const QByteArray data = cache.readAll();
-            QVector<float> &peaks = m_tracks[track];
-            peaks.resize(data.size() / int(sizeof(float)));
-            memcpy(peaks.data(), data.constData(), peaks.size() * sizeof(float));
-            m_loaded[track] = true;
-        }
-        emit tracksChanged();
-        for (int track = 0; track < count; ++track)
-            if (m_loaded[track])
-                emit trackLoaded(track);
-        decodeNext();
+                if (!line.trimmed().isEmpty() && ++count == 64)
+                    break;
+        const QString dir = m_cacheDir;
+        offThread(this, [dir, count] {
+            QVector<QVector<float>> tracks(count);
+            for (int track = 0; track < count; ++track)
+                tracks[track] = readWaveformPeaks(waveformCacheFile(dir, track));
+            return tracks;
+        }, [this, load, count](const QVector<QVector<float>> &tracks) {
+            if (load != m_loads)
+                return;
+            m_tracks = tracks;
+            m_loaded = QVector<bool>(count, false);
+            for (int track = 0; track < count; ++track)
+                m_loaded[track] = !m_tracks[track].isEmpty();
+            m_attempted = m_loaded;
+            emit tracksChanged();
+            if (load != m_loads)
+                return;
+            for (int track = 0; track < count; ++track)
+                if (m_loaded[track])
+                {
+                    emit trackLoaded(track);
+                    if (load != m_loads)
+                        return;
+                }
+            decodeNext();
+        });
+    });
+    auto *probeProcess = m_process;
+    QTimer::singleShot(15000, probeProcess, [probeProcess] {
+        if (probeProcess->state() != QProcess::NotRunning)
+            probeProcess->kill();
     });
     m_process->start();
-    emit loadingChanged();
-}
-
-QString WaveformLoader::cacheFile(int track) const
-{
-    return QDir(m_cacheDir).filePath(QStringLiteral("track-%1.f32").arg(track));
 }
 
 void WaveformLoader::decodeNext()
 {
     m_current = -1;
-    for (int track = 0; track < m_loaded.size(); ++track)
-        if (!m_loaded[track])
+    for (int track = 0; track < m_attempted.size(); ++track)
+        if (!m_attempted[track])
         {
             m_current = track;
             break;
         }
     if (m_current < 0)
     {
+        m_loading = false;
         emit loadingChanged();
         return;
     }
@@ -1358,6 +1390,7 @@ void WaveformLoader::decodeNext()
     m_pending.clear();
     m_peak = 0.f;
     m_samplesInPeak = 0;
+    m_samplesPerPeak = waveformSampleRate / peaksPerSecond;
     m_tracks[m_current].clear();
 
     /* Mono, low rate 16-bit PCM is plenty for peaks and fast to decode */
@@ -1370,15 +1403,23 @@ void WaveformLoader::decodeNext()
                               QStringLiteral("-ac"), QStringLiteral("1"),
                               QStringLiteral("-ar"), QString::number(waveformSampleRate),
                               QStringLiteral("-f"), QStringLiteral("s16le"), QStringLiteral("pipe:1") });
-    connect(m_process, &QProcess::readyReadStandardOutput, this, &WaveformLoader::onDecodeOutput);
-    connect(m_process, &QProcess::finished, this, &WaveformLoader::onDecodeFinished);
-    m_process->start();
+    auto *process = m_process;
+    process->setStandardErrorFile(QProcess::nullDevice());
+    auto *idle = new QTimer(process);
+    idle->setSingleShot(true);
+    idle->setInterval(30000);
+    connect(process, &QProcess::readyReadStandardOutput, this, [this, idle] {
+        idle->start();
+        onDecodeOutput();
+    });
+    connect(idle, &QTimer::timeout, process, &QProcess::kill);
+    connect(process, &QProcess::finished, this, &WaveformLoader::onDecodeFinished);
+    idle->start();
+    process->start();
 }
 
 void WaveformLoader::onDecodeOutput()
 {
-    static constexpr int samplesPerPeak = waveformSampleRate / peaksPerSecond;
-
     m_pending += m_process->readAllStandardOutput();
     const int samples = m_pending.size() / 2;
     const auto *data = reinterpret_cast<const unsigned char *>(m_pending.constData());
@@ -1387,9 +1428,9 @@ void WaveformLoader::onDecodeOutput()
     {
         const int16_t sample = int16_t(data[2 * i] | (data[2 * i + 1] << 8));
         m_peak = std::max(m_peak, std::abs(sample) / 32768.f);
-        if (++m_samplesInPeak == samplesPerPeak)
+        if (++m_samplesInPeak == m_samplesPerPeak)
         {
-            peaks.push_back(m_peak);
+            appendWaveformPeak(peaks, m_peak, m_samplesPerPeak);
             m_peak = 0.f;
             m_samplesInPeak = 0;
         }
@@ -1403,24 +1444,30 @@ void WaveformLoader::onDecodeFinished(int exitCode, QProcess::ExitStatus status)
     m_process->deleteLater();
     m_process = nullptr;
 
+    const quint64 load = m_loads;
     const int track = m_current;
-    if (m_samplesInPeak > 0)
-        m_tracks[track].push_back(m_peak);
-
-    /* Even a failed track is marked done so the others still load */
-    m_loaded[track] = true;
-    if (status == QProcess::NormalExit && exitCode == 0)
+    m_attempted[track] = true;
+    if (status != QProcess::NormalExit || exitCode != 0 || !m_pending.isEmpty())
     {
-        QSaveFile cache(cacheFile(track));
-        if (cache.open(QIODevice::WriteOnly))
+        m_tracks[track].clear(); // a truncated decode is not a waveform for the whole media
+    }
+    else
+    {
+        if (m_samplesInPeak > 0)
+            appendWaveformPeak(m_tracks[track], m_peak, m_samplesPerPeak);
+        m_loaded[track] = !m_tracks[track].isEmpty();
+        if (m_loaded[track])
         {
-            cache.write(reinterpret_cast<const char *>(m_tracks[track].constData()),
-                        m_tracks[track].size() * sizeof(float));
-            cache.commit();
+            const QVector<float> peaks = m_tracks[track];
+            const QString file = waveformCacheFile(m_cacheDir, track);
+            offThread(this, [file, peaks] {
+                return writeWaveformPeaks(file, peaks);
+            }, [](bool) {});
+            emit trackLoaded(track);
         }
     }
-    emit trackLoaded(track);
-    decodeNext();
+    if (load == m_loads)
+        decodeNext();
 }
 
 bool WaveformLoader::isLoaded(int track) const
