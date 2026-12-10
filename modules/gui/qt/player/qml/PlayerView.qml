@@ -2374,7 +2374,7 @@ FocusScope {
 
         visible: opacity > 0 && rootPlayer._heldRate === 0
         opacity: 0
-        Behavior on opacity { NumberAnimation { duration: VLCStyle.duration_short } }
+        Behavior on opacity { NumberAnimation { duration: VLCStyle.playerSurfaces.controlTransition } }
 
         width: osdLabel.implicitWidth + VLCStyle.margin_normal * 2
         height: osdLabel.implicitHeight + VLCStyle.margin_xsmall * 2
@@ -2392,7 +2392,7 @@ FocusScope {
 
         Timer {
             id: osdHideTimer
-            interval: 1200
+            interval: VLCStyle.playerSurfaces.noticeHold
             onTriggered: osdToast.opacity = 0
         }
     }
@@ -2477,8 +2477,8 @@ FocusScope {
 
         width: statsColumn.implicitWidth + VLCStyle.margin_normal * 2
         height: statsColumn.implicitHeight + VLCStyle.margin_normal * 2
-        radius: VLCStyle.dp(8, VLCStyle.scale)
-        color: VLCStyle.playerSurfaces.noticeFill
+        radius: VLCStyle.playerSurfaces.compactRadius
+        color: VLCStyle.playerSurfaces.secondaryNoticeFill
 
         Column {
             id: statsColumn
@@ -2493,14 +2493,14 @@ FocusScope {
                     Text {
                         width: VLCStyle.dp(110, VLCStyle.scale)
                         text: modelData[0]
-                        color: Qt.rgba(1, 1, 1, 0.65)
+                        color: VLCStyle.playerSurfaces.overlaySecondaryText
                         font.pixelSize: VLCStyle.fontSize_normal
                     }
                     Text {
                         width: VLCStyle.dp(90, VLCStyle.scale)
                         horizontalAlignment: Text.AlignRight
                         text: modelData[1]
-                        color: "white"
+                        color: VLCStyle.playerSurfaces.overlayText
                         font.pixelSize: VLCStyle.fontSize_normal
                         font.weight: Font.DemiBold
                     }
@@ -2543,7 +2543,7 @@ FocusScope {
 
         visible: opacity > 0 && rootPlayer._heldRate === 0
         opacity: 0
-        Behavior on opacity { NumberAnimation { duration: VLCStyle.duration_short } }
+        Behavior on opacity { NumberAnimation { duration: VLCStyle.playerSurfaces.controlTransition } }
 
         width: seekHintRow.implicitWidth + VLCStyle.margin_normal * 2
         height: seekHintRow.implicitHeight + VLCStyle.margin_small * 2
@@ -2568,7 +2568,7 @@ FocusScope {
                     Text {
                         required property int index
                         text: seekHint.forward ? "\u25B8" : "\u25C2"
-                        color: "white"
+                        color: VLCStyle.playerSurfaces.overlayText
                         font.pixelSize: VLCStyle.fontSize_xlarge * 1.5
                         opacity: 0.25 + 0.75 * Math.max(0, 1 - Math.abs(seekHint.phase - index))
                     }
@@ -2578,7 +2578,7 @@ FocusScope {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: seekHint._amount(seekHint.total)
-                color: "white"
+                color: VLCStyle.playerSurfaces.overlayText
                 font.pixelSize: VLCStyle.fontSize_large
                 font.weight: Font.DemiBold
             }
@@ -2590,12 +2590,12 @@ FocusScope {
             property: "phase"
             from: -0.5
             to: 3
-            duration: 520
+            duration: VLCStyle.playerSurfaces.gestureSweep
         }
 
         Timer {
             id: seekHintTimer
-            interval: 900
+            interval: VLCStyle.playerSurfaces.gestureHold
             onTriggered: seekHint.opacity = 0
         }
     }
@@ -2700,14 +2700,14 @@ FocusScope {
             width: VLCStyle.dp(56, VLCStyle.scale)
             height: width
             radius: width / 2
-            color: Qt.rgba(0, 0, 0, 0.45)
+            color: VLCStyle.playerSurfaces.mediaControlFill
             opacity: zone._hot ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: VLCStyle.duration_short } }
+            Behavior on opacity { NumberAnimation { duration: VLCStyle.playerSurfaces.controlTransition } }
 
             Text {
                 anchors.centerIn: parent
                 text: zone.forward ? VLCIcons.next : VLCIcons.previous
-                color: "white"
+                color: VLCStyle.playerSurfaces.overlayText
                 font.family: VLCIcons.fontFamily
                 font.pixelSize: VLCStyle.icon_normal
             }

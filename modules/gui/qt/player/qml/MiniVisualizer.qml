@@ -496,7 +496,7 @@ Window {
             Rectangle {
                 anchors.fill: parent
                 radius: root.surfaceTokens.panelRadius
-                color: root.surfaceTokens.artworkScrim
+                color: root.surfaceTokens.artworkTextScrim
                 opacity: root.hovered ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: root.surfaceTokens.controlTransition } }
 

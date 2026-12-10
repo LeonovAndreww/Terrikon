@@ -50,6 +50,17 @@ static void checkControls(QQuickItem *root, QObject *tokens)
             assert((luminance(color("optionSelectedFill")) + 0.05)
                    / (luminance(color("optionSelectedText")) + 0.05) >= 4.5);
             assert(color("optionFill") != color("optionHoverFill"));
+            // White is the worst plausible opaque artwork behind these scrims.
+            const auto artist = color("overlaySecondaryText");
+            for (const char *role : {"artworkTextScrim", "secondaryNoticeFill"})
+            {
+                const auto backing = color(role);
+                assert((luminance(artist) + 0.05) / (luminance(overWhite(backing)) + 0.05) >= 4.5);
+                if (level == 0)
+                    assert(near(backing.alphaF(), 1));
+            }
+            assert((luminance(color("overlayText")) + 0.05)
+                   / (luminance(overWhite(color("gestureFill"))) + 0.05) >= 4.5);
         }
     }
 }

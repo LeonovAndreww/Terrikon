@@ -65,10 +65,14 @@ QtObject {
         : 1 - strength * (1 - 0.94 * boundedOpacity(panelOpacity))
     readonly property color noticeFill: monochrome ? "#111111" : usesBackdrop ? materialFallback
                                             : Qt.rgba(0, 0, 0, 1 - strength * (1 - 0.73 * boundedOpacity(overlayOpacity)))
-    readonly property color gestureFill: (monochrome || usesBackdrop) ? noticeFill
-                                            : Qt.rgba(0, 0, 0, 1 - strength * (1 - 0.50 * boundedOpacity(overlayOpacity)))
+    readonly property color gestureFill: Qt.alpha(noticeFill, Math.max(0.58, noticeFill.a))
     readonly property color overlayText: "white"
     readonly property color overlaySecondaryText: "#d5d5d5"
+    // A dark backing for secondary labels, not the decorative artwork shade.
+    // At the lightest permitted backing, #d5d5d5 exceeds 4.5:1 over white.
+    readonly property color artworkTextScrim: Qt.rgba(0, 0, 0, 1 - 0.34 * strength)
+    readonly property color secondaryNoticeFill: noticeFill.a >= artworkTextScrim.a
+        ? noticeFill : artworkTextScrim
 
     // Options drawn inside a dark, shared player surface.
     readonly property color optionFill: Qt.alpha(overlayText, monochrome ? 0.14 : 0.09)
@@ -87,7 +91,12 @@ QtObject {
         mediaControlFill.a)
     readonly property color mediaProgressTrack: Qt.alpha(overlayText, 0.27)
     readonly property color artworkScrim: Qt.rgba(0, 0, 0, 0.58)
+    readonly property color videoOverlayVeil: Qt.rgba(0, 0, 0, 0.22)
+    readonly property color videoOverlayEdge: Qt.rgba(0, 0, 0, 0.70)
     readonly property int controlTransition: 120
+    readonly property int noticeHold: 1200
+    readonly property int gestureHold: 900
+    readonly property int gestureSweep: 520
 
     readonly property real panelRadius: Math.round((usesBackdrop ? material.radius : 10) * scale)
     readonly property real compactRadius: Math.round((usesBackdrop ? material.radius - 2 : 8) * scale)
