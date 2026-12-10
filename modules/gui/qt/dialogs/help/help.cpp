@@ -730,8 +730,8 @@ void UpdateModel::install(const QString &setup)
 #ifdef _WIN32
     Q_D(UpdateModel);
     /* Pass only the fixed update switch directly to Windows. The installer
-     * resolves its destination from its own registry entry. Its final page
-     * offers to reopen the updated player using Explorer. */
+     * resolves its destination from its own registry entry and reopens the
+     * updated player through Explorer only after success. */
     const std::wstring file = QDir::toNativeSeparators(setup).toStdWString();
     SHELLEXECUTEINFOW request = {};
     request.cbSize = sizeof(request);
@@ -739,7 +739,7 @@ void UpdateModel::install(const QString &setup)
     request.lpVerb = L"runas";
     request.lpFile = file.c_str();
     request.lpParameters = L"/update";
-    request.nShow = SW_SHOWNORMAL;
+    request.nShow = SW_HIDE;
     if (!ShellExecuteExW(&request))
     {
         msg_Err(d->m_intf, "could not start the update: %lu", GetLastError());

@@ -265,14 +265,26 @@ Function RemoveEmptyDirs
 FunctionEnd
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-; Check if VLC is running and kill it if necessary ;
+; Wait for the player to close, without killing it ;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 Function CheckRunningProcesses
+  ; The launcher exits after Windows starts the elevated installer.
+  ; Check immediately, then wait up to 30 seconds for that shutdown.
+  StrCpy $R1 120
   retry:
     ${nsProcess::FindProcess} "terrikon.exe" $R0
     ${If} $R0 == 603
         Return
+    ${EndIf}
+    ${If} $PerformUpdate == 1
+        ${If} $R0 == 0
+        ${AndIf} $R1 > 0
+            IntOp $R1 $R1 - 1
+            Sleep 250
+            Goto retry
+        ${EndIf}
+        Goto stop
     ${EndIf}
     ; Do not terminate playback or continue writing when the check fails.
     IfSilent stop
