@@ -45,6 +45,7 @@
 #import "views/VLCBottomBarView.h"
 #import "views/VLCPlaybackEndViewController.h"
 #import "views/VLCUIUnits.h"
+#import "views/VLCVisualEffectView.h"
 
 #import "windows/controlsbar/VLCMainVideoViewControlsBar.h"
 
@@ -184,6 +185,8 @@ NSString * const VLCUseClassicVideoPlayerLayoutKey = @"VLCUseClassicVideoPlayerL
 - (void)viewDidLoad
 {
     self.loadingIndicator.hidden = YES;
+    self.fakeTitleBar.material = NSVisualEffectMaterialTitlebar;
+    self.fakeTitleBar.cornerRadius = 0;
 
     BOOL floatOnTopActive = NO;
     VLCVideoWindowCommon * const window = (VLCVideoWindowCommon *)self.view.window;
@@ -250,7 +253,7 @@ NSString * const VLCUseClassicVideoPlayerLayoutKey = @"VLCUseClassicVideoPlayerL
 
 - (void)updateLyricsInsets
 {
-    const CGFloat topInset = self.fakeTitleBar.frame.size.height + VLCUIUnits.largeSpacing;
+    const CGFloat topInset = self.fakeTitleBar.frame.size.height + VLCUIUnits.largeSpacing * 3.0;
     const CGFloat bottomInset = self.bottomBarView.frame.size.height + VLCUIUnits.largeSpacing;
 
     NSScrollView * const scrollView = self.audioDecorativeView.lyricsScrollView;
@@ -440,6 +443,11 @@ NSString * const VLCUseClassicVideoPlayerLayoutKey = @"VLCUseClassicVideoPlayerL
 
 - (void)shouldHideControls:(id)sender
 {
+    if (self.controlsBar.playbackSettingsPopoverShown) {
+        [self stopAutohideTimer];
+        [self startAutohideTimer];
+        return;
+    }
     [self hideControls];
     [NSCursor setHiddenUntilMouseMoves: YES];
 }

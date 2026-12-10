@@ -195,13 +195,13 @@ void aout_InputRequestRestart(audio_output_t *aout);
 
 static inline void aout_SetWavePhysicalChannels(audio_sample_format_t *fmt)
 {
-    static const uint32_t wave_channels[] = {
+    static const vlc_channel_mask wave_channels[] = {
         AOUT_CHAN_LEFT, AOUT_CHAN_RIGHT, AOUT_CHAN_CENTER,
         AOUT_CHAN_LFE, AOUT_CHAN_REARLEFT, AOUT_CHAN_REARRIGHT,
         AOUT_CHAN_MIDDLELEFT, AOUT_CHAN_MIDDLERIGHT, AOUT_CHAN_REARCENTER };
 
     fmt->i_physical_channels = 0;
-    for (int i = 0; i < fmt->i_channels && i < AOUT_CHAN_MAX; ++i)
+    for (size_t i = 0; i < fmt->i_channels && i < AOUT_CHAN_MAX && i < ARRAY_SIZE(wave_channels); ++i)
         fmt->i_physical_channels |= wave_channels[i];
     aout_FormatPrepare(fmt);
 }

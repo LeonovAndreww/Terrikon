@@ -68,9 +68,7 @@ FocusScope {
                     anchors.horizontalCenter: coneNButtons.horizontalCenter
                 }
                 PropertyChanges {
-                    target: button
-
-                    anchors.topMargin: coneNButtons.spacing
+                    button.anchors.topMargin: coneNButtons.spacing
                 }
             },
             State {

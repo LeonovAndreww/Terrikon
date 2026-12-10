@@ -35,9 +35,7 @@ Function RegisterExtension
   WriteRegStr HKCR "Terrikon$R0\DefaultIcon" "" '"$INSTDIR\terrikon.exe",0'
   WriteRegStr HKCR "Applications\terrikon.exe\SupportedTypes" $0 ""
 
-  ${If} ${AtLeastWinVista}
     WriteRegStr HKLM "Software\Clients\Media\Terrikon\Capabilities\FileAssociations" "$R0" "Terrikon$R0"
-  ${EndIf}
 FunctionEnd
 
 ;; Function that registers one skin extension for VLC
@@ -48,9 +46,7 @@ Function RegisterSkinExtension
   WriteRegStr HKCR "Terrikon$R0\shell\Open\command" "" '"$INSTDIR\terrikon.exe" -Iskins --skins2-last "%1"'
   WriteRegStr HKCR "Terrikon$R0\DefaultIcon" "" '"$INSTDIR\terrikon.exe",0'
 
-  ${If} ${AtLeastWinVista}
     WriteRegStr HKLM "Software\Clients\Media\Terrikon\Capabilities\FileAssociations" "$R0" "Terrikon$R0"
-  ${EndIf}
 FunctionEnd
 
 ;; Function that removes one extension that VLC owns.

@@ -81,12 +81,11 @@ T.Popup {
         focus: true
         clip: true
 
-        //erf, popup are weird, content is not parented to the root
-        //so, duplicate the context here for the childrens
-        readonly property ColorContext colorContext: ColorContext {
-            id: theme
-            colorSet: popupTheme.colorSet
-            palette: popupTheme.palette
+        Keys.onEscapePressed: {
+            if (stackView.depth > 1)
+                trackMenuController.requestBack()
+            else
+                root.close()
         }
 
         initialItem: TracksListPage {

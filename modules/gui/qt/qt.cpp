@@ -62,12 +62,14 @@ extern "C" char **environ;
 #include <QList>
 #include <QTranslator>
 
-
+#if __has_include(<rhi/qrhi.h>) // Qt 6.6, but requires private headers.
+#define RHI_HEADER_AVAILABLE
 #include <rhi/qrhi.h>
 #include <QOffscreenSurface>
 #include <QThreadPool>
 #include <QThread>
 #include "util/asynctask.hpp"
+#endif
 
 #ifdef _WIN32
 #include <QOperatingSystemVersion>
@@ -99,6 +101,7 @@ extern "C" char **environ;
 #include "terrikon/diagnostics.hpp"
 #include "util/dismiss_popup_event_filter.hpp"
 #include "maininterface/compositor.hpp"
+#include "maininterface/mainui.hpp"
 #include "util/vlctick.hpp"
 #include "util/shared_input_item.hpp"
 #include "util/vlcqtmessagehandler.hpp"
@@ -1014,7 +1017,13 @@ static void *Thread( void *obj )
             (void)o;
             if (e->type() == QEvent::Quit)
             {
-             DialogsProvider::getInstance(m_intf)->quit();
+                DialogsProvider* dp = DialogsProvider::getInstance();
+                if (!dp) {
+                    //dialog provider is already dead, quit
+                    libvlc_Quit( vlc_object_instance(m_intf) );
+                    return true;
+                }
+                dp->quit();
                 return true;
             }
             return false;
@@ -1118,6 +1127,7 @@ static void *Thread( void *obj )
         }
     };
 
+#ifdef RHI_HEADER_AVAILABLE
     // NOTE: Qt Quick does not have a cross-API RHI fallback procedure (as of Qt 6.7.1).
     //       We have to manually pick a graphics api here, since the default graphics
     //       api (Direct3D 11.2) may not be supported.
@@ -1327,6 +1337,24 @@ static void *Thread( void *obj )
             p_intf->mainSettings->sync();
         }
     }
+#else
+    if (qEnvironmentVariable("QT_QUICK_BACKEND", QStringLiteral("rhi")) == QLatin1String("rhi"))
+    {
+        if (QQuickWindow::graphicsApi() == QSGRendererInterface::OpenGL)
+        {
+            // At least set the default format without RHI probing if RHI headers are not available:
+            if (std::optional<QSurfaceFormat> format = createCompatibleOpenGLFormat())
+            {
+                QSurfaceFormat::setDefaultFormat(*format);
+            }
+            else
+            {
+                qCritical() << "Falling back to software mode...";
+                QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+            }
+        }
+    }
+#endif
 
     app.setApplicationDisplayName( QStringLiteral("Terrikon") );
     app.setApplicationVersion( QString::fromUtf8(VERSION_MESSAGE) );
@@ -1336,19 +1364,23 @@ static void *Thread( void *obj )
 
     app.setDesktopFileName( PACKAGE );
 
-    DialogErrorModel::getInstance( p_intf );
-    VLCDialogModel::getInstance( p_intf );
+    DialogErrorModel::createInstance( p_intf );
+    VLCDialogModel::createInstance( p_intf );
+    MediaSourceCache::createInstance();
 
     /* Initialize the Dialog Provider and the Main Input Manager */
-    DialogsProvider::getInstance( p_intf );
-    p_intf->p_mainPlayerController = new PlayerController(p_intf);
-    p_intf->p_mainPlaylistController = new vlc::playlist::PlaylistController(p_intf->p_playlist);
+    DialogsProvider::createInstance( p_intf );
+    p_intf->p_mainPlayerController = MainPlayerController::createInstance(p_intf);
+    p_intf->p_mainPlaylistController = vlc::playlist::MainPlaylistController::createInstance(p_intf->p_playlist);
+
+    /* extensions are loaded lazily by the manager */
+    ExtensionsManager::createInstance( p_intf );
 
     /* Create the normal interface in non-DP mode */
 #ifdef _WIN32
-    p_intf->p_mi = new MainCtxWin32(p_intf);
+    p_intf->p_mi = MainCtx::createInstance<MainCtxWin32>(p_intf);
 #else
-    p_intf->p_mi = new MainCtx(p_intf);
+    p_intf->p_mi = MainCtx::createInstance(p_intf);
 #endif
 
     if( !p_intf->b_isDialogProvider )
@@ -1441,7 +1473,7 @@ static void *Thread( void *obj )
         if (!ret)
         {
             msg_Err(p_intf, "unable to create main interface");
-            delete p_intf->p_mi;
+            MainCtx::killInstance();
             p_intf->p_mi = nullptr;
             //process deleteLater events as the main loop will never run
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
@@ -1492,6 +1524,15 @@ static void *Thread( void *obj )
     QString s_style = getSettings()->value( QTSTYLE_KEY, "" ).toString();
     if( s_style.compare("") != 0 )
     {
+#ifdef _WIN32
+        if( QOperatingSystemVersion::current() < QOperatingSystemVersion::Windows10 &&
+            s_style == QLatin1String("windows11") )
+        {
+            // Windows 11 style is broken on Windows < 10:
+            getSettings()->remove( QTSTYLE_KEY );
+        }
+        else
+#endif
         if ( !QApplication::setStyle( s_style ) )
         {
             // With VLC 3.0 we provide the Fusion style, but not with VLC 4.0.
@@ -1579,7 +1620,7 @@ static void *ThreadCleanup( qt_intf_t *p_intf, CleanupReason cleanupReason )
 
     //destroy MainCtx, Compositor shouldn't not use MainCtx after `unloadGUI`
     if (p_intf->p_mi) {
-        delete p_intf->p_mi;
+        MainCtx::killInstance();
         p_intf->p_mi = nullptr;
     }
 
@@ -1587,23 +1628,20 @@ static void *ThreadCleanup( qt_intf_t *p_intf, CleanupReason cleanupReason )
     {
         p_intf->p_compositor.reset();
 
+        // the QML engines are destroyed along with the compositor
+        MainUI::clearPendingQMLTypes();
+
         delete p_intf->mainSettings;
         p_intf->mainSettings = nullptr;
     }
 
     /* Destroy the main playlist controller */
-    if (p_intf->p_mainPlaylistController)
-    {
-        delete p_intf->p_mainPlaylistController;
-        p_intf->p_mainPlaylistController = nullptr;
-    }
+    vlc::playlist::MainPlaylistController::killInstance();
+    p_intf->p_mainPlaylistController = nullptr;
 
     /* Destroy the main InputManager */
-    if (p_intf->p_mainPlayerController)
-    {
-        delete p_intf->p_mainPlayerController;
-        p_intf->p_mainPlayerController = nullptr;
-    }
+    MainPlayerController::killInstance();
+    p_intf->p_mainPlayerController = nullptr;
 
     /* Delete the application automatically */
     return NULL;

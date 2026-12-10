@@ -27,9 +27,9 @@
 
 #import "library/VLCLibraryController.h"
 #import "library/VLCLibraryModel.h"
+#import "library/VLCLibrarySegment.h"
 #import "library/VLCLibraryTableCellView.h"
 #import "library/VLCLibraryWindow.h"
-#import "library/VLCLibraryWindowPersistentPreferences.h"
 
 #import "library/audio-library/VLCLibraryAudioViewController.h"
 
@@ -148,6 +148,11 @@
     const NSEdgeInsets defaultInsets = VLCUIUnits.libraryViewScrollViewContentInsets;
     const NSEdgeInsets scrollerInsets = VLCUIUnits.libraryViewScrollViewScrollerInsets;
 
+    if (@available(macOS 26.0, *)) {
+        // Preserve the Home gutters when the safe area starts at the sidebar edge.
+        self.homeLibraryView.additionalSafeAreaInsets = NSEdgeInsetsMake(0., defaultInsets.left, 0., defaultInsets.right);
+    }
+
     self.homeLibraryStackViewScrollView.automaticallyAdjustsContentInsets = NO;
     self.homeLibraryStackViewScrollView.contentInsets = defaultInsets;
     self.homeLibraryStackViewScrollView.scrollerInsets = scrollerInsets;
@@ -169,11 +174,6 @@
 }
 
 - (void)presentHomeView
-{
-    [self presentOverview];
-}
-
-- (void)presentOverviewContent
 {
     if ([self homeContentPresent]) {
         [self presentHomeLibraryView];
@@ -211,13 +211,11 @@
     NSArray<NSView *> * const targetViewSubViews = self.libraryTargetView.subviews;
     const BOOL emptyLibraryViewPresent = [targetViewSubViews containsObject:self.emptyLibraryView];
     const BOOL homeLibraryViewPresent = [targetViewSubViews containsObject:self.homeLibraryView];
+    const BOOL shouldUpdateView = shouldPresentHome ? !homeLibraryViewPresent : !emptyLibraryViewPresent;
     if (self.libraryWindow.librarySegmentType == VLCLibraryHomeSegmentType &&
-        !self.isShowingSearchOverlay &&
-        ((shouldPresentHome && !homeLibraryViewPresent) ||
-         (!shouldPresentHome && !emptyLibraryViewPresent)) &&
+        shouldUpdateView &&
         !self.libraryWindow.embeddedVideoPlaybackActive) {
-
-        [self presentOverviewContent];
+        [self presentHomeView];
     }
 }
 
@@ -253,26 +251,7 @@
 
 - (void)disconnect
 {
-    [self dismissSearch];
     [self.stackViewController disconnectContainers];
-}
-
-#pragma mark - VLCLibraryDynamicViewModeCapable
-
-- (VLCLibraryViewModeSegment)viewMode
-{
-    return self.isShowingSearchOverlay
-        ? super.viewMode
-        : VLCLibraryWindowPersistentPreferences.sharedInstance.homeLibraryViewMode;
-}
-
-- (void)setViewMode:(VLCLibraryViewModeSegment)viewMode
-{
-    if (self.isShowingSearchOverlay) {
-        [super setViewMode:viewMode];
-    } else {
-        VLCLibraryWindowPersistentPreferences.sharedInstance.homeLibraryViewMode = viewMode;
-    }
 }
 
 @end

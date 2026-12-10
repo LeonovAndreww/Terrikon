@@ -224,7 +224,7 @@ MainCtx::MainCtx(qt_intf_t *_p_intf)
     vlc_medialibrary_t* ml = vlc_ml_instance_get( p_intf );
     b_hasMedialibrary = (ml != NULL);
     if (b_hasMedialibrary) {
-        m_medialib = new MediaLib(p_intf, p_intf->p_mainPlaylistController);
+        m_medialib = MediaLib::createInstance(p_intf, p_intf->p_mainPlaylistController);
     }
 
     /* Controlbar Profile Model Creation */
@@ -475,8 +475,8 @@ MainCtx::~MainCtx()
     var_DelCallback( libvlc, "intf-toggle-fscontrol", IntfShowCB, p_intf );
     var_DelCallback( libvlc, "intf-popupmenu", PopupMenuCB, p_intf );
 
-    if (m_medialib)
-        delete m_medialib;
+    MediaLib::killInstance();
+    m_medialib = nullptr;
 
     if (m_network_preparser)
         vlc_preparser_Delete(m_network_preparser);
@@ -1386,7 +1386,9 @@ UpdateModel* MainCtx::getUpdateModel() const
                     const auto target = p_intf->p_compositor->quickWindow()->contentItem();
                     QMetaObject::invokeMethod(target, [target]() {
                         const auto updatePaneLoader = target->findChild<QQuickItem*>(QStringLiteral("updatePaneLoader"));
-                        if (!updatePaneLoader || (updatePaneLoader->property("status").toInt() != 1 /* Loader.Ready */))
+                        const auto updateButtonLoader = target->findChild<QQuickItem*>(QStringLiteral("updateButtonLoader"));
+                        if ((!updatePaneLoader || (updatePaneLoader->property("status").toInt() != 1 /* Loader.Ready */)) &&
+                            (!updateButtonLoader || (updateButtonLoader->property("status").toInt() != 1 /* Loader.Ready */)))
                         {
                             qDebug("No acknowledgement from the modern update loader, falling back to the old update dialog.");
                             THEDP->updateDialog(DialogsProvider::Show);

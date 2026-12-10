@@ -22,6 +22,7 @@ import QtQuick.Window
 import QtQuick.Templates as T
 
 import VLC.MediaLibrary
+import VLC.Network as Network
 
 import VLC.MainInterface
 import VLC.Widgets as Widgets
@@ -183,7 +184,7 @@ Widgets.PageExt {
         // Terrikon: the folders of the media library, from here rather
         // than from the preferences. With none yet, the folders where game
         // recorders and Windows keep videos are offered, one click each.
-        MLFolderModel {
+        Network.MLFoldersModel {
             id: mlFolders
             ctx: MainCtx
 

@@ -528,7 +528,7 @@ CloseAAudioStream(aout_stream_t *stream)
 }
 
 static aaudio_channel_mask_t
-VLCMaskToAaudio(uint16_t vlc_mask)
+VLCMaskToAaudio(vlc_channel_mask vlc_mask)
 {
     aaudio_channel_mask_t mask = 0;
     if (vlc_mask & AOUT_CHAN_CENTER)
@@ -568,7 +568,7 @@ OpenAAudioStream(aout_stream_t *stream)
 
     vt.AAudioStreamBuilder_setFormat(builder, sys->cfg.format);
 
-    uint32_t chans_out[AOUT_CHAN_MAX];
+    uint32_t chans_out[AOUT_CHAN_MAX + 1] = {0};
     AndroidDevice_GetChanOrder(sys->fmt.i_physical_channels, chans_out,
                                AOUT_CHAN_MAX );
     sys->chans_to_reorder =

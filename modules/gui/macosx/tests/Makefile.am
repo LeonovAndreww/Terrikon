@@ -10,6 +10,7 @@ TESTS += $(macosx_gui_xctest_bundles)
 
 VLCMacOSXTests_SOURCES = \
 	gui/macosx/tests/VLCAppKitMockingTestCase.m \
+	gui/macosx/tests/VLCCarouselViewTest.m \
 	gui/macosx/tests/VLCHexNumberFormatterTest.m \
 	gui/macosx/tests/NSStringHelpersTest.m \
 	gui/macosx/tests/VLCLibraryDataTypesTest.m \
@@ -30,7 +31,6 @@ VLCMacOSXTests_SOURCES = \
 	gui/macosx/tests/VLCLibraryHomeViewStackViewControllerTest.m \
 	gui/macosx/tests/VLCLibraryHomeVideoCarouselLayoutTest.m \
 	gui/macosx/tests/VLCLibraryHomeVideoCarouselTest.m \
-	gui/macosx/tests/VLCLibraryHeroViewTest.m \
 	gui/macosx/tests/VLCLibraryHomeVideoDataSourceTest.m \
 	gui/macosx/tests/VLCLibraryHomeTestSupport.m \
 	gui/macosx/tests/VLCLibraryHistorySectionTest.m \
@@ -58,7 +58,6 @@ VLCMacOSXTests_SOURCES = \
 	gui/macosx/library/VLCLibraryWindowPersistentPreferences.m \
 	gui/macosx/extensions/NSPasteboardItem+VLCAdditions.m \
 	gui/macosx/library/VLCLibraryCarouselView.m \
-	gui/macosx/library/VLCLibraryHeroView.m \
 	gui/macosx/library/VLCLibraryCollectionViewDelegate.m \
 	gui/macosx/library/VLCLibraryCollectionViewFlowLayout.m \
 	gui/macosx/extensions/NSArray+VLCAdditions.m \
@@ -84,7 +83,7 @@ VLCMacOSXTests_SOURCES = \
 	gui/macosx/library/VLCLibraryTableCellView.m \
 	gui/macosx/library/VLCMediaLibraryFolderObserver.m \
 	gui/macosx/windows/logging/VLCLogMessage.m \
-	gui/macosx/windows/video/VLCLyricEntry.m \
+	gui/macosx/library/VLCLyricEntry.m \
 	gui/macosx/views/VLCCarouselView.m \
 	gui/macosx/views/VLCImageView.m \
 	gui/macosx/views/VLCSpacingConstraint.m \
@@ -146,7 +145,6 @@ VLCMacOSXTests_LINK = $(LIBTOOL) $(AM_V_lt) --tag=CC \
 	$(VLCMacOSXTests_LDFLAGS) $(LDFLAGS) -o $@
 
 macosx_gui_xctest_resources = \
-	gui/macosx/UI/VLCLibraryHeroView.nib \
 	gui/macosx/UI/VLCLibraryVideoTableCellView.nib \
 	$(srcdir)/gui/macosx/Resources/librarywindow/libraryPlay.png
 
@@ -169,9 +167,71 @@ mostlyclean-local: mostlyclean-local-macosx-xctest
 mostlyclean-local-macosx-xctest:
 	rm -rf $(macosx_gui_xctest_bundles)
 
-check-macosx: VLCMacOSXTests.xctest
+macosx_gui_xctest_shard_1 = \
+	VLCLibraryModelConcurrencyTest
+
+macosx_gui_xctest_shard_2 = \
+	VLCLibraryModelOverlapTest \
+	VLCLibraryHomeBrowseCardTest \
+	VLCLibraryModelSelectionTest \
+	VLCLibraryModelHistoryIntegrationTest
+
+macosx_gui_xctest_shard_3 = \
+	VLCLibraryModelEventsTest \
+	VLCLibraryModelIntegrationTest \
+	VLCLibraryModelShowsTest \
+	VLCLibraryModelTitlesIntegrationTest \
+	VLCLibraryHomeMediaDataSourceTest \
+	VLCLibraryModelMediaCachesTest \
+	VLCLibraryHomeVideoCarouselTest \
+	VLCLibraryHomeVideoDataSourceTest \
+	VLCLibraryHomeViewStackViewControllerTest \
+	VLCLibraryModelTest \
+	VLCLibraryModelTitlesTest \
+	VLCLibraryHomeBrowseCarouselTest \
+	VLCLibraryDataTypesIntegrationTest \
+	VLCLibraryHomeVideoCarouselLayoutTest \
+	VLCLibraryHistoryItemViewTest \
+	VLCLibraryHeroViewTest \
+	VLCLibraryHomeViewSectionHeaderViewTest \
+	VLCCarouselViewTest \
+	NSStringHelpersTest \
+	VLCLibraryDataTypesTest \
+	VLCVisualEffectViewTest \
+	VLCLibraryHistorySectionTest \
+	VLCLibraryHistoryDataSourceTest \
+	VLCInputItemTest \
+	VLCMediaSourceTableViewSortingTest \
+	VLCTimeFormatterTest \
+	VLCLogMessageTest \
+	VLCPositionFormatterTest \
+	VLCLyricEntryTest \
+	VLCInputNodeTest \
+	VLCHexNumberFormatterTest
+
+macosx_gui_xctest_shards = 1 2 3
+macosx_gui_xctest_sharded_suites = \
+	$(foreach shard,$(macosx_gui_xctest_shards),$(macosx_gui_xctest_shard_$(shard)))
+macosx_gui_xctest_test_sources = \
+	$(filter gui/macosx/tests/%.m,$(VLCMacOSXTests_SOURCES))
+
+check-macosx-prepare: VLCMacOSXTests.xctest
 	$(MAKE) -C $(top_builddir)/bin ../modules/plugins.dat
-	$(XCTEST_LOG_COMPILER) $<
+
+check-macosx-suites:
+	$(AM_V_at)cd $(srcdir) && \
+	for suite in `sed -n 's/^@implementation \([A-Za-z0-9_]*Test\)[[:space:]]*$$/\1/p' $(macosx_gui_xctest_test_sources)`; do \
+		case " $(macosx_gui_xctest_sharded_suites) " in \
+			*" $$suite "*) ;; \
+			*) echo "$$suite is not listed in any check-macosx shard" >&2; exit 1 ;; \
+		esac; \
+	done
+
+check-macosx-shard-%: check-macosx-prepare check-macosx-suites
+	"$(XCTEST)" -XCTest "`echo $(macosx_gui_xctest_shard_$*) | tr ' ' ','`" \
+		"$(abs_builddir)/VLCMacOSXTests.xctest"
+
+check-macosx: $(macosx_gui_xctest_shards:%=check-macosx-shard-%)
 
 else
 
@@ -180,6 +240,7 @@ check-macosx:
 
 endif
 
-.PHONY: check-macosx mostlyclean-local-macosx-xctest
+.PHONY: check-macosx check-macosx-prepare check-macosx-suites \
+	mostlyclean-local-macosx-xctest
 
 endif

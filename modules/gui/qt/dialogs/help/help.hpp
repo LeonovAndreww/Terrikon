@@ -32,6 +32,8 @@
 #include "widgets/native/qvlcframe.hpp"
 #include "util/singleton.hpp"
 
+#include <QQmlEngine>
+
 /* Auto-generated from .ui files */
 #include "ui_about.h"
 #include "ui_update.h"
@@ -78,6 +80,8 @@ class UpdateModelPrivate;
 class UpdateModel : public QObject
 {
     Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
 
 public:
     enum Status {
@@ -117,6 +121,7 @@ public:
     static int releaseOfTag(const QString &tag);
     /* Hash (lowercase hex) of "name" in a SHA256SUMS.txt, "" if absent */
     static QByteArray sumOf(const QByteArray &sums, const QString &name);
+    static UpdateModel* create(QQmlEngine*, QJSEngine*);
 
     Q_INVOKABLE void checkUpdate(bool explicitCheck = false);
 

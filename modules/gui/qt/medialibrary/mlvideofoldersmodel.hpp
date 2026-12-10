@@ -21,6 +21,7 @@
 
 // MediaLibrary includes
 #include "mlvideomodel.hpp"
+#include <QQmlEngine>
 
 /* Terrikon: the videos of the media library by folder, as the folders are
  * on the disk. A folder added to the media library shows as one folder,
@@ -31,6 +32,7 @@
 class MLVideoFoldersModel : public MLVideoModel
 {
     Q_OBJECT
+    QML_ELEMENT
 
     /* Terrikon: the folder just opened, for a second: what comes in from it
      * shows with an animation */

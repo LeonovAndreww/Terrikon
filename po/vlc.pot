@@ -12148,7 +12148,17 @@ msgstr ""
 msgid "Windows Audio Session API output"
 msgstr ""
 
-#: modules/audio_output/waveout.c:139
+#: modules/audio_output/waveout.c:79
+msgid "Use float32 output"
+msgstr ""
+
+#: modules/audio_output/waveout.c:80
+msgid ""
+"The option allows you to enable or disable the high-quality float32 audio "
+"output mode (which is not well supported by some soundcards)."
+msgstr ""
+
+#: modules/audio_output/waveout.c:135
 msgid "Select Audio Device"
 msgstr ""
 
@@ -12166,17 +12176,23 @@ msgstr ""
 msgid "Microsoft Soundmapper"
 msgstr ""
 
-#: modules/audio_output/windows_audio_common.h:120
-msgid "Use float32 output"
+#: modules/codec/a52.c:70
+msgid "A/52 dynamic range compression"
 msgstr ""
 
-#: modules/audio_output/windows_audio_common.h:122
+#: modules/codec/a52.c:72 modules/codec/dca.c:63
 msgid ""
-"The option allows you to enable or disable the high-quality float32 audio "
-"output mode (which is not well supported by some soundcards)."
+"Dynamic range compression makes the loud sounds softer, and the soft sounds "
+"louder, so you can more easily listen to the stream in a noisy environment "
+"without disturbing anyone. If you disable the dynamic range compression the "
+"playback will be more adapted to a movie theater or a listening room."
 msgstr ""
 
-#: modules/codec/adpcm.c:47
+#: modules/codec/a52.c:80
+msgid "ATSC A/52 (AC-3) audio decoder"
+msgstr ""
+
+#: modules/codec/adpcm.c:48
 msgid "ADPCM audio decoder"
 msgstr ""
 

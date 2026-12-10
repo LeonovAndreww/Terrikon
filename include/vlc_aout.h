@@ -382,14 +382,17 @@ static const uint32_t pi_vlc_chan_order_wg4[] =
     AOUT_CHAN_REARLEFT, AOUT_CHAN_REARRIGHT, AOUT_CHAN_REARCENTER,
     AOUT_CHAN_CENTER, AOUT_CHAN_LFE, 0
 };
+static_assert(ARRAY_SIZE(pi_vlc_chan_order_wg4) == AOUT_CHAN_MAX + 1, "missing channels in pi_vlc_chan_order_wg4");
 
 /**
  * This function computes the reordering needed to go from pi_chan_order_in to
  * pi_chan_order_out.
  * If pi_chan_order_in or pi_chan_order_out is NULL, it will assume that vlc
- * internal (WG4) order is requested.
+ * internal (WG4 = pi_vlc_chan_order_wg4) order is requested.
+ * The tables must be 0 terminated.
  */
-VLC_API unsigned aout_CheckChannelReorder( const uint32_t *, const uint32_t *,
+VLC_API unsigned aout_CheckChannelReorder( const uint32_t *pi_chan_order_in,
+                                           const uint32_t *pi_chan_order_out,
                                            uint32_t mask, uint8_t *table );
 
 /**

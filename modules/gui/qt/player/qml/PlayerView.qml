@@ -86,7 +86,7 @@ FocusScope {
     // Events
 
     Component.onCompleted: {
-        MainCtx.preferHotkeys = true
+        MainCtx.preferHotkeys = Qt.binding(() => !controlBar.menu)
         _vlcVisualization = _vlcVisualizationIndex()
     }
     Component.onDestruction: {
@@ -2123,16 +2123,14 @@ FocusScope {
             State {
                 name: "expanded"
                 PropertyChanges {
-                    target: playlistpopup
-                    width: playlistpopup.implicitWidth
-                    visible: true
+                    playlistpopup.width: playlistpopup.implicitWidth
+                    playlistpopup.visible: true
                 }
            }, State {
                 name: "retracted"
                 PropertyChanges {
-                    target: playlistpopup
-                    width: 0
-                    visible: false
+                    playlistpopup.width: 0
+                    playlistpopup.visible: false
                 }
            }
         ]

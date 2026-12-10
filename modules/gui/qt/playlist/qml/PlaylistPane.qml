@@ -93,6 +93,7 @@ T.Pane {
     Widgets.DragItem {
         id: dragItem
 
+        parent: root // We don't want this to be part of the layout content item
         view: root.listView
 
         onRequestData: (indexes, resolve, reject) => {
@@ -479,8 +480,8 @@ T.Pane {
                 }
             }
 
-            fadingEdge.backgroundColor: (root.background && root.background.visible && (root.background.color.a >= 1.0)) ? root.background.color
-                                                                                                                         : Qt.alpha(root.background.color, 0.0)
+            fadingEdge.backgroundColor: (root.background && root.background.visible && (root.background.color.a >= 1.0 || fadingEdge.uniformBackdrop)) ? root.background.color
+                                                                                                                                                       : Qt.alpha(root.background.color, 0.0)
 
             function mappedSelectedIndexes() : var {
                 let mappedSelectedIndexes
