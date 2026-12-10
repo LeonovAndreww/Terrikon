@@ -8,7 +8,12 @@ CONFIG -= debug_and_release
 CONFIG += no_include_pwd
 
 win32 {
+!qtHaveModule(network): error("Terrikon requires Qt Network in the Windows Qt SDK")
 QTPLUGIN += qwindows qmodernwindowsstyle
+qtConfig(static) {
+    !qtConfig(schannel): error("Terrikon requires Schannel in the static Windows Qt SDK")
+    QTPLUGIN.tls = qschannelbackend
+}
 }
 
 linux {
