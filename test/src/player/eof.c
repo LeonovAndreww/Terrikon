@@ -22,13 +22,21 @@ test_play_pause(struct ctx *ctx)
     /* Check the PlayAndPause if pausing at EOF */
     wait_state(ctx, VLC_PLAYER_STATE_PLAYING);
     wait_state(ctx, VLC_PLAYER_STATE_PAUSED);
+    assert(vlc_player_IsPausedAtEof(player));
 
-    vlc_player_SetTime(player, 0);
     vlc_player_Resume(player);
+    assert(!vlc_player_IsPausedAtEof(player));
 
     /* Check we can resume the playback and pause again */
     wait_state(ctx, VLC_PLAYER_STATE_PLAYING);
     wait_state(ctx, VLC_PLAYER_STATE_PAUSED);
+    assert(vlc_player_IsPausedAtEof(player));
+
+    vlc_player_SetTime(player, 0);
+    assert(!vlc_player_IsPausedAtEof(player));
+    wait_state(ctx, VLC_PLAYER_STATE_PLAYING);
+    wait_state(ctx, VLC_PLAYER_STATE_PAUSED);
+    assert(vlc_player_IsPausedAtEof(player));
 
     /* Check we stay paused */
     vlc_tick_sleep(VLC_TICK_FROM_MS(100));

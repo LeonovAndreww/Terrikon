@@ -1408,6 +1408,14 @@ vlc_player_GetState(vlc_player_t *player)
     return player->global_state;
 }
 
+bool
+vlc_player_IsPausedAtEof(vlc_player_t *player)
+{
+    const struct vlc_player_input *input = vlc_player_get_input_locked(player);
+    return input && input->paused_at_eof
+        && player->global_state == VLC_PLAYER_STATE_PAUSED;
+}
+
 enum vlc_player_error
 vlc_player_GetError(vlc_player_t *player)
 {

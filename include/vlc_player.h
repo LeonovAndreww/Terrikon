@@ -517,6 +517,17 @@ VLC_API enum vlc_player_state
 vlc_player_GetState(vlc_player_t *player);
 
 /**
+ * Whether the player is paused because playback reached the end of its input.
+ *
+ * This is distinct from a manual pause at a position near the end.
+ * Observe vlc_player_cbs.on_state_changed for the resulting pause or resume.
+ *
+ * @param player locked player instance
+ */
+VLC_API bool
+vlc_player_IsPausedAtEof(vlc_player_t *player);
+
+/**
  * Get the error state of the player
  *
  * @see vlc_player_cbs.on_capabilities_changed

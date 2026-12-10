@@ -136,6 +136,7 @@ public:
     //playback
     Q_PROPERTY(PlayingState playingState READ getPlayingState NOTIFY playingStateChanged FINAL)
     Q_PROPERTY(bool isStarted READ isStarted NOTIFY playingStateChanged FINAL)
+    Q_PROPERTY(bool pausedAtEof READ isPausedAtEof NOTIFY pausedAtEofChanged FINAL)
     Q_PROPERTY(QString name READ getName NOTIFY nameChanged FINAL)
     Q_PROPERTY(float buffering READ getBuffering  NOTIFY bufferingChanged FINAL)
     Q_PROPERTY(float rate READ getRate WRITE setRate NOTIFY rateChanged FINAL)
@@ -317,6 +318,7 @@ public:
 public slots:
     //playback
     PlayingState getPlayingState() const;
+    bool isPausedAtEof() const;
     bool isStarted() const;
     bool hasInput() const;
     QString getName() const;
@@ -454,6 +456,7 @@ public slots:
 signals:
     //playback
     void playingStateChanged( PlayingState state );
+    void pausedAtEofChanged();
     void inputChanged( bool hasInput );
     void nameChanged( const QString& );
     void bufferingChanged( float );

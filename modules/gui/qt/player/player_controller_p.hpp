@@ -96,6 +96,8 @@ public:
 
     //playback
     PlayerController::PlayingState m_playing_status = PlayerController::PLAYING_STATE_STOPPED;
+    bool m_pausedAtEof = false;
+    void setPausedAtEof(bool);
     QString         m_name;
     float           m_buffering = 0.f;
     float           m_rate = 1.f;

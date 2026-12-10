@@ -889,6 +889,7 @@ vlc_player_GetSelectedChapterIdx
 vlc_player_GetSelectedTitleIdx
 vlc_player_GetSignal
 vlc_player_GetState
+vlc_player_IsPausedAtEof
 vlc_player_GetStatistics
 vlc_player_GetSubtitleTextScale
 vlc_player_GetTeletextPage

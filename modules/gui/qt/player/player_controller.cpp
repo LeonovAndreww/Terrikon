@@ -337,6 +337,14 @@ extern "C" {
 
 //player callbacks
 
+void PlayerControllerPrivate::setPausedAtEof(bool pausedAtEof)
+{
+    if (m_pausedAtEof == pausedAtEof)
+        return;
+    m_pausedAtEof = pausedAtEof;
+    emit q_func()->pausedAtEofChanged();
+}
+
 static  void on_player_current_media_changed(vlc_player_t *, input_item_t *new_media, void *data)
 {
     PlayerControllerPrivate* that = static_cast<PlayerControllerPrivate*>(data);
@@ -357,6 +365,7 @@ static  void on_player_current_media_changed(vlc_player_t *, input_item_t *new_m
             emit that->q_func()->syltLyricsChanged();
             emit that->q_func()->currentLyricIndexChanged(-1);
             emit that->q_func()->currentLyricChanged();
+            that->setPausedAtEof(false);
             emit that->q_func()->inputChanged(false);
         });
         return;
@@ -388,16 +397,18 @@ static  void on_player_current_media_changed(vlc_player_t *, input_item_t *new_m
         that->m_canRestorePlayback = false;
         emit q->playbackRestoreQueried();
 
+        that->setPausedAtEof(false);
         emit q->inputChanged(true);
     });
 }
 
-static void on_player_state_changed(vlc_player_t *, enum vlc_player_state state, void *data)
+static void on_player_state_changed(vlc_player_t *player, enum vlc_player_state state, void *data)
 {
     PlayerControllerPrivate* that = static_cast<PlayerControllerPrivate*>(data);
     msg_Dbg( that->p_intf, "on_player_state_changed");
 
-    that->callAsync([that,state] () {
+    const bool pausedAtEof = vlc_player_IsPausedAtEof(player);
+    that->callAsync([that,state,pausedAtEof] () {
         PlayerController* q = that->q_func();
         that->m_playing_status = static_cast<PlayerController::PlayingState>(state);
         switch ( state ) {
@@ -494,6 +505,7 @@ static void on_player_state_changed(vlc_player_t *, enum vlc_player_state state,
             break;
         }
         }
+        that->setPausedAtEof(pausedAtEof);
         emit q->playingStateChanged( that->m_playing_status );
     });
 }
@@ -2319,6 +2331,7 @@ QABSTRACTLIST_GETTER( RendererManager, getRendererManager, m_rendererManager)
 
 
 PRIMITIVETYPE_GETTER(PlayerController::PlayingState, getPlayingState, m_playing_status)
+PRIMITIVETYPE_GETTER(bool, isPausedAtEof, m_pausedAtEof)
 PRIMITIVETYPE_GETTER(QString, getName, m_name)
 PRIMITIVETYPE_GETTER(VLCTime, getTime, m_time)
 PRIMITIVETYPE_GETTER(VLCDuration, getRemainingTime, m_remainingTime)

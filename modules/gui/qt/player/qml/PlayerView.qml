@@ -2403,10 +2403,7 @@ FocusScope {
     Rectangle {
         id: nextCard
 
-        readonly property bool atEnd: Player.hasVideoOutput
-                                      && Player.playingState === Player.PLAYING_STATE_PAUSED
-                                      && Player.length.toSeconds() > 0
-                                      && Player.position >= 0.995
+        readonly property bool atEnd: Player.hasVideoOutput && Player.pausedAtEof
         readonly property string nextTitle: atEnd ? MainPlaylistController.orderedNextTitle : ""
 
         objectName: "nextCard"
