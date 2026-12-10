@@ -29,6 +29,16 @@
         "tint": [0.12, 0.14, 0.19, 0.92], "fallback": "#262a38",
         "rim": 0.16, "radius": 8
       }
+    },
+    {
+      "id": "graphite",
+      "name": "Graphite",
+      "extends": "frosted",
+      "surface": {
+        "tint": [0.08, 0.09, 0.105, 0.91], "fallback": "#1c1e24",
+        "rim": 0.15, "band": 10, "displacement": 2, "specular": 0.06,
+        "radius": 13
+      }
     }
   ]
 }
