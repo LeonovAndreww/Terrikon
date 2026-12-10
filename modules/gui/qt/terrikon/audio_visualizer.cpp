@@ -34,6 +34,8 @@
 #include <QSGGeometryNode>
 #include <QSGVertexColorMaterial>
 #include <QImage>
+#include <array>
+#include <vector>
 #include <QColorDialog>
 #include <QtMath>
 
@@ -440,7 +442,7 @@ using Vertex = QSGGeometry::ColoredPoint2D;
 
 struct Mesh
 {
-    QVector<Vertex> v;
+    std::vector<Vertex> v;
 
     static Vertex at(QPointF p, const QColor &c)
     {
@@ -452,11 +454,15 @@ struct Mesh
         return x;
     }
 
+    void quad(const Vertex &a, const Vertex &b, const Vertex &c, const Vertex &d)
+    {
+        v.insert(v.end(), {a, b, c, a, c, d});
+    }
+
     void quad(QPointF a, QPointF b, QPointF c, QPointF d,
               const QColor &ca, const QColor &cb, const QColor &cc, const QColor &cd)
     {
-        const Vertex va = at(a, ca), vb = at(b, cb), vc = at(c, cc), vd = at(d, cd);
-        v << va << vb << vc << va << vc << vd;
+        quad(at(a, ca), at(b, cb), at(c, cc), at(d, cd));
     }
 
     /* A bar from a to b, half as wide as hw, its colour going from ca to cb,
@@ -482,13 +488,56 @@ struct Mesh
         const QPointF ob1 = b + d + n * ho, ob2 = b + d - n * ho;
         const QColor none(0, 0, 0, 0);
 
-        quad(a1, b1, b2, a2, ca, cb, cb, ca);
-        quad(oa1, ob1, b1, a1, none, none, cb, ca);
-        quad(a2, b2, ob2, oa2, ca, cb, none, none);
-        quad(oa2, oa1, a1, a2, none, none, ca, ca);
-        quad(b1, ob1, ob2, b2, cb, none, none, cb);
+        const Vertex ia = at(a1, ca), ja = at(a2, ca), ib = at(b1, cb), jb = at(b2, cb);
+        const Vertex oa = at(oa1, none), pa = at(oa2, none), ob = at(ob1, none), pb = at(ob2, none);
+        quad(ia, ib, jb, ja);
+        quad(oa, ob, ib, ia);
+        quad(ja, jb, pb, pa);
+        quad(pa, oa, ia, ja);
+        quad(ib, ob, pb, jb);
     }
 };
+
+// Scratch memory belongs to the render node, not the GUI item. Shape
+// changes can grow it, but steady playback should not allocate a full
+// temporary vertex buffer every frame.
+class VisualizerNode final : public QSGGeometryNode
+{
+public:
+    Mesh mesh;
+};
+
+constexpr int RingDirections = TERRIKON_TAP_BANDS * 2;
+constexpr int RingSegments = 180;
+
+const auto &ringRays()
+{
+    static const auto rays = [] {
+        std::array<QPointF, RingDirections> result;
+        const qreal step = 2 * M_PI / RingDirections;
+        for (int i = 0; i < RingDirections; ++i)
+        {
+            const qreal angle = -M_PI / 2 + (i + .5) * step;
+            result[i] = QPointF(std::cos(angle), std::sin(angle));
+        }
+        return result;
+    }();
+    return rays;
+}
+
+const auto &ringEdge()
+{
+    static const auto directions = [] {
+        std::array<QPointF, RingSegments + 1> result;
+        for (int i = 0; i <= RingSegments; ++i)
+        {
+            const qreal angle = 2 * M_PI * i / RingSegments;
+            result[i] = QPointF(std::cos(angle), std::sin(angle));
+        }
+        return result;
+    }();
+    return directions;
+}
 
 QColor mix(const QColor &a, const QColor &b, qreal t, qreal alpha)
 {
@@ -769,14 +818,16 @@ void AudioVisualizer::sample()
 
     const float rise = 1.f - std::pow(.35f, dt / 16.f);
     const float fall = 1.f - std::pow(.82f, dt / 16.f);
+    const float echoRise1 = 1.f - std::pow(.93f, dt / 16.f);
+    const float echoRise2 = 1.f - std::pow(.97f, dt / 16.f);
     for (int b = 0; b < TERRIKON_TAP_BANDS; b++)
     {
         float &v = m_bands[b];
         v += (target[b] - v) * (target[b] > v ? rise : fall);
         float &p = m_peaks[b];
         p = v > p ? v : std::max(v, p - dt * .0005f);
-        m_echo1[b] += (v - m_echo1[b]) * (1.f - std::pow(.93f, dt / 16.f));
-        m_echo2[b] += (v - m_echo2[b]) * (1.f - std::pow(.97f, dt / 16.f));
+        m_echo1[b] += (v - m_echo1[b]) * echoRise1;
+        m_echo2[b] += (v - m_echo2[b]) * echoRise2;
     }
     for (int i = 0; i < TERRIKON_TAP_WAVE; i++)
         m_wave[i] = found ? m_wave[i] + (wave[i] - m_wave[i]) * .6f : m_wave[i] * .85f;
@@ -791,10 +842,10 @@ void AudioVisualizer::sample()
 
 QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 {
-    auto *node = static_cast<QSGGeometryNode *>(old);
+    auto *node = static_cast<VisualizerNode *>(old);
     if (!node)
     {
-        node = new QSGGeometryNode;
+        node = new VisualizerNode;
         auto *geometry = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0);
         geometry->setDrawingMode(QSGGeometry::DrawTriangles);
         node->setGeometry(geometry);
@@ -803,7 +854,10 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         node->setFlag(QSGNode::OwnsMaterial);
     }
 
-    Mesh mesh;
+    auto &mesh = node->mesh;
+    mesh.v.clear();
+    if (m_style == Visualizer::Off && mesh.v.capacity())
+        std::vector<Vertex>().swap(mesh.v);
     const qreal w = width(), h = height();
     const int bands = TERRIKON_TAP_BANDS;
     /* What is drawn besides the main shape: the peaks, the glow, the thin
@@ -823,8 +877,9 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
             /* Around a square cover; across a wide one, behind its sides */
             r0 = std::sqrt(m_coverRect.width() * m_coverRect.height()) / 2 * 1.06 + 6;
         }
-        const int count = bands * 2;
+        const int count = RingDirections;
         const qreal step = 2 * M_PI / count;
+        const auto &rays = ringRays();
         const qreal hw = std::max(1.2, r0 * step * .3);
         const qreal room = std::min({ c.x(), w - c.x(), c.y(), h - c.y() }) - r0 - 12;
         const qreal reach = std::min(r0 * .5, room);
@@ -832,8 +887,7 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         {
             const int b = i < bands ? i : count - 1 - i;
             const float v = m_bands[b];
-            const qreal angle = -M_PI / 2 + (i + .5) * step;
-            const QPointF dir(std::cos(angle), std::sin(angle));
+            const QPointF dir = rays[i];
             const qreal len = 3 + v * std::max(reach, 8.0);
             /* from the top both ways, as the bands */
             const qreal t = along(qreal(b) / (bands - 1), v);
@@ -848,15 +902,14 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         }
         /* A thin circle that brightens with the loudness */
         const QColor line = mix(m_color2, m_color, .3, .2 + m_level * .6);
-        const int seg = extras ? 180 : 0;
+        const int seg = extras ? RingSegments : 0;
+        const auto &edge = ringEdge();
         for (int i = 0; i < seg; i++)
         {
-            const qreal a0 = 2 * M_PI * i / seg, a1 = 2 * M_PI * (i + 1) / seg;
             const qreal r = r0 - 4;
             const qreal f = qreal(i) / seg, t = f < .5 ? 2 * f : 2 * (1 - f);
             const QColor ln = m_stops.size() < 2 ? line : mix(paleTint(t), tint(t), .3, line.alphaF());
-            mesh.bar(c + QPointF(std::cos(a0), std::sin(a0)) * r,
-                     c + QPointF(std::cos(a1), std::sin(a1)) * r, 1, ln, ln);
+            mesh.bar(c + edge[i] * r, c + edge[i + 1] * r, 1, ln, ln);
         }
         break;
     }
@@ -1018,8 +1071,10 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     }
 
     QSGGeometry *geometry = node->geometry();
-    geometry->allocate(mesh.v.size());
-    if (!mesh.v.isEmpty())
+    const auto vertexCount = static_cast<int>(mesh.v.size());
+    if (geometry->vertexCount() != vertexCount)
+        geometry->allocate(vertexCount);
+    if (!mesh.v.empty())
         std::copy(mesh.v.cbegin(), mesh.v.cend(), geometry->vertexDataAsColoredPoint2D());
     node->markDirty(QSGNode::DirtyGeometry);
     return node;
