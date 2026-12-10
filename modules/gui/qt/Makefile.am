@@ -99,7 +99,23 @@ if HAVE_QT_GTK
 libqt_plugin_la_CPPFLAGS += -DQT_HAS_GTK
 endif
 
+# Use the same Terrikon media dependencies in the plugin and ML-model test.
+terrikon_media_sources = \
+	terrikon/library_append.hpp \
+	terrikon/components.cpp terrikon/components.hpp \
+	terrikon/folder_tree.cpp terrikon/folder_tree.hpp \
+	terrikon/link_resolver.cpp terrikon/link_resolver.hpp \
+	terrikon/media_tools.cpp terrikon/media_tools.hpp \
+	terrikon/video_preview.cpp terrikon/video_preview.hpp
+
+terrikon_media_moc_sources = \
+	terrikon/components.moc.cpp \
+	terrikon/folder_tree.moc.cpp \
+	terrikon/media_tools.moc.cpp \
+	terrikon/video_preview.moc.cpp
+
 libqt_plugin_la_SOURCES = \
+	$(terrikon_media_sources) \
 	qt.cpp qt.hpp plugins.hpp \
 	dialogs/bookmarks/bookmarks.cpp dialogs/bookmarks/bookmarks.hpp \
 	dialogs/dialogs/dialogmodel.cpp \
@@ -295,10 +311,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/release.h \
 	terrikon/update_assets.hpp \
 	terrikon/diagnostics.cpp terrikon/diagnostics.hpp \
-	terrikon/components.cpp terrikon/components.hpp \
 	terrikon/component_integrity.hpp \
-	terrikon/video_preview.cpp terrikon/video_preview.hpp \
-	terrikon/link_resolver.cpp terrikon/link_resolver.hpp \
 	terrikon/clip_publish.hpp \
 	terrikon/clip_selection.cpp terrikon/clip_selection.hpp \
 	terrikon/clip_packets.hpp terrikon/queue_selection.hpp \
@@ -306,8 +319,6 @@ libqt_plugin_la_SOURCES = \
 	terrikon/media_folders.cpp terrikon/media_folders.hpp \
 	terrikon/explorer_order.cpp terrikon/explorer_order.hpp \
 	terrikon/lyrics_finder.cpp terrikon/lyrics_finder.hpp \
-	terrikon/folder_tree.cpp terrikon/folder_tree.hpp \
-	terrikon/media_tools.cpp terrikon/media_tools.hpp \
 	terrikon/worker_reply.hpp \
 	terrikon/moment_marks.cpp terrikon/moment_marks.hpp \
 	terrikon/selftest.cpp terrikon/selftest.hpp \
@@ -430,6 +441,7 @@ moc_verbose__0 = $(moc_verbose_0)
 dialogs/dialogs_provider.moc.cpp dialogs/vlm/vlm.moc.cpp: $(top_builddir)/config.h
 
 nodist_libqt_plugin_la_SOURCES = \
+	$(terrikon_media_moc_sources) \
 	dialogs/bookmarks/bookmarks.moc.cpp \
 	dialogs/dialogs/dialogmodel.moc.cpp \
 	dialogs/dialogs_provider.moc.cpp \
@@ -525,14 +537,10 @@ nodist_libqt_plugin_la_SOURCES = \
 	terrikon/autoscroll.moc.cpp \
 	terrikon/automation.moc.cpp \
 	terrikon/diagnostics.moc.cpp \
-	terrikon/components.moc.cpp \
-	terrikon/video_preview.moc.cpp \
 	terrikon/clip_selection.moc.cpp \
 	terrikon/compact_player.moc.cpp \
 	terrikon/media_folders.moc.cpp \
 	terrikon/lyrics_finder.moc.cpp \
-	terrikon/folder_tree.moc.cpp \
-	terrikon/media_tools.moc.cpp \
 	terrikon/moment_marks.moc.cpp \
 	terrikon/subtitle_style.moc.cpp \
 	terrikon/terrikon_actions.moc.cpp \
@@ -1875,6 +1883,7 @@ TESTS += base_model_test
 # test_ml_model
 
 test_ml_model_SOURCES = \
+	$(terrikon_media_sources) \
 	tests/vlc_stub_modules.cpp tests/vlc_stub_modules.hpp \
 	tests/test_ml_model.cpp \
 	util/base_model.hpp util/base_model_p.hpp  util/base_model.cpp \
@@ -1889,6 +1898,7 @@ test_ml_model_SOURCES = \
 	playlist/playlist_item.hpp playlist/playlist_item.cpp
 
 nodist_test_ml_model_SOURCES = \
+	$(terrikon_media_moc_sources) \
 	tests/test_ml_model.moc \
 	util/base_model.moc.cpp \
 	util/listcache.moc.cpp \

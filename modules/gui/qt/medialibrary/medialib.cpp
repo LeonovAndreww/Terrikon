@@ -23,7 +23,7 @@
 #include "util/shared_input_item.hpp"
 #include "terrikon/folder_tree.hpp"
 #include "terrikon/video_preview.hpp"
-#include "terrikon/terrikon_actions.hpp"
+#include "terrikon/library_append.hpp"
 
 #include <utility>
 #include <QCollator>
