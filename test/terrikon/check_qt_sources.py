@@ -40,8 +40,25 @@ class QtSourcesTest(unittest.TestCase):
 
     def test_terrikon_moc_inputs_in_both_builds(self):
         autotools = set(re.findall(r"\b(terrikon/\w+)\.moc\.cpp", (QT / "Makefile.am").read_text()))
-        meson_text = (QT / "meson.build").read_text().split("moc_headers = files(", 1)[1]
-        meson = set(re.findall(r"\b(terrikon/\w+)\.hpp", meson_text.split("\n)", 1)[0]))
+        meson_text = (QT / "meson.build").read_text()
+        # Resolve the production assignment and the named lists it includes.
+        # An unanchored suffix can select a test's subset instead.
+        lists = {
+            name: (prefix, body)
+            for name, prefix, body in re.findall(
+                r"^(\w+)[ \t]*=[ \t]*((?:\w+[ \t]*\+[ \t]*)*)files\(\n(.*?)^\)",
+                meson_text, re.MULTILINE | re.DOTALL,
+            )
+        }
+
+        def terrikon_headers(name):
+            prefix, body = lists[name]
+            headers = set(re.findall(r"\b(terrikon/\w+)\.hpp", body))
+            for dependency in re.findall(r"\w+", prefix):
+                headers.update(terrikon_headers(dependency))
+            return headers
+
+        meson = terrikon_headers("moc_headers")
         self.assertEqual(autotools, meson)
         for header in meson:
             self.assertRegex((QT / (header + ".hpp")).read_text(), r"\bQ_(OBJECT|GADGET)\b")
