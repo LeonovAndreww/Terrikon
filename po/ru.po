@@ -31791,6 +31791,11 @@ msgid ""
 "Check for a new Terrikon release on GitHub when the player starts."
 msgstr "Проверять при запуске, не вышла ли новая версия Terrikon на GitHub."
 
+#: modules/gui/qt/player/qml/ControlBar.qml
+#, qt-format
+msgid "Estimated finish: %1"
+msgstr "Окончание примерно в %1"
+
 #~ msgid "Select \"Advanced Options\" to see all options."
 #~ msgstr "Нажмите «Дополнительные параметры», чтобы увидеть все опции."
 
