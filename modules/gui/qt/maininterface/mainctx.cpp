@@ -562,6 +562,7 @@ void MainCtx::loadPrefs(const bool callSignals)
     loadFromVLCOption(m_windowTitlebar, "qt-titlebar" , &MainCtx::useClientSideDecorationChanged);
 
     loadFromVLCOption(m_smoothScroll, "qt-smooth-scrolling", &MainCtx::smoothScrollChanged);
+    loadFromVLCOption(m_showContinueWatching, "qt-show-continue-watching", &MainCtx::showContinueWatchingChanged);
 
     const auto previousAppearance = playerAppearance();
     const auto requestedSurface = stringOption(QStringLiteral("qt-player-surface-preset"));

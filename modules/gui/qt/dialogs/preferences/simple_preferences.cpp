@@ -1081,6 +1081,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             ui.continuePlaybackLabel->setVisible( hasMedialibrary );
             ui.continuePlaybackComboBox->setVisible( hasMedialibrary );
             ui.saveRecentlyPlayed->setVisible( hasMedialibrary );
+            ui.showContinueWatching->setVisible( hasMedialibrary );
             ui.clearRecent->setVisible( hasMedialibrary );
             ui.clearRecentSpacer->changeSize( 0, 0 );
 
@@ -1088,6 +1089,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             {
                 configGeneric<IntegerListConfigControl>( "restore-playback-pos", ui.continuePlaybackLabel, ui.continuePlaybackComboBox );
                 configBool( "save-recentplay", ui.saveRecentlyPlayed );
+                configBool( "qt-show-continue-watching", ui.showContinueWatching );
 
                 ui.clearRecentSpacer->changeSize( 1, 1, QSizePolicy::Expanding, QSizePolicy::Minimum );
                 MLRecentMediaModel *recentsModel = new MLRecentMediaModel( ui.clearRecent );

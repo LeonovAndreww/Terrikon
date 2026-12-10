@@ -65,7 +65,7 @@ Widgets.PageExt {
 
     function setCurrentItemFocus(reason) {
         // `focus` is checked, because that indicates the item that has the focus within the focus scope
-        if (continueWatchingRow.focus)
+        if (continueWatchingRow.visible && continueWatchingRow.focus)
             continueWatchingRow.setCurrentItemFocus(reason)
         else if (favoritesRow.focus)
             favoritesRow.setCurrentItemFocus(reason)
@@ -100,10 +100,10 @@ Widgets.PageExt {
         property bool _hasMedias: true
 
         Binding on _hasMedias {
-            when: !continueWatchingRow.model.loading && !favoritesRow.model.loading
-                  && !newVideoRow.model.loading && !newMusicRow.model.loading
+            when: (!MainCtx.showContinueWatching || !continueWatchingRow.model.loading)
+                  && !favoritesRow.model.loading && !newVideoRow.model.loading && !newMusicRow.model.loading
             value: continueWatchingRow.visible || favoritesRow.visible
-                   || newVideoRow.visible || newMusicRow.visible
+                   || newVideoRow.visible || newMusicRow.visible || favouritesRow.count > 0
             restoreMode: Binding.RestoreNone
         }
 
@@ -559,6 +559,7 @@ Widgets.PageExt {
 
             Widgets.ViewHeader {
                 visible: continueWatchingRow.visible
+                enabled: visible
                 text: qsTr("Continue Watching")
                 view: continueWatchingRow
                 seeAllButton.visible: continueWatchingRow.model.maximumCount > continueWatchingRow.model.count
@@ -578,7 +579,8 @@ Widgets.PageExt {
 
                 height: currentItem?.contentHeight ?? implicitHeight
 
-                visible: model.count !== 0
+                visible: MainCtx.showContinueWatching && model.count !== 0
+                enabled: visible
 
                 headerPositioning: ListView.InlineHeader
                 enableBeginningFade: false

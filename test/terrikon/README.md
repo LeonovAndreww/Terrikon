@@ -51,3 +51,11 @@ one line of JSON: `items`, `at X Y`, `hover`, `click`, `wheel`, `key`, `type`,
 `get`/`set`/`props`, `eval`, `grab`, `player`, `widgets`, `windows`; `help`
 lists them. `Send-TkUi` in tk.psm1 sends them. Pointer, clicks and keys go to
 Qt itself, so hovering works without taking the desktop's mouse.
+
+## Continue Watching (Linux)
+
+Run `test/terrikon/check_continue_watching.sh /path/to/meson-build` with Qt,
+medialibrary, the external preparser, FFmpeg, and the Qt development packages
+available. The smoke test uses a disposable profile with a synthetic video.
+It checks Cancel, Save, persistence across fresh processes, both list and
+grid layouts, and preservation of the saved playback position.

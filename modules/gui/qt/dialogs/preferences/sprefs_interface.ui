@@ -687,7 +687,14 @@ with no client-side decoration.</string>
         </property>
        </widget>
       </item>
-      <item row="2" column="0">
+      <item row="2" column="0" colspan="3">
+       <widget class="QCheckBox" name="showContinueWatching">
+        <property name="text">
+         <string>Show Continue Watching on Home</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="0">
        <widget class="QCheckBox" name="MetadataNetworkAccessMode">
         <property name="text">
          <string>Allow metadata network access</string>
@@ -837,6 +844,7 @@ with no client-side decoration.</string>
   <tabstop>updatesDays</tabstop>
   <tabstop>saveRecentlyPlayed</tabstop>
   <tabstop>clearRecent</tabstop>
+  <tabstop>showContinueWatching</tabstop>
   <tabstop>MetadataNetworkAccessMode</tabstop>
   <tabstop>assoButton</tabstop>
  </tabstops>

@@ -2671,6 +2671,15 @@ msgstr "Список закладок потока в виде «{name=назв�
 msgid "Save recently played items"
 msgstr "Сохранять последние открытые файлы"
 
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+#: modules/gui/qt/qt.cpp
+msgid "Show Continue Watching on Home"
+msgstr "Показывать «Продолжить просмотр» на главной"
+
+#: modules/gui/qt/qt.cpp
+msgid "Hide or show the Home section without changing saved history or playback progress."
+msgstr "Скрывает или показывает раздел на главной, не меняя историю и позиции воспроизведения."
+
 #: src/libvlc-module.c:765
 #: modules/gui/macosx/panels/dialogs/VLCResumeDialogController.m:65
 #: modules/gui/macosx/panels/dialogs/VLCResumeDialogController.m:66

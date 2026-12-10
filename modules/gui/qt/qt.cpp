@@ -512,6 +512,9 @@ vlc_module_begin ()
     add_bool( "qt-player-reduce-transparency", false, N_("Reduce player transparency"),
         N_("Keep player panels and overlays opaque without changing the selected preset.") )
 
+    add_bool( "qt-show-continue-watching", true, N_("Show Continue Watching on Home"),
+        N_("Hide or show the Home section without changing saved history or playback progress.") )
+
     add_bool( "qt-use-scroll-handler", true, SCROLL_HANDLER_TEXT, SCROLL_HANDLER_LONGTEXT )
 
     add_bool( "qt-verbose", false, VERBOSE_TEXT, VERBOSE_LONGTEXT )
