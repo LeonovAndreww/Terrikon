@@ -1,5 +1,5 @@
 import xml.etree.ElementTree as ET
-import os
+import posixpath
 import sys
 import argparse
 
@@ -14,7 +14,7 @@ def parseQrc(fdin, fdout):
             if file.tag != "file":
                 raise RuntimeError("unexpected qrc format")
             alias = file.get("alias")
-            fdout.write(os.path.join(prefix, alias))
+            fdout.write(posixpath.join(prefix, alias))
             fdout.write("\n")
 
 

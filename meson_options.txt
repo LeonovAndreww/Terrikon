@@ -170,6 +170,11 @@ option('qt_gtk',
     value : 'auto',
     description : 'Enable/disable Qt GTK support')
 
+option('qt_qml_cache',
+    type : 'feature',
+    value : 'auto',
+    description : 'Compile Qt Quick resources with a matching native qmlcachegen')
+
 option('qt_qml_debug',
     type: 'boolean',
     value: false,

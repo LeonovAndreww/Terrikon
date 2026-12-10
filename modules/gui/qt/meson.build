@@ -1089,6 +1089,33 @@ if qt6_dep.found()
     endif
 
     prog_python = find_program('python3')
+    qml_cache_option = get_option('qt_qml_cache').disable_auto_if(meson.is_cross_build())
+    qml_cache_enabled = false
+    qml_cache_flags = []
+    if not qml_cache_option.disabled()
+        qt_libexec = qt6_dep.get_variable(pkgconfig: 'libexecdir',
+                                         configtool: 'QT_INSTALL_LIBEXECS',
+                                         default_value: '')
+        qmlcachegen = find_program('qmlcachegen', dirs: qt_libexec == '' ? [] : [qt_libexec],
+                                   native: true, required: qml_cache_option.enabled())
+        if qmlcachegen.found()
+            qmlcache_version = run_command(qmlcachegen, '--version', check: false)
+            qml_cache_enabled = qmlcache_version.returncode() == 0 and (
+                qmlcache_version.stdout() + qmlcache_version.stderr()).strip().split() == ['qmlcachegen', qt6_dep.version()]
+            if not qml_cache_enabled and qml_cache_option.enabled()
+                error('qmlcachegen must match the Qt libraries exactly (' + qt6_dep.version() + ')')
+            endif
+        endif
+        if not qml_cache_enabled
+            message('Qt Quick cache disabled: no matching native qmlcachegen')
+        endif
+    endif
+    if qml_cache_enabled
+        # Use the same module resource names as the Autotools build.
+        qml_cache_flags = ['-DQT_USE_QMLCACHEGEN']
+        qt_extra_flags += qml_cache_flags
+    endif
+
     modules_qrc = []
     foreach module : qml_modules
         #generates 'res.qrc', 'qmldir.qrc', 'qmldir',
@@ -1131,9 +1158,36 @@ if qt6_dep.found()
 
         #FIXME copy every files to the outdir module so they can be used by qt tooling
 
+        cached = []
+        if qml_cache_enabled
+            tag = module['target']
+            res = meson.current_build_dir() / module['outdir'] / 'res.qrc'
+            sources = module.get('sources', []) + module.get('singletons', [])
+            index = 0
+            foreach source : sources
+                unit = tag + '_qml_cache_' + index.to_string()
+                index += 1
+                cached += custom_target(unit,
+                    input: [source, res],
+                    output: unit + '.cpp',
+                    command: [qmlcachegen, '--validate-basic-blocks',
+                              '--resource=@INPUT1@', '-o', '@OUTPUT@', '@INPUT0@'])
+            endforeach
+            rsp = custom_target(tag + '_cache_paths',
+                input: res,
+                output: tag + '_qmlcachegen.rsp',
+                command: [prog_python, files('scripts/qrc2rsp.py'), '--output',
+                          '@OUTPUT@', '@INPUT@'])
+            cached += custom_target(tag + '_cache_loader',
+                input: [rsp, res],
+                output: tag + '_qmlcache_loader.cpp',
+                command: [qmlcachegen, '--resource-name', tag + '_cachegen',
+                          '--resource=@INPUT1@', '-o', '@OUTPUT@', '@@INPUT0@'])
+        endif
+
         qmllibs += static_library(
             'qml_module' + module['target'],
-            module_qrc,
+            [module_qrc, cached],
             dependencies: qt6_dep)
     endforeach
 
@@ -1381,8 +1435,6 @@ if qt6_dep.found()
         dependencies: qt6_dep,
         rcc_extra_arguments: qt_rcc_extra_arguments)
 
-    # TODO support qmlcachegen
-
     vlc_modules += {
         'name' : 'qt',
         'sources' : [qt6pre_files, qt6pre_qrc, shader_targets, shaders_processed, qt_sources, qt_plugin_sources, terrikon_media_sources],
@@ -1570,7 +1622,7 @@ if qt6_dep.found()
           build_by_default: false,
           dependencies: [quicktest_qt6_dep, qt6_dep, qtest_qt6_dep],
           link_with: qmllibs,
-          cpp_args: ['-DQUICK_TEST_SOURCE_DIR="' + meson.current_source_dir() + '/tests"']
+          cpp_args: ['-DQUICK_TEST_SOURCE_DIR="' + meson.current_source_dir() + '/tests"'] + qml_cache_flags
         )
         foreach test_name, test_file : qml_tests
               test(test_name, qml_test, args: ['-input', test_file], suite:'qt')
