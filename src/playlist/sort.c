@@ -441,6 +441,64 @@ vlc_playlist_NewMetaArray(vlc_playlist_t *playlist,
     return array;
 }
 
+static void
+vlc_playlist_OrderChanged(vlc_playlist_t *playlist, vlc_playlist_item_t *current)
+{
+    struct vlc_playlist_state state;
+    vlc_playlist_state_Save(playlist, &state);
+    if (current)
+        playlist->current = vlc_playlist_IndexOf(playlist, current);
+    playlist->has_prev = vlc_playlist_ComputeHasPrev(playlist);
+    playlist->has_next = vlc_playlist_ComputeHasNext(playlist);
+
+    vlc_playlist_UpdateNextMedia(playlist);
+    vlc_playlist_Notify(playlist, on_items_reset, playlist->items.data,
+                        playlist->items.size);
+    vlc_playlist_state_NotifyChanges(playlist, &state);
+}
+
+int
+vlc_playlist_Reorder(vlc_playlist_t *playlist, const size_t order[], size_t count)
+{
+    vlc_playlist_AssertLocked(playlist);
+    if (count != playlist->items.size)
+        return VLC_EINVAL;
+    if (count == 0)
+        return VLC_SUCCESS;
+    if (!order)
+        return VLC_EINVAL;
+
+    bool *seen = calloc(count, sizeof(*seen));
+    vlc_playlist_item_t **items = vlc_alloc(count, sizeof(*items));
+    if (!seen || !items)
+    {
+        free(seen);
+        free(items);
+        return VLC_ENOMEM;
+    }
+
+    for (size_t i = 0; i < count; ++i)
+    {
+        const size_t index = order[i];
+        if (index >= count || seen[index])
+        {
+            free(seen);
+            free(items);
+            return VLC_EINVAL;
+        }
+        seen[index] = true;
+        items[i] = playlist->items.data[index];
+    }
+
+    vlc_playlist_item_t *current = playlist->current < 0
+                                 ? NULL : playlist->items.data[playlist->current];
+    memcpy(playlist->items.data, items, count * sizeof(*items));
+    free(seen);
+    free(items);
+    vlc_playlist_OrderChanged(playlist, current);
+    return VLC_SUCCESS;
+}
+
 int
 vlc_playlist_Sort(vlc_playlist_t *playlist,
                   const struct vlc_playlist_sort_criterion criteria[],
@@ -468,20 +526,6 @@ vlc_playlist_Sort(vlc_playlist_t *playlist,
 
     vlc_playlist_DeleteMetaArray(array, playlist->items.size);
 
-    struct vlc_playlist_state state;
-    if (current)
-    {
-        /* the current position have changed after the shuffle */
-        vlc_playlist_state_Save(playlist, &state);
-        playlist->current = vlc_playlist_IndexOf(playlist, current);
-        playlist->has_prev = vlc_playlist_ComputeHasPrev(playlist);
-        playlist->has_next = vlc_playlist_ComputeHasNext(playlist);
-    }
-
-    vlc_playlist_Notify(playlist, on_items_reset, playlist->items.data,
-                        playlist->items.size);
-    if (current)
-        vlc_playlist_state_NotifyChanges(playlist, &state);
-
+    vlc_playlist_OrderChanged(playlist, current);
     return VLC_SUCCESS;
 }

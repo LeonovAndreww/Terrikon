@@ -65,6 +65,7 @@ public:
     PlaylistController::SortKey m_sortKey = PlaylistController::SORT_KEY_NONE;
     PlaylistController::SortOrder m_sortOrder = PlaylistController::SORT_ORDER_ASC;
 
+    QVector<uint64_t> m_orderBeforeSort;
     QVariantList sortKeyTitleList;
 
 private:

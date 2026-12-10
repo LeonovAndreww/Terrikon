@@ -103,6 +103,7 @@ public:
     Q_PROPERTY(bool empty READ isEmpty NOTIFY isEmptyChanged FINAL)
     Q_PROPERTY(int count READ count NOTIFY countChanged FINAL)
     Q_PROPERTY(SortKey sortKey READ getSortKey WRITE setSortKey NOTIFY sortKeyChanged FINAL)
+    Q_PROPERTY(bool canUndoSort READ canUndoSort NOTIFY canUndoSortChanged FINAL)
     Q_PROPERTY(SortOrder sortOrder READ getSortOrder WRITE setSortOrder NOTIFY sortOrderChanged FINAL)
     Q_PROPERTY(MediaStopAction mediaStopAction READ getMediaStopAction WRITE setMediaStopAction NOTIFY mediaStopActionChanged FINAL)
     Q_PROPERTY(int currentIndex READ currentIndex NOTIFY currentIndexChanged FINAL)
@@ -140,6 +141,7 @@ public:
     Q_INVOKABLE void sort(SortKey key, SortOrder order);
     Q_INVOKABLE void sort(SortKey key);
     Q_INVOKABLE void sort(void);
+    Q_INVOKABLE void undoSort();
 
     Q_INVOKABLE void explore(const PlaylistItem& pItem);
 
@@ -152,6 +154,7 @@ public:
 
 public:
     SortKey getSortKey() const;
+    bool canUndoSort() const;
     bool hasNext() const;
     bool hasPrev() const;
 
@@ -190,6 +193,7 @@ signals:
     void countChanged(int);
 
     void sortKeyChanged();
+    void canUndoSortChanged();
     void sortOrderChanged();
 
     void currentIndexChanged(ssize_t index);
@@ -202,6 +206,7 @@ signals:
     void initializedChanged();
 
 private:
+    void discardSortUndoIfReplaced();
     Q_DECLARE_PRIVATE(PlaylistController)
     QScopedPointer<PlaylistControllerPrivate> d_ptr;
 };
