@@ -144,6 +144,9 @@ public:
     struct Plan
     {
         QList<QStringList> passes; /* ffmpeg arguments of each pass */
+        QList<double> passDurations;
+        QList<qint64> smartPresentation;
+        double clipDuration = 0.;
         QString output;
         QString part;   /* what ffmpeg writes, published when done */
         std::shared_ptr<QTemporaryDir> staging;
@@ -169,6 +172,7 @@ private:
     void runPass();
     void onOutput();
     void onFinished(int exitCode, QProcess::ExitStatus status);
+    void completeExport();
     void finish(bool ok, const QString &error);
     void setProgress(double progress);
     void refreshEncoders();

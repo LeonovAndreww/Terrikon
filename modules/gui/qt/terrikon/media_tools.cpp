@@ -47,6 +47,7 @@
 #include <QElapsedTimer>
 #include <QDeadlineTimer>
 #include "clip_packets.hpp"
+#include "clip_smart.hpp"
 #include <QMutex>
 #include <QWaitCondition>
 #include <QLockFile>
@@ -427,7 +428,8 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     const bool sizeLimited = preset == QLatin1String("size");
     const bool vertical = params.value(QStringLiteral("vertical")).toBool();
     const bool merge = params.value(QStringLiteral("merge")).toBool();
-    const bool copyVideo = preset == QLatin1String("copy") && !vertical;
+    const bool smart = preset == QLatin1String("smart") && !vertical;
+    const bool copyVideo = (preset == QLatin1String("copy") || smart) && !vertical;
     /* "h264", "hevc" or "av1" when re-encoding */
     const QString codec = params.value(QStringLiteral("codec"), QStringLiteral("h264")).toString();
     const bool hevc = codec == QLatin1String("hevc");
@@ -478,12 +480,17 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     /* Several audio tracks need Matroska; one fits MP4, which chat apps
      * play inline, unless copied streams are ones MP4 does not take (VP8,
      * Vorbis, PCM...) */
-    const bool audioCopied = !audioChanged && !sizeLimited && outputTracks > 0;
+    const bool audioCopied = !smart && !audioChanged && !sizeLimited && outputTracks > 0;
     QString output = params.value(QStringLiteral("output")).toString();
     QString extension = QFileInfo(output).suffix().toLower();
     const bool mp4Capable = extension != QLatin1String("mkv")
-        && (extension == QLatin1String("mp4") || outputTracks <= 1)
-        && fitsMp4(input, copyVideo, audioCopied, allAudio, selectedAudio);
+        && (smart || extension == QLatin1String("mp4") || outputTracks <= 1)
+        && (smart || fitsMp4(input, copyVideo, audioCopied, allAudio, selectedAudio));
+    if (smart && !extension.isEmpty() && extension != QLatin1String("mp4"))
+    {
+        p.error = QStringLiteral("Smart cut writes MP4. Choose MP4, keyframe-only Original, or Re-encode.");
+        return p;
+    }
     if (extension.isEmpty())
     {
         extension = mp4Capable ? QStringLiteral("mp4") : QStringLiteral("mkv");
@@ -698,7 +705,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         for (const Track &track : tracks)
             audio << QStringLiteral("-map") << QStringLiteral("0:a:%1").arg(track.index);
 
-    if (!audioChanged && !sizeLimited)
+    if (!smart && !audioChanged && !sizeLimited)
         audio << QStringLiteral("-c:a") << QStringLiteral("copy");
     else
         audio << QStringLiteral("-c:a") << QStringLiteral("aac")
@@ -711,7 +718,32 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     if (extension == QLatin1String("mp4"))
         tail << QStringLiteral("-movflags") << QStringLiteral("+faststart");
 
-    (void) passLogPrefix;
+    if (smart && p.staging)
+    {
+        const auto selection = planSmartClip(findTool(QStringLiteral("ffprobe")), input,
+                                             p.staging->path(), start, end);
+        if (!selection.error.isEmpty())
+        {
+            p.error = selection.error;
+            return p;
+        }
+        if (selection.copiedFrames < selection.frames &&
+            !probeEncoders().contains(QStringLiteral("libx264")))
+        {
+            p.error = QStringLiteral("Smart cut needs libx264 to encode its boundary frames.");
+            return p;
+        }
+        p.clipDuration = selection.length;
+        p.smartPresentation = selection.presentation;
+        for (const auto &part : selection.passes)
+        {
+            p.passes << part.arguments;
+            p.passDurations << part.duration;
+        }
+        p.passes << smartClipMux(selection, input, std::move(audio), p.part);
+        p.passDurations << selection.length;
+        return p;
+    }
     QStringList single = head;
     single << video << audio << tail << p.part;
     p.passes << single;
@@ -810,8 +842,8 @@ void ClipExporter::started(const Plan &plan)
     }
     const QVariantMap &params = m_params;
 
-    m_length = params.value(QStringLiteral("end")).toDouble()
-             - params.value(QStringLiteral("start")).toDouble();
+    m_length = m_plan.clipDuration > 0. ? m_plan.clipDuration
+             : params.value(QStringLiteral("end")).toDouble() - params.value(QStringLiteral("start")).toDouble();
     m_targetBytes = params.value(QStringLiteral("preset")).toString() == QLatin1String("size")
                   ? params.value(QStringLiteral("targetBytes")).toDouble() : 0.;
     m_copyToClipboard = params.value(QStringLiteral("copyToClipboard")).toBool();
@@ -1149,7 +1181,9 @@ void ClipExporter::runPass()
         m_process = nullptr;
         finish(false, QStringLiteral("ffmpeg could not be started."));
     });
-    m_elapsed.start();
+    m_progressLine.clear();
+    if (m_pass == 0)
+        m_elapsed.start();
     m_process->start();
 }
 
@@ -1171,7 +1205,10 @@ void ClipExporter::onOutput()
         return;
 
     const double passes = m_plan.passes.size();
-    setProgress((m_pass + std::clamp(reached / m_length, 0., 1.)) / passes);
+    const double passDuration = m_plan.passDurations.value(m_pass, m_length);
+    const double limit = m_plan.smartPresentation.isEmpty() ? 1. : .97;
+    const auto next = limit * (m_pass + std::clamp(reached / passDuration, 0., 1.)) / passes;
+    setProgress(std::max(next, m_progress));
 
     /* Time left at the pace so far, once there is a pace to go by */
     const double elapsed = m_elapsed.elapsed() / 1000.;
@@ -1201,6 +1238,30 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
         runPass();
         return;
     }
+    if (!m_plan.smartPresentation.isEmpty())
+    {
+        m_starting = true;
+        const auto generation = ++m_starts;
+        const auto plan = m_plan;
+        offThread(this, [plan] {
+            return validateSmartClip(findTool(QStringLiteral("ffprobe")), plan.part,
+                                     plan.smartPresentation, plan.clipDuration);
+        }, [this, generation](const QString &error) {
+            if (generation != m_starts)
+                return;
+            m_starting = false;
+            if (error.isEmpty())
+                completeExport();
+            else
+                finish(false, error);
+        });
+        return;
+    }
+    completeExport();
+}
+
+void ClipExporter::completeExport()
+{
     /* The limit is aimed under, not promised by every encoder (libaom
      * goes over by some 15%): once, the clip is made again at a rate lowered
      * by as much as it went over. The file is the one this export has just

@@ -39,7 +39,7 @@ static QList<QByteArray> firstAudioHashes(const QString &path, const QString &st
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
-    assert(argc == 3);
+    assert(argc == 4);
     const QString input = QString::fromLocal8Bit(argv[1]);
     const QDir output(QString::fromLocal8Bit(argv[2]));
     terrikon::ClipExporter exporter;
@@ -88,4 +88,40 @@ int main(int argc, char **argv)
     assert(!QFileInfo::exists(clip.value(QStringLiteral("output")).toString()));
     clip[QStringLiteral("start")] = std::numeric_limits<double>::quiet_NaN();
     assert(exportClip(clip).isEmpty());
+
+    clip[QStringLiteral("input")] = QString::fromLocal8Bit(argv[3]);
+    clip[QStringLiteral("preset")] = QStringLiteral("smart");
+    clip[QStringLiteral("start")] = 1.2;
+    clip[QStringLiteral("end")] = 7.5;
+    clip[QStringLiteral("output")] = output.filePath(QStringLiteral("cancelled.mp4"));
+    bool cancelled = false;
+    const auto cancellation = QObject::connect(&exporter, &terrikon::ClipExporter::finished,
+        [&cancelled](bool ok, const QString &path, const QString &error) {
+            assert(!ok && path.isEmpty() && error == QStringLiteral("Cancelled."));
+            cancelled = true;
+        });
+    assert(exporter.start(clip));
+    assert(exporter.running());
+    exporter.cancel();
+    QObject::disconnect(cancellation);
+    assert(cancelled && !exporter.running());
+
+    // An old asynchronous plan must not interfere with a new export.
+    clip[QStringLiteral("output")] = output.filePath(QStringLiteral("exact.mp4"));
+    const auto exact = exportClip(clip);
+    assert(exact == clip.value(QStringLiteral("output")).toString());
+    QProcess packets;
+    packets.start(QStringLiteral("ffprobe"), { QStringLiteral("-v"), QStringLiteral("error"),
+        QStringLiteral("-select_streams"), QStringLiteral("v:0"), QStringLiteral("-count_packets"),
+        QStringLiteral("-show_entries"), QStringLiteral("stream=nb_read_packets"),
+        QStringLiteral("-of"), QStringLiteral("csv=p=0"), exact });
+    assert(packets.waitForFinished(10000) && packets.exitCode() == 0);
+    assert(packets.readAllStandardOutput().trimmed() == "189");
+    assert(!output.exists(QStringLiteral("cancelled.mp4")));
+
+    // An unsupported input must fail without publishing anything.
+    clip[QStringLiteral("input")] = input;
+    clip[QStringLiteral("output")] = output.filePath(QStringLiteral("unsupported.mp4"));
+    assert(exportClip(clip).isEmpty());
+    assert(!QFileInfo::exists(clip.value(QStringLiteral("output")).toString()));
 }

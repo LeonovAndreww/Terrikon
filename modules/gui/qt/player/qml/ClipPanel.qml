@@ -32,13 +32,14 @@ import VLC.Terrikon
 FocusScope {
     id: root
 
-    // Original: the video is copied as it is. Re-encoded: with a codec, at
-    // its best quality or to fit a file size.
+    // Smart cut uses independent H.264 packets where possible. The other
+    // choices are an unmodified keyframe copy and a full re-encode.
     property bool reencode: false
+    property bool smartCut: true
     property string codec: "h264"
     property bool fitSize: false
     property int targetMB: 25
-    readonly property string _preset: !reencode ? "copy" : (fitSize ? "size" : "quality")
+    readonly property string _preset: !reencode ? (smartCut ? "smart" : "copy") : (fitSize ? "size" : "quality")
 
     // The clip's audio: starts as the player plays it, then edited here
     // without touching playback. [{ index, title, enabled, volume }]
@@ -366,10 +367,16 @@ FocusScope {
             spacing: VLCStyle.margin_xxsmall
 
             Choice {
-                text: qsTr("Original")
-                current: !root.reencode
+                text: qsTr("Smart cut")
+                current: !root.reencode && root.smartCut
                 enabled: !root._running
-                onClicked: root.reencode = false
+                onClicked: { root.reencode = false; root.smartCut = true }
+            }
+            Choice {
+                text: qsTr("Keyframes")
+                current: !root.reencode && !root.smartCut
+                enabled: !root._running
+                onClicked: { root.reencode = false; root.smartCut = false }
             }
             Choice {
                 text: qsTr("Re-encode")
