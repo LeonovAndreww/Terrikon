@@ -1792,14 +1792,15 @@ FocusScope {
                             Layout.topMargin: VLCStyle.margin_large
                             spacing: VLCStyle.margin_normal
 
+                            readonly property bool wantsCards: !audioFocusScope.lyricsLayoutActive
+                                && Visualizer.musicCards && Player.videoTracks.count === 0
+                                && cardWidth > VLCStyle.dp(160, VLCStyle.scale)
+
                             visible: false
                             Binding on visible {
                                 delayed: true
                                 when: infoCards.componentCompleted
-                                value: !audioFocusScope.lyricsLayoutActive
-                                       && Visualizer.musicCards
-                                       && Player.videoTracks.count === 0
-                                       && infoCards.cardWidth > VLCStyle.dp(160, VLCStyle.scale)
+                                value: infoCards.wantsCards
                                        && centerContent.height > (infoCards.y + infoCards.implicitHeight)
                             }
                             property bool componentCompleted: false
@@ -1835,14 +1836,11 @@ FocusScope {
                                 tokens: VLCStyle.playerSurfaces
                                 backdrop: materialBackdrop
 
-                                PlaylistListModel {
-                                    id: queueModel
-                                    playlist: MainPlaylistController.playlist
-                                }
-
                                 MusicQueuePreview {
                                     id: queuePreview
-                                    source: queueModel
+                                    source: MainPlaylistController
+                                    // The rows affect the fit test; do not depend on its result.
+                                    active: audioFocusScope.visible && infoCards.wantsCards
                                 }
 
                                 ColumnLayout {
@@ -1894,7 +1892,7 @@ FocusScope {
                                     }
                                     Text {
                                         visible: queuePreview.entries.length === 0
-                                        text: queueModel.count === 0 ? qsTr("The queue is empty") : qsTr("End of playlist order")
+                                        text: MainPlaylistController.empty ? qsTr("The queue is empty") : qsTr("End of playlist order")
                                         color: VLCStyle.playerSurfaces.overlayText
                                         opacity: 0.6
                                         font.pixelSize: VLCStyle.fontSize_normal
@@ -2405,17 +2403,14 @@ FocusScope {
     Rectangle {
         id: nextCard
 
-        readonly property int nextIndex: MainPlaylistController.currentIndex + 1
         readonly property bool atEnd: Player.hasVideoOutput
                                       && Player.playingState === Player.PLAYING_STATE_PAUSED
                                       && Player.length.toSeconds() > 0
                                       && Player.position >= 0.995
-        property string nextTitle: ""
+        readonly property string nextTitle: atEnd ? MainPlaylistController.orderedNextTitle : ""
 
         objectName: "nextCard"
-        // with random order next() does not play index+1, so the name would lie
-        visible: atEnd && MainPlaylistController.hasNext && !MainPlaylistController.random
-                 && nextTitle !== ""
+        visible: nextTitle !== ""
         z: 10
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -2426,23 +2421,6 @@ FocusScope {
         height: nextColumn.implicitHeight + VLCStyle.margin_normal * 2
         radius: VLCStyle.dp(8, VLCStyle.scale)
         color: VLCStyle.playerSurfaces.noticeFill
-
-        PlaylistListModel {
-            id: nextModel
-            playlist: MainPlaylistController.playlist
-        }
-        Repeater {
-            model: nextModel
-            delegate: Item {
-                required property int index
-                required property string title
-                readonly property bool isNext: index === nextCard.nextIndex
-                visible: false
-                onTitleChanged: if (isNext) nextCard.nextTitle = title
-                onIsNextChanged: if (isNext) nextCard.nextTitle = title
-                Component.onCompleted: if (isNext) nextCard.nextTitle = title
-            }
-        }
 
         Column {
             id: nextColumn

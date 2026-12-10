@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <memory>
 #include <QVariant>
+#include <QVariantMap>
 #include <QDesktopServices>
 #include <QProcess>
 #include <QDir>
@@ -412,6 +413,14 @@ PlaylistController::PlaylistController(vlc_playlist_t *playlist, QObject *parent
     connect(this, &PlaylistController::itemsAdded, this, &PlaylistController::resetSortKey);
     connect(this, &PlaylistController::itemsReset, this, &PlaylistController::discardSortUndoIfReplaced);
     connect(this, &PlaylistController::itemsRemoved, this, &PlaylistController::discardSortUndoIfReplaced);
+    connect(this, &PlaylistController::itemsReset, this, &PlaylistController::scheduleQueuePreviewUpdate);
+    connect(this, &PlaylistController::itemsAdded, this, &PlaylistController::scheduleQueuePreviewUpdate);
+    connect(this, &PlaylistController::itemsMoved, this, &PlaylistController::scheduleQueuePreviewUpdate);
+    connect(this, &PlaylistController::itemsRemoved, this, &PlaylistController::scheduleQueuePreviewUpdate);
+    connect(this, &PlaylistController::itemsUpdated, this, &PlaylistController::scheduleQueuePreviewUpdate);
+    connect(this, &PlaylistController::currentIndexChanged, this, &PlaylistController::scheduleQueuePreviewUpdate);
+    connect(this, &PlaylistController::repeatModeChanged, this, &PlaylistController::scheduleQueuePreviewUpdate);
+    connect(this, &PlaylistController::randomChanged, this, &PlaylistController::scheduleQueuePreviewUpdate);
     connect(this, &PlaylistController::isEmptyChanged, [this](bool isEmpty) {if (isEmpty) emit resetSortKey();});
 
     {
@@ -831,6 +840,57 @@ int PlaylistController::currentIndex() const
 {
     Q_D(const PlaylistController);
     return d->m_currentIndex;
+}
+
+void PlaylistController::scheduleQueuePreviewUpdate()
+{
+    if (m_queuePreviewUpdatePending)
+        return;
+
+    m_queuePreviewUpdatePending = true;
+    QMetaObject::invokeMethod(this, [this] {
+        m_queuePreviewUpdatePending = false;
+        emit queuePreviewChanged();
+    }, Qt::QueuedConnection);
+}
+
+QVariantList PlaylistController::playlistOrderPreview() const
+{
+    Q_D(const PlaylistController);
+    auto *playlist = d->m_playlist;
+    vlc_playlist_locker lock{playlist};
+    const size_t first = vlc_playlist_GetCurrentIndex(playlist) + 1;
+    const size_t count = vlc_playlist_Count(playlist);
+    constexpr size_t limit = 3;
+
+    QVariantList result;
+    for (size_t index = first; index < count && index - first < limit; ++index)
+    {
+        const PlaylistItem item(vlc_playlist_Get(playlist, index));
+        result.append(QVariantMap{
+            {QStringLiteral("title"), item.getTitle()},
+            {QStringLiteral("artist"), item.getArtist()},
+            {QStringLiteral("duration"), QVariant::fromValue(item.getDuration())},
+        });
+    }
+    return result;
+}
+
+QString PlaylistController::orderedNextTitle() const
+{
+    Q_D(const PlaylistController);
+    auto *playlist = d->m_playlist;
+    vlc_playlist_locker lock{playlist};
+    if (vlc_playlist_GetPlaybackOrder(playlist) != VLC_PLAYLIST_PLAYBACK_ORDER_NORMAL
+        || !vlc_playlist_HasNext(playlist))
+        return {};
+
+    const size_t count = vlc_playlist_Count(playlist);
+    const size_t successor = vlc_playlist_GetCurrentIndex(playlist) + 1;
+    // Match manual Next: only Repeat All can wrap; Repeat One is for EOF.
+    const size_t index = successor < count ? successor : 0;
+    auto *media = vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, index));
+    return QString::fromUtf8(vlc::wrap_cptr(input_item_GetTitleFbName(media)).get());
 }
 
 void PlaylistController::play()

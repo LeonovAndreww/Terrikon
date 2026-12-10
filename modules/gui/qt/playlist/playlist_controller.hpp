@@ -107,6 +107,8 @@ public:
     Q_PROPERTY(SortOrder sortOrder READ getSortOrder WRITE setSortOrder NOTIFY sortOrderChanged FINAL)
     Q_PROPERTY(MediaStopAction mediaStopAction READ getMediaStopAction WRITE setMediaStopAction NOTIFY mediaStopActionChanged FINAL)
     Q_PROPERTY(int currentIndex READ currentIndex NOTIFY currentIndexChanged FINAL)
+    Q_PROPERTY(QVariantList playlistOrderPreview READ playlistOrderPreview NOTIFY queuePreviewChanged FINAL)
+    Q_PROPERTY(QString orderedNextTitle READ orderedNextTitle NOTIFY queuePreviewChanged FINAL)
 
 
 public:
@@ -166,6 +168,8 @@ public:
     int currentIndex() const;
     SortOrder getSortOrder() const;
     bool isInitialized() const;
+    QVariantList playlistOrderPreview() const;
+    QString orderedNextTitle() const;
 
 public slots:
     PlaylistItem getCurrentItem() const;
@@ -204,9 +208,12 @@ signals:
     void itemsUpdated(size_t index, const QVector<PlaylistItem>&);
 
     void initializedChanged();
+    void queuePreviewChanged();
 
 private:
     void discardSortUndoIfReplaced();
+    void scheduleQueuePreviewUpdate();
+    bool m_queuePreviewUpdatePending = false;
     Q_DECLARE_PRIVATE(PlaylistController)
     QScopedPointer<PlaylistControllerPrivate> d_ptr;
 };

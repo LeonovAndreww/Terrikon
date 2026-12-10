@@ -22,72 +22,33 @@ import "../player/qml" as Player
 TestCase {
     name: "MusicQueuePreview"
 
-    ListModel {
+    QtObject {
         id: playlist
-        property int currentIndex: -1
-        property int itemReads: 0
-
-        function itemAt(row) {
-            ++itemReads
-            return get(row)
-        }
+        property var playlistOrderPreview: []
     }
 
     Player.MusicQueuePreview {
         id: preview
         source: playlist
+        active: false
     }
 
-    function init() {
-        playlist.clear()
-        playlist.currentIndex = -1
-        tryCompare(preview, "entries", [])
-        playlist.itemReads = 0
-    }
+    function test_hiddenAndReopened() {
+        playlist.playlistOrderPreview = [{title: "Track A"}]
+        compare(preview.entries, [])
+        preview.active = true
+        compare(preview.entries, [{title: "Track A"}])
 
-    function appendTracks(first, count) {
-        for (let index = first; index < first + count; ++index)
-            playlist.append({title: "Track " + index, artist: "Artist", duration: index})
-    }
+        playlist.playlistOrderPreview = [{title: "Retagged"}]
+        compare(preview.entries, [{title: "Retagged"}])
 
-    function titles() {
-        return preview.entries.map(item => item.title)
-    }
+        preview.active = false
+        playlist.playlistOrderPreview = [{title: "Track B"}]
+        compare(preview.entries, [])
+        preview.active = true
+        compare(preview.entries, [{title: "Track B"}])
 
-    function test_keepsOnlyThreeRows() {
-        appendTracks(0, 3000)
-        playlist.currentIndex = 21
-        tryCompare(preview, "entries", [
-            {title: "Track 22", artist: "Artist", duration: 22},
-            {title: "Track 23", artist: "Artist", duration: 23},
-            {title: "Track 24", artist: "Artist", duration: 24}
-        ])
-        compare(playlist.itemReads, 3)
-    }
-
-    function test_tailRemovalAndAppend() {
-        appendTracks(0, 12)
-        playlist.currentIndex = 2
-        tryVerify(() => titles().join() === "Track 3,Track 4,Track 5")
-
-        playlist.remove(5, 7)
-        tryVerify(() => titles().join() === "Track 3,Track 4")
-
-        playlist.currentIndex = 4
-        tryCompare(preview, "entries", [])
-        appendTracks(5, 1)
-        tryVerify(() => titles().join() === "Track 5")
-    }
-
-    function test_refreshesAfterMoveAndMetadataUpdate() {
-        appendTracks(0, 6)
-        playlist.currentIndex = 0
-        tryVerify(() => titles().join() === "Track 1,Track 2,Track 3")
-
-        playlist.move(4, 1, 1)
-        tryVerify(() => titles().join() === "Track 4,Track 1,Track 2")
-
-        playlist.setProperty(1, "title", "Retagged")
-        tryVerify(() => titles().join() === "Retagged,Track 1,Track 2")
+        playlist.playlistOrderPreview = []
+        compare(preview.entries, [])
     }
 }
