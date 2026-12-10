@@ -23,6 +23,7 @@
 
 #include "qt.hpp"
 #include "media_tools.hpp"
+#include "clip_publish.hpp"
 #include "components.hpp"
 
 #include <vlc_configuration.h>
@@ -45,14 +46,20 @@
 #include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QDeadlineTimer>
+#include "clip_packets.hpp"
 #include <QMutex>
 #include <QWaitCondition>
+#include <QLockFile>
+#include "thumbnail_index.hpp"
 #include <QTextStream>
+#include "waveform_peaks.hpp"
 #include <QUrl>
 
 #include <algorithm>
+#include <utility>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <cmath>
 #if defined(__linux__)
@@ -86,31 +93,47 @@ QString findTool(const QString &name)
     return QStandardPaths::findExecutable(name);
 }
 
-/* The video encoders of the ffmpeg found, asked once: builds differ (the
- * "essentials" one has libaom-av1, not libsvtav1) */
-static const QStringList &ffmpegEncoders()
+/* Cache successful probes by executable identity. A missing component,
+ * a timed-out launch or a subsequently installed build must not determine
+ * encoder choices for the rest of the session. Called from workers. */
+static QStringList probeEncoders()
 {
-    static QStringList encoders;
-    /* asked from the interface (what the popover offers) and from the
-     * thread planning an export: once, whoever comes first */
-    static std::once_flag asked;
-    std::call_once(asked, [] {
-        const QString ffmpeg = findTool(QStringLiteral("ffmpeg"));
-        if (ffmpeg.isEmpty())
-            return;
-        QProcess process;
-        process.start(ffmpeg, { QStringLiteral("-hide_banner"), QStringLiteral("-encoders") });
-        if (!process.waitForFinished(5000))
-        {
-            process.kill();
-            process.waitForFinished(1000);
-            return;
-        }
-        static const QRegularExpression line(QStringLiteral("^\\s*V\\S*\\s+(\\S+)"));
-        for (const QString &text : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
-            if (const auto match = line.match(text); match.hasMatch())
-                encoders << match.captured(1);
-    });
+    const QString ffmpeg = findTool(QStringLiteral("ffmpeg"));
+    if (ffmpeg.isEmpty())
+        return {};
+    const QFileInfo info(ffmpeg);
+    const QString key = ffmpeg + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
+                      + QString::number(info.lastModified().toMSecsSinceEpoch());
+    static QMutex mutex;
+    static QHash<QString, QStringList> cache;
+    {
+        QMutexLocker locker(&mutex);
+        if (const auto hit = cache.constFind(key); hit != cache.constEnd())
+            return hit.value();
+    }
+    QProcess process;
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.start(ffmpeg, { QStringLiteral("-hide_banner"), QStringLiteral("-encoders") });
+    if (!process.waitForFinished(5000))
+    {
+        process.kill();
+        process.waitForFinished(1000);
+        return {};
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        return {};
+    QStringList encoders;
+    static const QRegularExpression line(QStringLiteral("^\\s*V\\S*\\s+(\\S+)"));
+    for (const QString &text : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
+        if (const auto match = line.match(text); match.hasMatch())
+            encoders << match.captured(1);
+    if (!encoders.isEmpty())
+    {
+        QMutexLocker locker(&mutex);
+        if (cache.size() >= 16)
+            cache.clear();
+        cache.insert(key, encoders);
+    }
     return encoders;
 }
 
@@ -126,13 +149,14 @@ static QProcess *watched(QProcess *process)
     return process;
 }
 
-/* Whether MP4 can take every stream a copy would keep, as ffprobe sees
- * them; true when it cannot tell (MP4 then, as before) */
-static bool probeFitsMp4(const QString &input, bool audioCopied)
+/* Only copied streams constrain the output container. Probe failures
+ * cannot certify a copy for MP4; it is still safe to use Matroska. */
+static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, bool audioCopied,
+                         bool allAudio, const QList<int> &audioTracks)
 {
     const QString ffprobe = findTool(QStringLiteral("ffprobe"));
     if (ffprobe.isEmpty())
-        return true;
+        return std::nullopt;
     QProcess process;
     process.start(ffprobe, { QStringLiteral("-v"), QStringLiteral("error"),
                              QStringLiteral("-show_entries"), QStringLiteral("stream=codec_type,codec_name:stream_disposition=attached_pic"),
@@ -141,64 +165,77 @@ static bool probeFitsMp4(const QString &input, bool audioCopied)
     {
         process.kill();
         process.waitForFinished(1000);
-        return true;
+        return std::nullopt;
     }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        return std::nullopt;
     static const QStringList videoOk = { QStringLiteral("h264"), QStringLiteral("hevc"), QStringLiteral("av1"),
                                          QStringLiteral("mpeg4"), QStringLiteral("vp9") };
     static const QStringList audioOk = { QStringLiteral("aac"), QStringLiteral("mp3"), QStringLiteral("opus"),
                                          QStringLiteral("flac"), QStringLiteral("ac3"), QStringLiteral("eac3"),
                                          QStringLiteral("alac") };
-    bool videoSeen = false;
+    bool videoSeen = false, found = false;
+    int audioIndex = 0;
     for (const QString &line : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
     {
         const QStringList f = line.trimmed().split(QLatin1Char(','));
         if (f.size() < 2)
             continue;
-        /* codec_name,codec_type[,attached_pic] */
         const QString &codec = f[0], &type = f[1];
         const bool cover = f.size() > 2 && f[2] == QLatin1String("1");
         if (type == QLatin1String("video") && !cover && !videoSeen)
         {
-            videoSeen = true;
-            if (!videoOk.contains(codec))
+            found = videoSeen = true;
+            if (videoCopied && !videoOk.contains(codec))
                 return false;
         }
-        else if (type == QLatin1String("audio") && audioCopied && !audioOk.contains(codec))
-            return false;
+        else if (type == QLatin1String("audio"))
+        {
+            found = true;
+            if (audioCopied && (allAudio || audioTracks.contains(audioIndex)) && !audioOk.contains(codec))
+                return false;
+            ++audioIndex;
+        }
     }
-    return true;
+    return found ? std::optional<bool>(true) : std::nullopt;
 }
 
-/* plan() is also called from the interface thread (default name, size
- * samples, the retry), where each ffprobe may cost up to 4 s: the answer
- * is remembered per file version */
-static bool fitsMp4(const QString &input, bool audioCopied)
+static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
+                    bool allAudio, const QList<int> &audioTracks)
 {
+    if (!videoCopied && !audioCopied)
+        return true;
     static QMutex mutex;
     static QHash<QString, bool> known;
     const QFileInfo info(input);
-    const QString key = input + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
+    QString key = input + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
         + QString::number(info.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|')
-        + QLatin1Char(audioCopied ? '1' : '0');
+        + QLatin1Char(videoCopied ? '1' : '0') + QLatin1Char(audioCopied ? '1' : '0')
+        + QLatin1Char(allAudio ? '1' : '0');
+    for (const int track : audioTracks)
+        key += QLatin1Char('|') + QString::number(track);
     {
         QMutexLocker lock(&mutex);
         if (const auto it = known.constFind(key); it != known.constEnd())
             return it.value();
     }
-    const bool fits = probeFitsMp4(input, audioCopied);
-    QMutexLocker lock(&mutex);
-    if (known.size() > 64)
-        known.clear();
-    known.insert(key, fits);
-    return fits;
+    const auto fits = probeFitsMp4(input, videoCopied, audioCopied, allAudio, audioTracks);
+    if (fits.has_value())
+    {
+        // A transient ffprobe failure or a missing component must not stick.
+        QMutexLocker lock(&mutex);
+        if (known.size() >= 64)
+            known.clear();
+        known.insert(key, *fits);
+    }
+    return fits.value_or(false);
 }
 
 /* The software encoder used for a codec, empty when the ffmpeg found has
  * none. Hardware ones are left out: whether they work depends on the
  * graphics card, not on the build. */
-static QString videoEncoder(const QString &codec)
+static QString videoEncoder(const QString &codec, const QStringList &encoders)
 {
-    const QStringList &encoders = ffmpegEncoders();
     const QStringList wanted = codec == QLatin1String("av1")
         ? QStringList{ QStringLiteral("libsvtav1"), QStringLiteral("libaom-av1") }
         : codec == QLatin1String("hevc") ? QStringList{ QStringLiteral("libx265") }
@@ -324,9 +361,24 @@ static QString seconds(double value)
 ClipExporter::ClipExporter(QObject *parent)
     : QObject(parent)
 {
-    /* ffmpeg is asked for its encoders now, aside: the popover showing them
-     * then need not wait for it on the interface thread */
-    offThread(this, [] { ffmpegEncoders(); return 0; }, [](int) {});
+    if (auto *components = Components::instance())
+        connect(components, &Components::changed, this, [this, components](const QString &id) {
+            if (id == QLatin1String("ffmpeg") && !components->busy(id))
+                refreshEncoders();
+        });
+    refreshEncoders();
+}
+
+void ClipExporter::refreshEncoders()
+{
+    const quint64 request = ++m_encoderRequest;
+    offThread(this, probeEncoders, [this, request](const QStringList &encoders) {
+        if (request != m_encoderRequest || m_encoders == encoders)
+            return;
+        m_encoders = encoders;
+        ++m_encoderRevision;
+        emit encodersChanged();
+    });
 }
 
 ClipExporter::~ClipExporter()
@@ -337,9 +389,15 @@ ClipExporter::~ClipExporter()
         m_process->disconnect(this);
         m_process->kill();
         m_process->waitForFinished(2000);
-        if (!m_plan.part.isEmpty())
-            QFile::remove(m_plan.part);
     }
+}
+
+static bool validClipRange(double start, double end)
+{
+    // Clip bounds are in seconds. Keep the integer timestamp and FFmpeg
+    // microsecond representation in range as well as rejecting NaN.
+    return std::isfinite(start) && std::isfinite(end)
+        && start >= 0. && end > start && end <= 1e11;
 }
 
 ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &passLogPrefix)
@@ -354,14 +412,14 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     const double start = params.value(QStringLiteral("start")).toDouble();
     const double end = params.value(QStringLiteral("end")).toDouble();
     const double length = end - start;
-    if (input.isEmpty() || !QFileInfo::exists(input))
+    if (input.isEmpty() || !QFileInfo(input).isFile())
     {
         p.error = QStringLiteral("The source file was not found.");
         return p;
     }
-    if (length <= 0.)
+    if (!validClipRange(start, end))
     {
-        p.error = QStringLiteral("The clip end must be after its start.");
+        p.error = QStringLiteral("The clip must have a valid start and end time.");
         return p;
     }
 
@@ -379,23 +437,35 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     QVector<Track> tracks;
     /* The player's boost: the Windows output takes the volume cubed, past
      * 100% as a gain on every track (mmdevice) */
-    const double boost = std::clamp(params.value(QStringLiteral("boost"), 1.).toDouble(), 1., 2.);
+    const QVariantList trackList = params.value(QStringLiteral("tracks")).toList();
+    const double requestedBoost = params.value(QStringLiteral("boost"), 1.).toDouble();
+    if (!std::isfinite(requestedBoost))
+    {
+        p.error = QStringLiteral("The clip has an invalid volume.");
+        return p;
+    }
+    const double boost = trackList.isEmpty() ? 1. : std::clamp(requestedBoost, 1., 2.);
     const double boostGain = boost * boost * boost;
     bool audioChanged = boostGain > 1.001;
-    const QVariantList trackList = params.value(QStringLiteral("tracks")).toList();
+    QList<int> selectedAudio;
     for (const QVariant &value : trackList)
     {
         const QVariantMap track = value.toMap();
         if (!track.value(QStringLiteral("enabled"), true).toBool())
-        {
-            audioChanged = true;
             continue;
+        bool ok = false;
+        const int index = track.value(QStringLiteral("index")).toInt(&ok);
+        const double rawVolume = track.value(QStringLiteral("volume"), 1.).toDouble();
+        if (!ok || index < 0 || selectedAudio.contains(index) || !std::isfinite(rawVolume))
+        {
+            p.error = QStringLiteral("The clip has an invalid audio track.");
+            return p;
         }
-        const double volume = std::clamp(track.value(QStringLiteral("volume"), 1.).toDouble(), 0., 2.)
-                              * boostGain;
+        selectedAudio.push_back(index);
+        const double volume = std::clamp(rawVolume, 0., 2.) * boostGain;
         if (std::abs(volume - 1.) > 0.001)
             audioChanged = true;
-        tracks.push_back({ track.value(QStringLiteral("index")).toInt(), volume });
+        tracks.push_back({ index, volume });
     }
     if (merge && tracks.size() > 1)
         audioChanged = true;
@@ -408,12 +478,24 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     /* Several audio tracks need Matroska; one fits MP4, which chat apps
      * play inline, unless copied streams are ones MP4 does not take (VP8,
      * Vorbis, PCM...) */
-    const bool audioCopied = !audioChanged && preset != QLatin1String("size");
-    const QString extension = outputTracks > 1 ? QStringLiteral("mkv")
-        : (copyVideo && !fitsMp4(input, audioCopied)) ? QStringLiteral("mkv")
-        : QStringLiteral("mp4");
-
+    const bool audioCopied = !audioChanged && !sizeLimited && outputTracks > 0;
     QString output = params.value(QStringLiteral("output")).toString();
+    QString extension = QFileInfo(output).suffix().toLower();
+    const bool mp4Capable = extension != QLatin1String("mkv")
+        && (extension == QLatin1String("mp4") || outputTracks <= 1)
+        && fitsMp4(input, copyVideo, audioCopied, allAudio, selectedAudio);
+    if (extension.isEmpty())
+    {
+        extension = mp4Capable ? QStringLiteral("mp4") : QStringLiteral("mkv");
+        if (!output.isEmpty())
+            output += QLatin1Char('.') + extension;
+    }
+    else if ((extension == QLatin1String("mp4") && !mp4Capable)
+            || (extension != QLatin1String("mp4") && extension != QLatin1String("mkv")))
+    {
+        p.error = QStringLiteral("The selected format cannot contain this clip. Use an MKV file.");
+        return p;
+    }
     if (output.isEmpty())
     {
         const QFileInfo source(input);
@@ -423,7 +505,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
             ? QDir(QDir::temp().filePath(QStringLiteral("terrikon-clips")))
             : source.dir();
         QDir().mkpath(folder.absolutePath());
-        const int s = int(start);
+        const qint64 s = qint64(start);
         const QString stamp = QStringLiteral("%1-%2-%3")
             .arg(s / 3600, 2, 10, QLatin1Char('0'))
             .arg(s / 60 % 60, 2, 10, QLatin1Char('0'))
@@ -451,18 +533,21 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
             return p;
         }
     }
-    /* ffmpeg writes a file of its own next to the output (same disk, so
-     * the rename at the end is a rename); the output only appears, or is
-     * replaced, once the clip is complete */
+    if (!passLogPrefix.isEmpty())
     {
+        /* Encoding only. A private directory on the output volume
+         * owns every intermediate file, including an abandoned plan. */
         const QFileInfo out(output);
-        const QString tag = QString::number(QDateTime::currentMSecsSinceEpoch(), 36)
-                          + QString::number(QCoreApplication::applicationPid(), 36);
-        p.part = out.dir().filePath(out.completeBaseName() + QStringLiteral(".part-") + tag
-                                    + QLatin1Char('.') + out.suffix());
+        p.staging = std::make_shared<QTemporaryDir>(out.dir().filePath(QStringLiteral(".terrikon-clip-XXXXXX")));
+        if (!p.staging->isValid())
+        {
+            p.error = QStringLiteral("Could not create a temporary folder for the clip.");
+            return p;
+        }
+        p.part = p.staging->filePath(QStringLiteral("clip.") + out.suffix());
     }
 
-    const QString encoder = copyVideo ? QString() : videoEncoder(codec);
+    const QString encoder = copyVideo ? QString() : videoEncoder(codec, probeEncoders());
     if (!copyVideo && encoder.isEmpty())
     {
         p.error = QStringLiteral("This ffmpeg has no encoder for this codec.");
@@ -478,11 +563,18 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
          * buffer is the most the whole clip can go over */
         const double target = params.value(QStringLiteral("targetBytes"),
                                            20. * 1024 * 1024).toDouble() * 0.95;
+        const double rateScale = params.value(QStringLiteral("rateScale"), 1.).toDouble();
+        if (!std::isfinite(target) || target <= 0. || target > 1e12 || !std::isfinite(rateScale))
+        {
+            p.error = QStringLiteral("The clip has an invalid size limit.");
+            return p;
+        }
         audioKbps = 128;
         const double otherKbps = audioKbps * std::max(outputTracks, 0) + 30;
-        videoKbps = int((target * 8. / 1000. - otherKbps * length) / (length + 1.));
+        const double rate = (target * 8. / 1000. - otherKbps * length) / (length + 1.);
+        videoKbps = int(std::clamp(rate, 0., 1000000.));
         /* A second try after the first came out too big */
-        videoKbps = int(videoKbps * std::clamp(params.value(QStringLiteral("rateScale"), 1.).toDouble(), .3, 1.));
+        videoKbps = int(videoKbps * std::clamp(rateScale, .3, 1.));
         if (videoKbps < 150)
         {
             p.error = QStringLiteral("The clip is too long for this file size.");
@@ -628,7 +720,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
 
 bool ClipExporter::canEncode(const QString &codec) const
 {
-    return !videoEncoder(codec).isEmpty();
+    return !videoEncoder(codec, m_encoders).isEmpty();
 }
 
 qint64 ClipExporter::sourceSize(const QString &path) const
@@ -653,6 +745,14 @@ qint64 ClipExporter::sourceSize(const QString &path) const
     return -1;
 }
 
+static QVariantMap measurementKey(QVariantMap params)
+{
+    params.remove(QStringLiteral("output"));
+    params.remove(QStringLiteral("temporary"));
+    params.remove(QStringLiteral("copyToClipboard"));
+    return params;
+}
+
 bool ClipExporter::start(const QVariantMap &params)
 {
     if (m_process)
@@ -673,12 +773,17 @@ bool ClipExporter::start(const QVariantMap &params)
 
     m_tmp = std::make_unique<QTemporaryDir>();
     QVariantMap planned = params;
-    if (!planned.contains(QStringLiteral("bestBytes")) && m_bestBytes > 0.)
+    if (!planned.contains(QStringLiteral("bestBytes")) && m_bestBytes > 0.
+            && measurementKey(planned) == measurementKey(m_measureParams))
         planned.insert(QStringLiteral("bestBytes"), m_bestBytes);
+    const bool wasMeasuring = measuring();
+    stopMeasuring();
     m_params = planned;
     m_retried = false;
     m_starting = true;
     emit runningChanged();
+    if (wasMeasuring)
+        emit measuredChanged();
     /* making the plan looks at the files and may run ffprobe: not on the
      * interface thread */
     const quint64 start = ++m_starts;
@@ -711,7 +816,6 @@ void ClipExporter::started(const Plan &plan)
                   ? params.value(QStringLiteral("targetBytes")).toDouble() : 0.;
     m_copyToClipboard = params.value(QStringLiteral("copyToClipboard")).toBool();
     m_pass = 0;
-    m_encoderTime = 0.;
     m_errors.clear();
     setProgress(0.);
     runPass();
@@ -752,6 +856,10 @@ double ClipExporter::estimateBytes(const QVariantMap &params) const
 
 void ClipExporter::stopMeasuring()
 {
+    ++m_measureRequest;
+    m_samplePlanning = false;
+    m_measureWaiting = false;
+    auto scratch = std::move(m_meterTmp);
     if (!m_meter)
         return;
     /* not waited for: it goes away by itself once it has ended */
@@ -763,7 +871,7 @@ void ClipExporter::stopMeasuring()
         meter->deleteLater();
         return;
     }
-    connect(meter, &QProcess::finished, meter, &QObject::deleteLater);
+    connect(meter, &QProcess::finished, meter, [meter, scratch] { meter->deleteLater(); });
     connect(meter, &QProcess::errorOccurred, meter, [meter](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart)
             meter->deleteLater();
@@ -785,6 +893,8 @@ static void lowPriority(QProcess *process)
 
 void ClipExporter::measure(const QVariantMap &params)
 {
+    if (running())
+        return;
     stopMeasuring();
     m_measuredBytes = 0.;
     m_bestBytes = 0.;
@@ -797,7 +907,7 @@ void ClipExporter::measure(const QVariantMap &params)
     const double end = params.value(QStringLiteral("end")).toDouble();
     const double length = end - start;
     const QString preset = params.value(QStringLiteral("preset"), QStringLiteral("copy")).toString();
-    const qint64 sourceBytes = length > 0. ? sourceSize(input) : 0;
+    const qint64 sourceBytes = validClipRange(start, end) ? sourceSize(input) : 0;
     m_measureWaiting = sourceBytes < 0; /* measured again once known */
     if (sourceBytes <= 0)
     {
@@ -843,19 +953,37 @@ void ClipExporter::measure(const QVariantMap &params)
         }
 
         /* Reading from the keyframe before the start, as the copy does */
-        m_meter = watched(new QProcess(this));
-        m_meter->setProgram(findTool(QStringLiteral("ffprobe")));
-        m_meter->setArguments({
+        auto *meter = m_meter = watched(new QProcess(this));
+        auto packets = std::make_shared<ClipPackets>(end);
+        meter->setProgram(findTool(QStringLiteral("ffprobe")));
+        meter->setArguments({
             QStringLiteral("-v"), QStringLiteral("error"),
             QStringLiteral("-read_intervals"),
             QStringLiteral("%1%%2").arg(seconds(start), seconds(end)),
-            QStringLiteral("-show_entries"), QStringLiteral("packet=codec_type,stream_index,pts_time,size"),
-            QStringLiteral("-of"), QStringLiteral("csv=p=0"),
+            QStringLiteral("-show_entries"),
+            QStringLiteral("packet=codec_type,stream_index,pts_time,size:stream=index,codec_type:stream_disposition=attached_pic"),
+            QStringLiteral("-of"), QStringLiteral("compact=p=1:nk=0"),
             input,
         });
-        lowPriority(m_meter);
-        connect(m_meter, &QProcess::finished, this, &ClipExporter::onProbed);
-        m_meter->start();
+        meter->setStandardErrorFile(QProcess::nullDevice());
+        lowPriority(meter);
+        connect(meter, &QProcess::readyReadStandardOutput, this, [meter, packets] {
+            packets->add(meter->readAllStandardOutput());
+        });
+        connect(meter, &QProcess::finished, this, [this, meter, packets](int code, QProcess::ExitStatus status) {
+            packets->add(meter->readAllStandardOutput());
+            m_meter = nullptr;
+            meter->deleteLater();
+            const double bytes = status == QProcess::NormalExit && code == 0
+                                 ? packets->bytes(m_copiedAudio, m_copiedAudioTracks) : -1.;
+            m_measuredBytes = bytes < 0. ? estimateBytes(m_measureParams) : (bytes + m_extraAudioBytes) * 1.01;
+            emit measuredChanged();
+        });
+        QTimer::singleShot(30000, meter, [meter] {
+            if (meter->state() != QProcess::NotRunning)
+                meter->kill(); // a long/sleeping probe falls back to the rough size
+        });
+        meter->start();
         emit measuredChanged();
         return;
     }
@@ -870,7 +998,7 @@ void ClipExporter::measure(const QVariantMap &params)
     else
         for (double at : { 1. / 6., 3. / 6., 5. / 6. })
             m_samples << qMakePair(start + length * at - 1., 2.);
-    m_meterTmp = std::make_unique<QTemporaryDir>();
+    m_meterTmp = std::make_shared<QTemporaryDir>();
     measureNextSample();
 }
 
@@ -889,9 +1017,7 @@ void ClipExporter::measureNextSample()
         if (m_measureParams.value(QStringLiteral("preset")).toString() == QLatin1String("size"))
             m_measuredBytes = std::min(m_measuredBytes,
                                        m_measureParams.value(QStringLiteral("targetBytes")).toDouble() * 0.95);
-        if (m_meter)
-            m_meter->deleteLater();
-        m_meter = nullptr;
+        m_meterTmp.reset();
         emit measuredChanged();
         return;
     }
@@ -900,95 +1026,59 @@ void ClipExporter::measureNextSample()
     QVariantMap params = m_measureParams;
     params[QStringLiteral("start")] = start;
     params[QStringLiteral("end")] = start + length;
+    if (params.value(QStringLiteral("preset")).toString() == QLatin1String("size"))
+        params[QStringLiteral("preset")] = QStringLiteral("quality");
     params[QStringLiteral("output")] = QString();
     params[QStringLiteral("temporary")] = false;
-    const Plan p = plan(params, QString());
-    if (!p.error.isEmpty() || p.passes.size() != 1 || !m_meterTmp || !m_meterTmp->isValid())
-    {
-        m_samples.clear();
-        m_sampledSeconds = 0.;
-        measureNextSample();
-        return;
-    }
-
-    /* Same arguments, written to a scratch file instead */
-    QStringList args = p.passes.first();
-    m_sampleOutput = m_meterTmp->filePath(QStringLiteral("sample.") + QFileInfo(p.output).suffix());
-    args.last() = m_sampleOutput;
-
-    if (m_meter)
-        m_meter->deleteLater();
-    m_meter = watched(new QProcess(this));
-    m_meter->setProgram(findTool(QStringLiteral("ffmpeg")));
-    m_meter->setArguments(args);
-    lowPriority(m_meter);
-    connect(m_meter, &QProcess::finished, this, [this, length](int exitCode, QProcess::ExitStatus status) {
-        if (status == QProcess::NormalExit && exitCode == 0)
+    const quint64 request = m_measureRequest;
+    m_samplePlanning = true;
+    emit measuredChanged();
+    offThread(this, [params] { return plan(params, QString()); }, [this, length, request](const Plan &p) {
+        if (request != m_measureRequest)
+            return;
+        m_samplePlanning = false;
+        if (!p.error.isEmpty() || p.passes.size() != 1 || !m_meterTmp || !m_meterTmp->isValid())
         {
-            m_sampledBytes += QFileInfo(m_sampleOutput).size();
-            m_sampledSeconds += length;
+            m_samples.clear();
+            m_sampledSeconds = 0.;
+            measureNextSample();
+            return;
         }
-        QFile::remove(m_sampleOutput);
-        measureNextSample();
+
+        QStringList args = p.passes.first();
+        const auto scratch = m_meterTmp;
+        const QString output = scratch->filePath(QStringLiteral("sample.") + QFileInfo(p.output).suffix());
+        args.last() = output;
+        auto *meter = m_meter = watched(new QProcess(this));
+        meter->setProgram(findTool(QStringLiteral("ffmpeg")));
+        meter->setArguments(args);
+        meter->setStandardOutputFile(QProcess::nullDevice());
+        meter->setStandardErrorFile(QProcess::nullDevice());
+        lowPriority(meter);
+        connect(meter, &QProcess::finished, this,
+                [this, meter, scratch, output, length](int code, QProcess::ExitStatus status) {
+            meter->deleteLater();
+            m_meter = nullptr;
+            const qint64 bytes = QFileInfo(output).size();
+            if (status == QProcess::NormalExit && code == 0 && bytes > 0)
+            {
+                m_sampledBytes += bytes;
+                m_sampledSeconds += length;
+            }
+            else
+            {
+                m_samples.clear();
+                m_sampledSeconds = 0.; // don't extrapolate from a biased subset
+            }
+            QFile::remove(output);
+            measureNextSample();
+        });
+        QTimer::singleShot(30000, meter, [meter] {
+            if (meter->state() != QProcess::NotRunning)
+                meter->kill();
+        });
+        meter->start();
     });
-    m_meter->start();
-    emit measuredChanged();
-}
-
-void ClipExporter::onProbed(int exitCode, QProcess::ExitStatus status)
-{
-    QProcess *probe = m_meter;
-    m_meter = nullptr;
-    probe->deleteLater();
-    if (status != QProcess::NormalExit || exitCode != 0)
-    {
-        m_measuredBytes = estimateBytes(m_measureParams);
-        emit measuredChanged();
-        return;
-    }
-
-    const double end = m_measureParams.value(QStringLiteral("end")).toDouble();
-    /* Audio streams by order of their index: track N is the Nth of them */
-    QList<int> audioStreams;
-    struct Packet { bool video; int stream; double pts; qint64 size; };
-    QList<Packet> packets;
-    const QList<QByteArray> lines = probe->readAllStandardOutput().split('\n');
-    for (const QByteArray &line : lines)
-    {
-        const QList<QByteArray> f = line.trimmed().split(',');
-        if (f.size() < 4)
-            continue;
-        const bool video = f[0] == "video";
-        if (!video && f[0] != "audio")
-            continue;
-        bool ok = false;
-        const double pts = f[2].toDouble(&ok);
-        if (!ok)
-            continue;
-        const int stream = f[1].toInt();
-        if (!video && !audioStreams.contains(stream))
-            audioStreams << stream;
-        packets.push_back({ video, stream, pts, f[3].toLongLong() });
-    }
-    std::sort(audioStreams.begin(), audioStreams.end());
-
-    double bytes = m_extraAudioBytes;
-    for (const Packet &packet : packets)
-    {
-        if (packet.pts > end)
-            continue;
-        if (!packet.video)
-        {
-            if (m_copiedAudioTracks == 0)
-                continue;
-            if (m_copiedAudioTracks > 0 && !m_copiedAudio.contains(audioStreams.indexOf(packet.stream)))
-                continue;
-        }
-        bytes += packet.size;
-    }
-    /* The container adds a little on top of the packets */
-    m_measuredBytes = bytes * 1.01;
-    emit measuredChanged();
 }
 
 QString ClipExporter::defaultOutput(const QVariantMap &params) const
@@ -1002,7 +1092,8 @@ QString ClipExporter::askSavePath(const QString &suggested) const
     const QString filter = extension.isEmpty()
         ? QString()
         : QStringLiteral("%1 (*.%2)").arg(extension.toUpper(), extension);
-    return QFileDialog::getSaveFileName(nullptr, qtr("Save clip as"), suggested, filter);
+    return QFileDialog::getSaveFileName(nullptr, qtr("Save clip as"), suggested, filter,
+                                        nullptr, QFileDialog::DontConfirmOverwrite);
 }
 
 void ClipExporter::reveal(const QString &path) const
@@ -1081,8 +1172,6 @@ void ClipExporter::onOutput()
 
     const double passes = m_plan.passes.size();
     setProgress((m_pass + std::clamp(reached / m_length, 0., 1.)) / passes);
-    m_encoderTime = std::clamp(reached, 0., m_length);
-    emit encoderTimeChanged();
 
     /* Time left at the pace so far, once there is a pace to go by */
     const double elapsed = m_elapsed.elapsed() / 1000.;
@@ -1122,7 +1211,7 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
         finish(false, QStringLiteral("ffmpeg made an empty file."));
         return;
     }
-    if (m_targetBytes > 0. && size > m_targetBytes && !m_retried && QFile::remove(m_plan.part))
+    if (m_targetBytes > 0. && size > m_targetBytes && !m_retried)
     {
         m_retried = true;
         QVariantMap again = m_params;
@@ -1146,31 +1235,40 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
     finish(error.isEmpty(), error);
 }
 
-/* Moves the finished part to the output. A file already there (Save As,
- * replacing confirmed) is set aside first and put back if the move fails. */
+/* The name can have been claimed at any time since planning. Keep the
+ * existing file and publish under the first free sibling name instead. */
 QString ClipExporter::publish()
 {
-    const QString &part = m_plan.part, &output = m_plan.output;
-    if (!QFileInfo::exists(output))
-        return QFile::rename(part, output) ? QString()
-             : QStringLiteral("The clip could not be saved as %1.").arg(QDir::toNativeSeparators(output));
-    const QString old = part + QStringLiteral(".old");
-    if (!QFile::rename(output, old))
-        return QStringLiteral("%1 could not be replaced (is it open somewhere?).").arg(QDir::toNativeSeparators(output));
-    if (!QFile::rename(part, output))
+    const auto nativePath = [](const QString &path) -> std::filesystem::path {
+#ifdef _WIN32
+        return QDir::toNativeSeparators(path).toStdWString();
+#else
+        return QFile::encodeName(path).constData();
+#endif
+    };
+
+    const auto part = nativePath(m_plan.part);
+    const QFileInfo requested(m_plan.output);
+    for (int i = 1; i <= 100; ++i)
     {
-        QFile::rename(old, output);
-        return QStringLiteral("The clip could not be saved as %1.").arg(QDir::toNativeSeparators(output));
+        const QString output = i == 1 ? m_plan.output : requested.dir().filePath(
+            requested.completeBaseName() + QStringLiteral("_%1").arg(i)
+            + (requested.suffix().isEmpty() ? QString() : QLatin1Char('.') + requested.suffix()));
+        const auto result = publishNewClip(part, nativePath(output));
+        if (result == ClipPublish::Published)
+        {
+            m_plan.output = output;
+            return {};
+        }
+        if (result != ClipPublish::Occupied)
+            break;
     }
-    QFile::remove(old);
-    return {};
+    return QStringLiteral("The clip could not be saved as %1.").arg(QDir::toNativeSeparators(m_plan.output));
 }
 
 void ClipExporter::finish(bool ok, const QString &error)
 {
-    /* whatever this export made and did not publish; nothing else */
-    if (!m_plan.part.isEmpty() && QFileInfo::exists(m_plan.part))
-        QFile::remove(m_plan.part);
+    m_plan.staging.reset();
     m_progressLine.clear();
     m_secondsLeft = -1.;
     emit secondsLeftChanged();
@@ -1214,14 +1312,21 @@ WaveformLoader::~WaveformLoader()
 
 void WaveformLoader::stop()
 {
-    if (!m_process)
-        return;
-    m_process->disconnect(this);
-    m_process->kill();
-    m_process->waitForFinished(2000);
-    m_process->deleteLater();
+    auto *process = m_process;
     m_process = nullptr;
-    emit loadingChanged();
+    if (!process)
+        return;
+    process->disconnect(this);
+    if (process->state() == QProcess::NotRunning)
+    {
+        process->deleteLater();
+        return;
+    }
+    connect(process, &QProcess::finished, process, &QObject::deleteLater);
+    connect(process, &QProcess::readyReadStandardOutput, process, [process] {
+        process->readAllStandardOutput();
+    });
+    process->kill();
 }
 
 void WaveformLoader::clear()
@@ -1231,7 +1336,13 @@ void WaveformLoader::clear()
     m_path.clear();
     m_tracks.clear();
     m_loaded.clear();
+    m_attempted.clear();
     m_current = -1;
+    if (m_loading)
+    {
+        m_loading = false;
+        emit loadingChanged();
+    }
     emit tracksChanged();
 }
 
@@ -1278,16 +1389,25 @@ static bool slowToReadThrough(const QString &path)
 void WaveformLoader::load(const QString &path)
 {
     clear();
-    if (path.isEmpty() || findTool(QStringLiteral("ffprobe")).isEmpty())
+    if (path.isEmpty() || findTool(QStringLiteral("ffprobe")).isEmpty()
+            || findTool(QStringLiteral("ffmpeg")).isEmpty())
         return;
     m_path = path;
     const quint64 load = ++m_loads;
+    m_loading = true;
+    emit loadingChanged();
     /* Cheap even on a slow share: the other streams are seeked over
      * (1 MB read out of 140 for a phone video) */
-    offThread(this, [path] { return cacheDirFor(path, QStringLiteral("waveforms")); },
+    offThread(this, [path] { return cacheDirFor(path, QStringLiteral("waveforms-v2")); },
               [this, load](const QString &dir) {
-        if (load != m_loads || dir.isEmpty())
+        if (load != m_loads)
             return;
+        if (dir.isEmpty())
+        {
+            m_loading = false;
+            emit loadingChanged();
+            return;
+        }
         m_cacheDir = dir;
         probe();
     });
@@ -1301,7 +1421,9 @@ void WaveformLoader::probe()
                               QStringLiteral("-select_streams"), QStringLiteral("a"),
                               QStringLiteral("-show_entries"), QStringLiteral("stream=index"),
                               QStringLiteral("-of"), QStringLiteral("csv=p=0"), m_path });
-    connect(m_process, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
+    const quint64 load = m_loads;
+    m_process->setStandardErrorFile(QProcess::nullDevice());
+    connect(m_process, &QProcess::finished, this, [this, load](int exitCode, QProcess::ExitStatus status) {
         const QByteArray out = m_process->readAllStandardOutput();
         m_process->deleteLater();
         m_process = nullptr;
@@ -1309,48 +1431,55 @@ void WaveformLoader::probe()
         int count = 0;
         if (status == QProcess::NormalExit && exitCode == 0)
             for (const QByteArray &line : out.split('\n'))
-                if (!line.trimmed().isEmpty())
-                    ++count;
-
-        m_tracks = QVector<QVector<float>>(count);
-        m_loaded = QVector<bool>(count, false);
-        for (int track = 0; track < count; ++track)
-        {
-            QFile cache(cacheFile(track));
-            if (!cache.open(QIODevice::ReadOnly))
-                continue;
-            const QByteArray data = cache.readAll();
-            QVector<float> &peaks = m_tracks[track];
-            peaks.resize(data.size() / int(sizeof(float)));
-            memcpy(peaks.data(), data.constData(), peaks.size() * sizeof(float));
-            m_loaded[track] = true;
-        }
-        emit tracksChanged();
-        for (int track = 0; track < count; ++track)
-            if (m_loaded[track])
-                emit trackLoaded(track);
-        decodeNext();
+                if (!line.trimmed().isEmpty() && ++count == 64)
+                    break;
+        const QString dir = m_cacheDir;
+        offThread(this, [dir, count] {
+            QVector<QVector<float>> tracks(count);
+            for (int track = 0; track < count; ++track)
+                tracks[track] = readWaveformPeaks(waveformCacheFile(dir, track));
+            return tracks;
+        }, [this, load, count](const QVector<QVector<float>> &tracks) {
+            if (load != m_loads)
+                return;
+            m_tracks = tracks;
+            m_loaded = QVector<bool>(count, false);
+            for (int track = 0; track < count; ++track)
+                m_loaded[track] = !m_tracks[track].isEmpty();
+            m_attempted = m_loaded;
+            emit tracksChanged();
+            if (load != m_loads)
+                return;
+            for (int track = 0; track < count; ++track)
+                if (m_loaded[track])
+                {
+                    emit trackLoaded(track);
+                    if (load != m_loads)
+                        return;
+                }
+            decodeNext();
+        });
+    });
+    auto *probeProcess = m_process;
+    QTimer::singleShot(15000, probeProcess, [probeProcess] {
+        if (probeProcess->state() != QProcess::NotRunning)
+            probeProcess->kill();
     });
     m_process->start();
-    emit loadingChanged();
-}
-
-QString WaveformLoader::cacheFile(int track) const
-{
-    return QDir(m_cacheDir).filePath(QStringLiteral("track-%1.f32").arg(track));
 }
 
 void WaveformLoader::decodeNext()
 {
     m_current = -1;
-    for (int track = 0; track < m_loaded.size(); ++track)
-        if (!m_loaded[track])
+    for (int track = 0; track < m_attempted.size(); ++track)
+        if (!m_attempted[track])
         {
             m_current = track;
             break;
         }
     if (m_current < 0)
     {
+        m_loading = false;
         emit loadingChanged();
         return;
     }
@@ -1358,6 +1487,7 @@ void WaveformLoader::decodeNext()
     m_pending.clear();
     m_peak = 0.f;
     m_samplesInPeak = 0;
+    m_samplesPerPeak = waveformSampleRate / peaksPerSecond;
     m_tracks[m_current].clear();
 
     /* Mono, low rate 16-bit PCM is plenty for peaks and fast to decode */
@@ -1370,15 +1500,23 @@ void WaveformLoader::decodeNext()
                               QStringLiteral("-ac"), QStringLiteral("1"),
                               QStringLiteral("-ar"), QString::number(waveformSampleRate),
                               QStringLiteral("-f"), QStringLiteral("s16le"), QStringLiteral("pipe:1") });
-    connect(m_process, &QProcess::readyReadStandardOutput, this, &WaveformLoader::onDecodeOutput);
-    connect(m_process, &QProcess::finished, this, &WaveformLoader::onDecodeFinished);
-    m_process->start();
+    auto *process = m_process;
+    process->setStandardErrorFile(QProcess::nullDevice());
+    auto *idle = new QTimer(process);
+    idle->setSingleShot(true);
+    idle->setInterval(30000);
+    connect(process, &QProcess::readyReadStandardOutput, this, [this, idle] {
+        idle->start();
+        onDecodeOutput();
+    });
+    connect(idle, &QTimer::timeout, process, &QProcess::kill);
+    connect(process, &QProcess::finished, this, &WaveformLoader::onDecodeFinished);
+    idle->start();
+    process->start();
 }
 
 void WaveformLoader::onDecodeOutput()
 {
-    static constexpr int samplesPerPeak = waveformSampleRate / peaksPerSecond;
-
     m_pending += m_process->readAllStandardOutput();
     const int samples = m_pending.size() / 2;
     const auto *data = reinterpret_cast<const unsigned char *>(m_pending.constData());
@@ -1387,9 +1525,9 @@ void WaveformLoader::onDecodeOutput()
     {
         const int16_t sample = int16_t(data[2 * i] | (data[2 * i + 1] << 8));
         m_peak = std::max(m_peak, std::abs(sample) / 32768.f);
-        if (++m_samplesInPeak == samplesPerPeak)
+        if (++m_samplesInPeak == m_samplesPerPeak)
         {
-            peaks.push_back(m_peak);
+            appendWaveformPeak(peaks, m_peak, m_samplesPerPeak);
             m_peak = 0.f;
             m_samplesInPeak = 0;
         }
@@ -1403,24 +1541,30 @@ void WaveformLoader::onDecodeFinished(int exitCode, QProcess::ExitStatus status)
     m_process->deleteLater();
     m_process = nullptr;
 
+    const quint64 load = m_loads;
     const int track = m_current;
-    if (m_samplesInPeak > 0)
-        m_tracks[track].push_back(m_peak);
-
-    /* Even a failed track is marked done so the others still load */
-    m_loaded[track] = true;
-    if (status == QProcess::NormalExit && exitCode == 0)
+    m_attempted[track] = true;
+    if (status != QProcess::NormalExit || exitCode != 0 || !m_pending.isEmpty())
     {
-        QSaveFile cache(cacheFile(track));
-        if (cache.open(QIODevice::WriteOnly))
+        m_tracks[track].clear(); // a truncated decode is not a waveform for the whole media
+    }
+    else
+    {
+        if (m_samplesInPeak > 0)
+            appendWaveformPeak(m_tracks[track], m_peak, m_samplesPerPeak);
+        m_loaded[track] = !m_tracks[track].isEmpty();
+        if (m_loaded[track])
         {
-            cache.write(reinterpret_cast<const char *>(m_tracks[track].constData()),
-                        m_tracks[track].size() * sizeof(float));
-            cache.commit();
+            const QVector<float> peaks = m_tracks[track];
+            const QString file = waveformCacheFile(m_cacheDir, track);
+            offThread(this, [file, peaks] {
+                return writeWaveformPeaks(file, peaks);
+            }, [](bool) {});
+            emit trackLoaded(track);
         }
     }
-    emit trackLoaded(track);
-    decodeNext();
+    if (load == m_loads)
+        decodeNext();
 }
 
 bool WaveformLoader::isLoaded(int track) const
@@ -1468,11 +1612,19 @@ void ThumbnailStrip::stop()
 {
     if (!m_process)
         return;
-    m_process->disconnect(this);
-    m_process->kill();
-    m_process->waitForFinished(2000);
-    m_process->deleteLater();
-    m_process = nullptr;
+    auto *process = std::exchange(m_process, nullptr);
+    process->disconnect(this);
+    auto stage = std::move(m_stage);
+    if (process->state() == QProcess::NotRunning)
+    {
+        process->deleteLater();
+        return;
+    }
+    /* Keep private sheets alive until the old writer actually exits.
+     * Changing media never waits for a process blocked on its input. */
+    connect(process, &QProcess::finished, process, [process, stage] { process->deleteLater(); });
+    connect(process, &QProcess::readyReadStandardError, process, [process] { process->readAllStandardError(); });
+    process->kill();
 }
 
 void ThumbnailStrip::clear()
@@ -1504,7 +1656,7 @@ void ThumbnailStrip::load(const QString &path)
     m_path = path;
     const quint64 load = ++m_loads;
     offThread(this, [path] {
-                  return QStringList{ cacheDirFor(path, QStringLiteral("thumbnails")),
+                  return QStringList{ cacheDirFor(path, QStringLiteral("thumbnails-v2")),
                                       slowToReadThrough(path) ? QStringLiteral("1") : QString() };
               },
               [this, load](const QStringList &r) {
@@ -1529,7 +1681,7 @@ void ThumbnailStrip::loadFrom(const QString &dir)
         emit readyChanged();
         return;
     }
-    if (readIndex(m_cacheDir))
+    if (readIndex(QDir(m_cacheDir).filePath(QStringLiteral("key"))))
     {
         m_ready = true;
         emit readyChanged();
@@ -1551,36 +1703,48 @@ void ThumbnailStrip::loadFrom(const QString &dir)
         startPass(false);
 }
 
+bool ThumbnailStrip::beginStage(const QString &cacheDir)
+{
+    m_stage = std::make_shared<QTemporaryDir>(QDir(cacheDir).filePath(QStringLiteral("staging-XXXXXX")));
+    m_logLine.clear();
+    m_decodedTimes.clear();
+    m_badIndex = false;
+    return m_stage->isValid();
+}
+
 void ThumbnailStrip::startQuickPass()
 {
     const QString ffmpeg = findTool(QStringLiteral("ffmpeg"));
     if (ffmpeg.isEmpty())
         return;
-    const QString dir = quickDir(m_cacheDir);
-    QDir().mkpath(dir);
+    if (!beginStage(m_cacheDir))
+        return;
+    const QString dir = m_stage->path();
 
     /* A few frames, each read by seeking to it (no going through the file),
      * side by side in one sheet like the other passes */
     const int count = 16;
     QStringList args = { QStringLiteral("-hide_banner"), QStringLiteral("-nostdin"),
-                         QStringLiteral("-y"), QStringLiteral("-loglevel"), QStringLiteral("error") };
+                         QStringLiteral("-y"), QStringLiteral("-loglevel"), QStringLiteral("info"),
+                         QStringLiteral("-filter_complex_threads"), QStringLiteral("1") };
     QString graph;
     m_quickTimes.clear();
     for (int i = 0; i < count; ++i)
     {
         const double t = m_duration * (i + 0.5) / count;
         m_quickTimes.push_back(t);
-        args << QStringLiteral("-skip_frame") << QStringLiteral("nokey")
+        args << QStringLiteral("-threads") << QStringLiteral("1")
+             << QStringLiteral("-noaccurate_seek") << QStringLiteral("-skip_frame") << QStringLiteral("nokey")
              << QStringLiteral("-ss") << QString::number(t, 'f', 2)
              << QStringLiteral("-i") << m_path;
-        graph += QStringLiteral("[%1:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,"
+        graph += QStringLiteral("[%1:V:0]trim=end_frame=1,setpts=PTS-STARTPTS,"
                                 "scale=%2:%3:force_original_aspect_ratio=decrease,"
                                 "pad=%2:%3:(ow-iw)/2:(oh-ih)/2,setsar=1[v%1];")
                      .arg(i).arg(cellWidth).arg(cellHeight);
     }
     for (int i = 0; i < count; ++i)
         graph += QStringLiteral("[v%1]").arg(i);
-    graph += QStringLiteral("concat=n=%1:v=1:a=0,tile=%2x%3").arg(count).arg(columns).arg(rows);
+    graph += QStringLiteral("concat=n=%1:v=1:a=0,showinfo,tile=%2x%3").arg(count).arg(columns).arg(rows);
     args << QStringLiteral("-filter_complex") << graph
          << QStringLiteral("-frames:v") << QStringLiteral("1")
          << QStringLiteral("-q:v") << QStringLiteral("6")
@@ -1596,6 +1760,8 @@ void ThumbnailStrip::startQuickPass()
         a->flags |= BELOW_NORMAL_PRIORITY_CLASS;
     });
 #endif
+    m_process->setStandardOutputFile(QProcess::nullDevice());
+    connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
     connect(m_process, &QProcess::finished, this, &ThumbnailStrip::onFinished);
     m_process->start();
 }
@@ -1606,8 +1772,11 @@ void ThumbnailStrip::startPass(bool dense)
     if (ffmpeg.isEmpty())
         return;
 
-    const QString dir = dense ? denseDir(m_cacheDir) : m_cacheDir;
-    QDir().mkpath(dir);
+    if (!beginStage(m_cacheDir))
+        return;
+    const QString dir = m_stage->path();
+    const double spacing = std::max(dense ? denseSpacing : keySpacing,
+                                    m_duration > 0. ? m_duration / (thumbnailIndexLimit - 1.) : 0.);
 
     /* At most one frame per spacing, letterboxed into equal cells; showinfo
      * logs each kept frame's time in the same order as the cells */
@@ -1615,7 +1784,7 @@ void ThumbnailStrip::startPass(bool dense)
         "select='isnan(prev_selected_t)+gte(t-prev_selected_t,%1)',"
         "scale=%2:%3:force_original_aspect_ratio=decrease,"
         "pad=%2:%3:(ow-iw)/2:(oh-ih)/2,showinfo,tile=%4x%5")
-        .arg(dense ? denseSpacing : keySpacing)
+        .arg(spacing)
         .arg(cellWidth).arg(cellHeight).arg(columns).arg(rows);
 
     QStringList args = { QStringLiteral("-hide_banner"), QStringLiteral("-nostdin"),
@@ -1626,10 +1795,12 @@ void ThumbnailStrip::startPass(bool dense)
     else
         /* Key frames only: no real decoding, ready in a moment */
         args << QStringLiteral("-skip_frame") << QStringLiteral("nokey");
-    args << QStringLiteral("-i") << m_path << QStringLiteral("-an") << QStringLiteral("-sn")
+    args << QStringLiteral("-i") << m_path << QStringLiteral("-map") << QStringLiteral("0:V:0")
+         << QStringLiteral("-an") << QStringLiteral("-sn")
          << QStringLiteral("-vf") << filters
          << QStringLiteral("-fps_mode") << QStringLiteral("vfr")
          << QStringLiteral("-q:v") << QStringLiteral("5")
+         << QStringLiteral("-frames:v") << QString::number(thumbnailIndexLimit / (columns * rows))
          << QDir(dir).filePath(QStringLiteral("sheet-%03d.jpg"));
 
     m_densePass = dense;
@@ -1643,82 +1814,103 @@ void ThumbnailStrip::startPass(bool dense)
         a->flags |= BELOW_NORMAL_PRIORITY_CLASS;
     });
 #endif
+    m_process->setStandardOutputFile(QProcess::nullDevice());
+    connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
     connect(m_process, &QProcess::finished, this, &ThumbnailStrip::onFinished);
     m_process->start();
 }
 
 bool ThumbnailStrip::readIndex(const QString &dir)
 {
-    QFile index(QDir(dir).filePath(QStringLiteral("index.txt")));
-    if (!index.open(QIODevice::ReadOnly | QIODevice::Text))
-        return false;
-    QVector<double> times;
-    while (!index.atEnd())
-    {
-        bool ok = false;
-        const double time = index.readLine().trimmed().toDouble(&ok);
-        if (ok)
-            times.push_back(time);
-    }
-    if (times.isEmpty() || !QFileInfo::exists(QDir(dir).filePath(QStringLiteral("sheet-001.jpg"))))
+    const auto times = readThumbnailIndex(dir, columns * rows);
+    if (times.isEmpty())
         return false;
     m_times = times;
     m_sheetDir = dir;
     return true;
 }
 
+void ThumbnailStrip::readProcessLog()
+{
+    static const QRegularExpression ptsTime(QStringLiteral("Parsed_showinfo.*pts_time:\\s*(\\S+)"));
+    const QByteArray chunk = m_process->readAllStandardError();
+    if (m_badIndex)
+        return;
+    qsizetype start = 0;
+    while (start < chunk.size())
+    {
+        const qsizetype eol = chunk.indexOf('\n', start);
+        const qsizetype end = eol < 0 ? chunk.size() : eol;
+        if (end - start > 16384 - m_logLine.size())
+        {
+            m_badIndex = true;
+            m_logLine.clear();
+            return;
+        }
+        m_logLine.append(chunk.constData() + start, end - start);
+        if (eol < 0)
+            return;
+        if (const auto match = ptsTime.match(QString::fromLatin1(m_logLine)); match.hasMatch())
+        {
+            bool ok = false;
+            const double time = match.captured(1).toDouble(&ok);
+            if (!ok || !std::isfinite(time) || m_decodedTimes.size() >= thumbnailIndexLimit)
+            {
+                m_badIndex = true;
+                return;
+            }
+            m_decodedTimes.push_back(time);
+        }
+        m_logLine.clear();
+        start = eol + 1;
+    }
+}
+
 void ThumbnailStrip::onFinished(int exitCode, QProcess::ExitStatus status)
 {
-    const QString log = QString::fromUtf8(m_process->readAllStandardError());
+    const quint64 load = m_loads;
+    readProcessLog();
     m_process->deleteLater();
     m_process = nullptr;
-    if (m_quickPass)
-    {
-        m_quickPass = false;
-        const QString dir = quickDir(m_cacheDir);
-        if (status == QProcess::NormalExit && exitCode == 0)
-        {
-            QFile index(QDir(dir).filePath(QStringLiteral("index.txt")));
-            if (index.open(QIODevice::WriteOnly | QIODevice::Text))
-            {
-                QTextStream out(&index);
-                for (double t : m_quickTimes)
-                    out << t << '\n';
-                index.close();
-                if (readIndex(dir))
-                {
-                    m_ready = true;
-                    emit readyChanged();
-                }
-            }
-        }
-        /* then the key frames, finer: not through a slow share */
-        if (!m_slow)
-            startPass(false);
-        return;
-    }
-    if (status != QProcess::NormalExit || exitCode != 0)
-        return;
-
+    const auto stage = std::move(m_stage);
+    const bool quick = m_quickPass;
     const bool dense = m_densePass;
-    const QString dir = dense ? denseDir(m_cacheDir) : m_cacheDir;
-    static const QRegularExpression ptsTime(QStringLiteral("Parsed_showinfo.*pts_time:\\s*([-\\d.]+)"));
-    QFile index(QDir(dir).filePath(QStringLiteral("index.txt")));
-    if (!index.open(QIODevice::WriteOnly | QIODevice::Text))
-        return;
-    QTextStream out(&index);
-    for (auto it = ptsTime.globalMatch(log); it.hasNext(); )
-        out << it.next().captured(1) << '\n';
-    index.close();
+    m_quickPass = false;
+    const QString dir = quick ? quickDir(m_cacheDir) : dense ? denseDir(m_cacheDir)
+                      : QDir(m_cacheDir).filePath(QStringLiteral("key"));
 
-    if (readIndex(dir))
+    QVector<double> times = quick ? m_quickTimes : m_decodedTimes;
+    /* A partial quick pass cannot tell which original seeks supplied frames. */
+    if (stage && !m_badIndex && status == QProcess::NormalExit && exitCode == 0
+            && (!quick || m_decodedTimes.size() == times.size())
+            && writeThumbnailIndex(stage->path(), times, columns * rows))
     {
-        /* Also sent when the dense set replaces the quick one, so frames
-         * asked for again come from it */
-        m_ready = true;
-        emit readyChanged();
+        /* Stage and cache live on the same volume. Other windows may have
+         * prepared the same pass; the first complete cache wins. */
+        QLockFile lock(dir + QStringLiteral(".lock"));
+        if (lock.tryLock(0) && !readIndex(dir))
+        {
+            // A directory without a complete index is never used by a reader.
+            if (QFileInfo::exists(dir) && !QFileInfo(dir).isSymLink())
+            {
+                QTemporaryDir corrupt(QDir(m_cacheDir).filePath(QStringLiteral("corrupt-XXXXXX")));
+                if (corrupt.isValid())
+                    QDir().rename(dir, corrupt.filePath(QStringLiteral("entry")));
+            }
+            if (QDir().rename(stage->path(), dir))
+                stage->setAutoRemove(false);
+        }
+        if (readIndex(dir))
+        {
+            m_ready = true;
+            emit readyChanged();
+        }
     }
-    if (!dense && !m_keyFramesOnly)
+    if (load != m_loads)
+        return;
+    if (quick && !m_slow)
+        startPass(false);
+    else if (!quick && !dense && !m_keyFramesOnly && status == QProcess::NormalExit && exitCode == 0)
         startPass(true);
 }
 

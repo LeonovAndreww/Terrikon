@@ -35,6 +35,7 @@ class QTemporaryDir;
 
 #include <QCoreApplication>
 #include <QPointer>
+#include "worker_reply.hpp"
 #include <QHash>
 #include <thread>
 
@@ -66,14 +67,10 @@ bool writableSoon(const QString &file, const QString &folder);
 template<class Work, class Done>
 void offThread(QObject *context, Work work, Done done)
 {
-    QPointer<QObject> ctx(context);
+    auto *receiver = new WorkerReply(context);
     keepPluginLoaded();
-    std::thread([ctx, work, done] {
-        auto result = work();
-        QMetaObject::invokeMethod(qApp, [ctx, done, result] {
-            if (ctx)
-                done(result);
-        }, Qt::QueuedConnection);
+    std::thread([inbox = receiver->inbox(), work, done] {
+        inbox->post(work(), done);
     }).detach();
 }
 
@@ -85,7 +82,6 @@ class ClipExporter : public QObject
     Q_PROPERTY(bool running READ running NOTIFY runningChanged FINAL)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged FINAL)
     /* Seconds into the clip the encoder has reached in the current pass */
-    Q_PROPERTY(double encoderTime READ encoderTime NOTIFY encoderTimeChanged FINAL)
     /* Size of the clip measure() was last asked about, in bytes; 0 while
      * unknown */
     Q_PROPERTY(double measuredBytes READ measuredBytes NOTIFY measuredChanged FINAL)
@@ -98,6 +94,7 @@ class ClipExporter : public QObject
     /* Changes when the size of a source file becomes known: read it in
      * bindings that call estimateBytes() so they are worked out again */
     Q_PROPERTY(int sourceRevision READ sourceRevision NOTIFY sourceChanged FINAL)
+    Q_PROPERTY(int encoderRevision READ encoderRevision NOTIFY encodersChanged FINAL)
 
 public:
     explicit ClipExporter(QObject *parent = nullptr);
@@ -138,9 +135,9 @@ public:
     bool running() const { return m_process != nullptr || m_starting; }
     int sourceRevision() const { return m_sourceRevision; }
     double progress() const { return m_progress; }
-    double encoderTime() const { return m_encoderTime; }
     double measuredBytes() const { return m_measuredBytes; }
-    bool measuring() const { return m_meter != nullptr || m_measureWaiting; }
+    bool measuring() const { return m_meter != nullptr || m_measureWaiting || m_samplePlanning; }
+    int encoderRevision() const { return m_encoderRevision; }
     double secondsLeft() const { return m_secondsLeft; }
     double overLimitBytes() const { return double(m_overLimitBytes); }
 
@@ -148,7 +145,8 @@ public:
     {
         QList<QStringList> passes; /* ffmpeg arguments of each pass */
         QString output;
-        QString part;   /* what ffmpeg writes, renamed to output when done */
+        QString part;   /* what ffmpeg writes, published when done */
+        std::shared_ptr<QTemporaryDir> staging;
         QString error;
     };
     static Plan plan(const QVariantMap &params, const QString &passLogPrefix);
@@ -157,11 +155,11 @@ public:
 signals:
     void runningChanged();
     void progressChanged();
-    void encoderTimeChanged();
     void measuredChanged();
     void secondsLeftChanged();
     void finished(bool ok, const QString &output, const QString &error);
     void sourceChanged();
+    void encodersChanged();
 
 private:
     /* Size of a source file, 0 if it does not exist, -1 while it is being
@@ -173,9 +171,9 @@ private:
     void onFinished(int exitCode, QProcess::ExitStatus status);
     void finish(bool ok, const QString &error);
     void setProgress(double progress);
+    void refreshEncoders();
     void stopMeasuring();
     void measureNextSample();
-    void onProbed(int exitCode, QProcess::ExitStatus status);
 
     QProcess *m_process = nullptr;
     bool m_starting = false;      /* the plan is being made */
@@ -187,7 +185,6 @@ private:
     int m_pass = 0;
     double m_length = 0.;
     double m_progress = 0.;
-    double m_encoderTime = 0.;
     bool m_copyToClipboard = false;
     QByteArray m_errors;
     QByteArray m_progressLine;
@@ -198,6 +195,11 @@ private:
     std::unique_ptr<QTemporaryDir> m_tmp;
 
     QProcess *m_meter = nullptr;
+    QStringList m_encoders;
+    int m_encoderRevision = 0;
+    quint64 m_encoderRequest = 0;
+    quint64 m_measureRequest = 0;
+    bool m_samplePlanning = false;
     double m_measuredBytes = 0.;
     double m_bestBytes = 0.; /* full quality, measured, for the size limit */
     QVariantMap m_params;     /* of the clip being made */
@@ -206,8 +208,7 @@ private:
     QList<QPair<double, double>> m_samples; /* start, length still to encode */
     double m_sampledSeconds = 0.;
     double m_sampledBytes = 0.;
-    QString m_sampleOutput;
-    std::unique_ptr<QTemporaryDir> m_meterTmp;
+    std::shared_ptr<QTemporaryDir> m_meterTmp;
     int m_copiedAudioTracks = -1; /* -1: all, else how many are copied */
     QList<int> m_copiedAudio;
     double m_extraAudioBytes = 0.;
@@ -237,7 +238,7 @@ public:
     Q_INVOKABLE bool isLoaded(int track) const;
 
     int trackCount() const { return m_tracks.size(); }
-    bool loading() const { return m_process != nullptr; }
+    bool loading() const { return m_loading; }
 
 signals:
     void tracksChanged();
@@ -250,18 +251,20 @@ private:
     void onDecodeOutput();
     void onDecodeFinished(int exitCode, QProcess::ExitStatus status);
     void stop();
-    QString cacheFile(int track) const;
 
     QString m_path;
     QString m_cacheDir;
     quint64 m_loads = 0;
     QVector<QVector<float>> m_tracks;
     QVector<bool> m_loaded;
+    QVector<bool> m_attempted;
+    bool m_loading = false;
     int m_current = -1;
     QProcess *m_process = nullptr;
     QByteArray m_pending;
     float m_peak = 0.f;
-    int m_samplesInPeak = 0;
+    quint64 m_samplesInPeak = 0;
+    quint64 m_samplesPerPeak = 0;
 };
 
 /* Thumbnails of a file, tiled into JPEG sheets, so the seek bar preview
@@ -315,6 +318,8 @@ private:
     void startPass(bool dense);
     void startQuickPass();
     void onFinished(int exitCode, QProcess::ExitStatus status);
+    void readProcessLog();
+    bool beginStage(const QString &cacheDir);
     void stop();
 
     QString m_path;
@@ -326,7 +331,11 @@ private:
     bool m_densePass = false;
     bool m_quickPass = false;
     double m_duration = 0.;
+    std::shared_ptr<QTemporaryDir> m_stage;
     QVector<double> m_quickTimes;
+    QVector<double> m_decodedTimes;
+    QByteArray m_logLine;
+    bool m_badIndex = false;
     QVector<double> m_times;
     bool m_ready = false;
     QProcess *m_process = nullptr;

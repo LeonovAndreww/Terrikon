@@ -35,6 +35,7 @@ import VLC.Terrikon
 Item {
     id: root
 
+    readonly property var surfaceTokens: VLCStyle.playerSurfaces
     readonly property bool shown: hover.hovered || seek.pressed
 
     function _time(seconds) {
@@ -95,7 +96,11 @@ Item {
 
         background: Rectangle {
             radius: width / 2
-            color: button.hovered ? Qt.rgba(1, 1, 1, 0.18) : "transparent"
+            color: button.hovered || button.visualFocus ? root.surfaceTokens.mediaControlHoverFill
+                                                         : root.surfaceTokens.mediaControlFill
+            border.width: button.visualFocus ? root.surfaceTokens.outlineWidth : 0
+            border.color: root.surfaceTokens.overlayText
+            Behavior on color { ColorAnimation { duration: root.surfaceTokens.controlTransition } }
         }
 
         contentItem: Item {
@@ -103,7 +108,7 @@ Item {
                 visible: button.glyph !== ""
                 anchors.centerIn: parent
                 text: button.glyph
-                color: "white"
+                color: root.surfaceTokens.overlayText
                 font.family: VLCIcons.fontFamily
                 font.pixelSize: button.size
             }
@@ -123,7 +128,7 @@ Item {
 
         opacity: root.shown ? 1 : 0
         visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: VLCStyle.duration_short } }
+        Behavior on opacity { NumberAnimation { duration: root.surfaceTokens.controlTransition } }
 
         // Shading so white controls read on any picture
         Rectangle {
@@ -132,13 +137,13 @@ Item {
             anchors.top: parent.top
             height: parent.height * 0.35
             gradient: Gradient {
-                GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.65) }
+                GradientStop { position: 0; color: root.surfaceTokens.videoOverlayEdge }
                 GradientStop { position: 1; color: "transparent" }
             }
         }
         Rectangle {
             anchors.fill: parent
-            color: Qt.rgba(0, 0, 0, 0.2)
+            color: root.surfaceTokens.videoOverlayVeil
         }
         Rectangle {
             anchors.left: parent.left
@@ -147,7 +152,7 @@ Item {
             height: parent.height * 0.4
             gradient: Gradient {
                 GradientStop { position: 0; color: "transparent" }
-                GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.7) }
+                GradientStop { position: 1; color: root.surfaceTokens.videoOverlayEdge }
             }
         }
 
@@ -163,14 +168,14 @@ Item {
                 Layout.fillWidth: true
                 Layout.leftMargin: VLCStyle.margin_xsmall
                 text: Player.name
-                color: "white"
+                color: root.surfaceTokens.overlayText
                 elide: Text.ElideRight
                 font.pixelSize: VLCStyle.fontSize_normal
                 font.weight: Font.DemiBold
             }
 
             OverlayButton {
-                image: SVGColorImage.colorize("qrc:///icons/compact_player_exit.svg").color1("white").uri()
+                image: SVGColorImage.colorize("qrc:///icons/compact_player_exit.svg").color1(root.surfaceTokens.overlayText).uri()
                 size: VLCStyle.icon_small
                 tip: qsTr("Back to the player") + TerrikonActions.hint("pip-toggle")
                 onClicked: CompactPlayer.leave()
@@ -230,7 +235,7 @@ Item {
                 from: 0
                 to: 1
                 value: Player.position
-                color: "white"
+                color: root.surfaceTokens.overlayText
                 onMoved: Player.position = value
             }
 
@@ -242,7 +247,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.leftMargin: VLCStyle.margin_xxsmall
                     text: root._time(Player.time.toSeconds()) + " / " + root._time(Player.length.toSeconds())
-                    color: "white"
+                    color: root.surfaceTokens.overlayText
                     font.pixelSize: VLCStyle.fontSize_normal
                 }
 

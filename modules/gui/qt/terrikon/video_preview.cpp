@@ -37,6 +37,7 @@
 #include <QQuickWindow>
 #include <QSGSimpleTextureNode>
 #include <QSettings>
+#include <QSet>
 
 #include <algorithm>
 #ifdef _WIN32
@@ -44,11 +45,27 @@
 #endif
 #include <cstring>
 #include <mutex>
-#include <thread>
+#include <future>
+#include <vector>
 
 namespace terrikon {
 
 qt_intf_t *VideoPreview::s_intf = nullptr;
+
+/* UI-thread ownership. The background stops use the VLC interface's
+ * children; not one of them may outlive ThreadCleanup. */
+static QSet<VideoPreview *> s_items;
+static std::vector<std::future<void>> s_stopping;
+static unsigned s_players = 0;
+
+static void reapPreviews()
+{
+    const auto done = [](std::future<void> &job) {
+        return job.wait_for(std::chrono::seconds::zero()) == std::future_status::ready;
+    };
+    s_stopping.erase(std::remove_if(s_stopping.begin(), s_stopping.end(), done), s_stopping.end());
+}
+
 
 /* What the video output thread and the item share; it outlives both */
 struct PreviewFrames
@@ -107,6 +124,20 @@ void VideoPreview::setInterface(qt_intf_t *intf)
     s_intf = intf;
 }
 
+void VideoPreview::shutdown(qt_intf_t *intf)
+{
+    if (s_intf != intf)
+        return;
+    s_intf = nullptr; // the QML engine can still own items, but must not start players
+    const auto items = s_items;
+    for (VideoPreview *item : items)
+        if (s_items.contains(item))
+            item->stop();
+    for (auto &job : s_stopping)
+        job.wait();
+    s_stopping.clear();
+}
+
 static std::mutex s_resumeLock;
 static QHash<QString, double> s_resume;
 
@@ -127,13 +158,21 @@ static QString keyOf(const QUrl &url)
 VideoPreview::VideoPreview(QQuickItem *parent)
     : QQuickItem(parent)
 {
+    s_items.insert(this);
     setFlag(ItemHasContents, true);
     m_poll.setInterval(250);
     connect(&m_poll, &QTimer::timeout, this, &VideoPreview::poll);
+    m_retry.setInterval(250);
+    m_retry.setSingleShot(true);
+    connect(&m_retry, &QTimer::timeout, this, [this] {
+        if (!m_player && !m_source.isEmpty())
+            start();
+    });
 }
 
 VideoPreview::~VideoPreview()
 {
+    s_items.remove(this);
     stop();
 }
 
@@ -198,6 +237,14 @@ void VideoPreview::start()
 {
     if (!s_intf)
         return;
+    reapPreviews();
+    if (s_players + s_stopping.size() >= 8)
+    {
+        /* Don't stack up an input and a thread per hovered tile on slow
+         * media. Retry only if this item still needs the same preview. */
+        m_retry.start();
+        return;
+    }
     /* The player's settings go on an object of its own, its parent, as
      * libvlc does for its players: the output into memory, no subtitles,
      * decoding on the processor (frames come back to memory anyway). Its
@@ -296,12 +343,14 @@ void VideoPreview::start()
     input_item_Release(item);
 
     m_player = player;
+    ++s_players;
     m_started.start();
     m_poll.start();
 }
 
 void VideoPreview::stop()
 {
+    m_retry.stop();
     m_poll.stop();
     if (m_player)
     {
@@ -332,14 +381,25 @@ void VideoPreview::stop()
         std::shared_ptr<PreviewFrames> frames = m_frames;
         m_player = nullptr;
         m_owner = nullptr;
-        std::thread([player, owner, frames] {
+        --s_players;
+        reapPreviews();
+        const auto release = [player, owner, frames] {
             vlc_player_Lock(player);
             vlc_player_Stop(player);
             vlc_player_Unlock(player);
             vlc_player_Delete(player);
             vlc_object_delete(owner);
-            (void) frames;
-        }).detach();
+            (void)frames;
+        };
+        try
+        {
+            s_stopping.push_back(std::async(std::launch::async, release));
+        }
+        catch (const std::system_error &)
+        {
+            /* If thread creation fails, still release before the parent. */
+            release();
+        }
     }
     m_frames.reset();
     if (m_hasFrame)

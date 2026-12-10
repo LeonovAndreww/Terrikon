@@ -700,6 +700,20 @@ vlc_playlist_Sort(vlc_playlist_t *playlist,
                   size_t count);
 
 /**
+ * Reorder all existing playlist items without changing their identity.
+ *
+ * Every index in [0, count) must occur exactly once. An invalid permutation
+ * or allocation failure leaves the playlist unchanged.
+ *
+ * \param playlist the locked playlist
+ * \param order the old index of the item at each new position
+ * \param count the number of items, equal to the playlist size
+ * \return VLC_SUCCESS, VLC_EINVAL for invalid order, or VLC_ENOMEM
+ */
+VLC_API int
+vlc_playlist_Reorder(vlc_playlist_t *playlist, const size_t order[], size_t count);
+
+/**
  * Return the index of a given item.
  *
  * \param playlist the playlist, locked

@@ -23,6 +23,7 @@
 
 #include "qt.hpp"
 #include "terrikon_actions.hpp"
+#include "library_append.hpp"
 #include "clip_selection.hpp"
 #include "compact_player.hpp"
 #include "moment_marks.hpp"
@@ -33,7 +34,6 @@
 #include "maininterface/mainctx.hpp"
 
 #include <QCollator>
-#include <atomic>
 #include <QDir>
 #include <QFileInfo>
 #include <vlc_playlist.h>
@@ -126,11 +126,6 @@ TerrikonActions::~TerrikonActions()
 }
 
 /* playlist locked, any thread */
-static std::atomic<int> libraryAppends{0};
-LibraryAppend::LibraryAppend() { ++libraryAppends; }
-LibraryAppend::~LibraryAppend() { --libraryAppends; }
-bool LibraryAppend::active() { return libraryAppends.load() > 0; }
-
 void TerrikonActions::onItemsAdded(vlc_playlist_t *playlist, size_t,
                                    vlc_playlist_item_t *const items[], size_t count,
                                    void *data)

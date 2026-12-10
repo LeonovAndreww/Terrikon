@@ -22,7 +22,11 @@ else
 DEPS_qt += freetype2 $(DEPS_freetype2)
 endif
 
-ifeq ($(call need_pkg,"Qt6Core >= $(QTBASE_VERSION_MAJOR) Qt6Gui >= $(QTBASE_VERSION_MAJOR) Qt6Widgets >= $(QTBASE_VERSION_MAJOR)"),)
+QTBASE_REQUIRED_MODULES = Qt6Core >= $(QTBASE_VERSION_MAJOR) Qt6Gui >= $(QTBASE_VERSION_MAJOR) Qt6Widgets >= $(QTBASE_VERSION_MAJOR)
+ifdef HAVE_WIN32
+QTBASE_REQUIRED_MODULES += Qt6Network >= $(QTBASE_VERSION_MAJOR)
+endif
+ifeq ($(call need_pkg,"$(QTBASE_REQUIRED_MODULES)"),)
 PKGS_FOUND += qt
 endif
 ifndef HAVE_CROSS_COMPILE
@@ -85,7 +89,7 @@ endif
 QTBASE_COMMON_CONFIG := -DFEATURE_pkg_config=OFF -DINPUT_openssl=no \
 	-DFEATURE_dbus=OFF -DFEATURE_zstd=OFF -DFEATURE_concurrent=OFF -DFEATURE_androiddeployqt=OFF \
 	-DFEATURE_sql=OFF \
-	-DFEATURE_xml=OFF -DFEATURE_printsupport=OFF -DFEATURE_network=OFF \
+	-DFEATURE_xml=OFF -DFEATURE_printsupport=OFF \
 	-DFEATURE_pdf=OFF \
 	-DQT_BUILD_EXAMPLES=OFF -DQT_GENERATE_SBOM=OFF \
 	--log-level=STATUS
@@ -97,6 +101,14 @@ ifndef HAVE_CLANG
 # disable it:
 QTBASE_COMMON_CONFIG += -DFEATURE_stack_clash_protection=OFF
 endif
+endif
+
+# The Windows player uses Qt Network and its system TLS backend for HTTPS.
+# Native build tools do not need either.
+ifdef HAVE_WIN32
+QTBASE_CONFIG += -DFEATURE_network=ON -DFEATURE_schannel=ON
+else
+QTBASE_CONFIG += -DFEATURE_network=OFF
 endif
 
 ifdef ENABLE_LTO
@@ -113,7 +125,7 @@ QTBASE_CONFIG += $(QTBASE_COMMON_CONFIG) \
 	-DFEATURE_keysequenceedit=OFF -DFEATURE_mdiarea=OFF -DFEATURE_tabletevent=OFF \
 	-DCMAKE_TOOLCHAIN_FILE=$(abspath toolchain.cmake) $(QT_HOST_PATH)
 
-QTBASE_NATIVE_CONFIG := $(QTBASE_COMMON_CONFIG) -DQT_BUILD_TESTS=FALSE \
+QTBASE_NATIVE_CONFIG := $(QTBASE_COMMON_CONFIG) -DFEATURE_network=OFF -DQT_BUILD_TESTS=FALSE \
 	-DFEATURE_accessibility=ON -DFEATURE_widgets=OFF -DFEATURE_testlib=OFF \
 	-DFEATURE_vnc=OFF -DFEATURE_linuxfb=OFF -DFEATURE_xlib=OFF \
 	-DFEATURE_vulkan=OFF -DFEATURE_imageformatplugin=OFF \

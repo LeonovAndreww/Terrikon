@@ -889,6 +889,7 @@ vlc_player_GetSelectedChapterIdx
 vlc_player_GetSelectedTitleIdx
 vlc_player_GetSignal
 vlc_player_GetState
+vlc_player_IsPausedAtEof
 vlc_player_GetStatistics
 vlc_player_GetSubtitleTextScale
 vlc_player_GetTeletextPage
@@ -1003,6 +1004,7 @@ vlc_playlist_RequestMove
 vlc_playlist_RequestRemove
 vlc_playlist_Shuffle
 vlc_playlist_Sort
+vlc_playlist_Reorder
 vlc_playlist_IndexOf
 vlc_playlist_IndexOfMedia
 vlc_playlist_IndexOfId

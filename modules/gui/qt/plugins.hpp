@@ -60,6 +60,7 @@
 #ifdef _WIN32
     Q_IMPORT_PLUGIN(QModernWindowsStylePlugin)
     Q_IMPORT_PLUGIN(QWindowsIntegrationPlugin)
+    Q_IMPORT_PLUGIN(QSchannelBackend)
     // Q_IMPORT_PLUGIN(QWindowsDirect2DIntegrationPlugin)
 #elif defined(Q_OS_MACOS)
     Q_IMPORT_PLUGIN(QMacStylePlugin)

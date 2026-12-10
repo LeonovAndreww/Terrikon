@@ -14,7 +14,7 @@ qt_link_args = [gc_sections_linkargs]
 qt6_dep = dependency('qt6',
     version: '>=6.8',
     modules: [
-        'Core', 'Gui', 'Widgets', 'Qml',
+        'Core', 'Gui', 'Network', 'Widgets', 'Qml',
         'Quick', 'QuickControls2'
         ],
     private_headers: true,
@@ -27,7 +27,29 @@ if host_machine.system() == 'darwin' and qt6_dep.found()
     qt_extra_flags += '-F' + qt_libdir
 endif
 
-moc_headers = files(
+# Shared by the Qt plugin and media-library model tests, which link the real
+# playlist controller and MediaLib rather than test replacements.
+terrikon_media_sources = files(
+    'terrikon/library_append.hpp',
+    'terrikon/components.cpp',
+    'terrikon/components.hpp',
+    'terrikon/folder_tree.cpp',
+    'terrikon/folder_tree.hpp',
+    'terrikon/link_resolver.cpp',
+    'terrikon/link_resolver.hpp',
+    'terrikon/media_tools.cpp',
+    'terrikon/media_tools.hpp',
+    'terrikon/video_preview.cpp',
+    'terrikon/video_preview.hpp',
+)
+terrikon_media_moc_headers = files(
+    'terrikon/components.hpp',
+    'terrikon/folder_tree.hpp',
+    'terrikon/media_tools.hpp',
+    'terrikon/video_preview.hpp',
+)
+
+moc_headers = terrikon_media_moc_headers + files(
     'dialogs/bookmarks/bookmarks.hpp',
     'dialogs/dialogs/dialogmodel.hpp',
     'dialogs/dialogs_provider.hpp',
@@ -123,13 +145,10 @@ moc_headers = files(
     'terrikon/autoscroll.hpp',
     'terrikon/automation.hpp',
     'terrikon/diagnostics.hpp',
-    'terrikon/components.hpp',
-    'terrikon/video_preview.hpp',
+    'terrikon/lyrics_finder.hpp',
     'terrikon/clip_selection.hpp',
     'terrikon/compact_player.hpp',
     'terrikon/media_folders.hpp',
-    'terrikon/folder_tree.hpp',
-    'terrikon/media_tools.hpp',
     'terrikon/moment_marks.hpp',
     'terrikon/subtitle_style.hpp',
     'terrikon/terrikon_actions.hpp',
@@ -430,19 +449,25 @@ qt_plugin_sources = files(
     'player/delay_estimator.cpp',
     'player/input_models.hpp',
     'terrikon/audio_visualizer.cpp',
+    'terrikon/cover_palette.hpp',
     'terrikon/audio_visualizer.hpp',
     'terrikon/autoplay.cpp',
     'terrikon/autoplay.hpp',
+    'terrikon/clip_publish.hpp',
     'terrikon/clip_selection.cpp',
+    'terrikon/clip_packets.hpp',
+    'terrikon/queue_selection.hpp',
     'terrikon/clip_selection.hpp',
     'terrikon/compact_player.cpp',
+    'terrikon/component_integrity.hpp',
     'terrikon/compact_player.hpp',
+    'terrikon/explorer_order.cpp',
+    'terrikon/explorer_order.hpp',
+    'terrikon/lyrics_finder.cpp',
+    'terrikon/lyrics_finder.hpp',
     'terrikon/media_folders.cpp',
-    'terrikon/folder_tree.cpp',
     'terrikon/media_folders.hpp',
-    'terrikon/folder_tree.hpp',
-    'terrikon/media_tools.cpp',
-    'terrikon/media_tools.hpp',
+    'terrikon/worker_reply.hpp',
     'terrikon/moment_marks.cpp',
     'terrikon/window_theme.cpp',
     'terrikon/autoscroll.cpp',
@@ -451,19 +476,20 @@ qt_plugin_sources = files(
     'terrikon/qt_strings.cpp',
     'terrikon/qt_strings.hpp',
     'terrikon/release.h',
+    'terrikon/update_assets.hpp',
     'terrikon/diagnostics.cpp',
     'terrikon/automation.hpp',
-    'terrikon/link_resolver.cpp',
-    'terrikon/link_resolver.hpp',
     'terrikon/window_theme.hpp',
     'terrikon/moment_marks.hpp',
     'terrikon/selftest.cpp',
     'terrikon/selftest.hpp',
     'terrikon/subtitle_style.cpp',
+    'terrikon/waveform_peaks.hpp',
     'terrikon/subtitle_style.hpp',
     'terrikon/terrikon_actions.cpp',
     'terrikon/terrikon_actions.hpp',
     'terrikon/waveform_view.cpp',
+    'terrikon/thumbnail_index.hpp',
     'terrikon/waveform_view.hpp',
     'player/player_controller.cpp',
     'player/player_controller.hpp',
@@ -622,10 +648,20 @@ if have_wayland and cpp.has_header('qpa/qplatformnativeinterface.h', dependencie
     )
 endif
 
-qrc_files = files('assets.qrc')
+# Meson can interpret relative RCC dependencies in the build tree, even
+# though RCC reads the manifest from the source tree. Normalize the two
+# checked-in manifests once, keeping their public Qt resource aliases.
+qrc_names = ['assets']
 if host_system == 'windows'
-  qrc_files += files('windows.qrc')
+    qrc_names += ['windows']
 endif
+qrc_files = []
+qrc_normalize = find_program('python3')
+foreach name : qrc_names
+    qrc_files += [configure_file(input: name + '.qrc',
+        output: name + '-meson.qrc',
+        command: [qrc_normalize, files('scripts/absoluteqrc.py'), '@INPUT@', '@OUTPUT@'])]
+endforeach
 
 ui_sources = files(
     'dialogs/extended/equalizer.ui',
@@ -790,6 +826,7 @@ qml_modules += {
        'player/qml/MiniPlayer.qml',
        'player/qml/PIPPlayer.qml',
        'player/qml/PlayerView.qml',
+       'player/qml/MusicQueuePreview.qml',
        'player/qml/PlayerControlLayout.qml',
        'player/qml/PlayerPlaylistVisibilityFSM.qml',
        'player/qml/PlayerToolbarVisibilityFSM.qml',
@@ -898,6 +935,10 @@ qml_modules += {
     'name' : 'VLC.Style',
     'target' : 'style',
     'outdir' : 'VLC/Style',
+    'sources': files(
+        'style/PlayerSurface.qml',
+        'style/PlayerSurfaceTokens.qml',
+    ),
     'singletons': files(
         'style/AcrylicController.qml',
         'style/VLCStyle.qml',
@@ -1024,6 +1065,7 @@ qml_modules += {
 
 qml_tests = {
     'tst_FSM': files('tests/tst_FSM.qml'),
+    'tst_MusicQueuePreview': files('tests/tst_MusicQueuePreview.qml'),
 }
 
 qmllibs = []
@@ -1159,6 +1201,7 @@ if qt6_dep.found()
     if host_system == 'windows'
         qt_extra_deps += [
             cc.find_library('dwmapi'),
+            cc.find_library('shell32'),
             cc.find_library('comctl32'),
         ]
     endif
@@ -1342,7 +1385,7 @@ if qt6_dep.found()
 
     vlc_modules += {
         'name' : 'qt',
-        'sources' : [qt6pre_files, qt6pre_qrc, shader_targets, shaders_processed, qt_sources, qt_plugin_sources],
+        'sources' : [qt6pre_files, qt6pre_qrc, shader_targets, shaders_processed, qt_sources, qt_plugin_sources, terrikon_media_sources],
         'extra_files' : [shader_files],
         'dependencies' : [qt_extra_deps, qt6_dep, corefoundation_dep],
         'include_directories' : qt_include_dir,
@@ -1377,7 +1420,7 @@ if qt6_dep.found()
 
         vlc_tests += {
             'name': 'test_qt_ml_model',
-            'sources': files(
+            'sources': terrikon_media_sources + files(
                 'tests/test_ml_model.cpp',
                 'tests/vlc_stub_modules.cpp',
                 'util/base_model.cpp',
@@ -1391,7 +1434,7 @@ if qt6_dep.found()
             'moc_sources': files(
                 'tests/test_ml_model.cpp'
             ),
-            'moc_headers': files(
+            'moc_headers': terrikon_media_moc_headers + files(
                 'tests/vlc_stub_modules.cpp',
                 'util/base_model.hpp',
                 'util/listcache.hpp',

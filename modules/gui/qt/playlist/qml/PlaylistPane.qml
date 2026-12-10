@@ -65,50 +65,13 @@ T.Pane {
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Play queue")
 
-    // Clicking a column header sorts by it; again reverses the order
-    // Order of the queue before it was first sorted, by media url, so
-    // the sort can be undone
-    property var _unsortedOrder: []
-
     function _sortBy(key) {
-        if (MainPlaylistController.count < 2)
-            return
-        if (MainPlaylistController.sortKey === PlaylistController.SORT_KEY_NONE) {
-            const order = []
-            for (let i = 0; i < root.model.count; ++i)
-                order.push(root.model.data(root.model.index(i, 0), PlaylistListModel.UrlRole))
-            _unsortedOrder = order
-        }
-        if (MainPlaylistController.sortKey === key)
-            MainPlaylistController.sortOrder =
-                (MainPlaylistController.sortOrder === PlaylistController.SORT_ORDER_ASC)
-                ? PlaylistController.SORT_ORDER_DESC : PlaylistController.SORT_ORDER_ASC
-        else {
-            MainPlaylistController.sortKey = key
-            MainPlaylistController.sortOrder = PlaylistController.SORT_ORDER_ASC
-        }
-        MainPlaylistController.sort()
+        if (MainPlaylistController.count > 1)
+            MainPlaylistController.sort(key)
     }
 
-    // Back to the order the queue had before sorting; items added since
-    // stay at the end
     function _unsort() {
-        if (MainPlaylistController.sortKey === PlaylistController.SORT_KEY_NONE)
-            return
-        const order = _unsortedOrder
-        let target = 0
-        for (let k = 0; k < order.length; ++k) {
-            for (let i = target; i < root.model.count; ++i) {
-                if (root.model.data(root.model.index(i, 0), PlaylistListModel.UrlRole) === order[k]) {
-                    if (i !== target)
-                        root.model.moveItemsPre([i], target)
-                    ++target
-                    break
-                }
-            }
-        }
-        MainPlaylistController.sortKey = PlaylistController.SORT_KEY_NONE
-        _unsortedOrder = []
+        MainPlaylistController.undoSort()
     }
 
     function _sortArrow(key) {
@@ -393,17 +356,16 @@ T.Pane {
                 text: VLCIcons.album_cover
                 font.pixelSize: VLCStyle.icon_playlistHeader
 
-                color: (coverHeaderHover.hovered
-                        && MainPlaylistController.sortKey !== PlaylistController.SORT_KEY_NONE)
+                color: (coverHeaderHover.hovered && MainPlaylistController.canUndoSort)
                        ? theme.fg.primary : theme.fg.secondary
 
                 // Undoes the sort
                 HoverHandler {
                     id: coverHeaderHover
-                    cursorShape: MainPlaylistController.sortKey !== PlaylistController.SORT_KEY_NONE
+                    cursorShape: MainPlaylistController.canUndoSort
                                  ? VLCStyle.pointerCursor : Qt.ArrowCursor
                 }
-                TapHandler { onTapped: root._unsort() }
+                TapHandler { enabled: MainPlaylistController.canUndoSort; onTapped: root._unsort() }
 
                 Accessible.role: Accessible.ColumnHeader
                 Accessible.name: qsTr("Cover")

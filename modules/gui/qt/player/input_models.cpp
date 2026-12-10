@@ -24,6 +24,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <utility>
 
 //***************************
 //  track list model
@@ -391,35 +392,29 @@ void TrackListModel::setMultiSelect(bool multiSelect)
         for ( int i = 0; i < getCount(); i++ )
             selectMuted( i );
     }
-    if ( !m_multiSelect && getCount() > 1 )
+    else if (!m_data.isEmpty() && vlc_es_id_GetCat(m_data.front().m_id.get()) != VIDEO_ES)
     {
-        /* The silent ones go first, so that the one heard is kept */
+        /* Check the live selection and the UI mute before enqueueing any
+         * changes. Deselection reaches this model through queued callbacks.
+         * Restoring a muted track early briefly makes it audible and makes
+         * it look eligible here, before its deselection arrives. */
+        vlc_player_locker lock{ m_player };
+        vlc_es_id_t *keep = nullptr;
+        for (const auto &row : std::as_const(m_data))
         {
-            vlc_player_locker lock{ m_player };
-            for ( Data &track : m_data )
+            if (row.m_muted)
+                continue;
+            const auto *track = vlc_player_GetTrack(m_player, row.m_id.get());
+            if (track && track->selected)
             {
-                if ( track.m_muted )
-                {
-                    track.m_muted = false;
-                    vlc_player_SetEsIdVolume( m_player, track.m_id.get(), track.m_volume );
-                    vlc_player_UnselectEsId( m_player, track.m_id.get() );
-                }
+                keep = row.m_id.get();
+                break;
             }
         }
-        int firstSelectedIndex = -1;
-        for ( int i = 0; i < getCount(); i++ )
-        {
-            if ( data( index( i ), Qt::CheckStateRole ).toBool() )
-            {
-                if (firstSelectedIndex != -1)
-                    setData( index(i), false, Qt::CheckStateRole );
-                else
-                    firstSelectedIndex = i;
-            }
-        }
-
-        if ( firstSelectedIndex != -1 )
-            setData( index(firstSelectedIndex), true, Qt::CheckStateRole );
+        if (keep)
+            vlc_player_SelectEsId(m_player, keep, VLC_PLAYER_SELECT_EXCLUSIVE);
+        else
+            vlc_player_UnselectTrackCategory(m_player, vlc_es_id_GetCat(m_data.front().m_id.get()));
     }
     if (m_settings)
         m_settings->setValue(m_settingsKey + QStringLiteral("-several"), m_multiSelect);

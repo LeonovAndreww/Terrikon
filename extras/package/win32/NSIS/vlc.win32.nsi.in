@@ -75,6 +75,7 @@ RequestExecutionLevel admin
 !include nsProcess.nsh
 !include WinVer.nsh
 !include FileFunc.nsh
+!include Sections.nsh
 !include MUI2.nsh
 !include Memento.nsh
 
@@ -110,8 +111,7 @@ RequestExecutionLevel admin
     !insertmacro MUI_PAGE_DIRECTORY
   ; Instfiles page
     !insertmacro MUI_PAGE_INSTFILES
-  ; Finish page
-    !define MUI_PAGE_CUSTOMFUNCTION_PRE PageFastUpdatePre
+  ; Finish page for interactive installs.
     !define MUI_FINISHPAGE_RUN
     !define MUI_FINISHPAGE_RUN_FUNCTION AppExecAs
     !define MUI_FINISHPAGE_LINK "$(Link_VisitWebsite)"
@@ -220,7 +220,13 @@ skip_uninstall32_cleanup:
 @BUILD_LUA_TRUE@     !insertmacro InstallFolder lua
 
   ; Generate the cache and add it to uninstall.log
-  nsExec::ExecToStack '"$INSTDIR\vlc-cache-gen.exe" "$INSTDIR\plugins"'
+  nsExec::Exec '"$INSTDIR\vlc-cache-gen.exe" "$INSTDIR\plugins"'
+  Pop $R0
+  ${If} $PerformUpdate == 1
+  ${AndIf} $R0 != 0
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   FindFirst $0 $1 "$INSTDIR\plugins\*.dat"
   FileWrite $UninstallLog "plugins\$1$\r$\n"
   FindClose $0
@@ -418,11 +424,6 @@ ${MementoSectionEnd}
 ; start (always their current versions), into the user's folder
 ${MementoSection} "$(Name_Section09)" SEC09
   SectionIn 1 3
-  WriteRegStr HKCU "Software\Terrikon" "InstallComponents" "1"
-${MementoSectionEnd}
-
-${MementoUnselectedSection} "$(Name_Section08)" SEC08
-  !insertmacro delprefs
 ${MementoSectionEnd}
 
 ${MementoSectionDone}
@@ -438,12 +439,15 @@ ${MementoSectionDone}
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC05} "$(Desc_Section05)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC06} "$(Desc_Section06)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC07} "$(Desc_Section07)"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC08} "$(Desc_Section08)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC09} "$(Desc_Section09)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ;;; Start function
 Function .onInit
+  Call ParseCommandline
+  ${If} $PerformUpdate == 1
+    SetSilent silent
+  ${EndIf}
 
 @HAVE_WIN64_TRUE@ SetRegView 64
 
@@ -451,7 +455,8 @@ ${MementoSectionRestore}
 
 @HAVE_WIN64_TRUE@ !include "x64.nsh"
 @HAVE_WIN64_TRUE@ ${Unless} ${RunningX64}
-@HAVE_WIN64_TRUE@    MessageBox MB_OK|MB_ICONSTOP "This version of Terrikon only runs on 64-bit operating systems.$\nPlease get the 32-bit version and try again."
+@HAVE_WIN64_TRUE@    MessageBox MB_OK|MB_ICONSTOP "This version of Terrikon only runs on 64-bit operating systems.$\nPlease get the 32-bit version and try again." /SD IDOK
+@HAVE_WIN64_TRUE@    SetErrorLevel 2
 @HAVE_WIN64_TRUE@    Quit
 @HAVE_WIN64_TRUE@ ${EndUnless}
 ${IfNot} ${AtLeastWin7}
@@ -464,13 +469,11 @@ StrCpy "$INSTDIR" "$@PROGRAMFILES@\${PRODUCT_PUBLISHER}"
 Goto WinOk
 
 WinTooOld:
-    MessageBox MB_OK|MB_ICONSTOP "This version of Terrikon only runs on Windows 7 and newer."
+    MessageBox MB_OK|MB_ICONSTOP "This version of Terrikon only runs on Windows 7 and newer." /SD IDOK
+    SetErrorLevel 2
     Quit
 
 WinOk:
-  ; /update argument
-  Call ParseCommandline
-
   ; See if a other bitness VLC version exists
   !ifdef VLC_64BIT_INSTALLER
     SetRegView 32
@@ -489,16 +492,20 @@ WinOk:
   ; See if previous version exists
   Call ReadPreviousVersion
 
-  ${If} $PreviousVersion == ""
-    StrCpy $PerformUpdate 0
-  ${Else}
+  ${If} $PreviousVersion != ""
     Push "${VERSION}"
     Push $PreviousVersion
     Call VersionCompare
-
-    ${If} $PreviousVersionState != "newer"
-      StrCpy $PerformUpdate 0
+  ${EndIf}
+  ${If} $PerformUpdate == 1
+    ${If} $PreviousVersion == ""
+    ${OrIf} $PreviousVersionState != "newer"
+      MessageBox MB_OK|MB_ICONSTOP "$(MessageBox_UpdateTargetUnavailable)" /SD IDOK
+      SetErrorLevel 2
+      Abort
     ${EndIf}
+    StrCpy $INSTDIR "$PreviousInstallDir"
+    StrCpy $ReinstallType 1
   ${EndIf}
 
 FunctionEnd
@@ -629,13 +636,6 @@ Function PageSkipPre
   ${EndIf}
 FunctionEnd
 
-;;; Used during upgrade to skip most pages
-Function PageFastUpdatePre
-  ${If} $PerformUpdate == 1
-    Abort
-  ${EndIf}
-FunctionEnd
-
 Function PageComponentsPre
   ClearErrors
   ReadRegStr $0 ${MEMENTO_REGISTRY_ROOT} `${MEMENTO_REGISTRY_KEY}` MementoSectionUsed
@@ -658,14 +658,28 @@ FunctionEnd
 
 Function .OnInstSuccess
     ${MementoSectionSave}
+    ${If} $PerformUpdate == 1
+        IfRebootFlag done
+        Call AppExecAs
+    ${EndIf}
+  done:
 FunctionEnd
 
 ;; End function
 Section -Post
+  ClearErrors
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  !insertmacro RequireUpdateWrite
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "Version" "${VERSION}"
+  !insertmacro RequireUpdateWrite
+  ; Setup may run as another account. Publish the option with the
+  ; installation; each unelevated player profile handles its own tools.
+  SectionGetFlags ${SEC09} $0
+  IntOp $0 $0 & ${SF_SELECTED}
+  WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "InstallComponents" "$0"
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "" "$INSTDIR\terrikon.exe"
+  !insertmacro RequireUpdateWrite
 
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" \
     "DisplayName" "$(^Name)"
@@ -773,14 +787,9 @@ Section "un.$(Name_Section91)" SEC91
   SetAutoClose true
 SectionEnd
 
-Section /o "un.$(Name_Section92)" SEC92
-  !insertmacro delprefs
-SectionEnd
-
 ; Uninstaller section descriptions
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC91} "$(Desc_Section91)"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC92} "$(Desc_Section92)"
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_END
 
 Function un.onInit

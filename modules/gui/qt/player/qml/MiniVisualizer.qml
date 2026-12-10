@@ -49,6 +49,7 @@ Window {
     readonly property url coverSource: (Player.artwork && Player.artwork.toString())
                                        ? VLCAccessImage.uri(Player.artwork) : VLCStyle.noArtAlbumCover
 
+    readonly property var surfaceTokens: VLCStyle.playerSurfaces
     readonly property color accent: Visualizer.color
     readonly property color accent2: Visualizer.color2
 
@@ -169,15 +170,15 @@ Window {
             width: volumeHintText.implicitWidth + 16
             height: volumeHintText.implicitHeight + 6
             radius: height / 2
-            color: Qt.rgba(0, 0, 0, 0.7)
+            color: root.surfaceTokens.noticeFill
             opacity: 0
             z: 2
-            Behavior on opacity { NumberAnimation { duration: 150 } }
+            Behavior on opacity { NumberAnimation { duration: root.surfaceTokens.controlTransition } }
             Text {
                 id: volumeHintText
                 anchors.centerIn: parent
                 text: Math.round(Player.volume * 100) + " %"
-                color: "white"
+                color: root.surfaceTokens.overlayText
                 font.pixelSize: 12
             }
             Timer { id: volumeHintTimer; interval: 900; onTriggered: volumeHint.opacity = 0 }
@@ -187,7 +188,7 @@ Window {
         // but invisible ground keeps the whole window in reach
         Rectangle {
             anchors.fill: parent
-            radius: 10
+            radius: root.surfaceTokens.panelRadius
             color: Qt.rgba(0, 0, 0, 1 / 255)
         }
 
@@ -262,7 +263,7 @@ Window {
                 anchors.margins: 2
                 text: "◢"
                 font.pixelSize: 10
-                color: Qt.rgba(1, 1, 1, 0.6)
+                color: root.surfaceTokens.overlaySecondaryText
             }
         }
 
@@ -308,7 +309,8 @@ Window {
         Rectangle {
             anchors.fill: parent
             radius: width / 2
-            color: buttonHover.hovered ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.35)
+            color: buttonHover.hovered ? root.surfaceTokens.mediaControlHoverFill : root.surfaceTokens.mediaControlFill
+            Behavior on color { ColorAnimation { duration: root.surfaceTokens.controlTransition } }
         }
 
         Widgets.IconLabel {
@@ -316,7 +318,7 @@ Window {
             visible: button.icon !== ""
             text: button.icon
             font.pixelSize: button.size * 0.62
-            color: "white"
+            color: root.surfaceTokens.overlayText
         }
 
         Image {
@@ -369,7 +371,7 @@ Window {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 3
-            color: Qt.rgba(1, 1, 1, 0.25)
+            color: root.surfaceTokens.mediaProgressTrack
 
             Rectangle {
                 width: parent.width * Math.max(0, Math.min(1, Player.position))
@@ -395,7 +397,7 @@ Window {
             width: parent.width
             text: Player.title
             elide: Text.ElideRight
-            color: "white"
+            color: root.surfaceTokens.overlayText
             font.pixelSize: parent.size
             font.weight: Font.DemiBold
         }
@@ -404,7 +406,7 @@ Window {
             text: Player.artist
             visible: text !== ""
             elide: Text.ElideRight
-            color: Qt.rgba(1, 1, 1, 0.7)
+            color: root.surfaceTokens.overlaySecondaryText
             font.pixelSize: parent.size * 0.85
         }
     }
@@ -418,7 +420,7 @@ Window {
             Widgets.ImageExt {
                 id: cardCover
                 anchors.fill: parent
-                radius: 10
+                radius: root.surfaceTokens.panelRadius
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 cache: false
@@ -429,9 +431,9 @@ Window {
             // The ring: around the cover cut round, over the cover darkened
             Rectangle {
                 anchors.fill: parent
-                radius: 10
+                radius: root.surfaceTokens.panelRadius
                 visible: root.chosenStyle === 1
-                color: Qt.rgba(0, 0, 0, 0.55)
+                color: root.surfaceTokens.artworkScrim
             }
             AudioVisualizer {
                 id: cardRing
@@ -468,10 +470,10 @@ Window {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: parent.height * 0.4
-                radius: 10
+                radius: root.surfaceTokens.panelRadius
                 gradient: Gradient {
                     GradientStop { position: 0; color: "transparent" }
-                    GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.6) }
+                    GradientStop { position: 1; color: root.surfaceTokens.artworkScrim }
                 }
             }
             // to the edges of the card, kept inside its rounded corners
@@ -482,7 +484,7 @@ Window {
                 height: parent.height * 0.3
                 visible: root.chosenStyle > 1
                 fill: true
-                bottomRadius: 10
+                bottomRadius: root.surfaceTokens.panelRadius
                 style: root.chosenStyle
                 color: root.accent
                 color2: root.accent2
@@ -493,10 +495,10 @@ Window {
             // On hover: the title, the buttons, the time
             Rectangle {
                 anchors.fill: parent
-                radius: 10
-                color: Qt.rgba(0, 0, 0, 0.5)
+                radius: root.surfaceTokens.panelRadius
+                color: root.surfaceTokens.artworkTextScrim
                 opacity: root.hovered ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 150 } }
+                Behavior on opacity { NumberAnimation { duration: root.surfaceTokens.controlTransition } }
 
                 Titles {
                     anchors.left: parent.left
@@ -545,7 +547,7 @@ Window {
                 width: roundCover.width + 6
                 height: width
                 radius: width / 2
-                color: Qt.rgba(0, 0, 0, 0.55)
+                color: root.surfaceTokens.artworkScrim
                 scale: roundCover.scale
             }
 
@@ -569,11 +571,11 @@ Window {
                 width: roundCover.width
                 height: width
                 radius: width / 2
-                color: Qt.rgba(0, 0, 0, 0.55)
+                color: root.surfaceTokens.artworkScrim
                 scale: roundCover.scale   // beating with the cover
                 opacity: root.hovered ? 1 : 0
                 visible: opacity > 0
-                Behavior on opacity { NumberAnimation { duration: 150 } }
+                Behavior on opacity { NumberAnimation { duration: root.surfaceTokens.controlTransition } }
 
                 Controls {
                     anchors.centerIn: parent
@@ -595,9 +597,9 @@ Window {
         Item {
             Rectangle {
                 anchors.fill: parent
-                radius: 10
-                color: Qt.rgba(0.08, 0.08, 0.08, 0.88)
-                border.color: Qt.rgba(1, 1, 1, 0.08)
+                radius: root.surfaceTokens.panelRadius
+                color: root.surfaceTokens.floatingFill
+                border.color: root.surfaceTokens.floatingOutline
             }
             AudioVisualizer {
                 anchors.fill: parent
@@ -673,11 +675,11 @@ Window {
             // Only seen on hover, to show where to take it
             Rectangle {
                 anchors.fill: parent
-                radius: 8
-                color: Qt.rgba(0, 0, 0, 0.3)
-                border.color: Qt.rgba(1, 1, 1, 0.15)
+                radius: root.surfaceTokens.compactRadius
+                color: root.surfaceTokens.gestureFill
+                border.color: root.surfaceTokens.floatingOutline
                 opacity: root.hovered ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 150 } }
+                Behavior on opacity { NumberAnimation { duration: root.surfaceTokens.controlTransition } }
             }
             AudioVisualizer {
                 anchors.fill: parent

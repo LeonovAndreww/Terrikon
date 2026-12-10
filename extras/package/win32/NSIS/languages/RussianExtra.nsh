@@ -57,3 +57,6 @@ ${LangFileString} Reinstall_OptionDowngrade "Установить эту вер�
 ${LangFileString} Reinstall_OptionComponents "Добавить или удалить компоненты"
 ${LangFileString} Reinstall_OptionAdvanced "Выбрать компоненты"
 ${LangFileString} Reinstall_OptionUninstall "Удалить Terrikon"
+
+${LangFileString} MessageBox_CloseBeforeSetup "Закройте все окна Terrikon и нажмите «Повторить». Файлы программы ещё не изменены."
+${LangFileString} MessageBox_UpdateTargetUnavailable "Установленная более старая версия Terrikon не найдена. Скачайте установщик и запустите его вручную."

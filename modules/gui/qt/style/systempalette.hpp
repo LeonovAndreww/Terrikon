@@ -170,7 +170,9 @@ signals:
     void CSDMetricsChanged();
 
 private:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void updatePalette();
+    void refreshAccentColors();
 
     void makeLightPalette();
     void makeDarkPalette();
@@ -180,16 +182,13 @@ private:
     MainCtx* m_ctx = nullptr;
 
     ColorSchemeModel::ColorScheme m_source = ColorSchemeModel::ColorScheme::Day;
-    bool m_accentChosen = false;
-    // Black and white instead of a colour: near white on dark, near
-    // black on light, with dark text on accent buttons in the dark scheme
-    bool m_mono = false;
     bool m_isDark = false;
     bool m_hasCSDImage = false;
 
     std::unique_ptr<ExternalPaletteImpl> m_palettePriv;
 
     QMap<quint64, QColor> m_colorMap;
+    QMap<quint64, QColor> m_accentMap;
 
 };
 

@@ -30,6 +30,7 @@
 #include <QApplication>
 #include <QQuickItem>
 #include <QTimer>
+#include <optional>
 
 Q_MOC_INCLUDE( "dialogs/toolbar/controlbar_profile_model.hpp" )
 Q_MOC_INCLUDE( "util/csdbuttonmodel.hpp" )
@@ -106,6 +107,7 @@ class MainCtx : public QObject
     Q_PROPERTY(bool interfaceAlwaysOnTop READ isInterfaceAlwaysOnTop WRITE setInterfaceAlwaysOnTop NOTIFY interfaceAlwaysOnTopChanged FINAL)
     Q_PROPERTY(bool hasEmbededVideo READ hasEmbededVideo NOTIFY hasEmbededVideoChanged FINAL)
     Q_PROPERTY(bool showRemainingTime READ isShowRemainingTime WRITE setShowRemainingTime NOTIFY showRemainingTimeChanged FINAL)
+    Q_PROPERTY(bool showContinueWatching READ showContinueWatching NOTIFY showContinueWatchingChanged FINAL)
     /* Terrikon: a hand over what can be clicked, or the arrow everywhere */
     Q_PROPERTY(bool pointingCursor READ isPointingCursor WRITE setPointingCursor NOTIFY pointingCursorChanged FINAL)
     /* Terrikon: minimizing while playing goes to picture in picture (a video)
@@ -148,7 +150,11 @@ class MainCtx : public QObject
     Q_PROPERTY(ControlbarProfileModel* controlbarProfileModel READ controlbarProfileModel CONSTANT FINAL)
     Q_PROPERTY(bool hasAcrylicSurface READ hasAcrylicSurface NOTIFY hasAcrylicSurfaceChanged FINAL)
     Q_PROPERTY(bool smoothScroll READ smoothScroll NOTIFY smoothScrollChanged FINAL)
-    Q_PROPERTY(bool glassEffects READ glassEffects NOTIFY glassEffectsChanged FINAL)
+    Q_PROPERTY(bool glassEffects READ glassEffects NOTIFY playerAppearanceChanged FINAL)
+    Q_PROPERTY(QString playerSurfacePreset READ playerSurfacePreset NOTIFY playerAppearanceChanged FINAL)
+    Q_PROPERTY(int playerTransparency READ playerTransparency NOTIFY playerAppearanceChanged FINAL)
+    Q_PROPERTY(bool playerReduceTransparency READ playerReduceTransparency NOTIFY playerAppearanceChanged FINAL)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY accentColorChanged FINAL)
     Q_PROPERTY(QWindow* intfMainWindow READ intfMainWindow CONSTANT FINAL)
     Q_PROPERTY(bool videoSurfaceCanHaveFractionalPosition READ videoSurfaceCanHaveFractionalPosition CONSTANT FINAL)
     Q_PROPERTY(bool useGlobalShortcuts READ getUseGlobalShortcuts WRITE setUseGlobalShortcuts NOTIFY useGlobalShortcutsChanged FINAL)
@@ -204,7 +210,30 @@ public:
     inline qt_intf_t* getIntf() const { return p_intf; }
     inline vlc_preparser_t *getNetworkPreparser() const { return m_network_preparser; };
     bool smoothScroll() const { return m_smoothScroll; }
-    bool glassEffects() const { return m_glassEffects; }
+    bool glassEffects() const;
+    QString playerSurfacePreset() const { return playerAppearance().preset; }
+    int playerTransparency() const { return playerAppearance().transparency; }
+    bool playerReduceTransparency() const { return playerAppearance().reduceTransparency; }
+
+    QString accentColor() const { return playerAppearance().accent; }
+    static QString normalizeAccentColor(const QString &value);
+
+    struct PlayerAppearance
+    {
+        QString preset = QStringLiteral("classic");
+        int transparency = 100;
+        bool blur = true;
+        bool reduceTransparency = false;
+        QString accent = QStringLiteral("mono");
+
+        bool operator==(const PlayerAppearance &other) const
+        {
+            return preset == other.preset && transparency == other.transparency
+                && blur == other.blur && reduceTransparency == other.reduceTransparency
+                && accent == other.accent;
+        }
+    };
+    void setPlayerAppearancePreview(std::optional<PlayerAppearance> appearance);
 
     VLCSystray* getSysTray() { return m_systray.get(); }
 
@@ -256,6 +285,7 @@ public:
     bool isInterfaceAlwaysOnTop() { return b_interfaceOnTop; }
     inline bool isHideAfterCreation() const { return b_hideAfterCreation; }
     inline bool isShowRemainingTime() const  { return m_showRemainingTime; }
+    bool showContinueWatching() const { return m_showContinueWatching; }
     inline bool isPointingCursor() const  { return m_pointingCursor; }
     bool pipOnMinimizeVideo() const;
     bool pipOnMinimizeMusic() const;
@@ -493,6 +523,7 @@ protected:
     VideoSurfaceProvider* m_videoSurfaceProvider = nullptr;
     bool m_showRemainingTime = false;
     bool m_pointingCursor = true;
+    bool m_showContinueWatching = true;
 
     /* */
     QSettings           *settings = nullptr;
@@ -543,7 +574,13 @@ protected:
     bool m_acrylicActive = false;
 
     bool m_smoothScroll = true;
-    bool m_glassEffects = true;
+    const PlayerAppearance &playerAppearance() const
+    {
+        return m_playerAppearancePreview ? *m_playerAppearancePreview : m_playerAppearance;
+    }
+
+    PlayerAppearance m_playerAppearance;
+    std::optional<PlayerAppearance> m_playerAppearancePreview;
 
     bool m_preferHotkeys = false;
 
@@ -649,6 +686,7 @@ signals:
     void hasEmbededVideoChanged(bool);
     void showRemainingTimeChanged(bool);
     void pointingCursorChanged(bool);
+    void showContinueWatchingChanged();
     void pipOnMinimizeChanged();
     void gridViewChanged( bool );
     void hasGridListModeChanged( bool );
@@ -677,7 +715,8 @@ signals:
     void acrylicActiveChanged();
 
     void smoothScrollChanged();
-    void glassEffectsChanged();
+    void playerAppearanceChanged();
+    void accentColorChanged();
 
     void preferHotkeysChanged();
 

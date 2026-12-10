@@ -429,8 +429,14 @@ void PrefsDialog::reset()
         config_SaveConfigFile( p_intf );
         getSettings()->clear();
         p_intf->preferencesResetPending = true;
-        p_intf->p_mi->reloadPrefs();
-        p_intf->p_mi->reloadFromSettings();
+        if (p_intf->p_mi)
+        {
+            p_intf->p_mi->setPlayerAppearancePreview(std::nullopt);
+            p_intf->p_mi->reloadPrefs();
+            p_intf->p_mi->reloadFromSettings();
+        }
+        if (simple_panels[SPrefsInterface])
+            simple_panels[SPrefsInterface]->resetAppearanceControls();
 
 #ifdef _WIN32
         simple_panels[0]->cleanLang();

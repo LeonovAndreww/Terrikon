@@ -2671,6 +2671,15 @@ msgstr "Список закладок потока в виде «{name=назв�
 msgid "Save recently played items"
 msgstr "Сохранять последние открытые файлы"
 
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+#: modules/gui/qt/qt.cpp
+msgid "Show Continue Watching on Home"
+msgstr "Показывать «Продолжить просмотр» на главной"
+
+#: modules/gui/qt/qt.cpp
+msgid "Hide or show the Home section without changing saved history or playback progress."
+msgstr "Скрывает или показывает раздел на главной, не меняя историю и позиции воспроизведения."
+
 #: src/libvlc-module.c:765
 #: modules/gui/macosx/panels/dialogs/VLCResumeDialogController.m:65
 #: modules/gui/macosx/panels/dialogs/VLCResumeDialogController.m:66
@@ -31791,6 +31800,11 @@ msgid ""
 "Check for a new Terrikon release on GitHub when the player starts."
 msgstr "Проверять при запуске, не вышла ли новая версия Terrikon на GitHub."
 
+#: modules/gui/qt/player/qml/ControlBar.qml
+#, qt-format
+msgid "Estimated finish: %1"
+msgstr "Окончание примерно в %1"
+
 #~ msgid "Select \"Advanced Options\" to see all options."
 #~ msgstr "Нажмите «Дополнительные параметры», чтобы увидеть все опции."
 
@@ -44620,8 +44634,16 @@ msgid "Up next"
 msgstr "Далее"
 
 #: modules/gui/qt/player/qml/PlayerView.qml
-msgid "The queue ends here"
-msgstr "Дальше очередь пуста"
+msgid "Playlist order"
+msgstr "Порядок списка"
+
+#: modules/gui/qt/player/qml/PlayerView.qml
+msgid "The queue is empty"
+msgstr "Очередь пуста"
+
+#: modules/gui/qt/player/qml/PlayerView.qml
+msgid "End of playlist order"
+msgstr "Конец списка"
 
 #: modules/gui/qt/player/qml/PlayerView.qml
 msgid "Video decoded"
@@ -44674,3 +44696,9 @@ msgstr "Скрывать интерфейс сам"
 #: terrikon
 msgid "Manage"
 msgstr "Управление"
+
+msgid "Player appearance"
+msgstr "Оформление плеера"
+
+msgid "Choose the material for the player panels and overlays."
+msgstr "Материал панелей и уведомлений плеера."

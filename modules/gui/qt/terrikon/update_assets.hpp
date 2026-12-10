@@ -1,0 +1,67 @@
+/*****************************************************************************
+ * update_assets.hpp: identify the Windows installer for a Terrikon release
+ *****************************************************************************
+ * Copyright (C) 2026 Terrikon authors
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
+ *****************************************************************************/
+#ifndef TERRIKON_UPDATE_ASSETS_HPP
+#define TERRIKON_UPDATE_ASSETS_HPP
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QString>
+
+namespace terrikon {
+
+inline const char releaseRoot[] = "https://github.com/LeonovAndreww/Terrikon/releases";
+/* More than three times the v4.0.0-terrikon.5 installer. A missing or
+ * invalid size cannot start an unbounded executable download. */
+constexpr qint64 maxInstallerBytes = 256 * 1024 * 1024;
+
+struct WindowsUpdateAssets
+{
+    QString setupName, setupUrl, checksumUrl;
+    qint64 size = 0;
+};
+
+inline WindowsUpdateAssets windowsUpdateAssets(const QJsonObject &release, const QString &tag)
+{
+    const QString assetRoot = QString::fromLatin1(releaseRoot) + QStringLiteral("/download/") + tag
+                            + QLatin1Char('/');
+    const QString setupName = QStringLiteral("Terrikon-%1-win64-setup.exe").arg(tag.mid(1));
+    const QString checksumName = QStringLiteral("SHA256SUMS.txt");
+    int setups = 0, checksums = 0;
+    qint64 size = 0;
+    for (const QJsonValue &v : release.value(QStringLiteral("assets")).toArray())
+    {
+        const QJsonObject asset = v.toObject();
+        const QString name = asset.value(QStringLiteral("name")).toString();
+        const QString link = asset.value(QStringLiteral("browser_download_url")).toString();
+        if (name == setupName && link == assetRoot + setupName)
+        {
+            ++setups;
+            size = asset.value(QStringLiteral("size")).toInteger();
+        }
+        else if (name == checksumName && link == assetRoot + checksumName)
+            ++checksums;
+    }
+    if (setups != 1 || checksums != 1 || size <= 0 || size > maxInstallerBytes)
+        return {};
+    return { setupName, assetRoot + setupName, assetRoot + checksumName, size };
+}
+
+}
+#endif

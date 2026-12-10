@@ -26,6 +26,7 @@ import VLC.MainInterface
 import VLC.Style
 import VLC.Widgets as Widgets
 import VLC.Player
+import VLC.Playlist
 import VLC.Util
 import VLC.Terrikon
 
@@ -214,22 +215,45 @@ T.Pane {
                 }
 
                 Widgets.ToolTipExt {
+                    objectName: "playbackTimingToolTip"
                     colorContext.palette: theme.palette
 
-                    visible: mediaRemainingTimeHover.hovered && MainCtx.showRemainingTime && Player.rate !== 1
+                    readonly property real playbackSpeed: Player.rate
+                    readonly property bool timingKnown: Player.remainingTime.valid()
+                        && Player.remainingTime.toSeconds() > 0
+                        && Number.isFinite(playbackSpeed) && playbackSpeed > 0
+                    readonly property bool showRateAdjustedTime: mediaRemainingTime.showRemainingTime
+                        && timingKnown && playbackSpeed !== 1
+                    readonly property bool showFinishTime: timingKnown
+                        && Player.playingState === Player.PLAYING_STATE_PLAYING
+                        && Player.buffering >= 1 && Player.seekable && !root._live
+                        && Player.url.toString().startsWith("file:")
+                        && Player.ABloopState !== Player.ABLOOP_STATE_B
+                        && MainPlaylistController.repeatMode !== PlaylistController.PLAYBACK_REPEAT_CURRENT
+
+                    visible: mediaRemainingTimeHover.hovered && (showRateAdjustedTime || showFinishTime)
                     delay: VLCStyle.delayToolTipAppear
                     text: {
                         if (!visible)
                             return ""
 
-                        const playbackSpeed = Math.abs(Player.rate)
-                        const adjustedRemainingTime = Player.remainingTime.scale(1 / playbackSpeed)
-                            ? Player.remainingTime.scale(1 / playbackSpeed)
-                            : Player.remainingTime
-
-                        return qsTr("%1 (%2x)")
-                            .arg(adjustedRemainingTime.formatHMS())
-                            .arg(+Player.rate.toFixed(2))
+                        const remaining = Player.remainingTime
+                        const lines = []
+                        if (showRateAdjustedTime) {
+                            const adjusted = remaining.scale(1 / playbackSpeed)
+                            lines.push(qsTr("%1 (%2x)")
+                                .arg(adjusted.formatHMS()).arg(+playbackSpeed.toFixed(2)))
+                        }
+                        if (showFinishTime) {
+                            const now = new Date()
+                            const finish = new Date(now.getTime() + 1000 * remaining.toSeconds() / playbackSpeed)
+                            const locale = Qt.locale()
+                            const time = finish.toDateString() === now.toDateString()
+                                ? finish.toLocaleTimeString(locale, Locale.ShortFormat)
+                                : finish.toLocaleString(locale, Locale.ShortFormat)
+                            lines.push(qsTr("Estimated finish: %1").arg(time))
+                        }
+                        return lines.join("\n")
                     }
 
                     x: (parent.width - width) / 2

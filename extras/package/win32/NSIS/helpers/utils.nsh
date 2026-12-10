@@ -3,29 +3,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-; Delete prefs Macro                ;
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-!macro delprefs
-  StrCpy $0 0
-  !define Index 'Line${__LINE__}'
-  "${Index}-Loop:"
-  ; FIXME
-  ; this will loop through all the logged users and "virtual" windows users
-  ; (it looks like users are only present in HKEY_USERS when they are logged in)
-    ClearErrors
-    EnumRegKey $1 HKU "" $0
-    StrCmp $1 "" "${Index}-End"
-    IntOp $0 $0 + 1
-    ReadRegStr $2 HKU "$1\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders" AppData
-    StrCmp $2 "" "${Index}-Loop"
-    RMDir /r "$2\terrikon"
-    Goto "${Index}-Loop"
-  "${Index}-End:"
-  !undef Index
-!macroend
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ; Start VLC with dropped privileges ;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -288,26 +265,32 @@ Function RemoveEmptyDirs
 FunctionEnd
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-; Check if VLC is running and kill it if necessary ;
+; Wait for the player to close, without killing it ;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 Function CheckRunningProcesses
+  ; The launcher exits after Windows starts the elevated installer.
+  ; Check immediately, then wait up to 30 seconds for that shutdown.
+  StrCpy $R1 120
+  retry:
     ${nsProcess::FindProcess} "terrikon.exe" $R0
-    StrCmp $R0 0 0 end
-    IfSilent +3
+    ${If} $R0 == 603
+        Return
+    ${EndIf}
+    ${If} $PerformUpdate == 1
+        ${If} $R0 == 0
+        ${AndIf} $R1 > 0
+            IntOp $R1 $R1 - 1
+            Sleep 250
+            Goto retry
+        ${EndIf}
+        Goto stop
+    ${EndIf}
+    ; Do not terminate playback or continue writing when the check fails.
+    IfSilent stop
     BringToFront
-    MessageBox MB_OKCANCEL|MB_ICONQUESTION "$(MessageBox_VLCRunning)" IDCANCEL stop
-
-    ${nsProcess::CloseProcess} "terrikon.exe" $R0
-    IfSilent end
-    StrCmp $R0 0 end 0      ; Success
-    StrCmp $R0 603 end 0    ; Not running
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(MessageBox_VLCUnableToClose)"
-    goto end
-
-    stop:
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(MessageBox_InstallAborted)"
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(MessageBox_CloseBeforeSetup)" IDRETRY retry
+  stop:
+    SetErrorLevel 2
     Quit
-
-    end:
 FunctionEnd

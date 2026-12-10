@@ -134,6 +134,7 @@ vlc_playlist_SetPlaybackRepeat(vlc_playlist_t *playlist,
 
     playlist->repeat = repeat;
     vlc_playlist_PlaybackRepeatChanged(playlist);
+    vlc_playlist_UpdateNextMedia(playlist);
 }
 
 void

@@ -103,9 +103,12 @@ public:
     Q_PROPERTY(bool empty READ isEmpty NOTIFY isEmptyChanged FINAL)
     Q_PROPERTY(int count READ count NOTIFY countChanged FINAL)
     Q_PROPERTY(SortKey sortKey READ getSortKey WRITE setSortKey NOTIFY sortKeyChanged FINAL)
+    Q_PROPERTY(bool canUndoSort READ canUndoSort NOTIFY canUndoSortChanged FINAL)
     Q_PROPERTY(SortOrder sortOrder READ getSortOrder WRITE setSortOrder NOTIFY sortOrderChanged FINAL)
     Q_PROPERTY(MediaStopAction mediaStopAction READ getMediaStopAction WRITE setMediaStopAction NOTIFY mediaStopActionChanged FINAL)
     Q_PROPERTY(int currentIndex READ currentIndex NOTIFY currentIndexChanged FINAL)
+    Q_PROPERTY(QVariantList playlistOrderPreview READ playlistOrderPreview NOTIFY queuePreviewChanged FINAL)
+    Q_PROPERTY(QString orderedNextTitle READ orderedNextTitle NOTIFY queuePreviewChanged FINAL)
 
 
 public:
@@ -140,6 +143,7 @@ public:
     Q_INVOKABLE void sort(SortKey key, SortOrder order);
     Q_INVOKABLE void sort(SortKey key);
     Q_INVOKABLE void sort(void);
+    Q_INVOKABLE void undoSort();
 
     Q_INVOKABLE void explore(const PlaylistItem& pItem);
 
@@ -152,6 +156,7 @@ public:
 
 public:
     SortKey getSortKey() const;
+    bool canUndoSort() const;
     bool hasNext() const;
     bool hasPrev() const;
 
@@ -163,6 +168,8 @@ public:
     int currentIndex() const;
     SortOrder getSortOrder() const;
     bool isInitialized() const;
+    QVariantList playlistOrderPreview() const;
+    QString orderedNextTitle() const;
 
 public slots:
     PlaylistItem getCurrentItem() const;
@@ -190,6 +197,7 @@ signals:
     void countChanged(int);
 
     void sortKeyChanged();
+    void canUndoSortChanged();
     void sortOrderChanged();
 
     void currentIndexChanged(ssize_t index);
@@ -200,8 +208,12 @@ signals:
     void itemsUpdated(size_t index, const QVector<PlaylistItem>&);
 
     void initializedChanged();
+    void queuePreviewChanged();
 
 private:
+    void discardSortUndoIfReplaced();
+    void scheduleQueuePreviewUpdate();
+    bool m_queuePreviewUpdatePending = false;
     Q_DECLARE_PRIVATE(PlaylistController)
     QScopedPointer<PlaylistControllerPrivate> d_ptr;
 };

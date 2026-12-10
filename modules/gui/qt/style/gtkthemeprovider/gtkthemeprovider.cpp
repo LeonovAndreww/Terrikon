@@ -193,34 +193,9 @@ static int updatePalette(vlc_qt_theme_provider_t* obj)
 {
     bool isDark = isThemeDark(obj);
 
+    // The active accent is applied by SystemPalette after the provider runs.
     GdkRGBA accent;
-
-    {
-        QColor qcAccent;
-
-        char* accentColor = var_InheritString(obj, "qt-accent-color");
-        assert(accentColor);
-
-        if (!strcmp(accentColor, "default"))
-        {
-            qcAccent = QColor( isDark ? "#FF8800" : "#FF610A" );
-        }
-        else if (!strcmp(accentColor, "system"))
-        {
-            assert(qApp);
-            const auto palette = qApp->palette();
-            qcAccent = palette.color(QPalette::Normal, QPalette::Accent);
-        }
-        else
-        {
-            qcAccent = QColor(accentColor);
-        }
-
-        free(accentColor);
-
-        gdk_rgba_parse(&accent, qcAccent.name(QColor::HexRgb).toLatin1().constData());
-    }
-
+    gdk_rgba_parse(&accent, isDark ? "#FF8800" : "#FF610A");
 
     //IDK how to retrieve the shadow color from GTK, using a black like in our theme is good enough
     GdkRGBA shadow;

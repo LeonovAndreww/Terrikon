@@ -49,9 +49,6 @@ private:
                     //bool expanded, const char*  expanded_str,
                     int line )
     {
-        if (!QTest::qCompare(m_model->data(m_model->index(row), NavigationModel::TITLE), title, "title", "title", __FILE__, __LINE__))\
-                return false;
-
         if (!QTest::qCompare(
                 m_model->data(m_model->index(row), NavigationModel::TITLE), title,
                 "title", title_str,
@@ -177,7 +174,7 @@ private slots:
         COMPARE_ROW(i++, "Home", Leaf);
         COMPARE_ROW(i++, "Video", Closed);
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 
@@ -187,7 +184,7 @@ private slots:
         QCOMPARE(m_model->rowCount(), 3);
         int i = 0;
         COMPARE_ROW(i++, "Home", Leaf);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 
@@ -221,7 +218,7 @@ private slots:
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 
@@ -251,6 +248,8 @@ private slots:
             m_model->data(m_model->index(4), NavigationModel::URI),
             musicUri
             );
+        const QStringList filesUri = {QStringLiteral("network")};
+        QCOMPARE(m_model->data(m_model->index(5), NavigationModel::URI), filesUri);
     }
 
     void testExpandMusic() {
@@ -272,7 +271,7 @@ private slots:
             COMPARE_ROW(i++, "Genres", Leaf);
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 
@@ -295,7 +294,7 @@ private slots:
             COMPARE_ROW(i++, "Genres", Leaf);
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
 
         QVERIFY(m_model->setData(m_model->index(2), true, NavigationModel::EXPANDED));
@@ -315,11 +314,11 @@ private slots:
             COMPARE_ROW(i++, "Genres", Leaf);
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 
-    void testExpandBrowse() {
+    void testExpandFiles() {
         initWithMedialib(true);
         QVERIFY(m_model->setData(m_model->index(3), true, NavigationModel::EXPANDED));
 
@@ -331,11 +330,11 @@ private slots:
         COMPARE_ROW(i++, "Home", Leaf);
         COMPARE_ROW(i++, "Video", Closed);
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 
-    void testRetractBrowse() {
+    void testRetractFiles() {
         initWithMedialib(true);
         QVERIFY(m_model->setData(m_model->index(3), false, NavigationModel::EXPANDED));
 
@@ -347,7 +346,7 @@ private slots:
         COMPARE_ROW(i++, "Home", Leaf);
         COMPARE_ROW(i++, "Video", Closed);
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 
@@ -367,7 +366,7 @@ private slots:
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
 
         QVERIFY(m_model->setData(m_model->index(1), false, NavigationModel::EXPANDED));
@@ -380,7 +379,7 @@ private slots:
         COMPARE_ROW(i++, "Home", Leaf);
         COMPARE_ROW(i++, "Video", Closed);
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 
@@ -400,7 +399,7 @@ private slots:
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
 
         QVERIFY(!m_model->setData(m_model->index(8), false, NavigationModel::EXPANDED));
@@ -417,7 +416,7 @@ private slots:
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 
@@ -438,7 +437,7 @@ private slots:
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
 
         QVERIFY(m_model->setData(m_model->index(4), true, NavigationModel::EXPANDED));
@@ -458,7 +457,7 @@ private slots:
             COMPARE_ROW(i++, "Genres", Leaf);
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 
@@ -478,7 +477,7 @@ private slots:
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
 
         QVERIFY(m_model->setData(m_model->index(4), false, NavigationModel::EXPANDED));
@@ -495,7 +494,7 @@ private slots:
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 
@@ -515,7 +514,7 @@ private slots:
             COMPARE_ROW(i++, "Playlists", Leaf);
         }
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
 
         QVERIFY(m_model->setData(m_model->index(0), true, NavigationModel::EXPANDED));
@@ -528,7 +527,7 @@ private slots:
         COMPARE_ROW(i++, "Home", Leaf);
         COMPARE_ROW(i++, "Video", Closed);
         COMPARE_ROW(i++, "Music", Closed);
-        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Files", Leaf);
         COMPARE_ROW(i++, "Discover", Closed);
     }
 

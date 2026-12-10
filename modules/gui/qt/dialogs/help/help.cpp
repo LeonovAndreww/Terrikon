@@ -34,12 +34,12 @@
 #include <vlc_intf_strings.h>
 
 #ifdef UPDATE_CHECK
-# include <vlc_fs.h>
 # include <vlc_interrupt.h>
 # include <vlc_stream.h>
 # include "dialogs/dialogs_provider.hpp"
 # include <QCoreApplication>
 # include <QCryptographicHash>
+# include <QDateTime>
 # include <QDesktopServices>
 # include <QDir>
 # include <QFile>
@@ -48,6 +48,8 @@
 # include <QJsonObject>
 # include <QPointer>
 # include <QRegularExpression>
+# include <QTemporaryDir>
+# include "terrikon/update_assets.hpp"
 # include <QUrl>
 # include <atomic>
 # include <memory>
@@ -55,6 +57,7 @@
 # include <vector>
 # ifdef _WIN32
 #  include <windows.h>
+#  include <shellapi.h>
 # endif
 #endif
 
@@ -72,6 +75,7 @@
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QDate>
+#include <QSettings>
 #include <QPushButton>
 
 #include <cassert>
@@ -238,6 +242,35 @@ void AboutDialog::showEvent( QShowEvent *event )
 namespace {
 
 const char latestRelease[] = "https://api.github.com/repos/LeonovAndreww/Terrikon/releases/latest";
+/* Only collect previously handed-off installers, not an active job or
+ * the contents of a shared download directory. Windows won't remove an
+ * executable still in use; it can be retried on the next update check. */
+void collectOldInstallers()
+{
+    const auto temp = QDir::temp();
+    static const QRegularExpression directory(QStringLiteral("^Terrikon-update-[A-Za-z0-9]{6}$"));
+    static const QRegularExpression installer(QStringLiteral("^Terrikon-4\\.0\\.0-terrikon\\.[0-9]+-win64-setup\\.exe$"));
+    const auto now = QDateTime::currentDateTimeUtc();
+    for (const auto &candidate : temp.entryInfoList({QStringLiteral("Terrikon-update-*")},
+                                                    QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot))
+    {
+        if (!directory.match(candidate.fileName()).hasMatch())
+            continue;
+        const QDir staging(candidate.absoluteFilePath());
+        const QString marker = staging.filePath(QStringLiteral(".installer-handoff"));
+        const QFileInfo receipt(marker);
+        if (receipt.isSymLink() || !receipt.isFile() || receipt.lastModified().secsTo(now) < 7 * 86400)
+            continue;
+        const auto files = staging.entryInfoList({QStringLiteral("Terrikon-*-win64-setup.exe")},
+                                                 QDir::Files | QDir::NoSymLinks);
+        if (files.size() == 1 && installer.match(files.front().fileName()).hasMatch()
+                && QFile::remove(files.front().absoluteFilePath()))
+        {
+            QFile::remove(marker);
+            QDir().rmdir(staging.absolutePath());
+        }
+    }
+}
 
 /* What an address answers, up to limit bytes; empty if it does not */
 QByteArray fetchSmall(vlc_object_t *obj, const QString &url, qint64 limit)
@@ -250,7 +283,12 @@ QByteArray fetchSmall(vlc_object_t *obj, const QString &url, qint64 limit)
     for (;;)
     {
         const ssize_t n = vlc_stream_Read(s, buf, sizeof(buf));
-        if (n <= 0)
+        if (n < 0)
+        {
+            body.clear();
+            break;
+        }
+        if (n == 0)
             break;
         body.append(buf, n);
         if (body.size() > limit)
@@ -449,24 +487,12 @@ void UpdateModel::checkUpdate(bool explicitCheck)
     d->m_setupSize = 0;
     setStatus(Checking);
 
-    /* TERRIKON_UPDATE_URL points the check at another server, for tests */
-    QString url = qEnvironmentVariable("TERRIKON_UPDATE_URL");
-    if (url.isEmpty())
-        url = QString::fromLatin1(latestRelease);
+    const QString url = QString::fromLatin1(latestRelease);
     vlc_object_t *obj = VLC_OBJECT(d->m_intf);
     QPointer<UpdateModel> self(this);
-    const QByteArray oldDownloads = (QDir::tempPath() + QStringLiteral("/Terrikon-update")).toUtf8();
     const unsigned generation = ++d->m_generation;
-    d->run([self, obj, url, oldDownloads, generation](const std::shared_ptr<std::atomic<bool>> &) {
-        /* an installer downloaded before has done its work by now */
-        if (vlc_DIR *dir = vlc_opendir(oldDownloads.constData()))
-        {
-            while (const char *name = vlc_readdir(dir))
-                if (strcmp(name, ".") && strcmp(name, ".."))
-                    vlc_unlink(QByteArray(oldDownloads + '/' + name).constData());
-            vlc_closedir(dir);
-        }
-
+    d->run([self, obj, url, generation](const std::shared_ptr<std::atomic<bool>> &) {
+        collectOldInstallers();
         struct Found {
             bool ok = false;
             QString version, description, page, setupUrl, setupName;
@@ -482,28 +508,23 @@ void UpdateModel::checkUpdate(bool explicitCheck)
         if (found.release > 0)
         {
             found.ok = true;
-            found.version = tag.mid(tag.startsWith(QLatin1Char('v')) ? 1 : 0);
+            const QString canonicalTag = QStringLiteral("v4.0.0-terrikon.%1").arg(found.release);
+            if (tag != canonicalTag)
+                found.ok = false;
+            found.version = canonicalTag.mid(1);
             found.description = release.value(QStringLiteral("body")).toString();
-            found.page = release.value(QStringLiteral("html_url")).toString();
-            QString sumsUrl;
-            for (const QJsonValue &v : release.value(QStringLiteral("assets")).toArray())
+            found.page = QString::fromLatin1(terrikon::releaseRoot) + QStringLiteral("/tag/") + canonicalTag;
+            if (found.ok && found.release > currentRelease())
             {
-                const QJsonObject asset = v.toObject();
-                const QString name = asset.value(QStringLiteral("name")).toString();
-                const QString link = asset.value(QStringLiteral("browser_download_url")).toString();
-                if (name.endsWith(QStringLiteral("-win64-setup.exe"), Qt::CaseInsensitive)
-                        && !name.contains(QLatin1Char('/')) && !name.contains(QLatin1Char('\\')))
+                const auto assets = terrikon::windowsUpdateAssets(release, canonicalTag);
+                if (assets.size > 0)
                 {
-                    found.setupName = name;
-                    found.setupUrl = link;
-                    found.size = asset.value(QStringLiteral("size")).toInteger();
+                    found.setupName = assets.setupName;
+                    found.setupUrl = assets.setupUrl;
+                    found.size = assets.size;
+                    found.sum = sumOf(fetchSmall(obj, assets.checksumUrl, 64 * 1024), assets.setupName);
                 }
-                else if (name == QStringLiteral("SHA256SUMS.txt"))
-                    sumsUrl = link;
             }
-            /* the hash comes with the check: no hash, no installing */
-            if (found.release > currentRelease() && !found.setupUrl.isEmpty() && !sumsUrl.isEmpty())
-                found.sum = sumOf(fetchSmall(obj, sumsUrl, 64 * 1024), found.setupName);
         }
 
         QMetaObject::invokeMethod(qApp, [self, found, generation] {
@@ -540,12 +561,18 @@ void UpdateModel::checkUpdate(bool explicitCheck)
 bool UpdateModel::canInstall() const
 {
     Q_D(const UpdateModel);
-#ifdef _WIN32
-    /* the installer leaves its uninstaller next to the program; a portable
-     * copy has none and is updated by hand */
+#ifdef _WIN64
     if (d->m_setupSum.isEmpty())
         return false;
-    return QFile::exists(QCoreApplication::applicationDirPath() + QStringLiteral("/uninstall.exe"));
+    const QSettings registry(QStringLiteral("HKEY_LOCAL_MACHINE\\Software\\Terrikon"),
+                             QSettings::Registry64Format);
+    const QString install = registry.value(QStringLiteral("InstallDir")).toString();
+    if (install.isEmpty())
+        return false;
+    const QString registered = QDir(install).canonicalPath();
+    const QString running = QDir(QCoreApplication::applicationDirPath()).canonicalPath();
+    return !registered.isEmpty() && registered.compare(running, Qt::CaseInsensitive) == 0
+        && QFile::exists(QDir(registered).filePath(QStringLiteral("uninstall.exe")));
 #else
     Q_UNUSED(d);
     return false;
@@ -566,16 +593,7 @@ bool UpdateModel::download()
         return true;
     }
 
-    const QString folder = QDir::tempPath() + QStringLiteral("/Terrikon-update");
-    if (!QDir().mkpath(folder))
-    {
-        setStatus(NeedUpdate, qtr("Could not save the update."));
-        return false;
-    }
     const unsigned generation = ++d->m_generation;
-    const QString path = folder + QLatin1Char('/') + d->m_setupName;
-    /* a download cancelled a moment ago may still be writing its own file */
-    const QString part = path + QStringLiteral(".part%1").arg(generation);
     d->m_progress = 0.;
     emit progressChanged();
     setStatus(Downloading);
@@ -585,19 +603,20 @@ bool UpdateModel::download()
     const QString url = d->m_setupUrl;
     const QByteArray sum = d->m_setupSum;
     const qint64 expected = d->m_setupSize;
-    d->run([self, obj, url, path, part, sum, expected, generation](const std::shared_ptr<std::atomic<bool>> &cancel) {
+    const QString setupName = d->m_setupName;
+    d->run([self, obj, url, setupName, sum, expected, generation](const std::shared_ptr<std::atomic<bool>> &cancel) {
         enum { Ok, NoNetwork, NoDisk, Damaged, Cancelled } result = Ok;
-        QFile out(part);
-        stream_t *s = vlc_stream_NewURL(obj, qtu(url));
-        if (!s)
-            result = NoNetwork;
-        else if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        auto staging = std::make_shared<QTemporaryDir>(
+            QDir::temp().filePath(QStringLiteral("Terrikon-update-XXXXXX")));
+        const QString path = staging->isValid() ? staging->filePath(setupName) : QString();
+        QFile out(path);
+        stream_t *s = nullptr;
+        if (path.isEmpty() || !out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
             result = NoDisk;
+        else if (!(s = vlc_stream_NewURL(obj, qtu(url))))
+            result = NoNetwork;
         else
         {
-            uint64_t size = 0;
-            const qint64 total = (vlc_stream_GetSize(s, &size) == VLC_SUCCESS && size > 0)
-                ? qint64(size) : expected;
             QCryptographicHash hash(QCryptographicHash::Sha256);
             std::vector<char> buf(256 * 1024);
             qint64 got = 0;
@@ -617,6 +636,11 @@ bool UpdateModel::download()
                 }
                 if (n == 0)
                     break;
+                if (n > expected - got)
+                {
+                    result = Damaged;
+                    break;
+                }
                 if (out.write(buf.data(), n) != n)
                 {
                     result = NoDisk;
@@ -624,7 +648,7 @@ bool UpdateModel::download()
                 }
                 hash.addData(QByteArrayView(buf.data(), n));
                 got += n;
-                const int percent = total > 0 ? int(got * 100 / total) : 0;
+                const int percent = int(got * 100 / expected);
                 if (percent != shown)
                 {
                     shown = percent;
@@ -637,33 +661,40 @@ bool UpdateModel::download()
                     }, Qt::QueuedConnection);
                 }
             }
-            out.close();
-            /* a dropped connection reads as the end of the file */
-            if (result == Ok && total > 0 && got < total)
+            if (result == Ok && !out.flush())
+                result = NoDisk;
+            /* A short body cannot be a verified installer. */
+            if (result == Ok && got != expected)
                 result = NoNetwork;
             if (result == Ok && hash.result().toHex() != sum)
                 result = Damaged;
         }
+        out.close();
         if (s)
             vlc_stream_Delete(s);
-        if (result == Ok)
-        {
-            QFile::remove(path);
-            if (!QFile::rename(part, path))
-                result = NoDisk;
-        }
-        if (result != Ok)
-            QFile::remove(part);
+        if (*cancel)
+            result = Cancelled;
 
-        QMetaObject::invokeMethod(qApp, [self, result, path, generation] {
+        QMetaObject::invokeMethod(qApp, [self, result, path, staging, generation] {
             if (!self || self->d_func()->m_generation != generation
                     || self->d_func()->m_status != Downloading)
                 return;
             switch (result)
             {
             case Ok:
+            {
+                QFile receipt(staging->filePath(QStringLiteral(".installer-handoff")));
+                if (!receipt.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+                {
+                    self->setStatus(NeedUpdate, qtr("Could not save the update."));
+                    break;
+                }
+                receipt.close();
                 self->install(path);
+                if (self->d_func()->m_status == Installing)
+                    staging->setAutoRemove(false);
                 break;
+            }
             case NoNetwork:
                 self->setStatus(NeedUpdate, qtr("The download stopped. Check the connection and try again."));
                 break;
@@ -698,29 +729,23 @@ void UpdateModel::install(const QString &setup)
 {
 #ifdef _WIN32
     Q_D(UpdateModel);
-    /* The installer needs administrator rights and the player must be gone
-     * before it replaces its files. A hidden cmd.exe starts it through
-     * "start", which asks for the rights (UAC), waits for it, then starts the
-     * player again with the user's own rights, whether the update went
-     * through or not. The installer closes this copy if it still runs.
-     * NSIS takes /D= unquoted and last. */
-    const QString dir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
-    const QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
-    const QString line = QStringLiteral("cmd.exe /d /c \"start \"\" /wait \"%1\" /S /update /D=%2& start \"\" \"%3\"\"")
-            .arg(QDir::toNativeSeparators(setup), dir, exe);
-    std::wstring cmd = line.toStdWString();
-    STARTUPINFOW si = {};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi = {};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
-                        CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, nullptr, &si, &pi))
+    /* Pass only the fixed update switch directly to Windows. The installer
+     * resolves its destination from its own registry entry and reopens the
+     * updated player through Explorer only after success. */
+    const std::wstring file = QDir::toNativeSeparators(setup).toStdWString();
+    SHELLEXECUTEINFOW request = {};
+    request.cbSize = sizeof(request);
+    request.fMask = SEE_MASK_NOASYNC;
+    request.lpVerb = L"runas";
+    request.lpFile = file.c_str();
+    request.lpParameters = L"/update";
+    request.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&request))
     {
         msg_Err(d->m_intf, "could not start the update: %lu", GetLastError());
         setStatus(NeedUpdate, qtr("Could not start the installer."));
         return;
     }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
     setStatus(Installing);
     THEDP->quit();
 #else

@@ -26,6 +26,18 @@ QtObject {
 
     readonly property real scale: MainCtx.intfScaleFactor
 
+    // The active player scene supplies this texture; visual tokens stay source-independent.
+    property ShaderEffectSource playerBackdrop
+
+    readonly property PlayerSurfaceTokens playerSurfaces: PlayerSurfaceTokens {
+        scale: vlc_style.scale
+        preset: MainCtx.playerSurfacePreset
+        panelOpacity: MainCtx.panelOpacity
+        overlayOpacity: MainCtx.overlayOpacity
+        transparency: MainCtx.playerReduceTransparency ? 0 : MainCtx.playerTransparency / 100
+    }
+
+
     readonly property FontMetrics fontMetrics_xxsmall  : FontMetrics { font.pixelSize: MainCtx.dp(6, scale);  }
     readonly property FontMetrics fontMetrics_xsmall   : FontMetrics { font.pixelSize: MainCtx.dp(8, scale);  }
     readonly property FontMetrics fontMetrics_small    : FontMetrics { font.pixelSize: MainCtx.dp(10, scale); }

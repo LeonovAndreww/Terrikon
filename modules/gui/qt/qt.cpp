@@ -92,6 +92,7 @@ extern "C" char **environ;
 #include "dialogs/extensions/extensions_manager.hpp" /* Extensions manager */
 #include "dialogs/help/help.hpp"     /* Launch Update */
 #include "terrikon/window_theme.hpp"
+#include "terrikon/video_preview.hpp"
 #include "terrikon/autoscroll.hpp"
 #include "terrikon/automation.hpp"
 #include "terrikon/qt_strings.hpp"
@@ -275,8 +276,8 @@ static void ShowDialog   ( intf_thread_t *, int, int, intf_dialog_args_t * );
 #define SMOOTH_SCROLLING_LONGTEXT N_( "Deactivating this option will disable smooth scrolling in Flickable based views (such as the Play Queue). " \
                                       "This option is only respected with a scroll handler, see option `qt-use-scroll-handler`." )
 
-#define GLASS_EFFECTS_TEXT N_( "Use \"liquid glass\" effects" )
-#define GLASS_EFFECTS_LONGTEXT N_( "Draw the cards on the music page as refracting glass. Deactivating this option draws plain tinted panels instead (cheaper on slow graphics)." )
+#define GLASS_EFFECTS_TEXT N_( "Blur player materials" )
+#define GLASS_EFFECTS_LONGTEXT N_( "Use blurred artwork behind player popovers and effects on the music page. Turn this off to use solid player menus instead." )
 
 #define SCROLL_HANDLER_TEXT N_( "Use Kirigami scroll handler for Flickable based views" )
 #define SCROLL_HANDLER_LONGTEXT N_( "Using Kirigami scroll handler may improve scrolling behavior." )
@@ -320,6 +321,11 @@ static void ShowDialog   ( intf_thread_t *, int, int, intf_dialog_args_t * );
 #define PANEL_OPACITY_LONGTEXT N_( "How opaque the menus of the player, the queue and the clip panel are." )
 #define WAVEFORM_STYLE_TEXT N_( "Sound waves along the seek bar" )
 #define WAVEFORM_STYLE_LONGTEXT N_( "How the sound of the playing audio tracks is drawn along the seek bar." )
+static const char *const player_surface_texts[] = {
+    N_("Classic"), N_("Mono"), N_("Frosted"), N_("Fluid"), N_("Layered"),
+};
+static_assert(ARRAY_SIZE(playerSurfacePresetValues) == ARRAY_SIZE(player_surface_texts));
+
 static const char *const waveform_style_values[] = { "curve", "bars", "mirror", "split" };
 static const char *const waveform_style_texts[] = {
     N_("Smooth line"), N_("Thin columns"), N_("Mirrored"),
@@ -497,6 +503,17 @@ vlc_module_begin ()
 
     add_bool( "qt-smooth-scrolling", true, SMOOTH_SCROLLING_TEXT, SMOOTH_SCROLLING_LONGTEXT )
     add_bool( "qt-glass-effects", true, GLASS_EFFECTS_TEXT, GLASS_EFFECTS_LONGTEXT )
+
+    add_string( "qt-player-surface-preset", "classic", N_("Player appearance"),
+                N_("Choose the material for the player panels and overlays.") )
+        change_string_list( playerSurfacePresetValues, player_surface_texts )
+    add_integer_with_range( "qt-player-transparency", 100, 0, 100,
+        N_("Player transparency"), N_("Amount of the preset's transparency to use (0: opaque).") )
+    add_bool( "qt-player-reduce-transparency", false, N_("Reduce player transparency"),
+        N_("Keep player panels and overlays opaque without changing the selected preset.") )
+
+    add_bool( "qt-show-continue-watching", true, N_("Show Continue Watching on Home"),
+        N_("Hide or show the Home section without changing saved history or playback progress.") )
 
     add_bool( "qt-use-scroll-handler", true, SCROLL_HANDLER_TEXT, SCROLL_HANDLER_LONGTEXT )
 
@@ -1544,6 +1561,8 @@ static void *ThreadCleanup( qt_intf_t *p_intf, CleanupReason cleanupReason )
         else // CLEANUP_APP_TERMINATED
             p_intf->p_compositor->destroyMainInterface();
     }
+
+    terrikon::VideoPreview::shutdown(p_intf);
 
     /* */
     ExtensionsManager::killInstance();

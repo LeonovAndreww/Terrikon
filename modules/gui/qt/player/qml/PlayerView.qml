@@ -66,6 +66,16 @@ FocusScope {
 
     // Terrikon: the counters of the input over the player, key Alt+I
     property bool statsVisible: false
+    readonly property T.Popup _musicDetailsPopup: compactDetails
+    readonly property var _trackDetails: {
+        const details = []
+        if (Player.artist) details.push([qsTr("Artist"), Player.artist])
+        if (Player.album) details.push([qsTr("Album"), Player.album])
+        const date = Player.date.trim()
+        if (date) details.push([/^\d{4}$/.test(date) ? qsTr("Year") : qsTr("Date"), date])
+        if (Player.genre) details.push([qsTr("Genre"), Player.genre])
+        return details
+    }
 
     // Settings
 
@@ -101,8 +111,9 @@ FocusScope {
     // The key comes as VLC's leave-fullscreen hotkey (TerrikonActions),
     // or as a cancel while the keyboard navigates in the player
     Navigation.cancelAction: function() {
-        if (MainCtx.intfMainWindow.visibility !== Window.FullScreen && !CompactPlayer.active
-            && !ClipSelection.active)
+        if (_musicDetailsPopup?.visible ||
+            (MainCtx.intfMainWindow.visibility !== Window.FullScreen && !CompactPlayer.active
+             && !ClipSelection.active))
             rootPlayer._onNavigationCancel()
     }
 
@@ -314,16 +325,15 @@ FocusScope {
         }
 
         // as the other panels of the player (sound, settings)
-        background: Rectangle {
-            radius: VLCStyle.dp(10, VLCStyle.scale)
-            color: Qt.rgba(0.09, 0.09, 0.09, 0.94 * MainCtx.panelOpacity)
-            border.color: Qt.rgba(1, 1, 1, 0.1)
+        background: PlayerSurface {
+            tokens: VLCStyle.playerSurfaces
+            backdrop: VLCStyle.playerBackdrop
         }
 
         function _cap(text) { return text.length ? text[0].toUpperCase() + text.slice(1) : text }
 
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
-        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120 } }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: VLCStyle.playerSurfaces.panelFadeIn } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: VLCStyle.playerSurfaces.panelFadeOut } }
 
         // about what plays: another media, another panel (or none)
         Connections {
@@ -341,9 +351,10 @@ FocusScope {
             implicitWidth: chipRow.implicitWidth + VLCStyle.margin_small * 2
             implicitHeight: VLCStyle.dp(30, VLCStyle.scale)
             radius: height / 2
-            color: on ? Qt.rgba(1, 1, 1, 0.92)
-                      : (chipHover.hovered ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08))
-            Behavior on color { ColorAnimation { duration: 120 } }
+            readonly property var tokens: VLCStyle.playerSurfaces
+            property color passiveFill: chipHover.hovered ? tokens.optionHoverFill : tokens.optionFill
+            Behavior on passiveFill { ColorAnimation { duration: chip.tokens.controlTransition } }
+            color: on ? tokens.optionSelectedFill : passiveFill
 
             Row {
                 id: chipRow
@@ -356,12 +367,12 @@ FocusScope {
                     height: width
                     radius: width / 2
                     color: chip.swatch
-                    border.color: Qt.rgba(0, 0, 0, 0.3)
+                    border.color: chip.tokens.swatchOutline
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: chip.label
-                    color: chip.on ? "#111111" : "white"
+                    color: chip.on ? chip.tokens.optionSelectedText : chip.tokens.overlayText
                     font.pixelSize: VLCStyle.fontSize_normal
                 }
             }
@@ -370,7 +381,7 @@ FocusScope {
         }
 
         component Section: Text {
-            color: Qt.rgba(1, 1, 1, 0.6)
+            color: VLCStyle.playerSurfaces.overlaySecondaryText
             font.pixelSize: VLCStyle.fontSize_small
             font.weight: Font.DemiBold
             topPadding: VLCStyle.margin_xsmall
@@ -485,6 +496,10 @@ FocusScope {
     }
 
     function _onNavigationCancel() {
+        if (_musicDetailsPopup?.visible) {
+            _musicDetailsPopup.close()
+            return
+        }
         _leavePlayer()
         MainCtx.playerView = false
     }
@@ -922,72 +937,52 @@ FocusScope {
             }
         }
 
-    // Terrikon: "liquid glass" background (see shaders/GlassPanel.frag): put it in a
-    // rounded item behind the content, `backdrop` is what shows through
-    component GlassPanel: ShaderEffect {
-    id: root
+    component TrackDetailsContent: ColumnLayout {
+        id: detailsContent
 
-    // what shows through the glass
-    property Item backdrop: null
-    // colour laid over it (text stays readable); the alpha is the strength
-    property color tint: Qt.rgba(0, 0, 0, 0.25)
-    property real radius: parent ? (parent.radius ?? 0) : 0
-    // how strong the rim is: 0 = flat tinted panel
-    property real light: 1.0
+        required property var details
+        readonly property color foreground: VLCStyle.playerSurfaces.overlayText
 
-    property real bevel: Math.min(width, height) * 0.25
-    property real refraction: bevel * 0.8
+        spacing: VLCStyle.margin_xxsmall
 
-    anchors.fill: parent
-    z: -1
-    blending: true
-    visible: MainCtx.glassEffects && backdrop !== null && width > 0 && height > 0
+        Widgets.MenuLabel {
+            Layout.fillWidth: true
+            text: qsTr("Details")
+            font.weight: Font.Bold
+            color: detailsContent.foreground
+        }
+        Repeater {
+            model: detailsContent.details
+            delegate: RowLayout {
+                required property var modelData
 
-    // option "qt-glass-effects" off: this item is hidden and the parent card
-    // draws the flat tinted panel itself
+                Layout.fillWidth: true
+                spacing: VLCStyle.margin_small
 
-    // where the panel is in the backdrop; the bindings do not see the panel
-    // move, so ask again when something changes
-    property point _origin: Qt.point(0, 0)
-    function update() {
-        if (!backdrop)
-            return
-        _origin = root.mapToItem(backdrop, 0, 0)
-    }
-    onBackdropChanged: update()
-    onWidthChanged: update()
-    onHeightChanged: update()
-    Component.onCompleted: update()
-    Connections {
-        target: root.backdrop
-        function onWidthChanged() { root.update() }
-        function onHeightChanged() { root.update() }
-        function onXChanged() { root.update() }
-        function onYChanged() { root.update() }
-    }
-    Timer {
-        // the layout around settles late (animations, window resizes)
-        interval: 250
-        running: root.visible
-        repeat: true
-        onTriggered: root.update()
-    }
-
-    ShaderEffectSource {
-        id: backdropTexture
-        sourceItem: root.backdrop
-        live: true
-        visible: false
-        smooth: true
-    }
-    property var source: backdropTexture
-    property vector2d size: Qt.vector2d(width, height)
-    property vector2d srcOrigin: backdrop ? Qt.vector2d(_origin.x / backdrop.width, _origin.y / backdrop.height)
-                                          : Qt.vector2d(0, 0)
-    property vector2d srcScale: backdrop ? Qt.vector2d(1 / backdrop.width, 1 / backdrop.height)
-                                         : Qt.vector2d(0, 0)
-
-    fragmentShader: "qrc:///shaders/GlassPanel.frag.qsb"
+                Text {
+                    text: modelData[0]
+                    color: detailsContent.foreground
+                    opacity: 0.7
+                    font.pixelSize: VLCStyle.fontSize_normal
+                    Layout.preferredWidth: VLCStyle.dp(96, VLCStyle.scale)
+                    elide: Text.ElideRight
+                }
+                Text {
+                    text: modelData[1]
+                    color: detailsContent.foreground
+                    font.pixelSize: VLCStyle.fontSize_normal
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+            }
+        }
+        Text {
+            visible: detailsContent.details.length === 0
+            text: qsTr("No details in the file")
+            color: detailsContent.foreground
+            opacity: 0.7
+            font.pixelSize: VLCStyle.fontSize_normal
+        }
     }
 
         Component {
@@ -1007,6 +1002,9 @@ FocusScope {
                 // visualization stay
                 property real chromeOpacity: playerToolbarVisibilityFSM.isVisible ? 1 : 0
                 Behavior on chromeOpacity { NumberAnimation { duration: VLCStyle.duration_long } }
+
+                // Keep fallback actions outside the height-gated artwork controls.
+                readonly property bool showTrackDetails: Visualizer.musicCards && !infoCards.visible
 
                 // Whether the full lyrics view is active
                 readonly property bool lyricsMode: MainCtx.lyricsMode
@@ -1103,6 +1101,31 @@ FocusScope {
                             blurredBackground.live = false
                         }
                     }
+                }
+
+                // Reuse the existing artwork blur. This bounded capture is
+                // shared by all player popovers and never includes UI overlays.
+                ShaderEffectSource {
+                    id: materialBackdrop
+                    sourceItem: sourceReady ? blurredBackground : null
+                    readonly property bool sourceReady: audioFocusScope.visible
+                        && VLCStyle.playerSurfaces.capturesBackdrop
+                        && MainCtx.glassEffects
+                        && GraphicsInfo.shaderType === GraphicsInfo.RhiShader
+                        && Visualizer.background !== 1 && Visualizer.background !== 2
+                        && blurredBackground.ready && blurredBackground.sourceTextureIsValid
+                        && blurredBackground.width > 0 && blurredBackground.height > 0
+                    textureSize: Qt.size(Math.max(1, Math.min(768, Math.ceil(blurredBackground.width / 3))),
+                                         Math.max(1, Math.min(768, Math.ceil(blurredBackground.height / 3))))
+                    visible: false
+                    smooth: true
+                }
+
+                Binding {
+                    target: VLCStyle
+                    property: "playerBackdrop"
+                    when: materialBackdrop.sourceReady
+                    value: materialBackdrop
                 }
 
                 // Terrikon: the chosen background behind the visualizer
@@ -1626,10 +1649,10 @@ FocusScope {
                                     padding: VLCStyle.margin_small
                                     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
 
-                                    background: Rectangle {
-                                        radius: VLCStyle.dp(8, VLCStyle.scale)
-                                        color: Qt.rgba(0.09, 0.09, 0.09, 0.94 * MainCtx.panelOpacity)
-                                        border.color: Qt.rgba(1, 1, 1, 0.1)
+                                    background: PlayerSurface {
+                                        tokens: VLCStyle.playerSurfaces
+                                        backdrop: VLCStyle.playerBackdrop
+                                        role: PlayerSurface.CompactPanel
                                     }
 
                                     contentItem: Text {
@@ -1684,6 +1707,17 @@ FocusScope {
 
                                 AccessibleCompat.id: "audioStepForwardButton"
                             }
+
+                            Widgets.IconToolButton {
+                                visible: !infoCards.visible
+                                text: VLCIcons.playlist
+                                font.pixelSize: VLCStyle.icon_audioPlayerButton
+                                description: qsTr("Play Queue")
+                                onClicked: playlistVisibility.togglePlaylistVisibility()
+
+                                AccessibleCompat.id: "compactAudioPlayQueueButton"
+                            }
+
                         }
 
                         // "Sync to Playback" checkbox pinned to bottom of right panel
@@ -1747,152 +1781,66 @@ FocusScope {
                             }
                         }
 
-                        // Terrikon: two cards under the cover, as in Spotify:
-                        // what the song is, and what comes next (a click plays)
+                        // Terrikon: track details and a short view of the play queue.
                         RowLayout {
                             id: infoCards
                             opacity: audioFocusScope.chromeOpacity
 
-                            // the cards' colour without the glass: the opposite of the text, as the glass
-                            readonly property color flatTint: (0.299 * centerTheme.fg.primary.r + 0.587 * centerTheme.fg.primary.g
-                                                               + 0.114 * centerTheme.fg.primary.b) > 0.5
-                                                              ? Qt.rgba(0, 0, 0, 0.32) : Qt.rgba(1, 1, 1, 0.40)
                             readonly property int cardWidth: Math.min(VLCStyle.dp(320, VLCStyle.scale),
                                                                       (centerContent.width - VLCStyle.margin_xlarge * 3) / 2)
-                            readonly property var details: {
-                                var d = []
-                                if (Player.artist) d.push([qsTr("Artist"), Player.artist])
-                                if (Player.album) d.push([qsTr("Album"), Player.album])
-                                if (Player.date) d.push([qsTr("Year"), Player.date.substring(0, 4)])
-                                if (Player.genre) d.push([qsTr("Genre"), Player.genre])
-                                return d
-                            }
-
                             Layout.alignment: Qt.AlignHCenter
                             Layout.topMargin: VLCStyle.margin_large
                             spacing: VLCStyle.margin_normal
+
+                            readonly property bool wantsCards: !audioFocusScope.lyricsLayoutActive
+                                && Visualizer.musicCards && Player.videoTracks.count === 0
+                                && cardWidth > VLCStyle.dp(160, VLCStyle.scale)
 
                             visible: false
                             Binding on visible {
                                 delayed: true
                                 when: infoCards.componentCompleted
-                                value: !audioFocusScope.lyricsLayoutActive
-                                       && Visualizer.musicCards
-                                       && Player.videoTracks.count === 0
-                                       && infoCards.cardWidth > VLCStyle.dp(160, VLCStyle.scale)
+                                value: infoCards.wantsCards
                                        && centerContent.height > (infoCards.y + infoCards.implicitHeight)
                             }
                             property bool componentCompleted: false
                             Component.onCompleted: componentCompleted = true
 
-                            // "Details"
-                            Rectangle {
+                            PlayerSurface {
+                                tokens: VLCStyle.playerSurfaces
+                                backdrop: materialBackdrop
                                 Layout.preferredWidth: infoCards.cardWidth
                                 Layout.alignment: Qt.AlignTop
                                 implicitHeight: Math.max(detailsColumn.implicitHeight, queueColumn.implicitHeight) + VLCStyle.margin_normal * 2
-                                radius: VLCStyle.dp(10, VLCStyle.scale)
-                                // without the glass: the same tint, flat, with a thin rim
-                                color: glass.visible ? "transparent" : infoCards.flatTint
-                                border.width: glass.visible ? 0 : 1
-                                border.color: Qt.rgba(centerTheme.fg.primary.r, centerTheme.fg.primary.g, centerTheme.fg.primary.b, 0.14)
 
-                                // liquid glass over the blurred cover
-                                GlassPanel {
-                                    id: glass
-                                    backdrop: blurredBackground
-                                    // the glass is the opposite of the text on it, so the text stays readable
-                                    tint: (0.299 * centerTheme.fg.primary.r + 0.587 * centerTheme.fg.primary.g
-                                           + 0.114 * centerTheme.fg.primary.b) > 0.5
-                                          ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(1, 1, 1, 0.35)
-                                }
-
-                                ColumnLayout {
+                                TrackDetailsContent {
                                     id: detailsColumn
                                     anchors.fill: parent
                                     anchors.margins: VLCStyle.margin_normal
-                                    spacing: VLCStyle.margin_xxsmall
-
-                                    Widgets.MenuLabel {
-                                        Layout.fillWidth: true
-                                        text: qsTr("Details")
-                                        font.weight: Font.Bold
-                                        color: centerTheme.fg.primary
-                                    }
-                                    Repeater {
-                                        model: infoCards.details
-                                        delegate: RowLayout {
-                                            required property var modelData
-                                            Layout.fillWidth: true
-                                            spacing: VLCStyle.margin_small
-                                            Text {
-                                                text: modelData[0]
-                                                color: centerTheme.fg.primary
-                                                opacity: 0.6
-                                                font.pixelSize: VLCStyle.fontSize_normal
-                                                Layout.preferredWidth: VLCStyle.dp(96, VLCStyle.scale)
-                                            }
-                                            Text {
-                                                text: modelData[1]
-                                                color: centerTheme.fg.primary
-                                                font.pixelSize: VLCStyle.fontSize_normal
-                                                elide: Text.ElideRight
-                                                Layout.fillWidth: true
-                                            }
-                                        }
-                                    }
-                                    Item { Layout.fillHeight: true }
-                                    Text {
-                                        visible: infoCards.details.length === 0
-                                        text: qsTr("No details in the file")
-                                        color: centerTheme.fg.primary
-                                        opacity: 0.6
-                                        font.pixelSize: VLCStyle.fontSize_normal
-                                    }
+                                    details: rootPlayer._trackDetails
                                 }
                             }
 
                             // "Next in queue"
-                            Rectangle {
+                            PlayerSurface {
                                 id: queueCard
 
-                                readonly property int shown: 3
-                                readonly property int cur: MainPlaylistController.currentIndex
-                                // the wheel over the card scrolls the list of upcoming tracks
-                                property int scrollOffset: 0
-                                readonly property int first: cur + 1 + scrollOffset
-                                onCurChanged: scrollOffset = 0
+                                readonly property bool orderedPlayback: !MainPlaylistController.random
+                                    && MainPlaylistController.repeatMode === PlaylistController.PLAYBACK_REPEAT_NONE
+                                    && MainPlaylistController.mediaStopAction === PlaylistController.MEDIA_STOPPED_CONTINUE
 
                                 Layout.preferredWidth: infoCards.cardWidth
                                 Layout.alignment: Qt.AlignTop
                                 implicitHeight: Math.max(detailsColumn.implicitHeight, queueColumn.implicitHeight) + VLCStyle.margin_normal * 2
-                                radius: VLCStyle.dp(10, VLCStyle.scale)
-                                // without the glass: the same tint, flat, with a thin rim
-                                color: glass2.visible ? "transparent" : infoCards.flatTint
-                                border.width: glass2.visible ? 0 : 1
-                                border.color: Qt.rgba(centerTheme.fg.primary.r, centerTheme.fg.primary.g, centerTheme.fg.primary.b, 0.14)
 
-                                // liquid glass over the blurred cover
-                                GlassPanel {
-                                    id: glass2
-                                    backdrop: blurredBackground
-                                    // the glass is the opposite of the text on it, so the text stays readable
-                                    tint: (0.299 * centerTheme.fg.primary.r + 0.587 * centerTheme.fg.primary.g
-                                           + 0.114 * centerTheme.fg.primary.b) > 0.5
-                                          ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(1, 1, 1, 0.35)
-                                }
+                                tokens: VLCStyle.playerSurfaces
+                                backdrop: materialBackdrop
 
-                                WheelHandler {
-                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                                    onWheel: (event) => {
-                                        const maxOff = Math.max(0, MainPlaylistController.count - 1 - queueCard.cur - queueCard.shown)
-                                        const step = event.angleDelta.y < 0 ? 1 : -1
-                                        queueCard.scrollOffset = Math.max(0, Math.min(maxOff, queueCard.scrollOffset + step))
-                                    }
-                                }
-
-                                PlaylistListModel {
-                                    id: queueModel
-                                    playlist: MainPlaylistController.playlist
+                                MusicQueuePreview {
+                                    id: queuePreview
+                                    source: MainPlaylistController
+                                    // The rows affect the fit test; do not depend on its result.
+                                    active: audioFocusScope.visible && infoCards.wantsCards
                                 }
 
                                 ColumnLayout {
@@ -1901,107 +1849,51 @@ FocusScope {
                                     anchors.margins: VLCStyle.margin_normal
                                     spacing: VLCStyle.margin_xxsmall
 
-                                    Widgets.MenuLabel {
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        text: qsTr("Next in queue")
-                                        font.weight: Font.Bold
-                                        color: centerTheme.fg.primary
+
+                                        Widgets.MenuLabel {
+                                            Layout.fillWidth: true
+                                            text: queueCard.orderedPlayback ? qsTr("Next in queue") : qsTr("Playlist order")
+                                            font.weight: Font.Bold
+                                            color: VLCStyle.playerSurfaces.overlayText
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Widgets.IconToolButton {
+                                            text: VLCIcons.playlist
+                                            description: qsTr("Play Queue")
+                                            onClicked: playlistVisibility.togglePlaylistVisibility()
+                                            AccessibleCompat.id: "audioPreviewPlayQueueButton"
+                                        }
                                     }
                                     Repeater {
-                                        model: queueModel
-                                        delegate: Item {
-                                            id: queueRow
-                                            required property int index
-                                            required property string title
-                                            required property string artist
-                                            required property vlcDuration duration
+                                        model: queuePreview.entries
+                                        delegate: RowLayout {
+                                            required property var modelData
 
-                                            readonly property bool inRange: index >= queueCard.first
-                                                                            && index < queueCard.first + queueCard.shown
-                                            visible: inRange
-                                            property real dragDy: 0
-                                            z: dragDy !== 0 ? 10 : 0
-                                            transform: Translate { y: queueRow.dragDy }
                                             Layout.fillWidth: true
-                                            Layout.preferredHeight: inRange ? rowText.implicitHeight + VLCStyle.margin_xxsmall * 2 : 0
+                                            spacing: VLCStyle.margin_small
 
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                radius: VLCStyle.dp(6, VLCStyle.scale)
-                                                color: centerTheme.fg.primary
-                                                opacity: rowMouse.containsMouse ? 0.12 : 0
+                                            Text {
+                                                text: modelData.title + (modelData.artist ? " — " + modelData.artist : "")
+                                                color: VLCStyle.playerSurfaces.overlayText
+                                                font.pixelSize: VLCStyle.fontSize_normal
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
                                             }
-                                            RowLayout {
-                                                id: rowText
-                                                anchors.fill: parent
-                                                anchors.leftMargin: VLCStyle.margin_xxsmall
-                                                anchors.rightMargin: VLCStyle.margin_xxsmall
-                                                spacing: VLCStyle.margin_small
-                                                Text {
-                                                    text: queueRow.title + (queueRow.artist ? " — " + queueRow.artist : "")
-                                                    color: centerTheme.fg.primary
-                                                    font.pixelSize: VLCStyle.fontSize_normal
-                                                    elide: Text.ElideRight
-                                                    Layout.fillWidth: true
-                                                }
-                                                Text {
-                                                    text: queueRow.duration.formatHMS()
-                                                    color: centerTheme.fg.primary
-                                                    opacity: 0.6
-                                                    font.pixelSize: VLCStyle.fontSize_normal
-                                                }
-                                            }
-                                            MouseArea {
-                                                id: rowMouse
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: VLCStyle.pointerCursor
-                                                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                                // right click removes the track from the queue;
-                                                // dragging a row up or down moves it
-                                                property real pressY: 0
-                                                property bool dragging: false
-                                                property bool wasDrag: false
-                                                // the row itself moves while dragged: measure in the card, not in the row
-                                                function stableY(mouse) { return rowMouse.mapToItem(queueColumn, mouse.x, mouse.y).y }
-                                                readonly property real rowStep: queueRow.height + VLCStyle.margin_xxsmall
-                                                onPressed: (mouse) => { pressY = stableY(mouse); dragging = false; wasDrag = false }
-                                                onPositionChanged: (mouse) => {
-                                                    if (!pressed || !(pressedButtons & Qt.LeftButton))
-                                                        return
-                                                    if (Math.abs(stableY(mouse) - pressY) > VLCStyle.dp(6, VLCStyle.scale))
-                                                        dragging = true
-                                                    if (dragging)
-                                                        queueRow.dragDy = stableY(mouse) - pressY
-                                                }
-                                                onCanceled: { dragging = false; queueRow.dragDy = 0 }
-                                                onReleased: (mouse) => {
-                                                    const wasDragging = dragging
-                                                    // before the row snaps back: mouse is in its moved frame
-                                                    const n = Math.round((stableY(mouse) - pressY) / rowStep)
-                                                    dragging = false
-                                                    wasDrag = wasDragging
-                                                    queueRow.dragDy = 0
-                                                    if (!wasDragging || mouse.button !== Qt.LeftButton)
-                                                        return
-                                                    const target = Math.max(queueCard.cur + 1,
-                                                                            Math.min(MainPlaylistController.count - 1, queueRow.index + n))
-                                                    if (target !== queueRow.index)
-                                                        queueModel.moveItemsPost([queueRow.index], target)
-                                                }
-                                                onClicked: (mouse) => {
-                                                    if (mouse.button === Qt.RightButton)
-                                                        queueModel.removeItems([queueRow.index])
-                                                    else if (!rowMouse.wasDrag)
-                                                        MainPlaylistController.goTo(queueRow.index, true)
-                                                }
+                                            Text {
+                                                text: modelData.duration.formatHMS()
+                                                color: VLCStyle.playerSurfaces.overlayText
+                                                opacity: 0.6
+                                                font.pixelSize: VLCStyle.fontSize_normal
                                             }
                                         }
                                     }
                                     Text {
-                                        visible: queueCard.cur >= MainPlaylistController.count - 1
-                                        text: qsTr("The queue ends here")
-                                        color: centerTheme.fg.primary
+                                        visible: queuePreview.entries.length === 0
+                                        text: MainPlaylistController.empty ? qsTr("The queue is empty") : qsTr("End of playlist order")
+                                        color: VLCStyle.playerSurfaces.overlayText
                                         opacity: 0.6
                                         font.pixelSize: VLCStyle.fontSize_normal
                                     }
@@ -2053,12 +1945,54 @@ FocusScope {
         }
     }
 
+    T.Popup {
+        id: compactDetails
+
+        parent: topBar.trackDetailsAnchor
+        width: Math.max(0, Math.min(VLCStyle.dp(320, VLCStyle.scale),
+                                    rootPlayer.width - 2 * margins))
+        implicitHeight: implicitContentHeight + topPadding + bottomPadding
+        x: parent.width - width
+        y: parent.height + VLCStyle.margin_xsmall
+        margins: VLCStyle.margin_small
+        padding: VLCStyle.margin_normal
+        focus: true
+        modal: true
+        dim: false
+        closePolicy: T.Popup.CloseOnPressOutside
+
+        onAboutToShow: rootPlayer.lockUnlockAutoHide(true)
+        onAboutToHide: rootPlayer.lockUnlockAutoHide(false)
+        onClosed: {
+            if (parent.visible)
+                parent.forceActiveFocus(Qt.PopupFocusReason)
+        }
+
+        background: PlayerSurface {
+            tokens: VLCStyle.playerSurfaces
+            backdrop: VLCStyle.playerBackdrop
+            role: PlayerSurface.CompactPanel
+        }
+        contentItem: TrackDetailsContent { details: rootPlayer._trackDetails }
+
+        Connections {
+            target: topBar.trackDetailsAnchor
+            function onVisibleChanged() {
+                if (!target.visible && compactDetails.visible)
+                    compactDetails.close()
+            }
+        }
+    }
+
     TopBar {
         id: topBar
 
         // Terrikon: the one visualization button, for any music
         showVisualization: true   // a video too: drawn over it
         onVisualizationRequested: (globalPos) => rootPlayer.chooseVisualization(globalPos)
+        showTrackDetails: !MainCtx.hasEmbededVideo && Player.videoTracks.count === 0
+                          && playerSpecializationLoader.item?.showTrackDetails === true
+        onTrackDetailsRequested: compactDetails.open()
 
         anchors.top: parent.top
         anchors.left: parent.left
@@ -2440,25 +2374,25 @@ FocusScope {
 
         visible: opacity > 0 && rootPlayer._heldRate === 0
         opacity: 0
-        Behavior on opacity { NumberAnimation { duration: VLCStyle.duration_short } }
+        Behavior on opacity { NumberAnimation { duration: VLCStyle.playerSurfaces.controlTransition } }
 
         width: osdLabel.implicitWidth + VLCStyle.margin_normal * 2
         height: osdLabel.implicitHeight + VLCStyle.margin_xsmall * 2
         radius: height / 2
-        color: Qt.rgba(0, 0, 0, 0.73 * MainCtx.overlayOpacity)
+        color: VLCStyle.playerSurfaces.noticeFill
 
         Text {
             id: osdLabel
             anchors.centerIn: parent
             text: osdToast.text
-            color: "white"
+            color: VLCStyle.playerSurfaces.overlayText
             font.pixelSize: VLCStyle.fontSize_large
             font.weight: Font.DemiBold
         }
 
         Timer {
             id: osdHideTimer
-            interval: 1200
+            interval: VLCStyle.playerSurfaces.noticeHold
             onTriggered: osdToast.opacity = 0
         }
     }
@@ -2469,17 +2403,11 @@ FocusScope {
     Rectangle {
         id: nextCard
 
-        readonly property int nextIndex: MainPlaylistController.currentIndex + 1
-        readonly property bool atEnd: Player.hasVideoOutput
-                                      && Player.playingState === Player.PLAYING_STATE_PAUSED
-                                      && Player.length.toSeconds() > 0
-                                      && Player.position >= 0.995
-        property string nextTitle: ""
+        readonly property bool atEnd: Player.hasVideoOutput && Player.pausedAtEof
+        readonly property string nextTitle: atEnd ? MainPlaylistController.orderedNextTitle : ""
 
         objectName: "nextCard"
-        // with random order next() does not play index+1, so the name would lie
-        visible: atEnd && MainPlaylistController.hasNext && !MainPlaylistController.random
-                 && nextTitle !== ""
+        visible: nextTitle !== ""
         z: 10
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -2489,24 +2417,7 @@ FocusScope {
         width: Math.min(VLCStyle.dp(360, VLCStyle.scale), rootPlayer.width - VLCStyle.margin_large * 2)
         height: nextColumn.implicitHeight + VLCStyle.margin_normal * 2
         radius: VLCStyle.dp(8, VLCStyle.scale)
-        color: Qt.rgba(0, 0, 0, 0.73 * MainCtx.overlayOpacity)
-
-        PlaylistListModel {
-            id: nextModel
-            playlist: MainPlaylistController.playlist
-        }
-        Repeater {
-            model: nextModel
-            delegate: Item {
-                required property int index
-                required property string title
-                readonly property bool isNext: index === nextCard.nextIndex
-                visible: false
-                onTitleChanged: if (isNext) nextCard.nextTitle = title
-                onIsNextChanged: if (isNext) nextCard.nextTitle = title
-                Component.onCompleted: if (isNext) nextCard.nextTitle = title
-            }
-        }
+        color: VLCStyle.playerSurfaces.noticeFill
 
         Column {
             id: nextColumn
@@ -2566,8 +2477,8 @@ FocusScope {
 
         width: statsColumn.implicitWidth + VLCStyle.margin_normal * 2
         height: statsColumn.implicitHeight + VLCStyle.margin_normal * 2
-        radius: VLCStyle.dp(8, VLCStyle.scale)
-        color: Qt.rgba(0, 0, 0, 0.73 * MainCtx.overlayOpacity)
+        radius: VLCStyle.playerSurfaces.compactRadius
+        color: VLCStyle.playerSurfaces.secondaryNoticeFill
 
         Column {
             id: statsColumn
@@ -2582,14 +2493,14 @@ FocusScope {
                     Text {
                         width: VLCStyle.dp(110, VLCStyle.scale)
                         text: modelData[0]
-                        color: Qt.rgba(1, 1, 1, 0.65)
+                        color: VLCStyle.playerSurfaces.overlaySecondaryText
                         font.pixelSize: VLCStyle.fontSize_normal
                     }
                     Text {
                         width: VLCStyle.dp(90, VLCStyle.scale)
                         horizontalAlignment: Text.AlignRight
                         text: modelData[1]
-                        color: "white"
+                        color: VLCStyle.playerSurfaces.overlayText
                         font.pixelSize: VLCStyle.fontSize_normal
                         font.weight: Font.DemiBold
                     }
@@ -2632,12 +2543,12 @@ FocusScope {
 
         visible: opacity > 0 && rootPlayer._heldRate === 0
         opacity: 0
-        Behavior on opacity { NumberAnimation { duration: VLCStyle.duration_short } }
+        Behavior on opacity { NumberAnimation { duration: VLCStyle.playerSurfaces.controlTransition } }
 
         width: seekHintRow.implicitWidth + VLCStyle.margin_normal * 2
         height: seekHintRow.implicitHeight + VLCStyle.margin_small * 2
         radius: height / 2
-        color: Qt.rgba(0, 0, 0, 0.5 * MainCtx.overlayOpacity)
+        color: VLCStyle.playerSurfaces.gestureFill
 
         Row {
             id: seekHintRow
@@ -2657,7 +2568,7 @@ FocusScope {
                     Text {
                         required property int index
                         text: seekHint.forward ? "\u25B8" : "\u25C2"
-                        color: "white"
+                        color: VLCStyle.playerSurfaces.overlayText
                         font.pixelSize: VLCStyle.fontSize_xlarge * 1.5
                         opacity: 0.25 + 0.75 * Math.max(0, 1 - Math.abs(seekHint.phase - index))
                     }
@@ -2667,7 +2578,7 @@ FocusScope {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: seekHint._amount(seekHint.total)
-                color: "white"
+                color: VLCStyle.playerSurfaces.overlayText
                 font.pixelSize: VLCStyle.fontSize_large
                 font.weight: Font.DemiBold
             }
@@ -2679,12 +2590,12 @@ FocusScope {
             property: "phase"
             from: -0.5
             to: 3
-            duration: 520
+            duration: VLCStyle.playerSurfaces.gestureSweep
         }
 
         Timer {
             id: seekHintTimer
-            interval: 900
+            interval: VLCStyle.playerSurfaces.gestureHold
             onTriggered: seekHint.opacity = 0
         }
     }
@@ -2742,13 +2653,13 @@ FocusScope {
         width: speedLabel.implicitWidth + VLCStyle.margin_normal * 2
         height: speedLabel.implicitHeight + VLCStyle.margin_xsmall * 2
         radius: height / 2
-        color: Qt.rgba(0, 0, 0, 0.73 * MainCtx.overlayOpacity)
+        color: VLCStyle.playerSurfaces.noticeFill
 
         Text {
             id: speedLabel
             anchors.centerIn: parent
             text: "2×  ▶▶"
-            color: "white"
+            color: VLCStyle.playerSurfaces.overlayText
             font.pixelSize: VLCStyle.fontSize_large
             font.weight: Font.DemiBold
         }
@@ -2789,14 +2700,14 @@ FocusScope {
             width: VLCStyle.dp(56, VLCStyle.scale)
             height: width
             radius: width / 2
-            color: Qt.rgba(0, 0, 0, 0.45)
+            color: VLCStyle.playerSurfaces.mediaControlFill
             opacity: zone._hot ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: VLCStyle.duration_short } }
+            Behavior on opacity { NumberAnimation { duration: VLCStyle.playerSurfaces.controlTransition } }
 
             Text {
                 anchors.centerIn: parent
                 text: zone.forward ? VLCIcons.next : VLCIcons.previous
-                color: "white"
+                color: VLCStyle.playerSurfaces.overlayText
                 font.family: VLCIcons.fontFamily
                 font.pixelSize: VLCStyle.icon_normal
             }

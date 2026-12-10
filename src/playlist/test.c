@@ -25,6 +25,7 @@
 #endif
 
 #include <stdio.h>
+#include "control.h"
 #include "item.h"
 #include "playlist.h"
 #include "preparse.h"
@@ -947,6 +948,41 @@ test_playback_repeat_changed_callbacks(void)
 }
 
 static void
+test_repeat_updates_next_media(void)
+{
+    vlc_playlist_t *playlist = vlc_playlist_New(NULL, VLC_PLAYLIST_PREPARSING_DISABLED, 0, 0);
+    assert(playlist);
+
+    input_item_t *media[2];
+    CreateDummyMediaArray(media, 2);
+    assert(vlc_playlist_Append(playlist, media, 2) == VLC_SUCCESS);
+    assert(vlc_playlist_GoTo(playlist, 1) == VLC_SUCCESS);
+    /* The mock player does not emit the current-media change callback. */
+    vlc_playlist_UpdateNextMedia(playlist);
+
+    vlc_player_t *player = vlc_playlist_GetPlayer(playlist);
+    assert(!vlc_playlist_HasNext(playlist));
+    assert(vlc_player_GetNextMedia(player) == NULL);
+
+    vlc_playlist_SetPlaybackRepeat(playlist, VLC_PLAYLIST_PLAYBACK_REPEAT_CURRENT);
+    assert(!vlc_playlist_HasNext(playlist));
+    assert(vlc_player_GetNextMedia(player) == media[1]);
+
+    vlc_playlist_SetMediaStoppedAction(playlist, VLC_PLAYLIST_MEDIA_STOPPED_STOP);
+    vlc_playlist_SetPlaybackRepeat(playlist, VLC_PLAYLIST_PLAYBACK_REPEAT_ALL);
+    assert(vlc_player_GetNextMedia(player) == NULL);
+
+    vlc_playlist_SetMediaStoppedAction(playlist, VLC_PLAYLIST_MEDIA_STOPPED_CONTINUE);
+    assert(vlc_player_GetNextMedia(player) == media[0]);
+
+    vlc_playlist_SetPlaybackRepeat(playlist, VLC_PLAYLIST_PLAYBACK_REPEAT_NONE);
+    assert(vlc_player_GetNextMedia(player) == NULL);
+
+    DestroyMediaArray(media, 2);
+    vlc_playlist_Delete(playlist);
+}
+
+static void
 test_playback_order_changed_callbacks(void)
 {
     vlc_playlist_t *playlist = vlc_playlist_New(NULL, VLC_PLAYLIST_PREPARSING_DISABLED, 0, 0);
@@ -1783,6 +1819,56 @@ test_request_move_adapt(void)
 }
 
 static void
+test_restore_order_with_duplicate_media(void)
+{
+    vlc_playlist_t *playlist = vlc_playlist_New(NULL, VLC_PLAYLIST_PREPARSING_DISABLED, 0, 0);
+    assert(playlist);
+
+    input_item_t *media[3];
+    CreateDummyMediaArray(media, 3);
+    input_item_t *initial[] = { media[2], media[1], media[0], media[2] };
+    assert(vlc_playlist_Append(playlist, initial, ARRAY_SIZE(initial)) == VLC_SUCCESS);
+    vlc_playlist_item_t *first = vlc_playlist_Get(playlist, 0);
+    vlc_playlist_item_t *current = vlc_playlist_Get(playlist, 1);
+    vlc_playlist_item_t *earlier = vlc_playlist_Get(playlist, 2);
+    vlc_playlist_item_t *duplicate = vlc_playlist_Get(playlist, 3);
+    assert(vlc_playlist_item_GetId(first) != vlc_playlist_item_GetId(duplicate));
+    assert(vlc_playlist_GoTo(playlist, 1) == VLC_SUCCESS);
+
+    struct vlc_playlist_sort_criterion title = {
+        VLC_PLAYLIST_SORT_KEY_TITLE, VLC_PLAYLIST_SORT_ORDER_ASCENDING,
+    };
+    assert(vlc_playlist_Sort(playlist, &title, 1) == VLC_SUCCESS);
+    ssize_t removed = vlc_playlist_IndexOf(playlist, first);
+    assert(removed >= 0);
+    vlc_playlist_RemoveOne(playlist, removed);
+    assert(vlc_playlist_AppendOne(playlist, media[2]) == VLC_SUCCESS);
+    vlc_playlist_item_t *added = vlc_playlist_Get(playlist, 3);
+
+    size_t invalid[] = { 0, 1, 1, 3 };
+    assert(vlc_playlist_Reorder(playlist, invalid, ARRAY_SIZE(invalid)) == VLC_EINVAL);
+    assert(vlc_playlist_Get(playlist, 0) == earlier);
+    assert(vlc_playlist_Get(playlist, 3) == added);
+
+    size_t order[] = {
+        vlc_playlist_IndexOf(playlist, current),
+        vlc_playlist_IndexOf(playlist, earlier),
+        vlc_playlist_IndexOf(playlist, duplicate),
+        vlc_playlist_IndexOf(playlist, added),
+    };
+    assert(vlc_playlist_Reorder(playlist, order, ARRAY_SIZE(order)) == VLC_SUCCESS);
+    assert(vlc_playlist_Get(playlist, 0) == current);
+    assert(vlc_playlist_Get(playlist, 1) == earlier);
+    assert(vlc_playlist_Get(playlist, 2) == duplicate);
+    assert(vlc_playlist_Get(playlist, 3) == added);
+    assert(vlc_playlist_GetCurrentIndex(playlist) == 0);
+    assert(vlc_player_GetNextMedia(vlc_playlist_GetPlayer(playlist)) == media[0]);
+
+    DestroyMediaArray(media, 3);
+    vlc_playlist_Delete(playlist);
+}
+
+static void
 test_request_move_to_end_adapt(void)
 {
     vlc_playlist_t *playlist = vlc_playlist_New(NULL, VLC_PLAYLIST_PREPARSING_DISABLED, 0, 0);
@@ -2438,6 +2524,7 @@ int main(void)
     test_items_removed_callbacks();
     test_items_reset_callbacks();
     test_playback_repeat_changed_callbacks();
+    test_repeat_updates_next_media();
     test_playback_order_changed_callbacks();
     test_callbacks_on_add_listener();
     test_index_of();
@@ -2452,6 +2539,7 @@ int main(void)
     test_request_move_without_hint();
     test_request_move_adapt();
     test_request_move_to_end_adapt();
+    test_restore_order_with_duplicate_media();
     test_request_goto_with_matching_hint();
     test_request_goto_without_hint();
     test_request_goto_adapt();

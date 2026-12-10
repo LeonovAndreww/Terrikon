@@ -55,6 +55,7 @@ test_pause(struct ctx *ctx)
     player_start(ctx);
 
     wait_state(ctx, VLC_PLAYER_STATE_PAUSED);
+    assert(!vlc_player_IsPausedAtEof(player));
 
     {
         vec_on_position_changed *vec = &ctx->report.on_position_changed;

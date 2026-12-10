@@ -44,9 +44,18 @@ the size shown beforehand next to the size made.
 
 ## Driving the interface (automation)
 
-Started with `TERRIKON_AUTOMATION=<port>` in the environment (Start-Tk uses
+Started with `TERRIKON_AUTOMATION=<port>` and a random hex
+`TERRIKON_AUTOMATION_TOKEN` in the environment (Start-Tk generates one and uses
 4213), Terrikon listens on 127.0.0.1 for one command per line and answers
 one line of JSON: `items`, `at X Y`, `hover`, `click`, `wheel`, `key`, `type`,
 `get`/`set`/`props`, `eval`, `grab`, `player`, `widgets`, `windows`; `help`
 lists them. `Send-TkUi` in tk.psm1 sends them. Pointer, clicks and keys go to
 Qt itself, so hovering works without taking the desktop's mouse.
+
+## Continue Watching (Linux)
+
+Run `test/terrikon/check_continue_watching.sh /path/to/meson-build` with Qt,
+medialibrary, the external preparser, FFmpeg, and the Qt development packages
+available. The smoke test uses a disposable profile with a synthetic video.
+It checks Cancel, Save, persistence across fresh processes, both list and
+grid layouts, and preservation of the saved playback position.

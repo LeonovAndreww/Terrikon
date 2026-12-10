@@ -502,6 +502,20 @@ else
 fi
 cd ../..
 
+# qmake must check the target SDK, not the Qt installation running the tools.
+# A prebuilt SDK can predate Terrikon's Qt Network and Schannel requirements.
+if [ -z "$DISABLEGUI" ]; then
+    qt_bin="$PWD/contrib/$CONTRIB_PREFIX/bin"
+    if ! python3 "$VLC_ROOT_PATH/modules/gui/qt/scripts/static_dirs.py" \
+        --qmake "$qt_bin/qmake6" --qtconf "$qt_bin/target_qt.conf" \
+        --pro "$VLC_ROOT_PATH/modules/gui/qt/qt6.pro" \
+        --builddir "$PWD/contrib/contrib-$SHORTARCH/qt-sdk-check" --libs >/dev/null; then
+        echo "The Windows target Qt SDK must provide Qt Network and Schannel." >&2
+        echo "Use a compatible contrib archive or rebuild contribs in a clean build directory without -p." >&2
+        exit 1
+    fi
+fi
+
 # configuration matching configure.sh (goom is called goom2, theora is theoradec+theoraenc)
 MCONFIGFLAGS="-Dlua=enabled -Dflac=enabled -Dtheoradec=enabled -Dtheoraenc=enabled \
     -Davcodec=enabled -Dmerge-ffmpeg=true \

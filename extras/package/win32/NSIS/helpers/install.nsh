@@ -1,8 +1,19 @@
+; Never report a successful silent update after a failed payload write.
+!macro RequireUpdateWrite
+  ${If} $PerformUpdate == 1
+  ${AndIf} ${Errors}
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+!macroend
+
 ;;;;;;;;;;;;;;;
 ; 4. Logging  ;
 ;;;;;;;;;;;;;;;
 !macro OpenUninstallLog
+  ClearErrors
   FileOpen $UninstallLog "$INSTDIR\uninstall.log" a
+  !insertmacro RequireUpdateWrite
   FileSeek $UninstallLog 0 END
 !macroend
 
@@ -15,7 +26,9 @@
 ; 5. Installations ;
 ;;;;;;;;;;;;;;;;;;;;
 !macro InstallFile FILEREGEX
+  ClearErrors
   File "${FILEREGEX}"
+  !insertmacro RequireUpdateWrite
   !define Index 'Line${__LINE__}'
   FindFirst $0 $1 "$INSTDIR\${FILEREGEX}"
   StrCmp $0 "" "${Index}-End"
@@ -30,16 +43,20 @@
 !macroend
 
 !macro InstallFolder FOLDER
+  ClearErrors
   SetOutPath "$INSTDIR\${FOLDER}"
   File /r /x "*.pdb" /x "*.dll.a" "${FOLDER}\*.*"
+  !insertmacro RequireUpdateWrite
   SetOutPath "$INSTDIR"
   Push "${FOLDER}"
   Call InstallFolderInternal
 !macroend
 
 !macro InstallFolderOptional FOLDER
+  ClearErrors
   SetOutPath "$INSTDIR\${FOLDER}"
   File /nonfatal /r /x "*.pdb" /x "*.dll.a" "${FOLDER}\*.*"
+  !insertmacro RequireUpdateWrite
   SetOutPath "$INSTDIR"
   Push "${FOLDER}"
   Call InstallFolderInternal

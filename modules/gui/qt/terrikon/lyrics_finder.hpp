@@ -24,6 +24,7 @@
 
 #include "qt.hpp"
 
+#include <atomic>
 #include <memory>
 
 namespace terrikon {
@@ -75,10 +76,8 @@ private:
     void setState(State state);
     void apply(const QString &url, const QByteArray &raw);
 
-    /* Searches running on threads of their own use the VLC interface
-     * object; it must outlive them (see ~LyricsFinder) */
-    struct Running;
-    std::shared_ptr<Running> m_running;
+    void cancelSearch();
+    std::shared_ptr<std::atomic<bool>> m_cancel;
 
     qt_intf_t *m_intf;
     State m_state = Idle;

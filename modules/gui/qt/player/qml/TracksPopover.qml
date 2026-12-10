@@ -48,12 +48,12 @@ T.Popup {
     // Terrikon: menus open and close with a short movement
     enter: Transition {
         ParallelAnimation {
-            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: 150; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: VLCStyle.playerSurfaces.popoverEnter; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: VLCStyle.playerSurfaces.popoverStartScale; to: 1; duration: VLCStyle.playerSurfaces.popoverEnter; easing.type: Easing.OutCubic }
         }
     }
     exit: Transition {
-        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 110; easing.type: Easing.InCubic }
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: VLCStyle.playerSurfaces.popoverExit; easing.type: Easing.InCubic }
     }
 
     // The synchronization page needs more room than the lists
@@ -88,10 +88,9 @@ T.Popup {
     Connections { target: Player.audioTracks; function onDataChanged() { root._revision++ } }
 
 
-    background: Rectangle {
-        radius: VLCStyle.dp(10, VLCStyle.scale)
-        color: Qt.rgba(0.09, 0.09, 0.09, 0.94 * MainCtx.panelOpacity)   // a panel, as the clip one
-        border.color: Qt.rgba(1, 1, 1, 0.1)
+    background: PlayerSurface {
+        tokens: VLCStyle.playerSurfaces
+        backdrop: VLCStyle.playerBackdrop
     }
 
     // One row of a list: a check (or nothing), the label, the value, and
