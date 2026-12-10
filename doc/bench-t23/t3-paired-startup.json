@@ -1,0 +1,117 @@
+{
+  "plugin_sha256": [
+    "5a3f883c264cc2185c1aabd3e461d4149095c1641e1c0bb347873f5c09c6104b",
+    "19082989c33e02c8f4058ce2233b6e94a51ed923b6710f490bcdc090d8c8a10d"
+  ],
+  "order": "AB/BA",
+  "runs": [
+    {
+      "without": {
+        "elapsed_ms": 1030.561,
+        "cpu_ms": 250.0,
+        "pss_kib": 68584
+      },
+      "with": {
+        "elapsed_ms": 563.701,
+        "cpu_ms": 130.0,
+        "pss_kib": 69276
+      }
+    },
+    {
+      "with": {
+        "elapsed_ms": 563.895,
+        "cpu_ms": 120.0,
+        "pss_kib": 69068
+      },
+      "without": {
+        "elapsed_ms": 992.686,
+        "cpu_ms": 410.0,
+        "pss_kib": 67836
+      }
+    },
+    {
+      "without": {
+        "elapsed_ms": 730.356,
+        "cpu_ms": 240.0,
+        "pss_kib": 68168
+      },
+      "with": {
+        "elapsed_ms": 644.53,
+        "cpu_ms": 130.0,
+        "pss_kib": 69356
+      }
+    },
+    {
+      "with": {
+        "elapsed_ms": 865.438,
+        "cpu_ms": 190.0,
+        "pss_kib": 69380
+      },
+      "without": {
+        "elapsed_ms": 648.296,
+        "cpu_ms": 220.0,
+        "pss_kib": 68236
+      }
+    },
+    {
+      "without": {
+        "elapsed_ms": 644.224,
+        "cpu_ms": 190.0,
+        "pss_kib": 67832
+      },
+      "with": {
+        "elapsed_ms": 838.583,
+        "cpu_ms": 180.0,
+        "pss_kib": 69328
+      }
+    },
+    {
+      "with": {
+        "elapsed_ms": 564.061,
+        "cpu_ms": 130.0,
+        "pss_kib": 69316
+      },
+      "without": {
+        "elapsed_ms": 644.095,
+        "cpu_ms": 190.0,
+        "pss_kib": 68464
+      }
+    },
+    {
+      "without": {
+        "elapsed_ms": 846.875,
+        "cpu_ms": 300.0,
+        "pss_kib": 67812
+      },
+      "with": {
+        "elapsed_ms": 563.431,
+        "cpu_ms": 150.0,
+        "pss_kib": 69368
+      }
+    },
+    {
+      "with": {
+        "elapsed_ms": 563.54,
+        "cpu_ms": 110.0,
+        "pss_kib": 69260
+      },
+      "without": {
+        "elapsed_ms": 814.904,
+        "cpu_ms": 400.0,
+        "pss_kib": 68004
+      }
+    },
+    {
+      "without": {
+        "elapsed_ms": 647.757,
+        "cpu_ms": 200.0,
+        "pss_kib": 67964
+      },
+      "with": {
+        "elapsed_ms": 565.284,
+        "cpu_ms": 130.0,
+        "pss_kib": 69332
+      }
+    }
+  ]
+}
