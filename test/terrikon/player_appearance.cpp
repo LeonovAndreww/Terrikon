@@ -9,12 +9,18 @@ void libvlc_InternalCleanup(libvlc_int_t *);
 void libvlc_InternalDestroy(libvlc_int_t *);
 }
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QColorDialog>
 #include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QLineEdit>
+#include <QMessageBox>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QPushButton>
@@ -22,6 +28,7 @@ void libvlc_InternalDestroy(libvlc_int_t *);
 #include <QQuickWindow>
 #include <QSpinBox>
 #include <QTimer>
+#include <QTemporaryDir>
 
 #include <algorithm>
 #include <cassert>
@@ -81,6 +88,77 @@ void chooseColor(QPushButton *button, const QColor &color, bool accept = true)
     button->click();
 }
 
+QString duplicateStyle(QWidget *prefs, QComboBox *preset, const QDir &output)
+{
+    preset->setCurrentIndex(preset->findData(QStringLiteral("layered")));
+    auto *copy = prefs->findChild<QAction *>("duplicatePlayerStyle");
+    assert(copy);
+    QTimer::singleShot(0, [output] {
+        for (auto *widget : QApplication::topLevelWidgets())
+        {
+            if (!widget->isVisible())
+                continue;
+            auto *name = widget->findChild<QLineEdit *>("playerStyleName");
+            auto *buttons = widget->findChild<QDialogButtonBox *>();
+            if (!name || !buttons)
+                continue;
+            name->setText(QStringLiteral("Night field sample"));
+            assert(widget->grab().save(output.filePath("appearance-style-editor.png")));
+            auto *save = buttons->button(QDialogButtonBox::Save);
+            assert(save && save->isEnabled());
+            save->click();
+            return;
+        }
+        qFatal("Style editor did not open");
+    });
+    copy->trigger();
+    const auto id = preset->currentData().toString();
+    assert(id.startsWith("user-"));
+    return id;
+}
+
+void selectStyleFile(QAction *action, const QString &path)
+{
+    assert(action);
+    QTimer::singleShot(0, [path] {
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (auto *dialog = qobject_cast<QFileDialog *>(widget); dialog && dialog->isVisible())
+            {
+                dialog->selectFile(path);
+                assert(QMetaObject::invokeMethod(dialog, "accept"));
+                return;
+            }
+        qFatal("Style file dialog did not open");
+    });
+    action->trigger();
+}
+
+void roundTripStyle(QWidget *prefs, QComboBox *preset, const QString &original)
+{
+    QTemporaryDir output;
+    assert(output.isValid());
+    const auto path = QDir(output.path()).filePath(QStringLiteral("appearance-export.json"));
+    selectStyleFile(prefs->findChild<QAction *>("exportPlayerStyle"), path);
+    assert(QFileInfo(path).size() > 0);
+    selectStyleFile(prefs->findChild<QAction *>("importPlayerStyle"), path);
+    const auto imported = preset->currentData().toString();
+    assert(imported.startsWith("user-") && imported != original);
+    auto *remove = prefs->findChild<QAction *>("removePlayerStyle");
+    assert(remove);
+    QTimer::singleShot(0, [] {
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (auto *box = qobject_cast<QMessageBox *>(widget); box && box->isVisible())
+            {
+                box->button(QMessageBox::Yes)->click();
+                return;
+            }
+        qFatal("Delete confirmation did not open");
+    });
+    remove->trigger();
+    assert(preset->findData(imported) == -1);
+    preset->setCurrentIndex(preset->findData(original));
+}
+
 void exercise(const QDir &output, bool restart)
 {
     QQmlEngine *engine = nullptr;
@@ -135,7 +213,8 @@ void exercise(const QDir &output, bool restart)
 
     if (restart)
     {
-        assert(material() == "layered" && strength() == 64 && !reduce() && !blur());
+        assert(material().startsWith("user-") && strength() == 64 && !reduce() && !blur());
+        assert(ctx->property("playerSurfaceStyle").toMap().value("fallback").value<QColor>() == QColor("#262a38"));
         assert(scheme->property("current").toString() == "Night");
         assert(accent() == "#263467");
         verifyAccent(QColor("#263467"));
@@ -198,7 +277,7 @@ void exercise(const QDir &output, bool restart)
         chooseColor(accentButton, QColor("#f02030"), false);
         assert(accent() == chosen.name());
         assert(amount->minimum() == 0 && amount->maximum() == 100);
-        assert(preset->count() == 5);
+        assert(preset->count() >= 5);
         preset->setCurrentIndex(preset->findData(QString::fromLatin1(save ? "layered" : "fluid")));
         amount->setValue(save ? 64 : 38);
         assert(material() == (save ? "layered" : "fluid") && strength() == (save ? 64 : 38));
@@ -214,10 +293,15 @@ void exercise(const QDir &output, bool restart)
             schemePicker->setCurrentIndex(night);
             glass->setChecked(false);
             assert(!blur());
+            const auto custom = duplicateStyle(prefs, preset, output);
+            assert(material() == custom);
+            roundTripStyle(prefs, preset, custom);
+            assert(material() == custom);
+            assert(ctx->property("playerSurfaceStyle").toMap().value("fallback").value<QColor>() == QColor("#262a38"));
             auto *group = prefs->findChild<QWidget *>("playerAppearanceBox");
             assert(group && group->grab().save(output.filePath("appearance-accent-night.png")));
             assert(QMetaObject::invokeMethod(prefs, "save"));
-            assert(material() == "layered" && strength() == 64 && !reduce() && !blur());
+            assert(material() == custom && strength() == 64 && !reduce() && !blur());
             assert(accent() == chosen.name());
             verifyAccent(chosen);
         }
@@ -241,7 +325,7 @@ int main(int argc, char **argv)
     assert(argc == 3);
     const char *options[] = {
         "terrikon", "--no-ignore-config", "--no-auto-preparse", "--aout=adummy", "--no-media-library",
-        "--no-qt-updates-notif", "--no-qt-system-tray", "--no-qt-privacy-ask",
+        "--no-qt-system-tray", "--no-qt-privacy-ask",
         "--qt-compositor=dummy", "--no-plugins-cache", nullptr,
     };
     auto *vlc = libvlc_InternalCreate();

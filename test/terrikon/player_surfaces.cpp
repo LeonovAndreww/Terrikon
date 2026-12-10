@@ -1,3 +1,4 @@
+#include "player_style_fixture.hpp"
 #include <QColor>
 #include <QDir>
 #include <QGuiApplication>
@@ -33,9 +34,11 @@ static void checkControls(QQuickItem *root, QObject *tokens)
     const auto color = [tokens](const char *name) {
         return tokens->property(name).value<QColor>();
     };
-    for (const char *preset : {"classic", "mono", "frosted", "fluid", "layered"})
+    const auto styles = root->property("styleCatalog").toMap();
+    for (auto it = styles.cbegin(); it != styles.cend(); ++it)
     {
-        assert(root->setProperty("preset", QString::fromLatin1(preset)));
+        const auto &preset = it.key();
+        assert(root->setProperty("preset", preset));
         for (int level : {0, 1})
         {
             assert(tokens->setProperty("transparency", level));
@@ -43,7 +46,7 @@ static void checkControls(QQuickItem *root, QObject *tokens)
             const auto hover = color("mediaControlHoverFill");
             assert(idle != hover);
             assert(near(idle.alphaF(), hover.alphaF()));
-            if (level == 0 || QString::fromLatin1(preset) != "classic")
+            if (level == 0 || preset != "classic")
                 assert(near(idle.alphaF(), 1));
             assert((luminance(color("overlayText")) + 0.05)
                    / (luminance(overWhite(hover)) + 0.05) >= 4.5);
@@ -76,6 +79,7 @@ int main(int argc, char **argv)
         {
             QQuickView view;
             view.setInitialProperties({{QStringLiteral("bright"), bright},
+                                       {QStringLiteral("styleCatalog"), playerStyleFixture(argv[1])},
                                        {QStringLiteral("preset"),
                                         mono ? QStringLiteral("mono") : QStringLiteral("classic")}});
             view.setSource(QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1])));

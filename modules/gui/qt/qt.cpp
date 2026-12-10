@@ -321,11 +321,6 @@ static void ShowDialog   ( intf_thread_t *, int, int, intf_dialog_args_t * );
 #define PANEL_OPACITY_LONGTEXT N_( "How opaque the menus of the player, the queue and the clip panel are." )
 #define WAVEFORM_STYLE_TEXT N_( "Sound waves along the seek bar" )
 #define WAVEFORM_STYLE_LONGTEXT N_( "How the sound of the playing audio tracks is drawn along the seek bar." )
-static const char *const player_surface_texts[] = {
-    N_("Classic"), N_("Mono"), N_("Frosted"), N_("Fluid"), N_("Layered"),
-};
-static_assert(ARRAY_SIZE(playerSurfacePresetValues) == ARRAY_SIZE(player_surface_texts));
-
 static const char *const waveform_style_values[] = { "curve", "bars", "mirror", "split" };
 static const char *const waveform_style_texts[] = {
     N_("Smooth line"), N_("Thin columns"), N_("Mirrored"),
@@ -506,7 +501,6 @@ vlc_module_begin ()
 
     add_string( "qt-player-surface-preset", "classic", N_("Player appearance"),
                 N_("Choose the material for the player panels and overlays.") )
-        change_string_list( playerSurfacePresetValues, player_surface_texts )
     add_integer_with_range( "qt-player-transparency", 100, 0, 100,
         N_("Player transparency"), N_("Amount of the preset's transparency to use (0: opaque).") )
     add_bool( "qt-player-reduce-transparency", false, N_("Reduce player transparency"),

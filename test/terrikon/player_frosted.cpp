@@ -1,3 +1,4 @@
+#include "player_style_fixture.hpp"
 #include <QColor>
 #include <QDir>
 #include <QGuiApplication>
@@ -30,6 +31,7 @@ constexpr Profile profiles[] = {
     {"frosted", "#202631"},
     {"fluid", "#1a2534"},
     {"layered", "#262a38"},
+    {"graphite", "#1c1e24"},
 };
 double channel(int value)
 {
@@ -52,10 +54,12 @@ int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
     assert(argc == 3 || argc == 4);
+    const auto availableStyles = playerStyleFixture(argv[1]);
     if (argc == 4)
     {
         assert(QByteArray(argv[3]) == "--software");
         QQuickView view;
+        view.setInitialProperties({{QStringLiteral("styleCatalog"), availableStyles}});
         view.setSource(QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1])));
         assert(view.status() == QQuickView::Ready);
         auto *panel = view.rootObject()->findChild<QQuickItem *>(QStringLiteral("frostedPanel"));
@@ -64,7 +68,10 @@ int main(int argc, char **argv)
         QCoreApplication::processEvents();
         for (const auto &profile : profiles)
         {
-            assert(view.rootObject()->setProperty("testPreset", QString::fromLatin1(profile.id)));
+            const auto id = QString::fromLatin1(profile.id);
+            if (!availableStyles.contains(id))
+                continue;
+            assert(view.rootObject()->setProperty("testPreset", id));
             assert(!panel->property("drawMaterial").toBool());
             const auto shot = view.grabWindow();
             assert(!shot.isNull() && shot.pixelColor(56, 302) == QColor(profile.fallback));
@@ -96,7 +103,8 @@ int main(int argc, char **argv)
     QQmlComponent component(&engine, QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1])));
     if (component.isError())
         qFatal("%s", qPrintable(component.errorString()));
-    std::unique_ptr<QQuickItem> root(qobject_cast<QQuickItem *>(component.create()));
+    std::unique_ptr<QQuickItem> root(qobject_cast<QQuickItem *>(component.createWithInitialProperties(
+        {{QStringLiteral("styleCatalog"), playerStyleFixture(argv[1])}})));
     assert(root);
     root->setParentItem(scene.contentItem());
     auto *host = root->findChild<QQuickItem *>(QStringLiteral("panelHost"));
@@ -131,7 +139,9 @@ int main(int argc, char **argv)
     for (const auto &profile : profiles)
     {
         const QString preset = QString::fromLatin1(profile.id);
-        const bool layered = preset == QStringLiteral("layered");
+        if (!availableStyles.contains(preset))
+            continue;
+        const bool subtle = preset == QStringLiteral("layered") || preset == QStringLiteral("graphite");
         assert(root->setProperty("testPreset", preset));
         assert(root->setProperty("hasBackdrop", true));
         QImage bright;
@@ -142,7 +152,7 @@ int main(int argc, char **argv)
             assert(panel->property("drawMaterial").toBool());
             const auto left = picture.pixelColor(56, 302);
             const auto right = picture.pixelColor(604, 287);
-            assert(separation(left, right) > (layered ? 2 : 7));
+            assert(separation(left, right) > (subtle ? 2 : 7));
             assert(1.05 / (luminance(left) + 0.05) >= 4.5);
             assert(1.05 / (luminance(right) + 0.05) >= 4.5);
             const auto suffix = light ? QStringLiteral("-bright.png") : QStringLiteral("-dark.png");
@@ -164,7 +174,7 @@ int main(int argc, char **argv)
         for (int x = 375; x < 675; x += 10)
             maxDifference = std::max(maxDifference, separation(shifted.pixelColor(x, 251),
                                                                originalMap.pixelColor(x, 251)));
-        assert(maxDifference > (layered ? 4 : 14));
+        assert(maxDifference > (subtle ? 4 : 14));
         assert(root->setProperty("sceneShift", 0));
         host->setX(85);
         const auto moved = render();

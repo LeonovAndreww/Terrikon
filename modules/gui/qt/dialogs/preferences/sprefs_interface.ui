@@ -547,7 +547,22 @@ with no client-side decoration.</string>
        </widget>
       </item>
       <item row="1" column="1">
-       <widget class="QComboBox" name="playerSurfacePresetCombo"/>
+       <layout class="QHBoxLayout" name="playerStylePickerLayout">
+        <item>
+         <widget class="QComboBox" name="playerSurfacePresetCombo">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+            <horstretch>1</horstretch><verstretch>0</verstretch>
+           </sizepolicy>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="playerStyleMenu">
+          <property name="text"><string>Manage styles…</string></property>
+         </widget>
+        </item>
+       </layout>
       </item>
       <item row="2" column="0">
        <widget class="QLabel" name="playerTransparencyLabel">
@@ -589,6 +604,11 @@ with no client-side decoration.</string>
          </widget>
         </item>
        </layout>
+      </item>
+      <item row="6" column="0" colspan="2">
+       <widget class="QPushButton" name="playerStyleErrors">
+        <property name="text"><string>Some styles could not be loaded. Show details…</string></property>
+       </widget>
       </item>
      </layout>
     </widget>
@@ -829,6 +849,8 @@ with no client-side decoration.</string>
   <tabstop>skinBrowse</tabstop>
   <tabstop>colorSchemeComboBox</tabstop>
   <tabstop>playerSurfacePresetCombo</tabstop>
+  <tabstop>playerStyleMenu</tabstop>
+  <tabstop>playerStyleErrors</tabstop>
   <tabstop>playerTransparencySpin</tabstop>
   <tabstop>playerBlurCheck</tabstop>
   <tabstop>playerReduceTransparencyCheck</tabstop>

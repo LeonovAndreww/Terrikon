@@ -25,6 +25,7 @@
 #define QVLC_MAIN_INTERFACE_H_
 
 #include "qt.hpp"
+#include "terrikon/player_styles.hpp"
 
 #include <QtQuick/QQuickView>
 #include <QApplication>
@@ -152,6 +153,7 @@ class MainCtx : public QObject
     Q_PROPERTY(bool smoothScroll READ smoothScroll NOTIFY smoothScrollChanged FINAL)
     Q_PROPERTY(bool glassEffects READ glassEffects NOTIFY playerAppearanceChanged FINAL)
     Q_PROPERTY(QString playerSurfacePreset READ playerSurfacePreset NOTIFY playerAppearanceChanged FINAL)
+    Q_PROPERTY(QVariantMap playerSurfaceStyle READ playerSurfaceStyle NOTIFY playerAppearanceChanged FINAL)
     Q_PROPERTY(int playerTransparency READ playerTransparency NOTIFY playerAppearanceChanged FINAL)
     Q_PROPERTY(bool playerReduceTransparency READ playerReduceTransparency NOTIFY playerAppearanceChanged FINAL)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY accentColorChanged FINAL)
@@ -211,7 +213,10 @@ public:
     inline vlc_preparser_t *getNetworkPreparser() const { return m_network_preparser; };
     bool smoothScroll() const { return m_smoothScroll; }
     bool glassEffects() const;
-    QString playerSurfacePreset() const { return playerAppearance().preset; }
+    QString playerSurfacePreset() const { return m_playerStyles.style(playerAppearance().preset).id; }
+    QVariantMap playerSurfaceStyle() const { return m_playerStyles.style(playerSurfacePreset()).style.tokens(); }
+    Terrikon::PlayerStyles &playerStyles() { return m_playerStyles; }
+    void playerStylesEdited() { emit playerAppearanceChanged(); }
     int playerTransparency() const { return playerAppearance().transparency; }
     bool playerReduceTransparency() const { return playerAppearance().reduceTransparency; }
 
@@ -579,6 +584,7 @@ protected:
         return m_playerAppearancePreview ? *m_playerAppearancePreview : m_playerAppearance;
     }
 
+    Terrikon::PlayerStyles m_playerStyles;
     PlayerAppearance m_playerAppearance;
     std::optional<PlayerAppearance> m_playerAppearancePreview;
 

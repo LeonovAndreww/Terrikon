@@ -30,6 +30,7 @@
 #include <QGroupBox>
 #include <QBoxLayout>
 #include "simple_preferences.hpp"
+#include "player_style_editor.hpp"
 #include <algorithm>
 #include <functional>
 #include "preferences_widgets.hpp"
@@ -59,6 +60,8 @@
 #include <QSpinBox>
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QLabel>
 #include <QPushButton>
@@ -897,8 +900,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             connect(ui.colorSchemeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
                     p_intf->p_mi->getColorScheme(), &ColorSchemeModel::setCurrentIndex);
 
-            configGeneric<StringListConfigControl>("qt-player-surface-preset",
-                ui.playerSurfacePresetLabel, ui.playerSurfacePresetCombo);
+            setupPlayerStyleControls();
             configGeneric<IntegerRangeConfigControl>("qt-player-transparency",
                 ui.playerTransparencyLabel, ui.playerTransparencySpin);
             configBool("qt-glass-effects", ui.playerBlurCheck);
@@ -1324,6 +1326,108 @@ void SPrefsPanel::setAccentControls(const QString &accent)
     combo->setCurrentIndex(index);
 }
 
+void SPrefsPanel::refreshPlayerStyles(const QString &selected)
+{
+    auto &ui = m_interfaceUI;
+    auto &catalog = p_intf->p_mi->playerStyles();
+    QSignalBlocker block(ui.playerSurfacePresetCombo);
+    ui.playerSurfacePresetCombo->clear();
+    for (const auto &entry : catalog.entries())
+    {
+        const QString label = entry.builtin ? qtr(qUtf8Printable(entry.name)) : entry.name;
+        ui.playerSurfacePresetCombo->addItem(label, entry.id);
+    }
+    ui.playerSurfacePresetCombo->setCurrentIndex(
+        ui.playerSurfacePresetCombo->findData(catalog.style(selected).id));
+    ui.playerStyleErrors->setVisible(!catalog.errors().isEmpty());
+}
+
+void SPrefsPanel::changePlayerStyle(bool duplicate)
+{
+    auto &catalog = p_intf->p_mi->playerStyles();
+    const auto id = m_interfaceUI.playerSurfacePresetCombo->currentData().toString();
+    const auto saved = editPlayerStyle(this, catalog, id, duplicate);
+    if (saved.isEmpty())
+        return;
+    refreshPlayerStyles(saved);
+    m_hasAppearanceDraft = true;
+    updateAppearancePreview();
+    p_intf->p_mi->playerStylesEdited();
+}
+
+void SPrefsPanel::setupPlayerStyleControls()
+{
+    auto &ui = m_interfaceUI;
+    auto *menu = new QMenu(ui.playerStyleMenu);
+    ui.playerStyleMenu->setMenu(menu);
+    const auto selected = [this] { return m_interfaceUI.playerSurfacePresetCombo->currentData().toString(); };
+    auto *duplicate = menu->addAction(qtr("Create a copy…"), this, [this] { changePlayerStyle(true); });
+    duplicate->setObjectName(QStringLiteral("duplicatePlayerStyle"));
+    auto *edit = menu->addAction(qtr("Edit…"), this, [this] { changePlayerStyle(false); });
+    edit->setObjectName(QStringLiteral("editPlayerStyle"));
+    auto *remove = menu->addAction(qtr("Delete…"), this, [this, selected] {
+        const QString id = selected();
+        auto &catalog = p_intf->p_mi->playerStyles();
+        auto answer = QMessageBox::question(this, qtr("Delete player style"),
+            qtr("Delete “%1” from this profile?").arg(catalog.style(id).name));
+        if (answer != QMessageBox::Yes)
+            return;
+        QString error;
+        if (!catalog.removeStyle(id, error))
+        {
+            QMessageBox::warning(this, qtr("Could not delete style"), error);
+            return;
+        }
+        refreshPlayerStyles(Terrikon::PlayerStyles::classicId());
+        m_hasAppearanceDraft = true;
+        updateAppearancePreview();
+        p_intf->p_mi->playerStylesEdited();
+    });
+    remove->setObjectName(QStringLiteral("removePlayerStyle"));
+    menu->addSeparator();
+    auto *import = menu->addAction(qtr("Import JSON…"), this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, qtr("Import player style"), {},
+                                                           qtr("Player styles (*.json)"));
+        if (path.isEmpty())
+            return;
+        QString error;
+        const auto id = p_intf->p_mi->playerStyles().importStyle(path, error);
+        if (id.isEmpty())
+        {
+            QMessageBox::warning(this, qtr("Could not import style"), error);
+            return;
+        }
+        refreshPlayerStyles(id);
+        m_hasAppearanceDraft = true;
+        updateAppearancePreview();
+    });
+    import->setObjectName(QStringLiteral("importPlayerStyle"));
+    auto *exportAction = menu->addAction(qtr("Export JSON…"), this, [this, selected] {
+        const QString id = selected();
+        auto path = QFileDialog::getSaveFileName(this, qtr("Export player style"),
+                                                id + QStringLiteral(".json"), qtr("Player styles (*.json)"));
+        if (path.isEmpty())
+            return;
+        QString error;
+        if (!p_intf->p_mi->playerStyles().exportStyle(id, path, error))
+            QMessageBox::warning(this, qtr("Could not export style"), error);
+    });
+    exportAction->setObjectName(QStringLiteral("exportPlayerStyle"));
+    connect(menu, &QMenu::aboutToShow, this, [this, selected, edit, remove] {
+        const bool custom = !p_intf->p_mi->playerStyles().style(selected()).builtin;
+        edit->setEnabled(custom);
+        remove->setEnabled(custom);
+    });
+    connect(ui.playerStyleErrors, &QPushButton::clicked, this, [this] {
+        QMessageBox info(QMessageBox::Warning, qtr("Player styles"),
+            qtr("Some style files could not be loaded. Invalid styles use Classic."),
+            QMessageBox::Ok, this);
+        info.setDetailedText(p_intf->p_mi->playerStyles().errors().join(QLatin1Char('\n')));
+        info.exec();
+    });
+    refreshPlayerStyles(p_intf->p_mi->playerSurfacePreset());
+}
+
 void SPrefsPanel::updateAppearancePreview()
 {
     const auto &ui = m_interfaceUI;
@@ -1343,7 +1447,9 @@ void SPrefsPanel::updateAppearancePreview()
         ui.accentColorButton->setIcon(QIcon(swatch));
         ui.accentColorButton->setText(m_customAccent.name().toUpper());
     }
-    const bool translucent = preset != QLatin1String("mono") && !ui.playerReduceTransparencyCheck->isChecked();
+    const auto &style = p_intf->p_mi->playerStyles().style(preset);
+    const bool translucent = style.style.mode != Terrikon::PlayerStyle::Mono
+        && !ui.playerReduceTransparencyCheck->isChecked();
     ui.playerTransparencyLabel->setEnabled(translucent);
     ui.playerTransparencySpin->setEnabled(translucent);
     ui.playerBlurCheck->setEnabled(translucent && ui.playerTransparencySpin->value() > 0);
@@ -1495,6 +1601,8 @@ void SPrefsPanel::apply()
     case SPrefsInterface:
     {
         getSettings()->setValue("MainWindow/color-scheme-index", m_interfaceUI.colorSchemeComboBox->currentIndex());
+        config_PutPsz("qt-player-surface-preset",
+                      qtu(m_interfaceUI.playerSurfacePresetCombo->currentData().toString()));
         if (m_accentEdited)
             config_PutPsz("qt-accent-color", qtu(accentOption()));
         if( m_interfaceUI.skins->isChecked() )

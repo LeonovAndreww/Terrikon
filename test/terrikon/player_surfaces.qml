@@ -3,6 +3,7 @@ import "../../modules/gui/qt/style" as Skin
 
 Item {
     id: scene
+    required property var styleCatalog
     width: 852
     height: 460
     required property bool bright
@@ -14,7 +15,7 @@ Item {
         id: surfaceValues
         objectName: "surfaceTokens"
         scale: 1.25
-        preset: scene.preset
+        styleData: scene.styleCatalog[scene.preset]
         panelOpacity: scene.panelLevel
         overlayOpacity: scene.overlayLevel
     }

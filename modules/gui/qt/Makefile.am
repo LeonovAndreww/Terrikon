@@ -166,6 +166,7 @@ libqt_plugin_la_SOURCES = \
 	dialogs/preferences/preferences_widgets.cpp \
 	dialogs/preferences/preferences_widgets.hpp \
 	dialogs/preferences/simple_preferences.cpp \
+	dialogs/preferences/player_style_editor.cpp dialogs/preferences/player_style_editor.hpp \
 	dialogs/preferences/simple_preferences.hpp \
 	dialogs/sout/convert.cpp dialogs/sout/convert.hpp \
 	dialogs/sout/profile_selector.cpp \
@@ -307,6 +308,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/autoplay.cpp terrikon/autoplay.hpp \
 	terrikon/autoscroll.cpp terrikon/autoscroll.hpp \
 	terrikon/automation.cpp terrikon/automation.hpp \
+	terrikon/player_styles.cpp terrikon/player_styles.hpp \
 	terrikon/qt_strings.cpp terrikon/qt_strings.hpp \
 	terrikon/release.h \
 	terrikon/update_assets.hpp \
@@ -1653,6 +1655,7 @@ nodist_libqt_plugin_la_SOURCES += windows.cpp
 endif
 
 EXTRA_DIST += $(lib_qt_plugin_la_QRC) $(libqt_plugin_la_RES) $(libqt_plugin_la_SHADER)
+EXTRA_DIST += style/presets/player-styles.json
 
 nodist_libqt_plugin_la_SOURCES += assets.cpp  shaders/shaders.cpp
 endif

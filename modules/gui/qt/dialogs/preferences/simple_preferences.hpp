@@ -155,6 +155,9 @@ private:
 
     // used to revert properties on cancel which are immediately set
     bool m_isApplied = false;
+    void setupPlayerStyleControls();
+    void refreshPlayerStyles(const QString &selected);
+    void changePlayerStyle(bool duplicate);
     bool m_hasAppearanceDraft = false;
     bool m_accentEdited = false;
     QColor m_customAccent{QStringLiteral("#4c8ff0")};

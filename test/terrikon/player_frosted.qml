@@ -3,6 +3,7 @@ import "../../modules/gui/qt/style" as Skin
 
 Item {
     id: scene
+    required property var styleCatalog
     width: 720
     height: 420
     property bool bright: true
@@ -12,14 +13,14 @@ Item {
     property string testPreset: "frosted"
     property real testTransparency: 1
     property bool refractionTarget: false
-    readonly property var materialNames: ({ classic: "Classic", frosted: "Frosted", fluid: "Fluid", layered: "Layered" })
+    readonly property var materialNames: ({ classic: "Classic", frosted: "Frosted", fluid: "Fluid", layered: "Layered", graphite: "Graphite" })
 
     Skin.PlayerSurfaceTokens {
         id: surfaceTokens
         scale: 1.3
         panelOpacity: 0.8
         overlayOpacity: 0.9
-        preset: scene.testPreset
+        styleData: scene.styleCatalog[scene.testPreset]
         transparency: scene.testTransparency
     }
 

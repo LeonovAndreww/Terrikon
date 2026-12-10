@@ -32,6 +32,7 @@
 
 #include <algorithm>
 
+#include <QDir>
 #include <QQmlEngine>
 #include <QJSEngine>
 
@@ -134,8 +135,22 @@ bool loadVLCOption<bool>(vlc_object_t *obj, const char *name)
 
 }
 
+namespace
+{
+QString playerStylesDir()
+{
+    char *path = config_GetUserDir(VLC_USERDATA_DIR);
+    if (!path)
+        return {};
+    const auto result = QDir(QString::fromUtf8(path)).filePath(QStringLiteral("player-styles"));
+    free(path);
+    return result;
+}
+}
+
 MainCtx::MainCtx(qt_intf_t *_p_intf)
     : p_intf(_p_intf)
+    , m_playerStyles(playerStylesDir())
     , m_csdButtonModel {std::make_unique<CSDButtonModel>(this, this)}
 {
     // If `playlist-autostart` is set, and there are initial files
@@ -162,6 +177,8 @@ MainCtx::MainCtx(qt_intf_t *_p_intf)
      **/
 
     settings = getSettings();
+    for (const auto &error : m_playerStyles.errors())
+        msg_Warn(p_intf, "Player style: %s", qtu(error));
 
     /* Terrikon: every page saved the former default order, descending, as
      * soon as it was left, not a choice: forgotten once, so that the new
@@ -393,7 +410,7 @@ bool MainCtx::glassEffects() const
 {
     const auto &appearance = playerAppearance();
     return appearance.blur && !appearance.reduceTransparency && appearance.transparency > 0
-        && appearance.preset != QLatin1String("mono");
+        && m_playerStyles.style(appearance.preset).style.mode != Terrikon::PlayerStyle::Mono;
 }
 
 QString MainCtx::normalizeAccentColor(const QString &value)
@@ -566,13 +583,7 @@ void MainCtx::loadPrefs(const bool callSignals)
 
     const auto previousAppearance = playerAppearance();
     const auto requestedSurface = stringOption(QStringLiteral("qt-player-surface-preset"));
-    m_playerAppearance.preset = QStringLiteral("classic");
-    for (const char *id : playerSurfacePresetValues)
-        if (requestedSurface == QLatin1String(id))
-        {
-            m_playerAppearance.preset = QString::fromLatin1(id);
-            break;
-        }
+    m_playerAppearance.preset = m_playerStyles.style(requestedSurface).id;
     m_playerAppearance.transparency = std::clamp<int64_t>(
         var_InheritInteger(p_intf, "qt-player-transparency"), 0, 100);
     m_playerAppearance.blur = var_InheritBool(p_intf, "qt-glass-effects");
