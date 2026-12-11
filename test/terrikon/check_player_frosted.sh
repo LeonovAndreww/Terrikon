@@ -16,7 +16,7 @@ qtinc=$(pkg-config --variable=includedir Qt6Gui)
 qtver=$(pkg-config --modversion Qt6Gui)
 c++ -std=c++17 -fPIC -Wall -Wextra -Werror \
     $(pkg-config --cflags Qt6Quick) -I"$qtinc/QtGui/$qtver/QtGui" -I"$qtinc/QtCore/$qtver" \
-    "$repo/test/terrikon/player_frosted.cpp" "$scratch/shaders.cpp" \
+    "$repo/test/terrikon/player_frosted.cpp" "$repo/modules/gui/qt/style/surface_style.cpp" "$scratch/shaders.cpp" \
     $(pkg-config --libs Qt6Quick) -o "$scratch/test"
 QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-vkkhrdisplay}" QT_QPA_DISABLE_INPUT=1 XDG_CACHE_HOME="$scratch/cache" \
     "$scratch/test" "$repo/test/terrikon/player_frosted.qml" "$output"

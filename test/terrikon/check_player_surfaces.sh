@@ -7,6 +7,6 @@ mkdir -p "$output"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 c++ -std=c++17 -fPIC -Wall -Wextra -Werror $(pkg-config --cflags Qt6Quick) \
-    "$repo/test/terrikon/player_surfaces.cpp" $(pkg-config --libs Qt6Quick) -o "$scratch/test"
+    "$repo/test/terrikon/player_surfaces.cpp" "$repo/modules/gui/qt/style/surface_style.cpp" $(pkg-config --libs Qt6Quick) -o "$scratch/test"
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     XDG_CACHE_HOME="$scratch/cache" "$scratch/test" "$repo/test/terrikon/player_surfaces.qml" "$output"

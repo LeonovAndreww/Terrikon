@@ -1,3 +1,5 @@
+#include "surface_styles_fixture.hpp"
+
 #include <QColor>
 #include <QDir>
 #include <QGuiApplication>
@@ -30,6 +32,7 @@ constexpr Profile profiles[] = {
     {"frosted", "#202631"},
     {"fluid", "#1a2534"},
     {"layered", "#262a38"},
+    {"graphite", "#1c1c1e"},
 };
 double channel(int value)
 {
@@ -52,10 +55,12 @@ int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
     assert(argc == 3 || argc == 4);
+    const QVariantMap styles = builtinStyleValues(QFileInfo(QString::fromLocal8Bit(argv[1])).dir().filePath(QStringLiteral("../..")));
     if (argc == 4)
     {
         assert(QByteArray(argv[3]) == "--software");
         QQuickView view;
+        view.setInitialProperties({{QStringLiteral("styles"), styles}});
         view.setSource(QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1])));
         assert(view.status() == QQuickView::Ready);
         auto *panel = view.rootObject()->findChild<QQuickItem *>(QStringLiteral("frostedPanel"));
@@ -96,7 +101,8 @@ int main(int argc, char **argv)
     QQmlComponent component(&engine, QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1])));
     if (component.isError())
         qFatal("%s", qPrintable(component.errorString()));
-    std::unique_ptr<QQuickItem> root(qobject_cast<QQuickItem *>(component.create()));
+    std::unique_ptr<QQuickItem> root(qobject_cast<QQuickItem *>(
+        component.createWithInitialProperties({{QStringLiteral("styles"), styles}})));
     assert(root);
     root->setParentItem(scene.contentItem());
     auto *host = root->findChild<QQuickItem *>(QStringLiteral("panelHost"));

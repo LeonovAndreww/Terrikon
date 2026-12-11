@@ -24,50 +24,33 @@ QtObject {
     required property real panelOpacity
     required property real overlayOpacity
 
-    property string preset: "classic"
+    // Resolved parameters of the selected style (SurfaceStyle::toVariant());
+    // the styles themselves are JSON files, see style/surfaces/README.md.
+    required property var style
     property real transparency: 1
     readonly property real strength: boundedOpacity(transparency)
-    readonly property bool monochrome: preset === "mono"
-    // Each profile feeds the same material. Values are in logical pixels;
-    // tint and rim carry their own alpha, independent of legacy opacity.
-    readonly property var material: {
-        switch (preset) {
-        case "frosted":
-            return { tint: Qt.rgba(0.08, 0.10, 0.14, 0.72), fallback: "#202631",
-                     rim: 0.24, band: 0, displacement: 0, specular: 0, radius: 10 }
-        case "fluid":
-            return { tint: Qt.rgba(0.05, 0.08, 0.13, 0.74), fallback: "#1a2534",
-                     rim: 0.20, band: 15, displacement: 7, specular: 0.14, radius: 17 }
-        case "layered":
-            return { tint: Qt.rgba(0.12, 0.14, 0.19, 0.92), fallback: "#262a38",
-                     rim: 0.16, band: 0, displacement: 0, specular: 0, radius: 8 }
-        default:
-            return null
-        }
-    }
-    readonly property bool usesBackdrop: material !== null
+    readonly property bool usesBackdrop: style.glass
     readonly property bool capturesBackdrop: usesBackdrop && strength > 0
-    readonly property color materialTint: usesBackdrop ? material.tint : "transparent"
-    readonly property color materialFallback: usesBackdrop ? material.fallback : "transparent"
-    readonly property real opticalBand: usesBackdrop ? material.band * scale : 0
-    readonly property real opticalDisplacement: usesBackdrop ? material.displacement * scale : 0
-    readonly property real opticalHighlight: usesBackdrop ? material.specular : 0
+    // Values are in logical pixels; the tint carries its own alpha,
+    // independent of legacy opacity. Glass falls back to the surface color.
+    readonly property color materialTint: usesBackdrop ? style.tint : "transparent"
+    readonly property color materialFallback: usesBackdrop ? style.surfaceColor : "transparent"
+    readonly property real opticalBand: style.band * scale
+    readonly property real opticalDisplacement: style.displacement * scale
+    readonly property real opticalHighlight: style.highlight
 
-    readonly property color floatingFill: {
-        if (monochrome)
-            return "#181818"
-        if (usesBackdrop)
-            return materialFallback
-        return Qt.rgba(0.09, 0.09, 0.09, sheetOpacity)
-    }
-    readonly property color floatingOutline: Qt.rgba(1, 1, 1, usesBackdrop ? material.rim : 0.10)
-    readonly property real sheetOpacity: (monochrome || usesBackdrop) ? 1
-        : 1 - strength * (1 - 0.94 * boundedOpacity(panelOpacity))
-    readonly property color noticeFill: monochrome ? "#111111" : usesBackdrop ? materialFallback
-                                            : Qt.rgba(0, 0, 0, 1 - strength * (1 - 0.73 * boundedOpacity(overlayOpacity)))
+    // Styles that follow the opacity settings let the picture show through.
+    readonly property color floatingFill: style.followsOpacity
+        ? Qt.alpha(style.surfaceColor, sheetOpacity) : style.surfaceColor
+    readonly property color floatingOutline: Qt.rgba(1, 1, 1, style.outline)
+    readonly property real sheetOpacity: style.followsOpacity
+        ? 1 - strength * (1 - 0.94 * boundedOpacity(panelOpacity)) : 1
+    readonly property color noticeFill: style.followsOpacity
+        ? Qt.alpha(style.noticeColor, 1 - strength * (1 - 0.73 * boundedOpacity(overlayOpacity)))
+        : style.noticeColor
     readonly property color gestureFill: Qt.alpha(noticeFill, Math.max(0.58, noticeFill.a))
-    readonly property color overlayText: "white"
-    readonly property color overlaySecondaryText: "#d5d5d5"
+    readonly property color overlayText: style.primaryText
+    readonly property color overlaySecondaryText: style.secondaryText
     // A dark backing for secondary labels, not the decorative artwork shade.
     // At the lightest permitted backing, #d5d5d5 exceeds 4.5:1 over white.
     readonly property color artworkTextScrim: Qt.rgba(0, 0, 0, 1 - 0.34 * strength)
@@ -75,8 +58,8 @@ QtObject {
         ? noticeFill : artworkTextScrim
 
     // Options drawn inside a dark, shared player surface.
-    readonly property color optionFill: Qt.alpha(overlayText, monochrome ? 0.14 : 0.09)
-    readonly property color optionHoverFill: Qt.alpha(overlayText, monochrome ? 0.23 : 0.18)
+    readonly property color optionFill: Qt.alpha(overlayText, style.optionFill)
+    readonly property color optionHoverFill: Qt.alpha(overlayText, style.optionHover)
     readonly property color optionSelectedFill: overlayText
     readonly property color optionSelectedText: "#111111"
     readonly property color swatchOutline: Qt.rgba(0, 0, 0, 0.45)
@@ -98,8 +81,8 @@ QtObject {
     readonly property int gestureHold: 900
     readonly property int gestureSweep: 520
 
-    readonly property real panelRadius: Math.round((usesBackdrop ? material.radius : 10) * scale)
-    readonly property real compactRadius: Math.round((usesBackdrop ? material.radius - 2 : 8) * scale)
+    readonly property real panelRadius: Math.round(style.radius * scale)
+    readonly property real compactRadius: Math.round(style.compactRadius * scale)
     readonly property real outlineWidth: 1
     readonly property int popoverEnter: 150
     readonly property int popoverExit: 110
@@ -108,7 +91,7 @@ QtObject {
     readonly property int panelFadeOut: 120
 
     function sheetFill(base: color): color {
-        if (!monochrome)
+        if (!style.neutralSheets)
             return base
         // Retain the system palette's light/dark intent and contrast rather
         // than forcing a dark sheet underneath dark theme text.

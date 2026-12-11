@@ -1,0 +1,18 @@
+{
+    "schema": 1,
+    "name": { "en": "Classic", "ru": "Классический" },
+    "description": "Dark sheets whose see-through follows the player opacity settings. Every other style inherits what it leaves out from this one.",
+    "order": 10,
+    "surface": {
+        "color": "#171717",
+        "followsOpacity": true,
+        "outline": 0.10,
+        "radius": 10,
+        "compactRadius": 8
+    },
+    "notice": { "color": "#000000" },
+    "glass": null,
+    "text": { "primary": "#ffffff", "secondary": "#d5d5d5" },
+    "options": { "fill": 0.09, "hover": 0.18 },
+    "sheets": "system"
+}

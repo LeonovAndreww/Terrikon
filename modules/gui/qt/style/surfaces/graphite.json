@@ -1,0 +1,12 @@
+{
+    "schema": 1,
+    "name": { "en": "Graphite Glass", "ru": "Графитовое стекло" },
+    "description": "Neutral, colorless liquid glass: soft refraction and a light rim along generous corners.",
+    "order": 60,
+    "base": "fluid",
+    "surface": { "color": "#1c1c1e", "outline": 0.28, "radius": 22, "compactRadius": 18 },
+    "notice": { "color": "#1c1c1e" },
+    "glass": { "tint": "#161618", "tintOpacity": 0.64, "band": 20, "displacement": 10, "highlight": 0.22 },
+    "text": { "secondary": "#dcdcdc" },
+    "options": { "fill": 0.12, "hover": 0.22 }
+}

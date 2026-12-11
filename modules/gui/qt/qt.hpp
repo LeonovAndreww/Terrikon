@@ -76,10 +76,6 @@ class PlayerController;
 
 ///// module internal
 
-inline constexpr const char *playerSurfacePresetValues[] = {
-    "classic", "mono", "frosted", "fluid", "layered",
-};
-
 struct qt_intf_t
 {
     struct vlc_object_t obj;

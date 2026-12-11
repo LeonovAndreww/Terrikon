@@ -7,6 +7,8 @@ Item {
     height: 460
     required property bool bright
     required property string preset
+    // Built-in styles by id, read from their JSON files by the test.
+    required property var styles
     property real panelLevel: 0.8
     property real overlayLevel: 0.9
 
@@ -14,7 +16,7 @@ Item {
         id: surfaceValues
         objectName: "surfaceTokens"
         scale: 1.25
-        preset: scene.preset
+        style: scene.styles[scene.preset]
         panelOpacity: scene.panelLevel
         overlayOpacity: scene.overlayLevel
     }
@@ -54,7 +56,7 @@ Item {
     Text {
         x: 29; y: 64
         color: scene.bright ? "#282c39" : "#d9dee8"
-        text: (surfaceValues.monochrome ? "Mono preset" : "Token fixture")
+        text: (scene.preset === "mono" ? "Mono preset" : "Token fixture")
               + (scene.bright ? " • Bright frame" : " • Dark frame")
         font.pixelSize: 15
     }

@@ -1,0 +1,10 @@
+{
+    "schema": 1,
+    "name": { "en": "Frosted", "ru": "Матовый" },
+    "description": "Blurred glass with a cool tint.",
+    "order": 30,
+    "base": "classic",
+    "surface": { "color": "#202631", "followsOpacity": false, "outline": 0.24 },
+    "notice": { "color": "#202631" },
+    "glass": { "tint": "#141a24", "tintOpacity": 0.72, "band": 0, "displacement": 0, "highlight": 0 }
+}

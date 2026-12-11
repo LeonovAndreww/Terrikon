@@ -12,6 +12,10 @@ void libvlc_InternalDestroy(libvlc_int_t *);
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialogButtonBox>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
 #include <QColorDialog>
 #include <QDir>
 #include <QDialog>
@@ -79,6 +83,31 @@ void chooseColor(QPushButton *button, const QColor &color, bool accept = true)
         qFatal("Accent color dialog did not open");
     });
     button->click();
+}
+
+void selectStyle(QListWidget *list, const QString &id)
+{
+    for (int i = 0; i < list->count(); ++i)
+        if (list->item(i)->data(Qt::UserRole).toString() == id)
+        {
+            list->setCurrentRow(i);
+            return;
+        }
+    qFatal("No player style %s in the list", qPrintable(id));
+}
+
+// The next modal dialog of type T (and object name, if given) gets `act`
+// once it is shown.
+template<typename T, typename F>
+void whenShown(const QString &name, F act)
+{
+    QTimer::singleShot(0, [name, act] {
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (auto *dialog = qobject_cast<T *>(widget); dialog && dialog->isVisible()
+                && (name.isEmpty() || dialog->objectName() == name))
+                return act(dialog);
+        qFatal("Expected dialog did not open");
+    });
 }
 
 void exercise(const QDir &output, bool restart)
@@ -151,7 +180,7 @@ void exercise(const QDir &output, bool restart)
         auto *prefs = findPrefs();
         assert(prefs);
         auto *schemePicker = prefs->findChild<QComboBox *>("colorSchemeComboBox");
-        auto *preset = prefs->findChild<QComboBox *>("playerSurfacePresetCombo");
+        auto *preset = prefs->findChild<QListWidget *>("playerStyleList");
         auto *amount = prefs->findChild<QSpinBox *>("playerTransparencySpin");
         auto *glass = prefs->findChild<QCheckBox *>("playerBlurCheck");
         auto *reduced = prefs->findChild<QCheckBox *>("playerReduceTransparencyCheck");
@@ -198,8 +227,38 @@ void exercise(const QDir &output, bool restart)
         chooseColor(accentButton, QColor("#f02030"), false);
         assert(accent() == chosen.name());
         assert(amount->minimum() == 0 && amount->maximum() == 100);
-        assert(preset->count() == 5);
-        preset->setCurrentIndex(preset->findData(QString::fromLatin1(save ? "layered" : "fluid")));
+        const int builtinStyles = QDir(QStringLiteral(":/surface-styles")).entryList().size();
+        assert(builtinStyles >= 5 && preset->count() == builtinStyles);
+        if (!save)
+        {
+            // Create a style from the selected one, change it, save it: it
+            // shows up at once and the player previews it.
+            selectStyle(preset, QStringLiteral("fluid"));
+            auto *duplicate = prefs->findChild<QPushButton *>("playerStyleDuplicate");
+            auto *remove = prefs->findChild<QPushButton *>("playerStyleDelete");
+            assert(duplicate && remove && duplicate->isEnabled() && !remove->isEnabled());
+            whenShown<QDialog>(QStringLiteral("surfaceStyleEditor"), [&](QDialog *editor) {
+                editor->findChild<QLineEdit *>("styleName")->setText(QStringLiteral("Round fluid"));
+                editor->findChild<QSpinBox *>("styleRadius")->setValue(26);
+                assert(editor->grab().save(output.filePath("style-editor.png")));
+                editor->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+            });
+            duplicate->click();
+            assert(preset->count() == builtinStyles + 1);
+            assert(preset->currentItem()->data(Qt::UserRole).toString() == QStringLiteral("round-fluid"));
+            assert(material() == "round-fluid" && remove->isEnabled());
+            auto *tokens = engine->singletonInstance<QObject *>("VLC.Style", "VLCStyle")
+                               ->property("playerSurfaces").value<QObject *>();
+            assert(tokens && tokens->property("usesBackdrop").toBool());
+            assert(qRound(tokens->property("panelRadius").toReal())
+                   == qRound(26 * engine->singletonInstance<QObject *>("VLC.Style", "VLCStyle")->property("scale").toReal()));
+            auto *group = prefs->findChild<QWidget *>("playerAppearanceBox");
+            assert(group && group->grab().save(output.filePath("appearance-styles.png")));
+            whenShown<QMessageBox>(QString(), [](QMessageBox *box) { box->button(QMessageBox::Yes)->click(); });
+            remove->click();
+            assert(preset->count() == builtinStyles && material() == "classic");
+        }
+        selectStyle(preset, QString::fromLatin1(save ? "layered" : "fluid"));
         amount->setValue(save ? 64 : 38);
         assert(material() == (save ? "layered" : "fluid") && strength() == (save ? 64 : 38));
         assert(blur());

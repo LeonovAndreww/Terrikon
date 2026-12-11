@@ -45,6 +45,7 @@ Q_MOC_INCLUDE( "dialogs/help/help.hpp" )
 #endif
 
 class CSDButtonModel;
+class SurfaceStyleRegistry;
 class QSettings;
 class QCloseEvent;
 class QKeyEvent;
@@ -152,6 +153,7 @@ class MainCtx : public QObject
     Q_PROPERTY(bool smoothScroll READ smoothScroll NOTIFY smoothScrollChanged FINAL)
     Q_PROPERTY(bool glassEffects READ glassEffects NOTIFY playerAppearanceChanged FINAL)
     Q_PROPERTY(QString playerSurfacePreset READ playerSurfacePreset NOTIFY playerAppearanceChanged FINAL)
+    Q_PROPERTY(QVariantMap playerSurfaceStyle READ playerSurfaceStyle NOTIFY playerAppearanceChanged FINAL)
     Q_PROPERTY(int playerTransparency READ playerTransparency NOTIFY playerAppearanceChanged FINAL)
     Q_PROPERTY(bool playerReduceTransparency READ playerReduceTransparency NOTIFY playerAppearanceChanged FINAL)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY accentColorChanged FINAL)
@@ -211,7 +213,10 @@ public:
     inline vlc_preparser_t *getNetworkPreparser() const { return m_network_preparser; };
     bool smoothScroll() const { return m_smoothScroll; }
     bool glassEffects() const;
-    QString playerSurfacePreset() const { return playerAppearance().preset; }
+    // The style in use: the chosen one, or the default if it is unavailable.
+    QString playerSurfacePreset() const;
+    QVariantMap playerSurfaceStyle() const;
+    SurfaceStyleRegistry *surfaceStyles() const { return m_surfaceStyles; }
     int playerTransparency() const { return playerAppearance().transparency; }
     bool playerReduceTransparency() const { return playerAppearance().reduceTransparency; }
 
@@ -580,6 +585,7 @@ protected:
     }
 
     PlayerAppearance m_playerAppearance;
+    SurfaceStyleRegistry *m_surfaceStyles = nullptr;
     std::optional<PlayerAppearance> m_playerAppearancePreview;
 
     bool m_preferHotkeys = false;

@@ -35,6 +35,8 @@
 #include "preferences_widgets.hpp"
 #include "dialogs/dialogs_provider.hpp"
 #include "maininterface/mainctx.hpp"
+#include "style/surface_style_registry.hpp"
+#include "surface_style_editor.hpp"
 #include "util/accessible_compat_attached.hpp"
 #include "util/color_scheme_model.hpp"
 #include "util/proxycolumnmodel.hpp"
@@ -68,6 +70,8 @@
 #include <QDialog>
 #include <QIcon>
 #include <QFileDialog>
+#include <QListWidget>
+#include <QMessageBox>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QRegularExpression>
@@ -897,8 +901,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             connect(ui.colorSchemeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
                     p_intf->p_mi->getColorScheme(), &ColorSchemeModel::setCurrentIndex);
 
-            configGeneric<StringListConfigControl>("qt-player-surface-preset",
-                ui.playerSurfacePresetLabel, ui.playerSurfacePresetCombo);
+            setupPlayerStyles();
             configGeneric<IntegerRangeConfigControl>("qt-player-transparency",
                 ui.playerTransparencyLabel, ui.playerTransparencySpin);
             configBool("qt-glass-effects", ui.playerBlurCheck);
@@ -928,8 +931,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 m_hasAppearanceDraft = true;
                 updateAppearancePreview();
             };
-            connect(ui.playerSurfacePresetCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
-                    this, previewAppearance);
+            connect(ui.playerStyleList, &QListWidget::currentItemChanged, this, previewAppearance);
             connect(ui.playerTransparencySpin, QOverload<int>::of(&QSpinBox::valueChanged),
                     this, previewAppearance);
             connect(ui.playerBlurCheck, &QCheckBox::toggled, this, previewAppearance);
@@ -1327,7 +1329,7 @@ void SPrefsPanel::setAccentControls(const QString &accent)
 void SPrefsPanel::updateAppearancePreview()
 {
     const auto &ui = m_interfaceUI;
-    const QString preset = ui.playerSurfacePresetCombo->currentData().toString();
+    const QString preset = selectedPlayerStyle();
     if (preset.isEmpty())
         return;
 
@@ -1343,7 +1345,9 @@ void SPrefsPanel::updateAppearancePreview()
         ui.accentColorButton->setIcon(QIcon(swatch));
         ui.accentColorButton->setText(m_customAccent.name().toUpper());
     }
-    const bool translucent = preset != QLatin1String("mono") && !ui.playerReduceTransparencyCheck->isChecked();
+    updatePlayerStyleControls();
+    const bool translucent = p_intf->p_mi->surfaceStyles()->catalog().effective(preset).translucent()
+        && !ui.playerReduceTransparencyCheck->isChecked();
     ui.playerTransparencyLabel->setEnabled(translucent);
     ui.playerTransparencySpin->setEnabled(translucent);
     ui.playerBlurCheck->setEnabled(translucent && ui.playerTransparencySpin->value() > 0);
@@ -1354,19 +1358,178 @@ void SPrefsPanel::updateAppearancePreview()
         });
 }
 
+void SPrefsPanel::setupPlayerStyles()
+{
+    auto &ui = m_interfaceUI;
+    auto *registry = p_intf->p_mi->surfaceStyles();
+    auto *list = ui.playerStyleList;
+    list->setViewMode(QListView::IconMode);
+    list->setMovement(QListView::Static);
+    list->setResizeMode(QListView::Adjust);
+    list->setWrapping(true);
+    list->setUniformItemSizes(true);
+    list->setWordWrap(true);
+    list->setSelectionMode(QAbstractItemView::SingleSelection);
+    list->setIconSize(QSize(136, 84));
+    list->setGridSize(QSize(152, 120));
+    list->setSpacing(4);
+    // Two rows show the built-in styles without scrolling.
+    list->setMinimumHeight(2 * list->gridSize().height() + 2 * list->frameWidth() + 8);
+    list->setMinimumWidth(4 * list->gridSize().width() + 2 * list->frameWidth() + 24);
+
+    connect(registry, &SurfaceStyleRegistry::changed, this, [this] {
+        populatePlayerStyles(selectedPlayerStyle());
+    });
+    populatePlayerStyles(p_intf->p_mi->playerSurfacePreset());
+
+    const auto select = [this](const QString &id) {
+        populatePlayerStyles(id);
+        m_hasAppearanceDraft = true;
+        updateAppearancePreview();
+    };
+    const auto edit = [this, registry, select](bool editing) {
+        SurfaceStyleEditor editor(registry, selectedPlayerStyle(), editing, this);
+        if (editor.exec() == QDialog::Accepted)
+            select(editor.savedId());
+    };
+    connect(ui.playerStyleDuplicate, &QPushButton::clicked, this, [edit] { edit(false); });
+    connect(ui.playerStyleEdit, &QPushButton::clicked, this, [edit] { edit(true); });
+    connect(ui.playerStyleList, &QListWidget::itemDoubleClicked, this, [this, registry, edit] {
+        const auto *style = registry->catalog().find(selectedPlayerStyle());
+        if (style && !style->builtin)
+            edit(true);
+    });
+    connect(ui.playerStyleImport, &QPushButton::clicked, this, [this, registry, select] {
+        const QString path = QFileDialog::getOpenFileName(this, qtr("Import player style"), QString(),
+                                                          qtr("Player styles (*.json)"));
+        if (path.isEmpty())
+            return;
+        QString error;
+        const QString id = registry->import(path, &error);
+        if (id.isEmpty())
+            QMessageBox::warning(this, qtr("Import player style"),
+                                 qtr("This file cannot be used as a player style:\n%1.").arg(error));
+        else
+            select(id);
+    });
+    connect(ui.playerStyleExport, &QPushButton::clicked, this, [this, registry] {
+        const QString id = selectedPlayerStyle();
+        const QString path = QFileDialog::getSaveFileName(this, qtr("Export player style"),
+            QDir::home().filePath(id + QStringLiteral(".json")), qtr("Player styles (*.json)"));
+        QString error;
+        if (!path.isEmpty() && !registry->exportTo(id, path, &error))
+            QMessageBox::warning(this, qtr("Export player style"),
+                                 qtr("The style could not be exported:\n%1.").arg(error));
+    });
+    connect(ui.playerStyleDelete, &QPushButton::clicked, this, [this, registry, select] {
+        const auto *style = registry->catalog().find(selectedPlayerStyle());
+        if (!style || style->builtin)
+            return;
+        if (QMessageBox::question(this, qtr("Delete player style"),
+                qtr("Delete the style \"%1\"? Its file is removed from the profile.").arg(style->name(QLocale().name())))
+            != QMessageBox::Yes)
+            return;
+        QString error;
+        if (!registry->remove(style->id, &error))
+            QMessageBox::warning(this, qtr("Delete player style"), error);
+        else
+            select(SurfaceStyleCatalog::defaultId());
+    });
+}
+
+void SPrefsPanel::populatePlayerStyles(const QString &selected)
+{
+    auto &ui = m_interfaceUI;
+    const auto &catalog = p_intf->p_mi->surfaceStyles()->catalog();
+    const QString locale = QLocale().name();
+    const double strength = playerStyleStrength();
+    const qreal dpr = devicePixelRatioF();
+    const QSignalBlocker blocker(ui.playerStyleList);
+    ui.playerStyleList->clear();
+    ui.playerStyleList->setProperty("strength", strength);
+    QListWidgetItem *current = nullptr;
+    for (const SurfaceStyle &style : catalog.styles())
+    {
+        auto *item = new QListWidgetItem(
+            QIcon(SurfaceStylePreview::render(style, ui.playerStyleList->iconSize(), dpr, strength)),
+            style.name(locale), ui.playerStyleList);
+        item->setData(Qt::UserRole, style.id);
+        const QString description = style.document.value(QLatin1String("description")).toString();
+        item->setToolTip(style.builtin
+            ? (description.isEmpty() ? qtr("Built-in style") : description)
+            : qtr("Your style, saved in %1").arg(style.origin));
+        if (!style.builtin)
+        {
+            QFont font = item->font();
+            font.setItalic(true);
+            item->setFont(font);
+        }
+        if (style.id == catalog.effective(selected).id)
+            current = item;
+    }
+    if (current)
+        ui.playerStyleList->setCurrentItem(current);
+
+    QStringList problems;
+    for (const QString &error : catalog.errors())
+        problems << QStringLiteral("• ") + error.toHtmlEscaped();
+    ui.playerStyleStatus->setVisible(!problems.isEmpty());
+    ui.playerStyleStatus->setText(problems.isEmpty() ? QString()
+        : QStringLiteral("<b>%1</b><br>%2").arg(qtr("Some style files are not used:"), problems.join(QStringLiteral("<br>"))));
+    updatePlayerStyleControls();
+}
+
+QString SPrefsPanel::selectedPlayerStyle() const
+{
+    const auto *item = m_interfaceUI.playerStyleList->currentItem();
+    return item ? item->data(Qt::UserRole).toString() : QString();
+}
+
+double SPrefsPanel::playerStyleStrength() const
+{
+    const auto &ui = m_interfaceUI;
+    return ui.playerReduceTransparencyCheck->isChecked() ? 0 : ui.playerTransparencySpin->value() / 100.;
+}
+
+void SPrefsPanel::updatePlayerStyleControls()
+{
+    auto &ui = m_interfaceUI;
+    const auto *style = p_intf->p_mi->surfaceStyles()->catalog().find(selectedPlayerStyle());
+    const bool own = style && !style->builtin;
+    ui.playerStyleDuplicate->setEnabled(style);
+    ui.playerStyleEdit->setEnabled(own);
+    ui.playerStyleExport->setEnabled(style);
+    ui.playerStyleDelete->setEnabled(own);
+
+    // Thumbnails show the transparency in use, like the player does.
+    const double strength = playerStyleStrength();
+    if (ui.playerStyleList->property("strength").toDouble() != strength
+        || !ui.playerStyleList->property("strength").isValid())
+    {
+        ui.playerStyleList->setProperty("strength", strength);
+        const auto &catalog = p_intf->p_mi->surfaceStyles()->catalog();
+        for (int i = 0; i < ui.playerStyleList->count(); ++i)
+        {
+            auto *item = ui.playerStyleList->item(i);
+            if (const auto *s = catalog.find(item->data(Qt::UserRole).toString()))
+                item->setIcon(QIcon(SurfaceStylePreview::render(*s, ui.playerStyleList->iconSize(),
+                                                                devicePixelRatioF(), strength)));
+        }
+    }
+}
+
 void SPrefsPanel::resetAppearanceControls()
 {
     if (number != SPrefsInterface || !p_intf->p_mi)
         return;
     auto &ui = m_interfaceUI;
     {
-        const QSignalBlocker presetBlocker(ui.playerSurfacePresetCombo);
+        const QSignalBlocker presetBlocker(ui.playerStyleList);
         const QSignalBlocker valueBlocker(ui.playerTransparencySpin);
         const QSignalBlocker blurBlocker(ui.playerBlurCheck);
         const QSignalBlocker reduceBlocker(ui.playerReduceTransparencyCheck);
         const auto *ctx = p_intf->p_mi;
-        ui.playerSurfacePresetCombo->setCurrentIndex(
-            ui.playerSurfacePresetCombo->findData(ctx->playerSurfacePreset()));
+        populatePlayerStyles(ctx->playerSurfacePreset());
         ui.playerTransparencySpin->setValue(ctx->playerTransparency());
         ui.playerBlurCheck->setChecked(config_GetInt("qt-glass-effects"));
         ui.playerReduceTransparencyCheck->setChecked(ctx->playerReduceTransparency());
@@ -1495,6 +1658,8 @@ void SPrefsPanel::apply()
     case SPrefsInterface:
     {
         getSettings()->setValue("MainWindow/color-scheme-index", m_interfaceUI.colorSchemeComboBox->currentIndex());
+        if (const QString style = selectedPlayerStyle(); !style.isEmpty())
+            config_PutPsz("qt-player-surface-preset", qtu(style));
         if (m_accentEdited)
             config_PutPsz("qt-accent-color", qtu(accentOption()));
         if( m_interfaceUI.skins->isChecked() )

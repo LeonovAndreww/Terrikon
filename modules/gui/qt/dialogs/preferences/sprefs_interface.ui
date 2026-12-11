@@ -540,45 +540,88 @@ with no client-side decoration.</string>
        <item row="0" column="1">
         <widget class="QComboBox" name="colorSchemeComboBox"/>
        </item>
-      <item row="1" column="0">
+      <item row="1" column="0" colspan="2">
        <widget class="QLabel" name="playerSurfacePresetLabel">
-        <property name="text"><string>Player material:</string></property>
-        <property name="buddy"><cstring>playerSurfacePresetCombo</cstring></property>
+        <property name="text"><string>Player style:</string></property>
+        <property name="buddy"><cstring>playerStyleList</cstring></property>
        </widget>
       </item>
-      <item row="1" column="1">
-       <widget class="QComboBox" name="playerSurfacePresetCombo"/>
+      <item row="2" column="0" colspan="2">
+       <widget class="QListWidget" name="playerStyleList">
+        <property name="accessibleName"><string>Player style</string></property>
+       </widget>
       </item>
-      <item row="2" column="0">
+      <item row="3" column="0" colspan="2">
+       <layout class="QHBoxLayout" name="playerStyleButtons">
+        <item>
+         <widget class="QPushButton" name="playerStyleDuplicate">
+          <property name="text"><string>Create from selected…</string></property>
+          <property name="toolTip"><string>Make your own style starting from the selected one</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="playerStyleEdit">
+          <property name="text"><string>Edit…</string></property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="playerStyleButtonsSpacer">
+          <property name="orientation"><enum>Qt::Horizontal</enum></property>
+         </spacer>
+        </item>
+        <item>
+         <widget class="QPushButton" name="playerStyleImport">
+          <property name="text"><string>Import…</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="playerStyleExport">
+          <property name="text"><string>Export…</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="playerStyleDelete">
+          <property name="text"><string>Delete</string></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item row="4" column="0" colspan="2">
+       <widget class="QLabel" name="playerStyleStatus">
+        <property name="wordWrap"><bool>true</bool></property>
+        <property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property>
+       </widget>
+      </item>
+      <item row="5" column="0">
        <widget class="QLabel" name="playerTransparencyLabel">
         <property name="text"><string>Player transparency:</string></property>
         <property name="buddy"><cstring>playerTransparencySpin</cstring></property>
        </widget>
       </item>
-      <item row="2" column="1">
+      <item row="5" column="1">
        <widget class="QSpinBox" name="playerTransparencySpin">
         <property name="maximum"><number>100</number></property>
         <property name="singleStep"><number>10</number></property>
         <property name="suffix"><string> %</string></property>
        </widget>
       </item>
-      <item row="3" column="0" colspan="2">
+      <item row="6" column="0" colspan="2">
        <widget class="QCheckBox" name="playerBlurCheck">
         <property name="text"><string>Blur player materials</string></property>
        </widget>
       </item>
-      <item row="4" column="0" colspan="2">
+      <item row="7" column="0" colspan="2">
        <widget class="QCheckBox" name="playerReduceTransparencyCheck">
         <property name="text"><string>Reduce player transparency</string></property>
        </widget>
       </item>
-      <item row="5" column="0">
+      <item row="8" column="0">
        <widget class="QLabel" name="accentColorLabel">
         <property name="text"><string>Accent color:</string></property>
         <property name="buddy"><cstring>accentColorMode</cstring></property>
        </widget>
       </item>
-      <item row="5" column="1">
+      <item row="8" column="1">
        <layout class="QHBoxLayout" name="accentColorLayout">
         <item>
          <widget class="QComboBox" name="accentColorMode"/>
@@ -828,7 +871,12 @@ with no client-side decoration.</string>
   <tabstop>fileSkin</tabstop>
   <tabstop>skinBrowse</tabstop>
   <tabstop>colorSchemeComboBox</tabstop>
-  <tabstop>playerSurfacePresetCombo</tabstop>
+  <tabstop>playerStyleList</tabstop>
+  <tabstop>playerStyleDuplicate</tabstop>
+  <tabstop>playerStyleEdit</tabstop>
+  <tabstop>playerStyleImport</tabstop>
+  <tabstop>playerStyleExport</tabstop>
+  <tabstop>playerStyleDelete</tabstop>
   <tabstop>playerTransparencySpin</tabstop>
   <tabstop>playerBlurCheck</tabstop>
   <tabstop>playerReduceTransparencyCheck</tabstop>

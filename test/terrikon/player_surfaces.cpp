@@ -1,3 +1,5 @@
+#include "surface_styles_fixture.hpp"
+
 #include <QColor>
 #include <QDir>
 #include <QGuiApplication>
@@ -33,7 +35,7 @@ static void checkControls(QQuickItem *root, QObject *tokens)
     const auto color = [tokens](const char *name) {
         return tokens->property(name).value<QColor>();
     };
-    for (const char *preset : {"classic", "mono", "frosted", "fluid", "layered"})
+    for (const char *preset : {"classic", "mono", "frosted", "fluid", "layered", "graphite"})
     {
         assert(root->setProperty("preset", QString::fromLatin1(preset)));
         for (int level : {0, 1})
@@ -71,11 +73,12 @@ int main(int argc, char **argv)
     QGuiApplication app(argc, argv);
     assert(argc == 3);
     QDir output(QString::fromLocal8Bit(argv[2]));
+    const QVariantMap styles = builtinStyleValues(QFileInfo(QString::fromLocal8Bit(argv[1])).dir().filePath(QStringLiteral("../..")));
     for (bool bright : {false, true})
         for (bool mono : {false, true})
         {
             QQuickView view;
-            view.setInitialProperties({{QStringLiteral("bright"), bright},
+            view.setInitialProperties({{QStringLiteral("bright"), bright}, {QStringLiteral("styles"), styles},
                                        {QStringLiteral("preset"),
                                         mono ? QStringLiteral("mono") : QStringLiteral("classic")}});
             view.setSource(QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1])));

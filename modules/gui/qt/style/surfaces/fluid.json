@@ -1,0 +1,10 @@
+{
+    "schema": 1,
+    "name": { "en": "Fluid", "ru": "Текучий" },
+    "description": "Glass that bends the picture along its rounded edges.",
+    "order": 40,
+    "base": "frosted",
+    "surface": { "color": "#1a2534", "outline": 0.20, "radius": 17, "compactRadius": 15 },
+    "notice": { "color": "#1a2534" },
+    "glass": { "tint": "#0d1421", "tintOpacity": 0.74, "band": 15, "displacement": 7, "highlight": 0.14 }
+}

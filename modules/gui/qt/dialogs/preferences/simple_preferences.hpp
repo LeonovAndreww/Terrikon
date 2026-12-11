@@ -114,6 +114,11 @@ private:
     template<typename ControlType, typename WidgetType>
     void configGenericNoUi(const char* option, QLabel* label, WidgetType* control);
     void configBool(const char* option, QAbstractButton* control);
+    void setupPlayerStyles();
+    void populatePlayerStyles(const QString &selected);
+    void updatePlayerStyleControls();
+    QString selectedPlayerStyle() const;
+    double playerStyleStrength() const;
     template<typename T>
     void configGenericFile(const char* option, QLabel* label, QLineEdit* control, QPushButton* button);
 

@@ -1,0 +1,10 @@
+{
+    "schema": 1,
+    "name": { "en": "Layered", "ru": "Слоистый" },
+    "description": "Nearly opaque layers with a hint of what lies beneath.",
+    "order": 50,
+    "base": "frosted",
+    "surface": { "color": "#262a38", "outline": 0.16, "radius": 8, "compactRadius": 6 },
+    "notice": { "color": "#262a38" },
+    "glass": { "tint": "#1f2430", "tintOpacity": 0.92 }
+}

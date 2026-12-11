@@ -47,6 +47,7 @@
 #include "util/qt_dirs.hpp"                     // toNativeSeparators
 
 #include "util/color_scheme_model.hpp"
+#include "style/surface_style_registry.hpp"
 #include "util/model_recovery_agent.hpp"
 
 #include "widgets/native/interface_widgets.hpp"     // bgWidget, videoWidget
@@ -80,6 +81,7 @@
 #include <QOperatingSystemVersion>
 
 #include <QStyleHints>
+#include <QDir>
 
 #ifdef _WIN32
 #include <QFileInfo>
@@ -173,6 +175,23 @@ MainCtx::MainCtx(qt_intf_t *_p_intf)
     }
 
     m_colorScheme = new ColorSchemeModel(this);
+
+    {
+        char *data = config_GetUserDir(VLC_USERDATA_DIR);
+        const QString styles = data ? QDir(QString::fromUtf8(data)).filePath(QStringLiteral("player-styles"))
+                                    : QString();
+        free(data);
+        m_surfaceStyles = new SurfaceStyleRegistry(styles, this);
+        const auto report = [this] {
+            for (const QString &problem : m_surfaceStyles->catalog().errors())
+                msg_Warn(p_intf, "player style skipped: %s", qtu(problem));
+        };
+        report();
+        connect(m_surfaceStyles, &SurfaceStyleRegistry::changed, this, [this, report] {
+            report();
+            emit playerAppearanceChanged();
+        });
+    }
 
     connect(m_colorScheme, &ColorSchemeModel::currentChanged, qGuiApp, [colorScheme = m_colorScheme]() {
         QStyleHints *const styleHints = qGuiApp->styleHints();
@@ -405,6 +424,16 @@ QString MainCtx::normalizeAccentColor(const QString &value)
     return color.isValid() && color.alpha() == 255 ? color.name() : QStringLiteral("mono");
 }
 
+QString MainCtx::playerSurfacePreset() const
+{
+    return m_surfaceStyles->catalog().effective(playerAppearance().preset).id;
+}
+
+QVariantMap MainCtx::playerSurfaceStyle() const
+{
+    return m_surfaceStyles->catalog().effective(playerAppearance().preset).toVariant();
+}
+
 void MainCtx::setPlayerAppearancePreview(std::optional<PlayerAppearance> appearance)
 {
     const auto previous = playerAppearance();
@@ -565,14 +594,14 @@ void MainCtx::loadPrefs(const bool callSignals)
     loadFromVLCOption(m_showContinueWatching, "qt-show-continue-watching", &MainCtx::showContinueWatchingChanged);
 
     const auto previousAppearance = playerAppearance();
-    const auto requestedSurface = stringOption(QStringLiteral("qt-player-surface-preset"));
-    m_playerAppearance.preset = QStringLiteral("classic");
-    for (const char *id : playerSurfacePresetValues)
-        if (requestedSurface == QLatin1String(id))
-        {
-            m_playerAppearance.preset = QString::fromLatin1(id);
-            break;
-        }
+    // Kept as asked even when unavailable: the style can be fixed or added
+    // while the player runs, and playerSurfacePreset() falls back meanwhile.
+    m_playerAppearance.preset = stringOption(QStringLiteral("qt-player-surface-preset")).trimmed();
+    if (m_playerAppearance.preset.isEmpty())
+        m_playerAppearance.preset = SurfaceStyleCatalog::defaultId();
+    if (!m_surfaceStyles->catalog().find(m_playerAppearance.preset))
+        msg_Warn(p_intf, "player style \"%s\" is unavailable, using \"%s\"",
+                 qtu(m_playerAppearance.preset), qtu(SurfaceStyleCatalog::defaultId()));
     m_playerAppearance.transparency = std::clamp<int64_t>(
         var_InheritInteger(p_intf, "qt-player-transparency"), 0, 100);
     m_playerAppearance.blur = var_InheritBool(p_intf, "qt-glass-effects");

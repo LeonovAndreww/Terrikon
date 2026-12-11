@@ -1,0 +1,11 @@
+{
+    "schema": 1,
+    "name": { "en": "Mono", "ru": "Моно" },
+    "description": "Opaque black and white, with neutral editing sheets.",
+    "order": 20,
+    "base": "classic",
+    "surface": { "color": "#181818", "followsOpacity": false },
+    "notice": { "color": "#111111" },
+    "options": { "fill": 0.14, "hover": 0.23 },
+    "sheets": "neutral"
+}

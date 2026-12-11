@@ -1,4 +1,12 @@
 <RCC>
+    <qresource prefix="/surface-styles">
+        <file alias="classic.json">style/surfaces/classic.json</file>
+        <file alias="fluid.json">style/surfaces/fluid.json</file>
+        <file alias="frosted.json">style/surfaces/frosted.json</file>
+        <file alias="graphite.json">style/surfaces/graphite.json</file>
+        <file alias="layered.json">style/surfaces/layered.json</file>
+        <file alias="mono.json">style/surfaces/mono.json</file>
+    </qresource>
     <qresource prefix="/logo">
         <file alias="vlc256.png">../../../share/icons/256x256/vlc.png</file>
         <file alias="vlc128.png">../../../share/icons/128x128/vlc.png</file>

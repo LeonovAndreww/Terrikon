@@ -10,16 +10,18 @@ Item {
     property bool whiteBackdrop: false
     property real sceneShift: 0
     property string testPreset: "frosted"
+    // Built-in styles by id, read from their JSON files by the test.
+    required property var styles
     property real testTransparency: 1
     property bool refractionTarget: false
-    readonly property var materialNames: ({ classic: "Classic", frosted: "Frosted", fluid: "Fluid", layered: "Layered" })
+    readonly property var materialNames: ({ classic: "Classic", frosted: "Frosted", fluid: "Fluid", layered: "Layered", graphite: "Graphite Glass" })
 
     Skin.PlayerSurfaceTokens {
         id: surfaceTokens
         scale: 1.3
         panelOpacity: 0.8
         overlayOpacity: 0.9
-        preset: scene.testPreset
+        style: scene.styles[scene.testPreset]
         transparency: scene.testTransparency
     }
 
