@@ -55,6 +55,10 @@
 #include "waveform_peaks.hpp"
 #include <QUrl>
 
+#ifndef _WIN32
+# include <sys/resource.h>
+#endif
+
 #include <algorithm>
 #include <utility>
 #include <memory>
@@ -879,16 +883,29 @@ void ClipExporter::stopMeasuring()
     meter->kill();
 }
 
-static void lowPriority(QProcess *process)
+/* Work that runs alongside playback gets the processor only when playback
+ * does not need it: below normal on Windows, niceness 10 elsewhere (it was
+ * left at the player's own priority there, and a dense thumbnail pass
+ * decoding a whole 1080p file then took the cores from the playing video) */
+static void inBackground(QProcess *process, bool noWindow)
 {
 #ifdef _WIN32
-    /* Measuring should never slow playback down */
-    process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) {
-        a->flags |= BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW;
+    process->setCreateProcessArgumentsModifier([noWindow](QProcess::CreateProcessArguments *a) {
+        a->flags |= BELOW_NORMAL_PRIORITY_CLASS;
+        if (noWindow)
+            a->flags |= CREATE_NO_WINDOW;
     });
 #else
-    (void) process;
+    (void) noWindow;
+    /* Runs in the child between fork and exec: a system call only */
+    process->setChildProcessModifier([] { (void) setpriority(PRIO_PROCESS, 0, 10); });
 #endif
+}
+
+static void lowPriority(QProcess *process)
+{
+    /* Measuring should never slow playback down */
+    inBackground(process, true);
 }
 
 void ClipExporter::measure(const QVariantMap &params)
@@ -1755,11 +1772,7 @@ void ThumbnailStrip::startQuickPass()
     m_process = watched(new QProcess(this));
     m_process->setProgram(ffmpeg);
     m_process->setArguments(args);
-#ifdef _WIN32
-    m_process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) {
-        a->flags |= BELOW_NORMAL_PRIORITY_CLASS;
-    });
-#endif
+    inBackground(m_process, false);
     m_process->setStandardOutputFile(QProcess::nullDevice());
     connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
     connect(m_process, &QProcess::finished, this, &ThumbnailStrip::onFinished);
@@ -1790,8 +1803,11 @@ void ThumbnailStrip::startPass(bool dense)
     QStringList args = { QStringLiteral("-hide_banner"), QStringLiteral("-nostdin"),
                          QStringLiteral("-y"), QStringLiteral("-loglevel"), QStringLiteral("info") };
     if (dense)
-        /* Every frame is decoded: let the GPU do it where it can */
-        args << QStringLiteral("-hwaccel") << QStringLiteral("auto");
+        /* Every frame is decoded: let the GPU do it where it can, and
+         * else on two cores, not on all of them (ffmpeg's default) while
+         * the same file plays */
+        args << QStringLiteral("-hwaccel") << QStringLiteral("auto")
+             << QStringLiteral("-threads") << QStringLiteral("2");
     else
         /* Key frames only: no real decoding, ready in a moment */
         args << QStringLiteral("-skip_frame") << QStringLiteral("nokey");
@@ -1808,12 +1824,8 @@ void ThumbnailStrip::startPass(bool dense)
     m_process = watched(new QProcess(this));
     m_process->setProgram(ffmpeg);
     m_process->setArguments(args);
-#ifdef _WIN32
     /* The preview should never slow playback down */
-    m_process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) {
-        a->flags |= BELOW_NORMAL_PRIORITY_CLASS;
-    });
-#endif
+    inBackground(m_process, false);
     m_process->setStandardOutputFile(QProcess::nullDevice());
     connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
     connect(m_process, &QProcess::finished, this, &ThumbnailStrip::onFinished);
