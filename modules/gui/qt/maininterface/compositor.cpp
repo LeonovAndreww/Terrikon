@@ -405,6 +405,10 @@ bool CompositorVideo::commonGUICreate(QWindow* window, QQuickView* qmlView, Comp
 
 void CompositorVideo::commonGUIDestroy()
 {
+    // Terrikon: the video window outlives the GUI on exit; queued resize
+    // requests from the vout must not reach the dying interface window.
+    if (m_videoWindowHandler)
+        m_videoWindowHandler->setGUILoaded(false);
     m_ui.reset();
 #ifdef _WIN32
     qApp->removeNativeEventFilter(m_taskbarWidget.get());

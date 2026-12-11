@@ -42,6 +42,8 @@ public:
     void setWindow(QWindow* window);
 
     void disable();
+    // Terrikon: the QML view is gone (exit); late requests must not touch the window
+    void setGUILoaded(bool loaded) { m_guiLoaded = loaded; }
     void requestResizeVideo( unsigned, unsigned );
     void requestVideoState( unsigned );
     void requestVideoWindowed( );
@@ -64,6 +66,7 @@ private:
 
     bool m_videoFullScreen = false;
     bool m_autoresize = false;
+    bool m_guiLoaded = true;
 
     QScreen* m_lastWinScreen = nullptr;
 

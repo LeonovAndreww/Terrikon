@@ -87,8 +87,17 @@ void VideoWindowHandler::requestVideoState(  unsigned i_arg )
 
 void VideoWindowHandler::setVideoSize(unsigned int w, unsigned int h, Qt::WindowStates currentStates)
 {
+    // This slot is queued: a resize requested by the video output can
+    // arrive after the GUI was unloaded on exit. The window may still
+    // exist then (Platform and DirectComposition keep it for the vout),
+    // so check the GUI state before looking at the window at all.
     if (!m_window)
         return;
+    if (!m_guiLoaded)
+    {
+        msg_Dbg( m_intf, "Video size %ux%u ignored: the interface is unloaded", w, h );
+        return;
+    }
     Qt::WindowStates states = m_window->windowStates();
 
     // This slot is queued, so by the time it is called
@@ -156,9 +165,7 @@ void VideoWindowHandler::setVideoSize(unsigned int w, unsigned int h, Qt::Window
                     assert(m_intf);
                     assert(m_intf->p_compositor); // this slot should not be executed otherwise
                     const auto quickWindow = m_intf->p_compositor->quickWindow();
-                    // This slot is queued: a resize requested by the video
-                    // output can arrive after the GUI was unloaded on exit.
-                    if (!quickWindow)
+                    if (!quickWindow) // no QML view (GUI being unloaded)
                         return;
                     const auto contentItem = quickWindow->contentItem();
                     assert(contentItem);
