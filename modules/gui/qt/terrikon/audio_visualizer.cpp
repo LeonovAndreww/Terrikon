@@ -29,6 +29,7 @@
 
 #include "../../../audio_filter/terrikon_tap.h"
 
+#include <QQuickRenderControl>
 #include <QQuickWindow>
 #include <QSettings>
 #include <QSGGeometryNode>
@@ -550,7 +551,16 @@ AudioVisualizer::AudioVisualizer(QQuickItem *parent)
     m_kick = new QTimer(this);
     m_kick->setTimerType(Qt::PreciseTimer);
     connect(m_kick, &QTimer::timeout, this, [this] {
-        if (!window() || !window()->isExposed() || window()->visibility() == QWindow::Minimized)
+        auto *quickWindow = window();
+        if (!quickWindow)
+            return;
+
+        // A redirected scene graph has no exposed native window of its own.
+        // Use the presentation window for the timer's visibility check.
+        auto *presentationWindow = QQuickRenderControl::renderWindowFor(quickWindow);
+        if (!presentationWindow)
+            presentationWindow = quickWindow;
+        if (!presentationWindow->isExposed() || presentationWindow->visibility() == QWindow::Minimized)
             return;
         if (m_economyRendering)
         {
@@ -571,7 +581,15 @@ AudioVisualizer::AudioVisualizer(QQuickItem *parent)
         update();
     });
     if (auto *settings = Visualizer::instance())
+    {
         connect(settings, &Visualizer::economyModeChanged, this, &AudioVisualizer::updateEconomyRendering);
+        connect(settings, &Visualizer::echoesChanged, this, [this] { update(); });
+        connect(settings->intf()->p_mainPlayerController, &PlayerController::playingStateChanged,
+                this, [this] {
+            if (m_economyRendering)
+                updateFrameSource();
+        });
+    }
     connect(this, &QQuickItem::windowChanged, this, &AudioVisualizer::observeRenderer);
     observeRenderer(window());
 }
@@ -619,6 +637,7 @@ void AudioVisualizer::setColor(const QColor &color)
         return;
     m_color = color;
     emit colorChanged();
+    update();
 }
 
 QVariantList AudioVisualizer::gradient() const
@@ -672,6 +691,7 @@ void AudioVisualizer::setColor2(const QColor &color)
         return;
     m_color2 = color;
     emit colorChanged();
+    update();
 }
 
 void AudioVisualizer::setCover(QQuickItem *cover)
@@ -753,6 +773,14 @@ void AudioVisualizer::updateFrameSource()
     QQuickWindow *win = window();
     if (!win || !isVisible() || m_style == 0)
         return;
+    if (m_economyRendering)
+    {
+        // Keep the last image during a pause without repainting the scene.
+        const auto *settings = Visualizer::instance();
+        if (!settings || settings->intf()->p_mainPlayerController->getPlayingState()
+                             != PlayerController::PLAYING_STATE_PLAYING)
+            return;
+    }
     m_lastFrameMs = m_clock.elapsed();
     m_lastMs = m_lastFrameMs;
     // A frame-swapped feedback loop would repaint at full speed even when

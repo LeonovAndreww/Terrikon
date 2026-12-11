@@ -76,3 +76,8 @@ profile. Run `python3 test/terrikon/check_music_economy.py --port PORT
 --software` under Qt Quick Software or llvmpipe, or use `--accelerated` on
 a hardware renderer. The check opens the music view and toggles the
 manual override; the music artwork blur must follow the effective mode.
+
+For an X11 render-control regression check, start with `--qt-compositor=x11`
+on llvmpipe, play a local track with varying volume, and add `--check-animation`.
+The main music visualizer must sample the playing audio in economy mode
+even though its Qt Quick scene renders into a different native window.
