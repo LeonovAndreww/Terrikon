@@ -156,7 +156,10 @@ void VideoWindowHandler::setVideoSize(unsigned int w, unsigned int h, Qt::Window
                     assert(m_intf);
                     assert(m_intf->p_compositor); // this slot should not be executed otherwise
                     const auto quickWindow = m_intf->p_compositor->quickWindow();
-                    assert(quickWindow);
+                    // This slot is queued: a resize requested by the video
+                    // output can arrive after the GUI was unloaded on exit.
+                    if (!quickWindow)
+                        return;
                     const auto contentItem = quickWindow->contentItem();
                     assert(contentItem);
 

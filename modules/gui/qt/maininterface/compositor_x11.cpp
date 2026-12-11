@@ -293,8 +293,8 @@ QWindow* CompositorX11::interfaceMainWindow() const { return m_renderWindow.get(
 
 QQuickWindow *CompositorX11::quickWindow() const
 {
-    assert(m_qmlView);
-    return m_qmlView->getOffscreenWindow();
+    // null once the GUI is unloaded: queued slots can still ask for it
+    return m_qmlView ? m_qmlView->getOffscreenWindow() : nullptr;
 }
 
 QQuickItem * CompositorX11::activeFocusItem() const /* override */
