@@ -1003,6 +1003,9 @@ FocusScope {
                 property real topPadding: playerSpecializationLoader.topPadding
                 property real bottomPadding: playerSpecializationLoader.bottomPadding
 
+                // Read by the control bar below the music page
+                readonly property bool economyRendering: visualizer.economyRendering
+
                 // Terrikon: the titles, the buttons and the cards go with
                 // the toolbars when they hide; the cover and the
                 // visualization stay
@@ -2782,6 +2785,13 @@ FocusScope {
         hoverEnabled: true
 
         focus: true
+
+        // On a software renderer every position report (about 11 a second)
+        // redraws the whole music page; move the bar with the clocks, by
+        // whole pixels, as the mini player does. Video keeps the smooth bar.
+        pixelAlignedPlaybackProgress: !MainCtx.hasEmbededVideo
+            && !!playerSpecializationLoader.item
+            && playerSpecializationLoader.item.economyRendering === true
 
         rightPadding: VLCStyle.applicationHorizontalMargin
         leftPadding: VLCStyle.applicationHorizontalMargin
