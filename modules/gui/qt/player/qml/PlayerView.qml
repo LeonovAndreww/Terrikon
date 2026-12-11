@@ -2783,6 +2783,11 @@ FocusScope {
 
         focus: true
 
+        // On the music page, leave passive repaint pacing to the visualizer.
+        // The slider still uses the exact playback position while interacting.
+        pixelAlignedPlaybackProgress: !MainCtx.hasEmbededVideo
+            && rootPlayer._visItem?.economyRendering === true
+
         rightPadding: VLCStyle.applicationHorizontalMargin
         leftPadding: VLCStyle.applicationHorizontalMargin
         bottomPadding: VLCStyle.applicationVerticalMargin + VLCStyle.margin_xsmall
