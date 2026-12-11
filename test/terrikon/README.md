@@ -68,3 +68,11 @@ then run `python3 test/terrikon/check_mini_progress.py --port PORT` with the
 same automation token. The check exercises the live mini slider and confirms
 that nearby passive playback positions share one pixel and the two endpoints
 remain exact.
+
+## Music economy mode (Linux)
+
+Play a local audio track with artwork in an automation-enabled, disposable
+profile. Run `python3 test/terrikon/check_music_economy.py --port PORT
+--software` under Qt Quick Software or llvmpipe, or use `--accelerated` on
+a hardware renderer. The check opens the music view and toggles the
+manual override; the music artwork blur must follow the effective mode.

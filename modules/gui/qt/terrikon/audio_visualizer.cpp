@@ -36,6 +36,7 @@
 #include <QImage>
 #include <QColorDialog>
 #include <QtMath>
+#include <rhi/qrhi.h>
 
 #include <vlc_player.h>
 #include <vlc_variables.h>
@@ -76,6 +77,7 @@ Visualizer::Visualizer(qt_intf_t *intf, QObject *parent)
     m_background = qBound(0, m_intf->mainSettings->value(QString::fromLatin1(backgroundKey), 0).toInt(),
                           BackgroundCount - 1);
 
+    m_economyMode = m_intf->mainSettings->value(QStringLiteral("Visualizer/economyMode"), false).toBool();
     m_miniWindow = m_intf->mainSettings->value(QString::fromLatin1(miniKey), false).toBool();
     m_echoes = m_intf->mainSettings->value(QStringLiteral("Visualizer/echoes"), true).toBool();
     m_roundCover = m_intf->mainSettings->value(QStringLiteral("Visualizer/roundCover"), true).toBool();
@@ -104,6 +106,15 @@ Visualizer::Visualizer(qt_intf_t *intf, QObject *parent)
     connect(m_intf->p_mainPlayerController, &PlayerController::playingStateChanged,
             this, [this]() { if (!m_listening) listen(); });
     listen();
+}
+
+void Visualizer::setEconomyMode(bool enabled)
+{
+    if (m_economyMode == enabled)
+        return;
+    m_economyMode = enabled;
+    m_intf->mainSettings->setValue(QStringLiteral("Visualizer/economyMode"), enabled);
+    emit economyModeChanged();
 }
 
 void Visualizer::setEchoes(bool on)
@@ -538,11 +549,16 @@ AudioVisualizer::AudioVisualizer(QQuickItem *parent)
 
     m_kick = new QTimer(this);
     m_kick->setTimerType(Qt::PreciseTimer);
-    m_kick->setInterval(16);
     connect(m_kick, &QTimer::timeout, this, [this] {
-        /* nothing to draw for in a hidden or minimized window */
-        if (!window() || !window()->isExposed() || window()->visibility() == QWindow::Minimized
-            || m_clock.elapsed() - m_lastFrameMs < 50)
+        if (!window() || !window()->isExposed() || window()->visibility() == QWindow::Minimized)
+            return;
+        if (m_economyRendering)
+        {
+            sample();
+            update();
+            return;
+        }
+        if (m_clock.elapsed() - m_lastFrameMs < 50)
             return;
         /* noted once it lasts a second: a new window's first frame is late too */
         if (!m_kickNoted && ++m_kicks >= 60)
@@ -554,6 +570,10 @@ AudioVisualizer::AudioVisualizer(QQuickItem *parent)
         sample();
         update();
     });
+    if (auto *settings = Visualizer::instance())
+        connect(settings, &Visualizer::economyModeChanged, this, &AudioVisualizer::updateEconomyRendering);
+    connect(this, &QQuickItem::windowChanged, this, &AudioVisualizer::observeRenderer);
+    observeRenderer(window());
 }
 
 void AudioVisualizer::setStyle(int style)
@@ -562,7 +582,7 @@ void AudioVisualizer::setStyle(int style)
         return;
     m_style = style;
     emit styleChanged();
-    itemChange(ItemVisibleHasChanged, ItemChangeData(isVisible()));
+    updateFrameSource();
     update();
 }
 
@@ -662,29 +682,93 @@ void AudioVisualizer::setCover(QQuickItem *cover)
     emit coverChanged();
 }
 
+void AudioVisualizer::observeRenderer(QQuickWindow *win)
+{
+    disconnect(m_rendererConnection);
+    disconnect(m_invalidationConnection);
+    ++m_rendererGeneration;
+    m_rendererKnown = false;
+    m_softwareRenderer = false;
+    updateEconomyRendering();
+    if (!win)
+        return;
+
+    // At synchronization the render thread owns the graphics context and
+    // Qt blocks the GUI thread. Publish the result to QML on the GUI thread.
+    m_rendererConnection = connect(win, &QQuickWindow::beforeSynchronizing, this, [this, win] {
+        if (m_rendererKnown)
+            return;
+        bool software = win->rendererInterface()->graphicsApi() == QSGRendererInterface::Software;
+        if (!software)
+        {
+            const auto *rhi = win->rhi();
+            if (!rhi)
+                return;
+            const auto driver = rhi->driverInfo();
+            const auto name = driver.deviceName.toLower();
+            // OpenGL does not expose a QRhi device type, even for Mesa's
+            // software renderer; the initialized renderer name does.
+            software = driver.deviceType == QRhiDriverInfo::CpuDevice
+                || name.contains("llvmpipe") || name.contains("softpipe")
+                || name.contains("swiftshader") || name.contains("microsoft basic render driver");
+        }
+        m_rendererKnown = true;
+        const auto generation = m_rendererGeneration;
+        QMetaObject::invokeMethod(this, [this, generation, software] {
+            if (generation != m_rendererGeneration)
+                return;
+            m_softwareRenderer = software;
+            updateEconomyRendering();
+        }, Qt::QueuedConnection);
+    }, Qt::DirectConnection);
+    const auto generation = m_rendererGeneration;
+    m_invalidationConnection = connect(win, &QQuickWindow::sceneGraphInvalidated, this, [this, generation] {
+        if (generation == m_rendererGeneration)
+            m_rendererKnown = false;
+    }, Qt::QueuedConnection);
+}
+
+void AudioVisualizer::updateEconomyRendering()
+{
+    const auto *settings = Visualizer::instance();
+    const bool economy = m_softwareRenderer || (settings && settings->economyMode());
+    if (m_economyRendering == economy)
+        return;
+    m_economyRendering = economy;
+    updateFrameSource();
+    emit economyRenderingChanged();
+}
+
 void AudioVisualizer::itemChange(ItemChange change, const ItemChangeData &value)
 {
     QQuickItem::itemChange(change, value);
-    if (change != ItemSceneChange && change != ItemVisibleHasChanged)
-        return;
+    if (change == ItemSceneChange || change == ItemVisibleHasChanged)
+        updateFrameSource();
+}
 
-    /* Draw again after every frame while shown, in step with the screen */
+void AudioVisualizer::updateFrameSource()
+{
     disconnect(m_frameConnection);
     m_kick->stop();
     QQuickWindow *win = window();
-    if (win && isVisible() && m_style != 0)
-    {
-        m_lastFrameMs = m_clock.elapsed();
-        m_kick->start();
+    if (!win || !isVisible() || m_style == 0)
+        return;
+    m_lastFrameMs = m_clock.elapsed();
+    m_lastMs = m_lastFrameMs;
+    // A frame-swapped feedback loop would repaint at full speed even when
+    // the visualizer is the only animated item.
+    m_kick->start(m_economyRendering ? 67 : 16);
+    if (!m_economyRendering)
         m_frameConnection = connect(win, &QQuickWindow::frameSwapped,
                                     this, &AudioVisualizer::onFrame, Qt::QueuedConnection);
-        m_lastMs = m_clock.elapsed();
-        update();
-    }
+    update();
 }
 
 void AudioVisualizer::onFrame()
 {
+    // A queued frame from the old mode can arrive after disconnecting.
+    if (m_economyRendering || !isVisible() || m_style == 0)
+        return;
     m_lastFrameMs = m_clock.elapsed();
     m_kicks = 0;
     sample();
