@@ -31,6 +31,31 @@ T.ProgressBar {
 
     readonly property real _hoveredScalingFactor: 1.8
     property int barHeight: VLCStyle.dp(5, VLCStyle.scale)
+    property bool pixelAlignedPlaybackProgress: false
+    readonly property bool _passivePlaybackProgress: pixelAlignedPlaybackProgress
+                                                      && !_pointerOver && !visualFocus
+
+    // Even a subpixel value change dirties the Qt progress control. Use
+    // pixel steps at the same cadence as the clocks for the passive mini
+    // player, without changing the seek state machine during interaction.
+    function playbackPosition(position) {
+        if (!_passivePlaybackProgress
+                || !Number.isFinite(position) || position <= 0.0 || position >= 1.0)
+            return position
+
+        const pixels = Math.floor(availableWidth * Screen.devicePixelRatio)
+        return (pixels > 0) ? Math.floor(position * pixels) / pixels : position
+    }
+
+    onAvailableWidthChanged: {
+        if (pixelAlignedPlaybackProgress)
+            fsm.playerUpdatePosition(playbackPosition(Player.position))
+    }
+
+    on_PassivePlaybackProgressChanged: {
+        if (pixelAlignedPlaybackProgress)
+            fsm.playerUpdatePosition(playbackPosition(Player.position))
+    }
     readonly property real _scaledBarHeight: control.barHeight * _hoveredScalingFactor
     readonly property real _scaledY: (-control.barHeight / 2) * (control._hoveredScalingFactor - 1)
 
@@ -424,15 +449,25 @@ T.ProgressBar {
 
     Connections {
         target: Player
-        function onPositionChanged() {  fsm.playerUpdatePosition(Player.position) }
+        function onPositionChanged(position) {
+            if (!control._passivePlaybackProgress || position <= 0.0 || position >= 1.0)
+                fsm.playerUpdatePosition(position)
+        }
+        function onTimeChanged() {
+            // Also emitted immediately on a seek or a pause; no extra timer
+            // is needed and the bar and time labels advance together.
+            if (control._passivePlaybackProgress)
+                fsm.playerUpdatePosition(control.playbackPosition(Player.position))
+        }
         function onInputChanged() {
             fsm.inputChanged()
+            fsm.playerUpdatePosition(control.playbackPosition(Player.position))
             control._reloadMediaTools()
         }
     }
 
     Component.onCompleted: {
-        value = Player.position
+        value = playbackPosition(Player.position)
         _reloadMediaTools()
     }
 

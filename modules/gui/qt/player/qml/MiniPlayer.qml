@@ -61,6 +61,7 @@ ControlBar {
                                                 : VLCStyle.icon_xsmall * 0.7
 
     identifier: PlayerControlbarModel.Miniplayer
+    pixelAlignedPlaybackProgress: true
 
     property real _delayedImplicitHeight
 

@@ -54,6 +54,7 @@ T.Pane {
     property real sliderHeight: VLCStyle.heightBar_xxsmall
     property real bookmarksHeight: VLCStyle.controlBarBookmarksHeight
     property bool showRemainingTime: true
+    property bool pixelAlignedPlaybackProgress: false
 
     // Terrikon: a live stream (a radio): nothing to seek, no end
     // On air instead of the bar: a live stream one cannot seek in, or a radio
@@ -295,6 +296,7 @@ T.Pane {
 
                 visible: !root._liveFixed
                 barHeight: root.sliderHeight
+                pixelAlignedPlaybackProgress: root.pixelAlignedPlaybackProgress
 
                 Accessible.role: Accessible.Slider
                 Accessible.name: qsTr("Progress")

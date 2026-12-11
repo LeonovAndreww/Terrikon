@@ -48,6 +48,7 @@ class Visualizer : public QObject
     Q_OBJECT
     Q_PROPERTY(int style READ style WRITE setStyle NOTIFY styleChanged FINAL)
     Q_PROPERTY(int background READ background WRITE setBackground NOTIFY backgroundChanged FINAL)
+    Q_PROPERTY(bool economyMode READ economyMode WRITE setEconomyMode NOTIFY economyModeChanged FINAL)
     Q_PROPERTY(QStringList styleNames READ styleNames CONSTANT FINAL)
     Q_PROPERTY(QStringList backgroundNames READ backgroundNames CONSTANT FINAL)
     // A small window over all the others, with the cover and a ring
@@ -130,6 +131,8 @@ public:
     void setStyle(int style);
     int background() const { return m_background; }
     void setBackground(int background);
+    bool economyMode() const { return m_economyMode; }
+    void setEconomyMode(bool enabled);
 
     bool miniWindow() const { return m_miniWindow; }
     bool miniDismissed() const { return m_miniDismissed; }
@@ -187,6 +190,7 @@ signals:
     void placeChanged();
     void styleChanged();
     void backgroundChanged();
+    void economyModeChanged();
     void miniWindowChanged();
     void miniPositionChanged();
     void miniShapeChanged();
@@ -214,6 +218,7 @@ private:
     terrikon_tap *m_tap = nullptr;
     int m_style = Off;
     int m_background = BlurredCover;
+    bool m_economyMode = false;
     bool m_listening = false;
     bool m_miniWindow = false;
     QPoint m_miniPosition;
@@ -233,6 +238,7 @@ private:
 class AudioVisualizer : public QQuickItem
 {
     Q_OBJECT
+    Q_PROPERTY(bool economyRendering READ economyRendering NOTIFY economyRenderingChanged FINAL)
     Q_PROPERTY(int style READ style WRITE setStyle NOTIFY styleChanged FINAL)
     Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY colorChanged FINAL)
     Q_PROPERTY(QColor color2 READ color2 WRITE setColor2 NOTIFY colorChanged FINAL)
@@ -255,6 +261,7 @@ public:
     bool byHeight() const { return m_byHeight; }
     void setByHeight(bool on);
     explicit AudioVisualizer(QQuickItem *parent = nullptr);
+    bool economyRendering() const { return m_economyRendering; }
 
     int style() const { return m_style; }
     void setStyle(int style);
@@ -273,6 +280,7 @@ public:
     void setBottomRadius(qreal radius);
 
 signals:
+    void economyRenderingChanged();
     void bottomRadiusChanged();
     void styleChanged();
     void colorChanged();
@@ -286,6 +294,9 @@ protected:
 
 private:
     void onFrame();
+    void updateFrameSource();
+    void updateEconomyRendering();
+    void observeRenderer(QQuickWindow *window);
     void sample();
 
     int m_style = 0;
@@ -315,6 +326,12 @@ private:
     QElapsedTimer m_clock;
     qint64 m_lastMs = 0;
     QMetaObject::Connection m_frameConnection;
+    QMetaObject::Connection m_rendererConnection;
+    QMetaObject::Connection m_invalidationConnection;
+    unsigned m_rendererGeneration = 0;
+    bool m_rendererKnown = false;
+    bool m_softwareRenderer = false;
+    bool m_economyRendering = false;
     /* Draws when the frames stop coming (after a power change the window
      * went on drawing only once a second, for the clock) */
     QTimer *m_kick = nullptr;

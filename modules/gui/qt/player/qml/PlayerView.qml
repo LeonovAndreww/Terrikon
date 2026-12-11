@@ -451,6 +451,12 @@ FocusScope {
                 }
             }
 
+            Chip {
+                label: qsTr("Always reduce music effects")
+                on: Visualizer.economyMode
+                onPicked: Visualizer.economyMode = !Visualizer.economyMode
+            }
+
             Section { text: qsTr("More"); visible: Visualizer.style !== 0 }
             Flow {
                 visible: Visualizer.style !== 0
@@ -1018,9 +1024,16 @@ FocusScope {
                         lyricsLoader.item.lyricsSyncToPlayback = true
                 }
 
+                Rectangle {
+                    anchors.fill: parent
+                    visible: visualizer.economyRendering
+                    color: bgtheme.bg.primary
+                }
+
                 // background image
                 Widgets.DualKawaseBlur {
                     id: blurredBackground
+                    visible: !visualizer.economyRendering
 
                     // Six pass is free here since we release the intermediate layers
                     // through unsetting `live` (see `liveTimer`):
@@ -1039,7 +1052,7 @@ FocusScope {
                     width: (cover.sar < dar) ? parent.width :  parent.height * cover.sar
                     height: (cover.sar < dar) ? parent.width / cover.sar :  parent.height
 
-                    source: textureProviderIndirection
+                    source: visible ? textureProviderIndirection : null
 
                     postprocess: true
                     tint: bgtheme.palette.isDark ? "black" : "white"
@@ -1069,7 +1082,7 @@ FocusScope {
                         // used where texture sampling becomes broken, we need this as
                         // `QSGTextureView` has a workaround for that bug. This is totally
                         // acceptable as there is virtually no overhead.
-                        source: cover
+                        source: blurredBackground.visible ? cover : null
                     }
 
                     Component.onCompleted: {
@@ -1091,7 +1104,7 @@ FocusScope {
                         interval: VLCStyle.duration_humanMoment
 
                         function transientTurnOnLive() {
-                            if (!blurredBackground.sourceTextureIsValid)
+                            if (!blurredBackground.visible || !blurredBackground.sourceTextureIsValid)
                                 return
                             blurredBackground.live = true
                             liveTimer.restart()
@@ -1109,6 +1122,7 @@ FocusScope {
                     id: materialBackdrop
                     sourceItem: sourceReady ? blurredBackground : null
                     readonly property bool sourceReady: audioFocusScope.visible
+                        && !visualizer.economyRendering
                         && VLCStyle.playerSurfaces.capturesBackdrop
                         && MainCtx.glassEffects
                         && GraphicsInfo.shaderType === GraphicsInfo.RhiShader
@@ -1162,8 +1176,13 @@ FocusScope {
 
                     style: Visualizer.style
                     visible: style !== 0 && !audioFocusScope.lyricsLayoutActive
-                    color: Visualizer.color
-                    color2: Visualizer.color2
+                    // The default white bars need the themed foreground
+                    // when economy replaces the dark artwork tint.
+                    readonly property bool useThemeColor: economyRendering
+                        && Visualizer.background === Visualizer.BlurredCover
+                        && Visualizer.colorMode === Visualizer.White
+                    color: useThemeColor ? bgtheme.fg.primary : Visualizer.color
+                    color2: useThemeColor ? bgtheme.fg.primary : Visualizer.color2
                     gradient: Visualizer.gradient
                     byHeight: Visualizer.colorByHeight
 
@@ -1388,7 +1407,7 @@ FocusScope {
                                     // of the texture here.
                                     blurredBackground.sourceTextureProviderObserver.hasMipmapsChanged.connect(blurredBackground,
                                                                                                               (hasMipmaps /*: bool */) => {
-                                                                                                                  if (hasMipmaps) {
+                                                                                                                  if (hasMipmaps && blurredBackground.visible) {
                                                                                                                       blurredBackground.scheduleUpdate()
                                                                                                                   }
                                                                                                               })
