@@ -2473,7 +2473,10 @@ FocusScope {
             return v >= 1e6 ? (v / 1e6).toFixed(2) + " Mb/s" : Math.round(v / 1e3) + " kb/s"
         }
 
-        readonly property var _s: Player.stats
+        // The counters change several times a second: followed only while
+        // shown. A hidden card still takes part in the scene, so each new
+        // value would make the whole window draw again.
+        readonly property var _s: visible ? Player.stats : ({})
         readonly property var _rows: [
             [qsTr("Input"), _rate(_s.inputBitrate || 0)],
             [qsTr("Stream"), _rate(_s.demuxBitrate || 0)],
@@ -2504,10 +2507,13 @@ FocusScope {
             anchors.centerIn: parent
             spacing: VLCStyle.margin_xxxsmall
 
+            // One row per counter, made once: a new array of rows as the
+            // model would make every row again at each update
             Repeater {
-                model: statsCard._rows
+                model: statsCard._rows.length
                 delegate: Row {
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: statsCard._rows[index]
                     spacing: VLCStyle.margin_normal
                     Text {
                         width: VLCStyle.dp(110, VLCStyle.scale)
