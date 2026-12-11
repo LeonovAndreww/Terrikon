@@ -1176,8 +1176,13 @@ FocusScope {
 
                     style: Visualizer.style
                     visible: style !== 0 && !audioFocusScope.lyricsLayoutActive
-                    color: Visualizer.color
-                    color2: Visualizer.color2
+                    // The default white bars need the themed foreground
+                    // when economy replaces the dark artwork tint.
+                    readonly property bool useThemeColor: economyRendering
+                        && Visualizer.background === Visualizer.BlurredCover
+                        && Visualizer.colorMode === Visualizer.White
+                    color: useThemeColor ? bgtheme.fg.primary : Visualizer.color
+                    color2: useThemeColor ? bgtheme.fg.primary : Visualizer.color2
                     gradient: Visualizer.gradient
                     byHeight: Visualizer.colorByHeight
 
