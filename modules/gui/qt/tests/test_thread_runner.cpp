@@ -18,7 +18,9 @@
 
 #include <QTest>
 #include <QSignalSpy>
+#include <QSemaphore>
 #include <QWaitCondition>
+#include <memory>
 #include "../medialibrary/mlthreadpool.hpp"
 #include "qtestcase.h"
 
@@ -558,6 +560,35 @@ private slots:
 
         CHECK_TASK_COMPLETE(task1ret);
         CHECK_TASK_TIMEOUT(task2ret);
+    }
+
+    void testRefillRunningQueue()
+    {
+        ThreadRunner* runner = getRunner();
+        runner->setMaxThreadCount(2);
+        Dummy target;
+        struct Gates { QSemaphore started, resume, refilled; };
+        const auto gates = std::make_shared<Gates>();
+        auto done = [](quint64, Ctx&) {};
+        runner->runOnThread<Ctx>(&target, [gates](Ctx&) {
+            gates->started.release();
+            gates->resume.tryAcquire(1, 10 * TASK_TIMEOUT);
+        }, done, "serial");
+        QVERIFY(gates->started.tryAcquire(1, TASK_TIMEOUT));
+
+        const auto pending = runner->runOnThread<Ctx>(&target, [](Ctx&) {},
+                                                       done, "serial");
+        runner->cancelTask(&target, pending);
+        runner->runOnThread<Ctx>(&target, [gates](Ctx&) {
+            gates->refilled.release();
+        }, done, "serial");
+
+        // Cancelling the last waiter must not let a second worker into
+        // the same queue while the first one is still running.
+        const bool overlapped = gates->refilled.tryAcquire(1, TASK_TIMEOUT);
+        gates->resume.release();
+        QVERIFY(!overlapped);
+        QTRY_VERIFY_WITH_TIMEOUT(gates->refilled.available() == 1, TASK_TIMEOUT);
     }
 
     void testTaskCanceledDuringExecution()

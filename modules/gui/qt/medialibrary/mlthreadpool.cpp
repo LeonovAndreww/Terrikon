@@ -84,9 +84,9 @@ bool ThreadRunner::tryTake(QRunnable* task)
             auto taskIt = std::find(queue.begin(), queue.end(), task);
             if (taskIt != queue.end())
             {
+                // The entry also marks a running worker. Only that worker's
+                // completion can retire an empty queue.
                 queue.erase(taskIt);
-                if (queue.empty())
-                    m_serialTasks.erase(queueIt);
                 return true;
             }
         }
@@ -99,35 +99,37 @@ QRunnable* ThreadRunner::getNextTaskFromQueue(const QString& queueName)
 {
     QMutexLocker lock(&m_serialTaskLock);
     auto& queue = m_serialTasks[queueName];
-    if (queue.empty())
-    {
-        m_serialTasks.remove(queueName);
-        return nullptr;
-    }
-    QRunnable* task = queue.front();
-    queue.pop_front();
-    return task;
+    return queue.empty() ? nullptr : queue.dequeue();
 }
 
 void ThreadRunner::processQueueLocked(const QString& queueName)
 {
-    if (!m_serialTasks.contains(queueName))
+    // Avoid scheduling a final worker just to discover an empty queue.
+    auto it = m_serialTasks.find(queueName);
+    assert(it != m_serialTasks.end());
+    if (it->isEmpty())
+    {
+        m_serialTasks.erase(it);
         return;
+    }
 
     auto taskId = m_taskId++;
     struct Ctx{};
     auto runnable = new RunOnThreadRunner<Ctx>(taskId, this,
         [this, queueName](Ctx&){
-            QRunnable* task = getNextTaskFromQueue(queueName);
-            if (!task)
+            if (auto *task = getNextTaskFromQueue(queueName))
             {
-                return;
+                // runOnThreadDone owns deletion and can already have
+                // disposed of the task when run() returns.
+                assert(!task->autoDelete());
+                task->run();
             }
-            task->run();
-            if (task->autoDelete())
-                delete task;
         },
         [this, queueName](quint64, const Ctx&){
+             // Protect the task id and maps just like runOnThread().
+             QMutexLocker locker(&m_lock);
+             if (m_shuttingDown)
+                 return;
              QMutexLocker lock(&m_serialTaskLock);
              processQueueLocked(queueName);
         });
