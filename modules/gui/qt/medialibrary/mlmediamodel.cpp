@@ -191,7 +191,7 @@ void MLMediaModel::onVlcMlEvent(const MLEvent &event)
     {
     // common
     case VLC_ML_EVENT_MEDIA_ADDED:
-        emit resetRequested();
+        requestResetForAddedMedia();
         return;
     case VLC_ML_EVENT_MEDIA_UPDATED:
     {

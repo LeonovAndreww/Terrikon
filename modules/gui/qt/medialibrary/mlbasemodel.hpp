@@ -147,6 +147,8 @@ protected:
 
     virtual void onVlcMlEvent( const MLEvent &event );
 
+    void requestResetForAddedMedia();
+
     virtual void thumbnailUpdated(const QModelIndex& , MLItem* , const QString& , vlc_ml_thumbnail_status_t )  {}
 
 private:

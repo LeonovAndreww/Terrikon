@@ -94,7 +94,7 @@ void MLAudioModel::onVlcMlEvent(const MLEvent &event)
     {
         case VLC_ML_EVENT_MEDIA_ADDED:
             if ( event.creation.media.i_subtype == VLC_ML_MEDIA_SUBTYPE_ALBUMTRACK )
-                emit resetRequested();
+                requestResetForAddedMedia();
             return;
         case VLC_ML_EVENT_MEDIA_UPDATED:
         {

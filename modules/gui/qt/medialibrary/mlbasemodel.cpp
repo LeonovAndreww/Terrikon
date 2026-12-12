@@ -33,6 +33,7 @@
 #include "util/asynctask.hpp"
 
 #include <QQmlEngine>
+#include <QTimer>
 
 
 /// MLListCache
@@ -60,6 +61,8 @@ public:
     MLBaseModelPrivate(MLBaseModel* pub)
         : Parent(pub)
     {}
+
+    QTimer m_additions;
 
     void validateCache() const override
     {
@@ -185,6 +188,11 @@ MLBaseModel::MLBaseModel(QObject *parent)
             m_mediaLib->unregisterEventListener( cb );
         })
 {
+    Q_D(MLBaseModel);
+    d->m_additions.setSingleShot(true);
+    d->m_additions.setInterval(250);
+    connect(&d->m_additions, &QTimer::timeout, this, &MLBaseModel::resetRequested);
+    connect(this, &MLBaseModel::resetRequested, &d->m_additions, &QTimer::stop);
     connect( this, &MLBaseModel::resetRequested, this, &MLBaseModel::onResetRequested );
 
     connect( this, &MLBaseModel::mlChanged, this, &MLBaseModel::loadingChanged );
@@ -404,13 +412,23 @@ vlc_ml_sorting_criteria_t MLBaseModel::getMLSortingCriteria() const
 
 //-------------------------------------------------------------------------------------------------
 
+void MLBaseModel::requestResetForAddedMedia()
+{
+    Q_D(MLBaseModel);
+    // A scan sends individual additions. Don't restart the timer on each
+    // one: a long scan should still show incremental progress.
+    if (!d->m_additions.isActive())
+        d->m_additions.start();
+}
+
 void MLBaseModel::onVlcMlEvent(const MLEvent &event)
 {
     Q_D(MLBaseModel);
     switch(event.i_type)
     {
         case VLC_ML_EVENT_BACKGROUND_IDLE_CHANGED:
-            if ( event.background_idle_changed.b_idle && m_need_reset )
+            if ( event.background_idle_changed.b_idle &&
+                 (m_need_reset || d->m_additions.isActive()) )
             {
                 emit resetRequested();
                 m_need_reset = false;
@@ -572,6 +590,12 @@ MLItem *MLBaseModel::findInCache(const MLItemId& id, int *index) const
 
 void MLBaseModel::updateItemInCache(const MLItemId&)
 {
+    Q_D(MLBaseModel);
+    // Imports can report a metadata update immediately after an addition.
+    // The pending full reload will also pick up the updated item.
+    if (d->m_additions.isActive())
+        return;
+
     // we can't safely update the item in the cache because our view may have a filter
     // and the update may cause the item filtered state to change requiring it to enter/leave
     // the cache

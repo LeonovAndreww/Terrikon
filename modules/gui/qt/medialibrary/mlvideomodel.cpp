@@ -117,7 +117,7 @@ void MLVideoModel::onVlcMlEvent(const MLEvent &event)
         {
             if (event.creation.media.i_type == VLC_ML_MEDIA_TYPE_VIDEO)
             {
-                emit resetRequested();
+                requestResetForAddedMedia();
 
                 return;
             }

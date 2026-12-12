@@ -27,6 +27,7 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QSignalSpy>
 #include <QTest>
 
 struct vlc_medialibrary_t;
@@ -36,6 +37,17 @@ class MLTestModel : public MLBaseModel
     Q_OBJECT
 
 public:
+    using MLBaseModel::requestResetForAddedMedia;
+    using MLBaseModel::updateItemInCache;
+
+    void finishScan()
+    {
+        vlc_ml_event_t event{};
+        event.i_type = VLC_ML_EVENT_BACKGROUND_IDLE_CHANGED;
+        event.background_idle_changed.b_idle = true;
+        onVlcMlEvent(MLEvent(&event));
+    }
+
     virtual QVariant itemRoleData(const MLItem *item, int role) const override
     {
         VLC_UNUSED(role);
@@ -137,6 +149,26 @@ private slots:
     void cleanup() {
         m_model.reset();
         m_medialib.reset();
+    }
+
+    void testBatchAddedMedia()
+    {
+        QSignalSpy resets(m_model.get(), &BaseModel::resetRequested);
+        for (int i = 0; i < 100; ++i)
+        {
+            m_model->requestResetForAddedMedia();
+            m_model->updateItemInCache(MLItemId(i + 1, VLC_ML_PARENT_UNKNOWN));
+        }
+        QCOMPARE(resets.count(), 0);
+        QTRY_COMPARE(resets.count(), 1);
+
+        m_model->requestResetForAddedMedia();
+        m_model->finishScan();
+        QCOMPARE(resets.count(), 2);
+        QVERIFY(!resets.wait(500));
+
+        m_model->updateItemInCache(MLItemId(1, VLC_ML_PARENT_UNKNOWN));
+        QCOMPARE(resets.count(), 3);
     }
 
     /**
