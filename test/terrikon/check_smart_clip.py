@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Exercise the real ClipExporter with deterministic video, sound and cues."""
+
+from array import array
+from fractions import Fraction
+import hashlib
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+
+
+WIDTH, HEIGHT = 160, 96
+FRAME_BYTES = WIDTH * HEIGHT * 3 // 2
+
+
+def command(*args):
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+
+
+def ffmpeg(*args):
+    result = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error",
+                             "-xerror", "-filter_threads", "1", *args],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert result.returncode == 0 and not result.stderr, result.stderr.decode(errors="replace")
+    return result.stdout
+
+
+def probe(path, *args):
+    return json.loads(command("ffprobe", "-v", "error", *args, "-of", "json", str(path)))
+
+
+def generate(path, *, gop, open_gop=False, vfr=False, lossless=False, auxiliary=False,
+             size="160x96", length=8, profile="high"):
+    args = ["-f", "lavfi", "-i", f"testsrc2=size={size}:rate=25:d={length}"]
+    if auxiliary:
+        cues = path.with_suffix(".srt")
+        cues.write_text("1\n00:00:00,600 --> 00:00:01,900\nBefore the cut\n\n"
+                        "2\n00:00:03,200 --> 00:00:06,500\nAcross the end\n",
+                        encoding="utf-8")
+        args += ["-f", "lavfi", "-i",
+                 f"aevalsrc=0.3*sin(2*PI*(310*t+20*t*t)):s=48000:d={length}",
+                 "-f", "lavfi", "-i", f"sine=880:r=48000:d={length}",
+                 "-i", str(cues), "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s",
+                 "-c:a", "pcm_s16le", "-c:s", "srt"]
+    if vfr:
+        args += ["-vf", "select=not(eq(mod(n\\,7)\\,1)+eq(mod(n\\,11)\\,3))",
+                 "-fps_mode", "vfr"]
+    args += ["-c:v", "libx264", "-threads:v", "1", "-preset", "veryfast",
+             "-profile:v", "high444" if lossless else profile, "-pix_fmt", "yuv420p",
+             "-level:v", "3.1" if size == "160x96" else "4.1",
+             "-g", str(gop), "-bf", "3",
+             "-x264-params", f"keyint={gop}:scenecut=0:open-gop={int(open_gop)}",
+             "-color_range", "tv", "-color_primaries", "bt709",
+             "-colorspace", "bt709", "-color_trc", "bt709"]
+    args += ["-qp", "0"] if lossless else ["-crf", "19"]
+    ffmpeg(*args, str(path))
+
+
+def frame_timing(path):
+    frames = probe(path, "-select_streams", "v:0", "-show_frames",
+                   "-show_entries", "frame=best_effort_timestamp_time,duration_time,pkt_duration_time,key_frame,pict_type")
+    return [(Fraction(f["best_effort_timestamp_time"]),
+             Fraction(f.get("duration_time", f.get("pkt_duration_time", "0"))),
+             f["key_frame"] == 1, f["pict_type"]) for f in frames["frames"]]
+
+
+def decode(path):
+    raw = ffmpeg("-threads", "1", "-i", str(path), "-map", "0:v:0",
+                 "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-f", "rawvideo", "-")
+    assert len(raw) % FRAME_BYTES == 0
+    return [memoryview(raw)[i:i + FRAME_BYTES] for i in range(0, len(raw), FRAME_BYTES)]
+
+
+def export(runner, workspace, source, name, start, end, *,
+           preset="copy", cancel=False, tracks=None, merge=False):
+    output = workspace / name
+    request = {"input": str(source), "output": str(output), "preset": preset,
+               "start": float(start), "end": float(end), "cancel": cancel, "merge": merge}
+    if tracks is not None:
+        request["tracks"] = tracks
+    cfg = workspace / "request.json"
+    cfg.write_text(json.dumps(request), encoding="utf-8")
+    result = json.loads(command(str(runner), str(cfg)))
+    assert result["progressValid"], result
+    if result["ok"]:
+        assert output.is_file() and Path(result["output"]) == output and result["progress"] == 1, result
+    else:
+        assert not output.exists(), result
+    assert not list(workspace.glob(".terrikon-clip-*")), "Private work directory leaked"
+    return output, result
+
+
+def hashes(frames):
+    return [hashlib.sha256(frame).hexdigest() for frame in frames]
+
+
+def packet_probe(path, stream):
+    return probe(path, "-select_streams", stream, "-show_packets", "-show_data_hash", "SHA256")["packets"]
+
+
+def verify_case(runner, workspace, source, name, start, end, *, copied_min=0,
+                lossless=False, first_copied=False, tracks=None):
+    output, result = export(runner, workspace, source, name, start, end, tracks=tracks)
+    assert result["ok"], (name, result)
+    ffmpeg("-threads", "1", "-i", str(output), "-map", "0:v", "-map", "0:a?",
+           "-f", "null", "-")
+
+    source_frames = frame_timing(source)
+    source_origin = Fraction(probe(source, "-show_entries", "format=start_time")["format"]["start_time"])
+    selected = [i for i, (pts, _, _, _) in enumerate(source_frames)
+                if start <= pts - source_origin < end]
+    first = source_frames[selected[0]][0]
+    last = selected[-1]
+    cutoff = (source_frames[last + 1][0] if last + 1 < len(source_frames)
+              else source_frames[last][0] + source_frames[last][1])
+    dst_timing = frame_timing(output)
+    assert len(dst_timing) == len(selected), (name, len(dst_timing), len(selected))
+    for (pts, _, _, _), i in zip(dst_timing, selected):
+        expected = source_frames[i][0] - first
+        assert abs(pts - expected) <= Fraction(11, 10000), (name, pts, expected)
+    duration = Fraction(probe(output, "-show_entries", "format=duration")["format"]["duration"])
+    assert abs(duration - (cutoff - first)) <= Fraction(2, 1000), (name, duration, cutoff - first)
+
+    original_frames = decode(source)
+    actual_frames = decode(output)
+    originals = [original_frames[i] for i in selected]
+    before, after = hashes(originals), hashes(actual_frames)
+    assert len(actual_frames) == len(originals)
+    if lossless:
+        assert before == after, (name, "lossless frame hash mismatch")
+    if first_copied:
+        assert before[0] == after[0], (name, "first frame should have been copied")
+    changed = 0
+    for expected, actual, a, b in zip(originals, actual_frames, before, after):
+        if a == b:
+            continue
+        changed += 1
+        # Ordinary AVC profiles don't support x264's lossless transform.
+        # Verify each changed picture, including both edge pictures, against
+        # the actual source picture in display order. Copied frames use SHA256.
+        mse = sum((x - y) ** 2 for x, y in zip(expected, actual)) / len(actual)
+        assert mse < 6, (name, "wrong picture or unexpectedly large loss", mse)
+
+    src_packets = packet_probe(source, "v:0")
+    src_hashes = {p["data_hash"] for p in src_packets}
+    packets = packet_probe(output, "v:0")
+    copied = sum(p["data_hash"] in src_hashes for p in packets)
+    assert copied >= copied_min, (name, copied, copied_min)
+    dts = [int(p["dts"]) for p in packets if "dts" in p]
+    assert all(l < r for l, r in zip(dts, dts[1:])), name
+    source_params = probe(source, "-select_streams", "v:0", "-show_streams")["streams"][0]
+    params = probe(output, "-select_streams", "v:0", "-show_streams")["streams"][0]
+    for key in ("profile", "level", "width", "height", "pix_fmt",
+                "color_space", "color_transfer", "color_primaries", "color_range"):
+        assert params.get(key) == source_params.get(key), (name, key, params.get(key), source_params.get(key))
+    if output.suffix == ".mp4":
+        assert params["codec_tag_string"] == "avc1", params
+    print(f"{name}: {duration}s, {len(selected)} pictures, {copied} unchanged packets, "
+          f"{changed} changed picture hashes")
+    return output
+
+
+def seconds(text):
+    return Fraction(str(text))
+
+
+def audio_samples(path, track):
+    result = ffmpeg("-i", str(path), "-map", f"0:a:{track}", "-c:a", "pcm_s16le", "-f", "s16le", "-")
+    return array("h", result)
+
+
+def check_auxiliary(source, output, start, end):
+    streams = probe(output, "-show_streams")["streams"]
+    assert [s["codec_type"] for s in streams] == ["video", "audio", "subtitle"]
+    subtitles = [p for p in packet_probe(output, "s:0") if int(p["size"]) > 2]
+    assert len(subtitles) == 2, subtitles
+    cues = ffmpeg("-i", str(output), "-map", "0:s:0", "-f", "srt", "-")
+    assert b"Before the cut" in cues and b"Across the end" in cues, cues
+    for cue, left, right in zip(subtitles, (start, seconds(3.2)), (seconds(1.9), end)):
+        assert abs(Fraction(cue["pts_time"]) - (left - start)) <= seconds(.001), cue
+        assert abs(Fraction(cue["duration_time"]) - (right - left)) <= seconds(.001), cue
+    assert streams[1]["codec_name"] == ("aac" if output.suffix == ".mp4" else "flac")
+    source_audio = audio_samples(source, 0)
+    audio = audio_samples(output, 0)
+    offset = int(start * 48000)
+    expected_samples = int((end - start) * 48000)
+    assert 0 <= len(audio) - expected_samples <= 1024, (len(audio), expected_samples)
+    splice_samples = int((seconds(1.92) - start) * 48000)
+    for pos in [512, splice_samples - 128, expected_samples // 3,
+                expected_samples // 2, expected_samples - 1024]:
+        window = audio[pos:pos + 256]
+        def error(lag):
+            expected = source_audio[offset + pos + lag:offset + pos + lag + len(window)]
+            return sum((a - b) ** 2 for a, b in zip(window, expected)) / len(window)
+        shift = min(range(-32, 33), key=error)
+        assert abs(shift) <= 2 and math.sqrt(error(shift)) < 550, (output, pos, shift, error(shift))
+    print(f"{output.name}: time-aligned audio and two clipped cues")
+
+
+def check_delayed_mix(runner, workspace, source_video):
+    source = workspace / "delayed-sound.mkv"
+    ffmpeg("-i", str(source_video), "-f", "lavfi", "-i", "sine=440:r=48000:d=8",
+           "-itsoffset", "2.35", "-f", "lavfi", "-i", "sine=880:r=48000:d=5.65",
+           "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "copy", "-c:a", "pcm_s16le",
+           str(source))
+    output, reply = export(runner, workspace, source, "mixed-delayed.mkv", 1.2, 5.72,
+                           merge=True, tracks=[{"index": 0}, {"index": 1}])
+    assert reply["ok"], reply
+    samples = audio_samples(output, 0)
+    def amplitude(frequency, start):
+        window = samples[int(start * 48000):int((start + .05) * 48000)]
+        gain = 2 * math.pi * frequency / 48000
+        real = sum(x * math.cos(i * gain) for i, x in enumerate(window))
+        imaginary = sum(x * math.sin(i * gain) for i, x in enumerate(window))
+        return 2 * math.hypot(real, imaginary) / len(window)
+    assert amplitude(440, 0.5) > 3700
+    assert amplitude(880, 1.07) < 100 and amplitude(880, 1.18) > 3700
+    print("Delayed second track stayed delayed after mixing")
+
+    for extension in ("mp4", "mkv"):
+        output, result = export(runner, workspace, source, f"before-audio.{extension}",
+                                seconds(.12), seconds(.52), tracks=[{"index": 1}])
+        assert result["ok"], result
+        assert len(frame_timing(output)) == 10, output
+        assert all(s["codec_type"] != "audio" for s in probe(output, "-show_streams")["streams"])
+    print("A track outside the range did not prevent export")
+
+
+def main(runner, workspace):
+    closed = workspace / "closed.mp4"
+    generate(closed, gop=50)
+    assert any(frame[-1] == "B" for frame in frame_timing(closed))
+    for name, start, end, minimum, first in [
+        ("between.mp4", 1.2, 5.72, 50, False),
+        ("exact-idr.mp4", 2, 4, 50, True),
+        ("exact-idr-prefix.mp4", 2, 3.2, 25, True),
+        ("one-before.mp4", 1.96, 4, 50, False),
+        ("one-picture.mp4", 1.16, 1.2, 0, False),
+        ("end-of-file.mp4", 7.36, 8, 0, False),
+    ]:
+        verify_case(runner, workspace, closed, name, seconds(start), seconds(end),
+                    copied_min=minimum, first_copied=first)
+
+    opened = workspace / "open.mp4"
+    generate(opened, gop=31, open_gop=True)
+    verify_case(runner, workspace, opened, "open-cut.mp4", seconds(.68), seconds(5.04),
+                copied_min=62)
+    variable = workspace / "variable.mp4"
+    generate(variable, gop=27, vfr=True)
+    times = frame_timing(variable)
+    assert len({b[0] - a[0] for a, b in zip(times, times[1:])}) > 1
+    verify_case(runner, workspace, variable, "vfr-cut.mp4", seconds(2.43), seconds(7.35), copied_min=27)
+
+    lossless = workspace / "lossless.mp4"
+    generate(lossless, gop=23, lossless=True)
+    verify_case(runner, workspace, lossless, "lossless-cut.mp4", seconds(.44), seconds(3.8),
+                lossless=True, copied_min=46)
+
+    auxiliary = workspace / "audio and subtitles.mkv"
+    generate(auxiliary, gop=48, auxiliary=True)
+    for extension in ["mp4", "mkv"]:
+        dst = verify_case(runner, workspace, auxiliary, f"auxiliary.{extension}", seconds(1.2),
+                          seconds(4.12), copied_min=48,
+                          tracks=[{"index": 0}, {"index": 1, "enabled": False}])
+        check_auxiliary(auxiliary, dst, seconds(1.2), seconds(4.12))
+    check_delayed_mix(runner, workspace, closed)
+
+    _, refused = export(runner, workspace, workspace / "mixed.mkv", "refused.mp4", 0, 2)
+    assert not refused["ok"] and "Re-encode" in refused["error"], refused
+    _, fallback = export(runner, workspace, workspace / "mixed.mkv", "fallback.mkv", 0, 2,
+                         preset="quality")
+    assert fallback["ok"], fallback
+
+    slow = workspace / "cancel-source.mp4"
+    generate(slow, gop=250, size="960x540", length=8)
+    _, cancelled = export(runner, workspace, slow, "cancelled.mp4", seconds(.3), 7, cancel=True)
+    assert not cancelled["ok"] and cancelled["cancelledWhileWorking"] and cancelled["heartbeats"] > 3, cancelled
+    assert cancelled["error"] == "Cancelled.", cancelled
+    print("Unsupported codec, full re-encode fallback and mid-work cancellation: passed")
+
+
+if __name__ == "__main__":
+    main(*map(Path, sys.argv[1:]))

@@ -68,7 +68,7 @@ int main(int argc, char **argv)
         { QStringLiteral("input"), input },
         { QStringLiteral("start"), 0. },
         { QStringLiteral("end"), 2. },
-        { QStringLiteral("preset"), QStringLiteral("copy") },
+        { QStringLiteral("preset"), QStringLiteral("keyframe") },
         { QStringLiteral("output"), output.filePath(QStringLiteral("selected")) },
         { QStringLiteral("tracks"), QVariantList {
             QVariantMap{{QStringLiteral("index"), 0}, {QStringLiteral("enabled"), false}},

@@ -1,0 +1,62 @@
+#include "terrikon/media_tools.hpp"
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTimer>
+#include <cstdio>
+
+// Normally provided by the GUI plugin entry point.
+extern "C" const char vlc_module_name[] = "terrikon-smart-clip-test";
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    if (argc != 2)
+        return 2;
+    QFile request(QString::fromLocal8Bit(argv[1]));
+    if (!request.open(QIODevice::ReadOnly))
+        return 2;
+    const auto params = QJsonDocument::fromJson(request.readAll()).object().toVariantMap();
+    terrikon::ClipExporter exporter;
+    bool complete = false;
+    bool progressValid = true;
+    bool cancelledWhileWorking = false;
+    const bool cancel = params.value(QStringLiteral("cancel")).toBool();
+    double progress = 0.;
+    int heartbeats = 0;
+    QTimer heartbeat;
+    QObject::connect(&heartbeat, &QTimer::timeout, &app, [&] { ++heartbeats; });
+    heartbeat.start(10);
+    QObject::connect(&exporter, &terrikon::ClipExporter::progressChanged, &app, [&] {
+        const double updated = exporter.progress();
+        progressValid &= updated >= progress && updated >= 0. && updated <= 1.;
+        progress = updated;
+        if (cancel && !cancelledWhileWorking && progress >= 0.12 && progress < 1.)
+        {
+            cancelledWhileWorking = true;
+            exporter.cancel();
+        }
+    });
+    QObject::connect(&exporter, &terrikon::ClipExporter::finished, &app,
+                     [&](bool ok, const QString &output, const QString &error) {
+        complete = true;
+        const QJsonObject reply{
+            {QStringLiteral("ok"), ok}, {QStringLiteral("output"), output},
+            {QStringLiteral("error"), error}, {QStringLiteral("progress"), progress},
+            {QStringLiteral("progressValid"), progressValid},
+            {QStringLiteral("heartbeats"), heartbeats},
+            {QStringLiteral("cancelledWhileWorking"), cancelledWhileWorking},
+        };
+        const QByteArray json = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+        std::puts(json.constData());
+        app.quit();
+    });
+    exporter.start(params);
+    if (complete)
+        return 0;
+    QTimer::singleShot(90000, &app, [&] { exporter.cancel(); app.exit(3); });
+    return app.exec();
+}

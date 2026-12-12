@@ -81,3 +81,17 @@ manual override; the music artwork blur must follow the effective mode.
 
 [Run the Terrikon benchmark](perf/README.md) to generate synthetic media,
 measure eight player scenarios under Xvfb, and compare results across builds.
+
+## Clip export (Linux)
+
+Run `bash test/terrikon/check_clip_copy.sh /path/to/build` with the Qt and
+libavformat development packages used by the build, and FFmpeg with libx264.
+The script links the built ClipExporter and checks both the explicit keyframe
+mode and frame-accurate Original mode. It generates its own video, audio and
+subtitle tracks and checks frame times, decoded pixels, copied packet hashes
+and cancellation.
+
+For a container build where FFmpeg runs on the host, pass
+`--compile-only /shared/test-dir` in the container. Run the same script on the
+host with `--run-only /shared/test-dir` and Qt's libraries on
+`LD_LIBRARY_PATH`. Use a fresh test directory for each run.

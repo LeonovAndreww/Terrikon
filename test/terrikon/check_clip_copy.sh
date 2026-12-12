@@ -1,18 +1,52 @@
 #!/usr/bin/env bash
-# Linux integration check; takes the path to a completed Qt-enabled Meson build.
+# Linux integration check. Run where the Qt and FFmpeg build dependencies
+# are available (inside the build container for a containerized build).
 set -euo pipefail
 
-build=$(cd "${1:?Pass the path to a Qt-enabled Meson build}" && pwd)
+build=$(cd "${1:?Pass the path to a completed Qt-enabled build}" && pwd)
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-scratch=$(mktemp -d)
-trap 'rm -rf -- "$scratch"' EXIT
-objects="$build/modules/libqt_plugin.so.p"
-source_dir=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["directories"]["source"])'     "$build/meson-info/meson-info.json")
+mode=${2:-}
+if [[ "$mode" == --compile-only || "$mode" == --run-only ]]; then
+    scratch=$(cd "${3:?Pass the test directory}" && pwd)
+else
+    scratch=$(mktemp -d)
+    trap 'rm -rf -- "$scratch"' EXIT
+fi
 
-ffmpeg -v error -f lavfi -i testsrc2=size=160x90:rate=10:d=5     -f lavfi -i sine=440:d=5 -f lavfi -i sine=880:d=5     -map 0:v -map 1:a -map 2:a -c:v mpeg4 -c:a:0 pcm_s16le -c:a:1 aac "$scratch/mixed.mkv"
+if [[ -f "$build/meson-info/meson-info.json" ]]; then
+    objects="$build/modules/libqt_plugin.so.p"
+    deps=("$objects/gui_qt_terrikon_media_tools.cpp.o"
+          "$objects/meson-generated_moc_media_tools.cpp.o"
+          "$objects/gui_qt_terrikon_components.cpp.o"
+          "$objects/meson-generated_moc_components.cpp.o"
+          "$build/modules/gui/qt/libqt_smart_clip.a")
+    libcore="$build/src"
+else
+    objects="$build/modules/gui/qt/terrikon/.libs"
+    deps=("$objects/libqt_plugin_la-media_tools.o"
+          "$objects/libqt_plugin_la-media_tools.moc.o"
+          "$objects/libqt_plugin_la-components.o"
+          "$objects/libqt_plugin_la-components.moc.o"
+          "$build/modules/gui/qt/.libs/libqt_smart_clip.a")
+    libcore="$build/src/.libs"
+fi
 
-c++ -std=c++17 -fPIC -Wall -Wextra -Werror -I"$source_dir/modules/gui/qt"     $(pkg-config --cflags Qt6Widgets) "$repo/test/terrikon/clip_copy_pipeline.cpp"     "$objects/gui_qt_terrikon_media_tools.cpp.o" "$objects/meson-generated_moc_media_tools.cpp.o"     "$objects/gui_qt_terrikon_components.cpp.o" "$objects/meson-generated_moc_components.cpp.o"     -L"$build/src" -lvlccore $(pkg-config --libs Qt6Widgets) -ldl -pthread -o "$scratch/test"
+if [[ "$mode" != --run-only ]]; then
+    for test in clip_copy_pipeline smart_clip_pipeline; do
+        c++ -std=c++17 -fPIC -Wall -Wextra -Werror -I"$repo/modules/gui/qt" \
+            $(pkg-config --cflags Qt6Widgets) "$repo/test/terrikon/$test.cpp" "${deps[@]}" \
+            -L"$libcore" -lvlccore $(pkg-config --libs Qt6Widgets libavformat libavcodec libavutil) \
+            -ldl -pthread -o "$scratch/$test"
+    done
+    if [[ "$mode" == --compile-only ]]; then
+        exit
+    fi
+fi
 
-export LD_LIBRARY_PATH="$build/src${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$libcore${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export XDG_DATA_HOME="$scratch/data" XDG_CACHE_HOME="$scratch/cache"
-"$scratch/test" "$scratch/mixed.mkv" "$scratch"
+ffmpeg -v error -f lavfi -i testsrc2=size=160x90:rate=10:d=5 \
+    -f lavfi -i sine=440:d=5 -f lavfi -i sine=880:d=5 \
+    -map 0:v -map 1:a -map 2:a -c:v mpeg4 -c:a:0 pcm_s16le -c:a:1 aac "$scratch/mixed.mkv"
+"$scratch/clip_copy_pipeline" "$scratch/mixed.mkv" "$scratch"
+python3 "$repo/test/terrikon/check_smart_clip.py" "$scratch/smart_clip_pipeline" "$scratch"

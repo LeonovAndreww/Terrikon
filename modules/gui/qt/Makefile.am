@@ -2,9 +2,14 @@ guidir = $(pluginsdir)/gui
 gui_LTLIBRARIES =
 gui_PLUGINS =
 gui_RPATH =
+noinst_LTLIBRARIES =
+
+if ENABLE_QT
+noinst_LTLIBRARIES += libqt_smart_clip.la
+endif
 
 if HAVE_PARTIAL_LINKING
-noinst_LTLIBRARIES = $(gui_PLUGINS)
+noinst_LTLIBRARIES += $(gui_PLUGINS)
 else
 gui_LTLIBRARIES += $(gui_PLUGINS)
 gui_RPATH += -rpath '$(guidir)'
@@ -67,7 +72,16 @@ libqt_plugin_la_CPPFLAGS = $(AM_CPPFLAGS) $(CPPFLAGS_qt) \
 	-I$(builddir)/dialogs/vlm
 
 libqt_plugin_la_CXXFLAGS = $(AM_CXXFLAGS) $(QT_CFLAGS) $(CXXFLAGS_qt) -fPIC
-libqt_plugin_la_LIBADD = $(vlc_qt_libs)
+libqt_plugin_la_LIBADD = $(vlc_qt_libs) libqt_smart_clip.la
+
+libqt_smart_clip_la_SOURCES = \
+	terrikon/smart_clip.cpp terrikon/smart_clip.hpp terrikon/smart_clip_h264.hpp
+libqt_smart_clip_la_CXXFLAGS = $(AM_CXXFLAGS) $(QT_CFLAGS) $(CXXFLAGS_qt)
+if HAVE_AVFORMAT
+libqt_smart_clip_la_SOURCES += terrikon/smart_clip_h264.cpp ../../packetizer/h264_nal.c
+libqt_smart_clip_la_CXXFLAGS += $(AVFORMAT_CFLAGS) -DTERRIKON_SMART_CLIP_AVFORMAT
+libqt_smart_clip_la_LIBADD = $(AVFORMAT_LIBS)
+endif
 if HAVE_LIBATOMIC
 libqt_plugin_la_CXXFLAGS += -DQT_HAS_LIBATOMIC
 libqt_plugin_la_LIBADD += -latomic
@@ -1929,7 +1943,7 @@ BUILT_SOURCES += tests/test_ml_model.moc
 CLEANFILES += tests/test_ml_model.moc
 test_ml_model_CPPFLAGS = $(QT_QTEST_COMMON_cppflags)
 test_ml_model_CXXFLAGS = $(QT_QTEST_COMMON_cxxflags)
-test_ml_model_LDADD = $(QT_QTEST_COMMON_ldadd)
+test_ml_model_LDADD = $(QT_QTEST_COMMON_ldadd) libqt_smart_clip.la
 test_ml_model_LDFLAGS = $(QT_QTEST_COMMON_ldflags)
 check_PROGRAMS += test_ml_model
 TESTS += test_ml_model

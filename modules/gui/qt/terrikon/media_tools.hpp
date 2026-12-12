@@ -23,6 +23,7 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QProcess>
+#include <QTimer>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
@@ -30,6 +31,8 @@
 #include <QVector>
 
 #include <memory>
+#include <optional>
+#include "smart_clip.hpp"
 
 class QTemporaryDir;
 
@@ -69,7 +72,7 @@ void offThread(QObject *context, Work work, Done done)
 {
     auto *receiver = new WorkerReply(context);
     keepPluginLoaded();
-    std::thread([inbox = receiver->inbox(), work, done] {
+    std::thread([inbox = receiver->inbox(), work, done]() mutable {
         inbox->post(work(), done);
     }).detach();
 }
@@ -103,9 +106,10 @@ public:
     /* params:
      *   input (local path), start and end (seconds)
      *   tracks: [{ index (audio stream number), volume (0..2), enabled }],
-     *           all audio tracks unchanged if empty
+     *           all audio tracks at their original gain if empty
      *   merge: mix the enabled tracks into one
-     *   preset: "copy" (no video re-encoding), "quality" or "size"
+     *   preset: "copy" (frame-accurate Original), "keyframe" (legacy stream
+     *           copy), "quality" or "size"
      *   targetBytes: file size limit for "size"
      *   vertical, cropX, cropY (0..1), cropZoom (1..4): 9:16 crop; the
      *           position of the crop window and how much it is zoomed in
@@ -118,8 +122,8 @@ public:
      * mediaLength (seconds) is the length of the whole input. */
     Q_INVOKABLE double estimateBytes(const QVariantMap &params) const;
     /* Finds out the size of the clip "params" would give, in the
-     * background, into measuredBytes. Copying: the sizes of the packets
-     * that would be copied, read from the file. Re-encoding: a few short
+     * background, into measuredBytes. Copy-based export: estimated from
+     * the sizes of source packets. Re-encoding: a few short
      * pieces of the clip are encoded with the same settings and the
      * result is scaled to the whole length. */
     Q_INVOKABLE void measure(const QVariantMap &params);
@@ -132,7 +136,7 @@ public:
     /* Whether the ffmpeg found can encode "h264", "hevc" or "av1" */
     Q_INVOKABLE bool canEncode(const QString &codec) const;
 
-    bool running() const { return m_process != nullptr || m_starting; }
+    bool running() const { return m_process != nullptr || m_starting || m_smart != nullptr; }
     int sourceRevision() const { return m_sourceRevision; }
     double progress() const { return m_progress; }
     double measuredBytes() const { return m_measuredBytes; }
@@ -147,6 +151,7 @@ public:
         QString output;
         QString part;   /* what ffmpeg writes, published when done */
         std::shared_ptr<QTemporaryDir> staging;
+        std::optional<SmartClip> smart;
         QString error;
     };
     static Plan plan(const QVariantMap &params, const QString &passLogPrefix);
@@ -166,16 +171,20 @@ private:
      * looked up away from the interface thread (sourceChanged follows) */
     qint64 sourceSize(const QString &path) const;
     void started(const Plan &plan);
+    void runSmartClip();
     void runPass();
     void onOutput();
     void onFinished(int exitCode, QProcess::ExitStatus status);
     void finish(bool ok, const QString &error);
     void setProgress(double progress);
+    void updateProgress(double progress);
     void refreshEncoders();
     void stopMeasuring();
     void measureNextSample();
 
     QProcess *m_process = nullptr;
+    std::shared_ptr<SmartClipStatus> m_smart;
+    QTimer m_smartPoll;
     bool m_starting = false;      /* the plan is being made */
     quint64 m_starts = 0;
     mutable QHash<QString, qint64> m_sourceSizes;

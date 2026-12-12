@@ -27,6 +27,23 @@ if host_machine.system() == 'darwin' and qt6_dep.found()
     qt_extra_flags += '-F' + qt_libdir
 endif
 
+if qt6_dep.found()
+    smart_clip_deps = [qt6_dep]
+    smart_clip_flags = qt_extra_flags
+    smart_clip_sources = ['terrikon/smart_clip.cpp', 'terrikon/smart_clip.hpp', 'terrikon/smart_clip_h264.hpp']
+    if avformat_dep.found() and avcodec_dep.found() and avutil_dep.found()
+        smart_clip_deps += [avformat_dep, avcodec_dep, avutil_dep]
+        smart_clip_flags += '-DTERRIKON_SMART_CLIP_AVFORMAT'
+        smart_clip_sources += ['terrikon/smart_clip_h264.cpp', '../../packetizer/h264_nal.c']
+    endif
+    smart_clip = static_library('qt_smart_clip', smart_clip_sources,
+        include_directories: vlc_include_dirs,
+        dependencies: smart_clip_deps,
+        cpp_args: smart_clip_flags,
+        pic: true)
+    smart_clip_dep = declare_dependency(link_with: smart_clip, dependencies: smart_clip_deps)
+endif
+
 # Shared by the Qt plugin and media-library model tests, which link the real
 # playlist controller and MediaLib rather than test replacements.
 terrikon_media_sources = files(
@@ -1395,7 +1412,7 @@ if qt6_dep.found()
         'name' : 'qt',
         'sources' : [qt6pre_files, qt6pre_qrc, shader_targets, shaders_processed, qt_sources, qt_plugin_sources, terrikon_media_sources],
         'extra_files' : [shader_files],
-        'dependencies' : [qt_extra_deps, qt6_dep, corefoundation_dep],
+        'dependencies' : [qt_extra_deps, qt6_dep, corefoundation_dep, smart_clip_dep],
         'include_directories' : qt_include_dir,
         'c_args' : qt_extra_flags,
         'cpp_args' : [qt_extra_flags, qt_cppargs],
@@ -1459,7 +1476,7 @@ if qt6_dep.found()
             'include_directories' : qt_include_dir,
             'link_with': [libvlccore, libvlc],
             'link_args': qt_link_args,
-            'dependencies': [qt6_dep, qt_extra_deps, qtest_qt6_dep],
+            'dependencies': [qt6_dep, qt_extra_deps, qtest_qt6_dep, smart_clip_dep],
         }
 
         vlc_tests += {

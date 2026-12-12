@@ -1,0 +1,44 @@
+/*****************************************************************************
+ * smart_clip.hpp: frame-accurate export with copied video between the cuts
+ *****************************************************************************
+ * Copyright (C) 2026 Terrikon authors
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *****************************************************************************/
+
+#ifndef TERRIKON_SMART_CLIP_HPP
+#define TERRIKON_SMART_CLIP_HPP
+
+#include <QList>
+#include <QString>
+#include <atomic>
+
+namespace terrikon {
+
+struct SmartClip
+{
+    struct AudioTrack { int index; double gain; };
+
+    QString input;
+    QString part;
+    QString ffmpeg;
+    double start;
+    double end;
+    bool mp4;
+    bool allAudio;
+    bool mix;
+    QList<AudioTrack> tracks;
+};
+
+struct SmartClipStatus
+{
+    std::atomic_bool cancelled{false};
+    std::atomic<double> progress{0.};
+};
+
+// Runs on a worker. The caller owns the private output directory and publishes
+// part only on success. An empty result means success.
+QString exportSmartClip(const SmartClip &clip, SmartClipStatus &status);
+
+}
+
+#endif

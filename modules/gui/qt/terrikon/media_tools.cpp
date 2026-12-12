@@ -364,7 +364,12 @@ static QString seconds(double value)
 
 ClipExporter::ClipExporter(QObject *parent)
     : QObject(parent)
+    , m_smartPoll(this)
 {
+    m_smartPoll.setInterval(150);
+    connect(&m_smartPoll, &QTimer::timeout, this, [this] {
+        updateProgress(m_smart->progress.load());
+    });
     if (auto *components = Components::instance())
         connect(components, &Components::changed, this, [this, components](const QString &id) {
             if (id == QLatin1String("ffmpeg") && !components->busy(id))
@@ -388,6 +393,8 @@ void ClipExporter::refreshEncoders()
 ClipExporter::~ClipExporter()
 {
     stopMeasuring();
+    if (m_smart)
+        m_smart->cancelled = true;
     if (m_process)
     {
         m_process->disconnect(this);
@@ -431,7 +438,8 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     const bool sizeLimited = preset == QLatin1String("size");
     const bool vertical = params.value(QStringLiteral("vertical")).toBool();
     const bool merge = params.value(QStringLiteral("merge")).toBool();
-    const bool copyVideo = preset == QLatin1String("copy") && !vertical;
+    const bool smart = preset == QLatin1String("copy") && !vertical;
+    const bool copyVideo = !vertical && (smart || preset == QLatin1String("keyframe"));
     /* "h264", "hevc" or "av1" when re-encoding */
     const QString codec = params.value(QStringLiteral("codec"), QStringLiteral("h264")).toString();
     const bool hevc = codec == QLatin1String("hevc");
@@ -482,12 +490,12 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     /* Several audio tracks need Matroska; one fits MP4, which chat apps
      * play inline, unless copied streams are ones MP4 does not take (VP8,
      * Vorbis, PCM...) */
-    const bool audioCopied = !audioChanged && !sizeLimited && outputTracks > 0;
+    const bool audioCopied = !smart && !audioChanged && !sizeLimited && outputTracks > 0;
     QString output = params.value(QStringLiteral("output")).toString();
     QString extension = QFileInfo(output).suffix().toLower();
     const bool mp4Capable = extension != QLatin1String("mkv")
         && (extension == QLatin1String("mp4") || outputTracks <= 1)
-        && fitsMp4(input, copyVideo, audioCopied, allAudio, selectedAudio);
+        && fitsMp4(input, copyVideo && !smart, audioCopied, allAudio, selectedAudio);
     if (extension.isEmpty())
     {
         extension = mp4Capable ? QStringLiteral("mp4") : QStringLiteral("mkv");
@@ -549,6 +557,16 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
             return p;
         }
         p.part = p.staging->filePath(QStringLiteral("clip.") + out.suffix());
+    }
+
+    if (smart)
+    {
+        SmartClip clip{input, p.part, findTool(QStringLiteral("ffmpeg")), start, end,
+                       extension == QLatin1String("mp4"), allAudio, merge, {}};
+        for (const auto &track : tracks)
+            clip.tracks.append({track.index, track.volume});
+        p.smart = std::move(clip);
+        return p;
     }
 
     const QString encoder = copyVideo ? QString() : videoEncoder(codec, probeEncoders());
@@ -759,7 +777,7 @@ static QVariantMap measurementKey(QVariantMap params)
 
 bool ClipExporter::start(const QVariantMap &params)
 {
-    if (m_process)
+    if (running())
         return false;
 
     if (findTool(QStringLiteral("ffmpeg")).isEmpty())
@@ -771,9 +789,6 @@ bool ClipExporter::start(const QVariantMap &params)
             });
         return false;
     }
-
-    if (m_starting)
-        return false;
 
     m_tmp = std::make_unique<QTemporaryDir>();
     QVariantMap planned = params;
@@ -822,8 +837,33 @@ void ClipExporter::started(const Plan &plan)
     m_pass = 0;
     m_errors.clear();
     setProgress(0.);
-    runPass();
+    if (m_plan.smart)
+        runSmartClip();
+    else
+        runPass();
     emit runningChanged();
+}
+
+void ClipExporter::runSmartClip()
+{
+    m_smart = std::make_shared<SmartClipStatus>();
+    m_overLimitBytes = 0;
+    m_elapsed.start();
+    m_smartPoll.start();
+    offThread(this, [clip = *m_plan.smart, staging = m_plan.staging, status = m_smart]() mutable {
+        const auto error = exportSmartClip(clip, *status);
+        staging.reset();
+        return error;
+    }, [this](QString error) {
+        m_smartPoll.stop();
+        if (m_smart->cancelled)
+            error = QStringLiteral("Cancelled.");
+        m_smart.reset();
+        if (error.isEmpty())
+            error = QFileInfo(m_plan.part).size() > 0
+                ? publish() : QStringLiteral("The clip contains no data.");
+        finish(error.isEmpty(), error);
+    });
 }
 
 double ClipExporter::estimateBytes(const QVariantMap &params) const
@@ -842,7 +882,8 @@ double ClipExporter::estimateBytes(const QVariantMap &params) const
 
     /* The source's average rate; copying keeps it */
     const double sourceRate = double(sourceBytes) / mediaLength;
-    if (preset == QLatin1String("copy") && !params.value(QStringLiteral("vertical")).toBool())
+    if ((preset == QLatin1String("copy") || preset == QLatin1String("keyframe"))
+            && !params.value(QStringLiteral("vertical")).toBool())
         return sourceRate * length;
 
     /* A rough guess only, until a few pieces are encoded: re-encoding
@@ -933,7 +974,7 @@ void ClipExporter::measure(const QVariantMap &params)
     }
 
     const bool vertical = params.value(QStringLiteral("vertical")).toBool();
-    if (preset == QLatin1String("copy") && !vertical)
+    if ((preset == QLatin1String("copy") || preset == QLatin1String("keyframe")) && !vertical)
     {
         /* Which audio tracks go in untouched, which get encoded */
         m_copiedAudio.clear();
@@ -969,7 +1010,8 @@ void ClipExporter::measure(const QVariantMap &params)
             }
         }
 
-        /* Reading from the keyframe before the start, as the copy does */
+        /* Packet sizes are an estimate. ffprobe seeks back to a keyframe;
+         * Original may also encode some of those packets at a different rate. */
         auto *meter = m_meter = watched(new QProcess(this));
         auto packets = std::make_shared<ClipPackets>(end);
         meter->setProgram(findTool(QStringLiteral("ffprobe")));
@@ -1131,6 +1173,11 @@ void ClipExporter::reveal(const QString &path) const
 
 void ClipExporter::cancel()
 {
+    if (m_smart)
+    {
+        m_smart->cancelled = true;
+        return;
+    }
     if (m_starting)
     {
         ++m_starts; /* its plan will be dropped */
@@ -1188,8 +1235,12 @@ void ClipExporter::onOutput()
         return;
 
     const double passes = m_plan.passes.size();
-    setProgress((m_pass + std::clamp(reached / m_length, 0., 1.)) / passes);
+    updateProgress((m_pass + std::clamp(reached / m_length, 0., 1.)) / passes);
+}
 
+void ClipExporter::updateProgress(double progress)
+{
+    setProgress(progress);
     /* Time left at the pace so far, once there is a pace to go by */
     const double elapsed = m_elapsed.elapsed() / 1000.;
     const double left = m_progress > 0.02 && elapsed > 1.

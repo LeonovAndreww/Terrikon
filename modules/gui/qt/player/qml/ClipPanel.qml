@@ -32,8 +32,8 @@ import VLC.Terrikon
 FocusScope {
     id: root
 
-    // Original: the video is copied as it is. Re-encoded: with a codec, at
-    // its best quality or to fit a file size.
+    // Original copies intact GOPs and encodes frames at the cuts as needed.
+    // Re-encode also lets the user choose a codec or fit a file size.
     property bool reencode: false
     property string codec: "h264"
     property bool fitSize: false
@@ -367,6 +367,7 @@ FocusScope {
 
             Choice {
                 text: qsTr("Original")
+                Accessible.description: qsTr("Frame-accurate H.264 cut. Encodes only where needed.")
                 current: !root.reencode
                 enabled: !root._running
                 onClicked: root.reencode = false
@@ -527,7 +528,8 @@ FocusScope {
 
             Text {
                 Layout.fillWidth: true
-                elide: Text.ElideMiddle
+                wrapMode: root._error === "" ? Text.NoWrap : Text.Wrap
+                elide: root._error === "" ? Text.ElideMiddle : Text.ElideNone
                 text: {
                     if (root._error !== "")
                         return root._error
