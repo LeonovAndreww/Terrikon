@@ -77,6 +77,11 @@ Item {
     //       instead):
     property bool live: true
 
+    // Even with the intermediate passes released, the last upsample
+    // normally runs on every frame. Allow animated scenes with a static
+    // backdrop to keep its final, viewport-sized result as well.
+    property bool cacheOutput: false
+
     // Do not hesitate to use an odd number for the radius, there is virtually
     // no difference between odd or even numbers due to the halfpixel trick.
     // The effective radius is always going to be a half-integer.
@@ -599,6 +604,9 @@ Item {
 
     UpsamplerShaderEffect {
         id: us2
+
+        layer.enabled: root.cacheOutput && !root.live && !root.inhibit
+        layer.smooth: true
 
         // {us1/ds1}.size * 2, unless visual rect is used
         anchors.centerIn: useSubTexture ? undefined : parent

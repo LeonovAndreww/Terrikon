@@ -1045,6 +1045,12 @@ FocusScope {
                     // source:
                     live: true
 
+                    // Keep the full-resolution result during visualization.
+                    // Bound the extra RGBA texture to 8 MiB even on HiDPI.
+                    cacheOutput: visualizer.visible && Visualizer.background === 0
+                                 && Math.ceil(parent.width * eDPR) * Math.ceil(parent.height * eDPR)
+                                    <= 2 * 1024 * 1024
+
                     //destination aspect ratio
                     readonly property real dar: parent.width / parent.height
 
