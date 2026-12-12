@@ -76,3 +76,8 @@ profile. Run `python3 test/terrikon/check_music_economy.py --port PORT
 --software` under Qt Quick Software or llvmpipe, or use `--accelerated` on
 a hardware renderer. The check opens the music view and toggles the
 manual override; the music artwork blur must follow the effective mode.
+
+## Performance benchmark (Linux)
+
+[Run the Terrikon benchmark](perf/README.md) to generate synthetic media,
+measure eight player scenarios under Xvfb, and compare results across builds.
