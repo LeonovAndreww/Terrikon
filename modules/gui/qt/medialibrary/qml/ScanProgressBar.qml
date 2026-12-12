@@ -30,6 +30,16 @@ ProgressBarExt {
 
     indeterminate: MediaLib.discoveryPending
 
+    // Show activity when discovery advances. A long wait on a directory
+    // still shows its name and the indeterminate bar without redrawing the
+    // library on every frame.
+    loopIndeterminate: false
+
+    Connections {
+        target: MediaLib
+        function onDiscoveryEntryPointChanged() { control.pulse() }
+    }
+
     SubtitleLabel {
         parent: control.contentItem
 

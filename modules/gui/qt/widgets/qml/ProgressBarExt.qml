@@ -34,6 +34,13 @@ T.ProgressBar {
     from: 0
     to: 100
 
+    property bool loopIndeterminate: true
+
+    function pulse() {
+        if (indeterminate && visible)
+            activityAnimation.start()
+    }
+
     readonly property ColorContext colorContext: ColorContext {
         id: theme
         colorSet: ColorContext.Window
@@ -102,7 +109,8 @@ T.ProgressBar {
                 color: progressBarTheme.accent
 
                 SequentialAnimation on position {
-                    loops: Animation.Infinite
+                    id: activityAnimation
+                    loops: control.loopIndeterminate ? Animation.Infinite : 1
 
                     running: visible
 
