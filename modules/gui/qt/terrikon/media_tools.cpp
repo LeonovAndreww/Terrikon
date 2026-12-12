@@ -1689,6 +1689,15 @@ static QString quickDir(const QString &cacheDir)
     return QDir(cacheDir).filePath(QStringLiteral("quick"));
 }
 
+static constexpr int quickFrameCount = 16;
+static constexpr int quickSheetCells = 4;
+static_assert(quickFrameCount % quickSheetCells == 0);
+
+static QString quickRowsDir(const QString &cacheDir)
+{
+    return QDir(cacheDir).filePath(QStringLiteral("quick-rows"));
+}
+
 void ThumbnailStrip::loadFrom(const QString &dir)
 {
     m_cacheDir = dir;
@@ -1706,7 +1715,7 @@ void ThumbnailStrip::loadFrom(const QString &dir)
             startPass(true);
         return;
     }
-    if (readIndex(quickDir(m_cacheDir)))
+    if (readIndex(quickRowsDir(m_cacheDir), quickSheetCells) || readIndex(quickDir(m_cacheDir)))
     {
         m_ready = true;
         emit readyChanged();
@@ -1736,20 +1745,28 @@ void ThumbnailStrip::startQuickPass()
         return;
     if (!beginStage(m_cacheDir))
         return;
-    const QString dir = m_stage->path();
 
-    /* A few frames, each read by seeking to it (no going through the file),
-     * side by side in one sheet like the other passes */
-    const int count = 16;
+    m_quickTimes.clear();
+    for (int i = 0; i < quickFrameCount; ++i)
+        m_quickTimes.push_back(m_duration * (i + 0.5) / quickFrameCount);
+    startQuickBatch(ffmpeg, 0);
+}
+
+void ThumbnailStrip::startQuickBatch(const QString &ffmpeg, int batch)
+{
+    /* Each seek needs its own decoder and frame buffers. Finish one row
+     * before opening more inputs, even for very large source frames. */
+    m_quickBatch = batch;
+    m_densePass = false;
+    m_decodedTimes.clear();
+    m_logLine.clear();
     QStringList args = { QStringLiteral("-hide_banner"), QStringLiteral("-nostdin"),
                          QStringLiteral("-y"), QStringLiteral("-loglevel"), QStringLiteral("info"),
                          QStringLiteral("-filter_complex_threads"), QStringLiteral("1") };
     QString graph;
-    m_quickTimes.clear();
-    for (int i = 0; i < count; ++i)
+    for (int i = 0; i < quickSheetCells; ++i)
     {
-        const double t = m_duration * (i + 0.5) / count;
-        m_quickTimes.push_back(t);
+        const double t = m_quickTimes[batch * quickSheetCells + i];
         args << QStringLiteral("-threads") << QStringLiteral("1")
              << QStringLiteral("-noaccurate_seek") << QStringLiteral("-skip_frame") << QStringLiteral("nokey")
              << QStringLiteral("-ss") << QString::number(t, 'f', 2)
@@ -1759,16 +1776,15 @@ void ThumbnailStrip::startQuickPass()
                                 "pad=%2:%3:(ow-iw)/2:(oh-ih)/2,setsar=1[v%1];")
                      .arg(i).arg(cellWidth).arg(cellHeight);
     }
-    for (int i = 0; i < count; ++i)
+    for (int i = 0; i < quickSheetCells; ++i)
         graph += QStringLiteral("[v%1]").arg(i);
-    graph += QStringLiteral("concat=n=%1:v=1:a=0,showinfo,tile=%2x%3").arg(count).arg(columns).arg(rows);
+    graph += QStringLiteral("concat=n=%1:v=1:a=0,showinfo,tile=%1x1").arg(quickSheetCells);
+    const QString sheet = QStringLiteral("sheet-%1.jpg").arg(batch + 1, 3, 10, QLatin1Char('0'));
     args << QStringLiteral("-filter_complex") << graph
          << QStringLiteral("-frames:v") << QStringLiteral("1")
          << QStringLiteral("-q:v") << QStringLiteral("6")
-         << QDir(dir).filePath(QStringLiteral("sheet-001.jpg"));
+         << QDir(m_stage->path()).filePath(sheet);
 
-    m_quickPass = true;
-    m_densePass = false;
     m_process = watched(new QProcess(this));
     m_process->setProgram(ffmpeg);
     m_process->setArguments(args);
@@ -1820,7 +1836,7 @@ void ThumbnailStrip::startPass(bool dense)
          << QDir(dir).filePath(QStringLiteral("sheet-%03d.jpg"));
 
     m_densePass = dense;
-    m_quickPass = false;
+    m_quickBatch = -1;
     m_process = watched(new QProcess(this));
     m_process->setProgram(ffmpeg);
     m_process->setArguments(args);
@@ -1832,13 +1848,24 @@ void ThumbnailStrip::startPass(bool dense)
     m_process->start();
 }
 
-bool ThumbnailStrip::readIndex(const QString &dir)
+bool ThumbnailStrip::readIndex(const QString &dir, int cellsPerSheet)
 {
-    const auto times = readThumbnailIndex(dir, columns * rows);
+    const auto times = readThumbnailIndex(dir, cellsPerSheet);
     if (times.isEmpty())
         return false;
+    if (cellsPerSheet == quickSheetCells)
+    {
+        if (times.size() != quickFrameCount)
+            return false;
+        // The index reader has checked the first and last sheets already.
+        const QDir sheets(dir);
+        for (int sheet = 2; sheet < quickFrameCount / quickSheetCells; ++sheet)
+            if (!thumbnailSheetExists(sheets, sheet))
+                return false;
+    }
     m_times = times;
     m_sheetDir = dir;
+    m_cellsPerSheet = cellsPerSheet;
     return true;
 }
 
@@ -1882,25 +1909,32 @@ void ThumbnailStrip::onFinished(int exitCode, QProcess::ExitStatus status)
 {
     const quint64 load = m_loads;
     readProcessLog();
+    const QString program = m_process->program();
     m_process->deleteLater();
     m_process = nullptr;
+    const bool quick = m_quickBatch >= 0;
+    const bool success = !m_badIndex && status == QProcess::NormalExit && exitCode == 0
+                         && (!quick || m_decodedTimes.size() == quickSheetCells);
+    if (quick && success && (m_quickBatch + 1) * quickSheetCells < quickFrameCount)
+    {
+        startQuickBatch(program, m_quickBatch + 1);
+        return;
+    }
+
     const auto stage = std::move(m_stage);
-    const bool quick = m_quickPass;
     const bool dense = m_densePass;
-    m_quickPass = false;
-    const QString dir = quick ? quickDir(m_cacheDir) : dense ? denseDir(m_cacheDir)
+    m_quickBatch = -1;
+    const QString dir = quick ? quickRowsDir(m_cacheDir) : dense ? denseDir(m_cacheDir)
                       : QDir(m_cacheDir).filePath(QStringLiteral("key"));
 
-    QVector<double> times = quick ? m_quickTimes : m_decodedTimes;
-    /* A partial quick pass cannot tell which original seeks supplied frames. */
-    if (stage && !m_badIndex && status == QProcess::NormalExit && exitCode == 0
-            && (!quick || m_decodedTimes.size() == times.size())
-            && writeThumbnailIndex(stage->path(), times, columns * rows))
+    const auto &times = quick ? m_quickTimes : m_decodedTimes;
+    const int cells = quick ? quickSheetCells : columns * rows;
+    if (stage && success && writeThumbnailIndex(stage->path(), times, cells))
     {
         /* Stage and cache live on the same volume. Other windows may have
          * prepared the same pass; the first complete cache wins. */
         QLockFile lock(dir + QStringLiteral(".lock"));
-        if (lock.tryLock(0) && !readIndex(dir))
+        if (lock.tryLock(0) && !readIndex(dir, cells))
         {
             // A directory without a complete index is never used by a reader.
             if (QFileInfo::exists(dir) && !QFileInfo(dir).isSymLink())
@@ -1912,7 +1946,7 @@ void ThumbnailStrip::onFinished(int exitCode, QProcess::ExitStatus status)
             if (QDir().rename(stage->path(), dir))
                 stage->setAutoRemove(false);
         }
-        if (readIndex(dir))
+        if (readIndex(dir, cells))
         {
             m_ready = true;
             emit readyChanged();
@@ -1943,7 +1977,7 @@ QVariantMap ThumbnailStrip::frameAt(double seconds) const
     auto it = std::upper_bound(m_times.cbegin(), m_times.cend(), seconds);
     const qsizetype i = it == m_times.cbegin() ? 0 : (it - m_times.cbegin()) - 1;
 
-    const int perSheet = columns * rows;
+    const int perSheet = m_cellsPerSheet;
     const int cell = int(i % perSheet);
     const QString sheet = QDir(m_sheetDir).filePath(
         QStringLiteral("sheet-%1.jpg").arg(int(i / perSheet) + 1, 3, 10, QLatin1Char('0')));

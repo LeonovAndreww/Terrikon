@@ -314,9 +314,10 @@ signals:
 
 private:
     void loadFrom(const QString &dir);
-    bool readIndex(const QString &dir);
+    bool readIndex(const QString &dir, int cellsPerSheet = columns * rows);
     void startPass(bool dense);
     void startQuickPass();
+    void startQuickBatch(const QString &ffmpeg, int batch);
     void onFinished(int exitCode, QProcess::ExitStatus status);
     void readProcessLog();
     bool beginStage(const QString &cacheDir);
@@ -328,8 +329,9 @@ private:
     bool m_keyFramesOnly = false;
     bool m_slow = false;   /* a big file on a network drive */
     QString m_sheetDir; /* where the sheets in use are */
+    int m_cellsPerSheet = columns * rows;
     bool m_densePass = false;
-    bool m_quickPass = false;
+    int m_quickBatch = -1;
     double m_duration = 0.;
     std::shared_ptr<QTemporaryDir> m_stage;
     QVector<double> m_quickTimes;
