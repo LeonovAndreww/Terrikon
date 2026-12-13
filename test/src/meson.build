@@ -437,3 +437,11 @@ vlc_tests += {
     'suite' : ['src', 'test_src'],
     'link_with' : [libvlc, libvlccore],
 }
+
+vlc_tests += {
+    'name' : 'test_src_playlist_removal',
+    'sources' : files('playlist/removal.c'),
+    'suite' : ['src', 'test_src'],
+    'link_with' : [libvlc, libvlccore],
+    'module_depends' : ['demux_mock', 'araw', 'adummy'],
+}

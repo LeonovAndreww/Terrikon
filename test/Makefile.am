@@ -31,6 +31,7 @@ player_programs = \
 
 noinst_PROGRAMS =
 check_PROGRAMS = \
+	test_src_playlist_removal \
 	test_libvlc_core \
 	test_libvlc_downloader \
 	test_libvlc_equalizer \
@@ -663,3 +664,6 @@ vlc_window_LDADD = ../lib/libvlc.la ../src/libvlccore.la ../compat/libcompat.la
 if HAVE_DYNAMIC_PLUGINS
 noinst_PROGRAMS += vlc-window
 endif
+
+test_src_playlist_removal_SOURCES = src/playlist/removal.c
+test_src_playlist_removal_LDADD = $(LIBVLCCORE) $(LIBVLC)
