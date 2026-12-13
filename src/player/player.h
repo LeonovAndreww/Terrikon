@@ -284,6 +284,7 @@ struct vlc_player_t
 
     bool releasing_media;
     input_item_t *next_media;
+    bool next_media_is_replacement;
 
     char *video_string_ids;
     char *audio_string_ids;

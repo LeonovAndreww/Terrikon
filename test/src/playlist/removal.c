@@ -13,6 +13,8 @@ struct playback_wait
     bool stopped;
     input_item_t *expected;
     bool unexpected_media;
+    bool require_stop;
+    bool unexpected_playback;
 };
 
 static void
@@ -32,6 +34,9 @@ on_state_changed(vlc_player_t *player, enum vlc_player_state state, void *data)
     struct playback_wait *wait = data;
     if (state == VLC_PLAYER_STATE_STOPPED)
         wait->stopped = true;
+    if (wait->require_stop
+     && (state == VLC_PLAYER_STATE_STARTED || state == VLC_PLAYER_STATE_PLAYING))
+        wait->unexpected_playback = true;
     vlc_cond_signal(&wait->changed);
 }
 
@@ -64,7 +69,7 @@ assert_playing(vlc_player_t *player, struct playback_wait *wait)
 
 static void
 test_remove_playing(vlc_object_t *obj, size_t total, size_t from, size_t count,
-                    size_t playing)
+                    size_t playing, bool stop_during_switch)
 {
     static const struct vlc_player_cbs callbacks = {
         .on_current_media_changed = on_media_changed,
@@ -102,9 +107,29 @@ test_remove_playing(vlc_object_t *obj, size_t total, size_t from, size_t count,
 
     wait.stopped = false;
     wait.expected = from + count < total ? items[from + count] : NULL;
+    wait.require_stop = stop_during_switch;
     vlc_playlist_Remove(playlist, from, count);
     assert(vlc_playlist_Count(playlist) == total - count);
-    if (wait.expected)
+    if (stop_during_switch)
+    {
+        assert(wait.expected);
+        /* Keep the player lock: Stop must precede the asynchronous switch. */
+        assert(vlc_player_Stop(player) == VLC_SUCCESS);
+        assert(vlc_player_Stop(player) == VLC_EGENERIC);
+        while (!wait.stopped && !wait.unexpected_media
+              && !wait.unexpected_playback)
+            vlc_player_CondWait(player, &wait.changed);
+        assert(!wait.unexpected_media);
+        assert(!wait.unexpected_playback);
+        assert(vlc_player_GetState(player) == VLC_PLAYER_STATE_STOPPED);
+        assert(vlc_player_GetCurrentMedia(player) == wait.expected);
+        assert(vlc_playlist_GetCurrentIndex(playlist) == (ssize_t) from);
+        wait.require_stop = false;
+        wait.stopped = false;
+        assert(vlc_playlist_Start(playlist) == VLC_SUCCESS);
+        assert_playing(player, &wait);
+    }
+    else if (wait.expected)
     {
         assert_playing(player, &wait);
         assert(vlc_playlist_GetCurrentIndex(playlist) == (ssize_t) from);
@@ -138,13 +163,15 @@ main(void)
     assert(vlc);
     vlc_object_t *obj = VLC_OBJECT(vlc->p_libvlc_int);
 
-    test_remove_playing(obj, 3, 1, 1, 1); /* One surviving item. */
-    test_remove_playing(obj, 2, 0, 1, 0); /* Successor becomes the head. */
-    test_remove_playing(obj, 5, 1, 3, 2); /* Tail shorter than removed block. */
-    test_remove_playing(obj, 5, 1, 2, 2); /* Tail as long as removed block. */
-    test_remove_playing(obj, 6, 1, 2, 1); /* Tail longer than removed block. */
-    test_remove_playing(obj, 3, 2, 1, 2); /* No successor. */
-    test_remove_playing(obj, 3, 0, 3, 1); /* Empty queue. */
+    test_remove_playing(obj, 3, 1, 1, 1, false); /* One surviving item. */
+    test_remove_playing(obj, 2, 0, 1, 0, false); /* Successor becomes the head. */
+    test_remove_playing(obj, 5, 1, 3, 2, false); /* Tail shorter than removed block. */
+    test_remove_playing(obj, 5, 1, 2, 2, false); /* Tail as long as removed block. */
+    test_remove_playing(obj, 6, 1, 2, 1, false); /* Tail longer than removed block. */
+    test_remove_playing(obj, 3, 2, 1, 2, false); /* No successor. */
+    test_remove_playing(obj, 3, 0, 3, 1, false); /* Empty queue. */
+
+    test_remove_playing(obj, 3, 1, 1, 1, true); /* Stop before replacement. */
 
     libvlc_release(vlc);
     return 0;
