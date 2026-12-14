@@ -1060,7 +1060,11 @@ static picture_t *PreparePicture(vout_thread_sys_t *vout, bool reuse_decoded,
                                  bool frame_by_frame)
 {
     vout_thread_sys_t *sys = vout;
-    bool is_late_dropped = sys->is_late_dropped && !frame_by_frame;
+    /* A paused output presenting a newly available picture is not running
+     * against a wall-clock deadline. The input keeps the media clock frozen
+     * at the pause instant for resynchronization on resume. */
+    bool is_late_dropped = sys->is_late_dropped && !frame_by_frame
+                        && !sys->pause.is_on;
 
     vlc_mutex_lock(&sys->filter.lock);
 
@@ -1412,6 +1416,7 @@ enum render_picture_type
     RENDER_PICTURE_NORMAL,
     RENDER_PICTURE_FORCED,
     RENDER_PICTURE_NEXT,
+    RENDER_PICTURE_PAUSED_PREVIEW,
 };
 
 static int RenderPicture(vout_thread_sys_t *sys,
@@ -1524,8 +1529,10 @@ static int RenderPicture(vout_thread_sys_t *sys,
         sys->displayed.date = system_now;
     }
 
-    /* Next frames should be updated as forced points */
-    if (render_type == RENDER_PICTURE_NEXT)
+    /* Frame stepping and paused previews report the picture timestamp
+     * without using wall time to update the master clock. */
+    if (render_type == RENDER_PICTURE_NEXT ||
+        render_type == RENDER_PICTURE_PAUSED_PREVIEW)
         system_now = VLC_TICK_MAX;
     else
         system_now = vlc_tick_now();
@@ -1675,11 +1682,13 @@ static vlc_tick_t DisplayPicture(vout_thread_sys_t *vout)
         // next frame will still need some waiting before display, we don't need
         // to render now
         // display forced picture immediately
-        bool render_now = sys->displayed.current->b_force;
+        enum render_picture_type render_type = sys->pause.is_on
+            ? RENDER_PICTURE_PAUSED_PREVIEW
+            : sys->displayed.current->b_force ? RENDER_PICTURE_FORCED
+                                             : RENDER_PICTURE_NORMAL;
 
-        RenderPicture(vout, render_now ? RENDER_PICTURE_FORCED
-                                       : RENDER_PICTURE_NORMAL);
-        if (!render_now)
+        RenderPicture(vout, render_type);
+        if (render_type == RENDER_PICTURE_NORMAL)
             /* Prepare the next picture immediately without waiting */
             return VLC_TICK_INVALID;
     }
