@@ -117,6 +117,16 @@ void vlc_clock_main_SetFirstPcr(vlc_clock_main_t *main_clock,
                                 vlc_tick_t system_now, vlc_tick_t ts);
 
 /**
+ * Set a new PCR whose system date is relative to the original pause.
+ *
+ * The main clock must be locked and paused. The reference is shifted by
+ * the elapsed pause when the main clock resumes.
+ */
+void vlc_clock_main_SetFirstPcrAtPause(vlc_clock_main_t *main_clock,
+                                     vlc_tick_t system_now, vlc_tick_t ts,
+                                     vlc_tick_t pause_date);
+
+/**
  * Set the input dejitter
  *
  * @param main_clock the locked main_clock

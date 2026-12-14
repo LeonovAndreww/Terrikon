@@ -1462,8 +1462,12 @@ static void EsOutDecodersStopBuffering(es_out_sys_t *p_sys, bool b_forced)
 
     /* Send the first PCR to the output clock. This will be used as a reference
      * point for the sync point. */
-    vlc_clock_main_SetFirstPcr(p_sys->p_pgrm->clocks.main, update,
-                               i_stream_start);
+    if (EsOutIsPaused(p_sys))
+        vlc_clock_main_SetFirstPcrAtPause(p_sys->p_pgrm->clocks.main, update,
+                                        i_stream_start, p_sys->i_pause_date);
+    else
+        vlc_clock_main_SetFirstPcr(p_sys->p_pgrm->clocks.main, update,
+                                 i_stream_start);
     vlc_clock_main_Unlock(p_sys->p_pgrm->clocks.main);
 
     /* If pause was requested during buffering previously, set pause state now
@@ -1541,11 +1545,18 @@ static void EsOutProgramChangePause(es_out_sys_t *p_sys, bool b_paused, vlc_tick
 
     vlc_list_foreach(pgrm, &p_sys->programs, node)
     {
-        input_clock_ChangePause(pgrm->p_input_clock, b_paused, i_date);
+        if (b_paused)
+            input_clock_ChangePause(pgrm->p_input_clock, true, i_date);
 
         vlc_clock_main_Lock(pgrm->clocks.main);
         vlc_clock_main_ChangePause(pgrm->clocks.main, i_date, b_paused);
         vlc_clock_main_Unlock(pgrm->clocks.main);
+
+        /* The input clock forwards its adjusted reference to this main
+         * clock on resume. Shift the old reference before that update,
+         * so the newly supplied reference is not shifted twice. */
+        if (!b_paused)
+            input_clock_ChangePause(pgrm->p_input_clock, false, i_date);
     }
 }
 

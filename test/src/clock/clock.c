@@ -771,6 +771,45 @@ static void monotonic_convert_paused_run(const struct clock_ctx *ctx)
     convert_paused_common(ctx, ctx->slave);
 }
 
+static void rebase_paused_run(const struct clock_ctx *ctx)
+{
+    const vlc_tick_t pause_date = ctx->system_start;
+    const vlc_tick_t resume_date = pause_date + VLC_TICK_FROM_SEC(2);
+    const vlc_tick_t first_pts = ctx->stream_start + VLC_TICK_FROM_SEC(15);
+    const vlc_tick_t after_first = VLC_TICK_FROM_MS(40);
+
+    vlc_clock_main_Lock(ctx->mainclk);
+    vlc_clock_main_ChangePause(ctx->mainclk, pause_date, true);
+    vlc_clock_main_Reset(ctx->mainclk);
+    vlc_clock_main_SetFirstPcrAtPause(ctx->mainclk, pause_date, first_pts,
+                                    pause_date);
+
+    /* Establish the first slave conversion at the supplied reference.
+     * Later conversions while paused must not retime that point. */
+    const vlc_tick_t preview = vlc_clock_ConvertToSystem(
+        ctx->slave, pause_date, first_pts, 1.0f, NULL);
+    assert(preview == pause_date);
+    assert(vlc_clock_ConvertToSystem(ctx->slave, pause_date + VLC_TICK_FROM_SEC(1),
+                                     first_pts, 1.0f, NULL) == preview);
+
+    vlc_clock_main_ChangePause(ctx->mainclk, resume_date, false);
+    const vlc_tick_t next = vlc_clock_ConvertToSystem(
+        ctx->slave, resume_date, first_pts + after_first, 1.0f, NULL);
+    if (next != resume_date + after_first)
+        fprintf(stderr, "after resume: difference=%" PRId64 " ticks\n",
+                next - (resume_date + after_first));
+    assert(next == resume_date + after_first);
+
+    /* A later pause with no rebase is counted once too. */
+    const vlc_tick_t again = resume_date + VLC_TICK_FROM_SEC(1);
+    vlc_clock_main_ChangePause(ctx->mainclk, again, true);
+    vlc_clock_main_ChangePause(ctx->mainclk, again + VLC_TICK_FROM_SEC(3), false);
+    const vlc_tick_t final = vlc_clock_ConvertToSystem(
+        ctx->slave, again + VLC_TICK_FROM_SEC(3), first_pts + after_first, 1.0f, NULL);
+    assert(final == next + VLC_TICK_FROM_SEC(3));
+    vlc_clock_main_Unlock(ctx->mainclk);
+}
+
 static void contexts_run(const struct clock_ctx *ctx)
 {
     vlc_tick_t converted;
@@ -958,6 +997,15 @@ static struct clock_scenario clock_scenarios[] = {
     .disable_jitter = true,
     .system_start = VLC_TICK_FROM_MS(100),
     .stream_start = VLC_TICK_FROM_MS(1000),
+},
+{
+    .name = "paused_rebase",
+    .desc = "a new PCR dated at the pause is shifted once on resume",
+    .type = CLOCK_SCENARIO_RUN,
+    .run = rebase_paused_run,
+    .disable_jitter = true,
+    .system_start = VLC_TICK_FROM_SEC(10),
+    .stream_start = VLC_TICK_FROM_SEC(1),
 },
 {
     .name = "contexts",

@@ -1031,6 +1031,19 @@ void vlc_clock_main_SetFirstPcr(vlc_clock_main_t *main_clock,
         clock_point_Create(VLC_TICK_INVALID, VLC_TICK_INVALID);
 }
 
+void vlc_clock_main_SetFirstPcrAtPause(vlc_clock_main_t *main_clock,
+                                     vlc_tick_t system_now, vlc_tick_t ts,
+                                     vlc_tick_t pause_date)
+{
+    vlc_mutex_assert(&main_clock->lock);
+    assert(main_clock->paused && pause_date != VLC_TICK_INVALID);
+    vlc_clock_main_SetFirstPcr(main_clock, system_now, ts);
+
+    /* This reference is dated against the original pause, not against the
+     * time at which buffering finished. Resume must shift it accordingly. */
+    main_clock->pause_date = pause_date;
+}
+
 void vlc_clock_main_SetInputDejitter(vlc_clock_main_t *main_clock,
                                      vlc_tick_t delay)
 {
