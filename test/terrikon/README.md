@@ -81,3 +81,12 @@ For an X11 render-control regression check, start with `--qt-compositor=x11`
 on llvmpipe, play a local track with varying volume, and add `--check-animation`.
 The main music visualizer must sample the playing audio in economy mode
 even though its Qt Quick scene renders into a different native window.
+
+## Clip Save As preflight (Linux)
+
+With FFmpeg, FFprobe and Qt 6 Widgets development files available, run
+`bash test/terrikon/check_save_as_preflight.sh /path/to/meson-build`.
+The probe deliberately holds FFprobe before the file dialog, checks that
+the Qt event loop stays responsive, and tests cancellation, source and
+format preservation, recovery after a timeout or failed launch, closing
+the owning window, and reaping FFprobe when the exporter is destroyed.

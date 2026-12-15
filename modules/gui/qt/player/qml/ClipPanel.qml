@@ -49,6 +49,8 @@ FocusScope {
     readonly property int _includedTracks: tracks.filter(t => t.enabled).length
 
     readonly property bool _running: exporter.running
+    readonly property bool _choosingSavePath: exporter.choosingSavePath
+    readonly property bool _exportBusy: _running || _choosingSavePath
     property string _resultPath: ""
     property bool _resultCopied: false
     property string _error: ""
@@ -114,20 +116,18 @@ FocusScope {
     }
 
     function save() {
-        _start(_params({}))
+        if (!_exportBusy)
+            _start(_params({}))
     }
 
     function saveAs() {
-        const params = _params({})
-        const path = exporter.askSavePath(exporter.defaultOutput(params))
-        if (path !== "") {
-            params.output = path
-            _start(params)
-        }
+        if (!_exportBusy)
+            exporter.chooseSavePath(_params({}), MainCtx.intfMainWindow || root.Window.window)
     }
 
     function copy() {
-        _start(_params({ temporary: true, copyToClipboard: true }))
+        if (!_exportBusy)
+            _start(_params({ temporary: true, copyToClipboard: true }))
     }
 
     // The size is measured again once the settings stop changing: the
@@ -160,6 +160,12 @@ FocusScope {
 
     ClipExporter {
         id: exporter
+
+        onSavePathChosen: params => root._start(params)
+        onSavePathError: error => {
+            root._resultPath = ""
+            root._error = error
+        }
 
         onFinished: (ok, output, error) => {
             root._resultPath = ok ? output : ""
@@ -204,8 +210,7 @@ FocusScope {
     Connections {
         target: TerrikonActions
         function onClipExportRequested() {
-            if (!root._running)
-                root.save()
+            root.save()
         }
     }
 
@@ -455,17 +460,17 @@ FocusScope {
             Item { Layout.fillWidth: true }
 
             Widgets.ButtonExt {
-                visible: !root._running
+                visible: !root._exportBusy
                 text: qsTr("Copy")
                 onClicked: root.copy()
             }
             Widgets.ButtonExt {
-                visible: !root._running
+                visible: !root._exportBusy
                 text: qsTr("Save as…")
                 onClicked: root.saveAs()
             }
             Widgets.ActionButtonPrimary {
-                visible: !root._running
+                visible: !root._exportBusy
                 text: qsTr("Save") + TerrikonActions.hint("clip-export")
                 onClicked: root.save()
             }
@@ -493,10 +498,21 @@ FocusScope {
                 color: theme.fg.secondary
                 font.pixelSize: VLCStyle.fontSize_normal
             }
+            Text {
+                visible: root._choosingSavePath
+                text: qsTr("Preparing Save as…")
+                color: theme.fg.secondary
+                font.pixelSize: VLCStyle.fontSize_normal
+            }
             Widgets.ButtonExt {
-                visible: root._running
+                visible: root._exportBusy
                 text: qsTr("Cancel")
-                onClicked: exporter.cancel()
+                onClicked: {
+                    if (root._choosingSavePath)
+                        exporter.cancelSavePath()
+                    else
+                        exporter.cancel()
+                }
             }
         }
 

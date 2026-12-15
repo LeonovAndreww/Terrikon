@@ -29,9 +29,14 @@
 #include <QVariant>
 #include <QVector>
 
+#include <functional>
 #include <memory>
+#include <optional>
 
+class QFileDialog;
 class QTemporaryDir;
+class QWindow;
+Q_MOC_INCLUDE(<QWindow>)
 
 #include <QCoreApplication>
 #include <QPointer>
@@ -80,6 +85,7 @@ class ClipExporter : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool running READ running NOTIFY runningChanged FINAL)
+    Q_PROPERTY(bool choosingSavePath READ choosingSavePath NOTIFY choosingSavePathChanged FINAL)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged FINAL)
     /* Seconds into the clip the encoder has reached in the current pass */
     /* Size of the clip measure() was last asked about, in bytes; 0 while
@@ -123,16 +129,17 @@ public:
      * pieces of the clip are encoded with the same settings and the
      * result is scaled to the whole length. */
     Q_INVOKABLE void measure(const QVariantMap &params);
-    /* Where "params" would be saved by default */
-    Q_INVOKABLE QString defaultOutput(const QVariantMap &params) const;
-    /* Asks where to save, starting from "suggested"; empty if cancelled */
-    Q_INVOKABLE QString askSavePath(const QString &suggested) const;
+    /* Resolve the default container and filename before opening Save As.
+     * The returned parameters keep the source and settings of this request. */
+    Q_INVOKABLE void chooseSavePath(const QVariantMap &params, QWindow *window);
+    Q_INVOKABLE void cancelSavePath();
     /* Shows a file in the system file manager, selected where possible */
     Q_INVOKABLE void reveal(const QString &path) const;
     /* Whether the ffmpeg found can encode "h264", "hevc" or "av1" */
     Q_INVOKABLE bool canEncode(const QString &codec) const;
 
     bool running() const { return m_process != nullptr || m_starting; }
+    bool choosingSavePath() const { return m_savePathRequest != nullptr; }
     int sourceRevision() const { return m_sourceRevision; }
     double progress() const { return m_progress; }
     double measuredBytes() const { return m_measuredBytes; }
@@ -149,11 +156,18 @@ public:
         std::shared_ptr<QTemporaryDir> staging;
         QString error;
     };
-    static Plan plan(const QVariantMap &params, const QString &passLogPrefix);
+    enum class PlanDetail { EncoderArguments, PathOnly };
+    using CaptureProbe = std::function<std::optional<QByteArray>(const QString &, const QStringList &)>;
+    static Plan plan(const QVariantMap &params, const QString &passLogPrefix,
+                     PlanDetail detail = PlanDetail::EncoderArguments,
+                     const CaptureProbe &capture = {});
     QString publish();
 
 signals:
     void runningChanged();
+    void choosingSavePathChanged();
+    void savePathChosen(const QVariantMap &params);
+    void savePathError(const QString &error);
     void progressChanged();
     void measuredChanged();
     void secondsLeftChanged();
@@ -166,6 +180,10 @@ private:
      * looked up away from the interface thread (sourceChanged follows) */
     qint64 sourceSize(const QString &path) const;
     void started(const Plan &plan);
+    void prepareSavePath();
+    struct SavePathProbe;
+    void runSavePathProbe(const std::shared_ptr<SavePathProbe> &probe);
+    void showSavePathDialog(const QString &suggested);
     void runPass();
     void onOutput();
     void onFinished(int exitCode, QProcess::ExitStatus status);
@@ -174,6 +192,20 @@ private:
     void refreshEncoders();
     void stopMeasuring();
     void measureNextSample();
+
+    struct SavePathRequest
+    {
+        quint64 id;
+        QVariantMap params;
+        QPointer<QWindow> window;
+        QMetaObject::Connection windowDestroyed;
+        ~SavePathRequest() { QObject::disconnect(windowDestroyed); }
+    };
+    std::unique_ptr<SavePathRequest> m_savePathRequest;
+    std::unique_ptr<QFileDialog> m_savePathDialog;
+    QProcess *m_savePathProbe = nullptr;
+    quint64 m_savePathId = 0;
+    bool m_savePathWorkerActive = false;
 
     QProcess *m_process = nullptr;
     bool m_starting = false;      /* the plan is being made */

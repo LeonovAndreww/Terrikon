@@ -38,6 +38,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QWindow>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QMimeData>
@@ -61,7 +62,9 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <cassert>
 #include <cmath>
+#include <future>
 #if defined(__linux__)
 # include <sys/vfs.h>
 #endif
@@ -149,25 +152,41 @@ static QProcess *watched(QProcess *process)
     return process;
 }
 
-/* Only copied streams constrain the output container. Probe failures
- * cannot certify a copy for MP4; it is still safe to use Matroska. */
-static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, bool audioCopied,
-                         bool allAudio, const QList<int> &audioTracks)
+static constexpr int FORMAT_PROBE_TIMEOUT_MS = 4000;
+
+/* The ordinary export plans are already evaluated on workers. */
+static std::optional<QByteArray> captureFormatProbe(const QString &path,
+                                                    const QStringList &args)
 {
-    const QString ffprobe = findTool(QStringLiteral("ffprobe"));
-    if (ffprobe.isEmpty())
-        return std::nullopt;
     QProcess process;
-    process.start(ffprobe, { QStringLiteral("-v"), QStringLiteral("error"),
-                             QStringLiteral("-show_entries"), QStringLiteral("stream=codec_type,codec_name:stream_disposition=attached_pic"),
-                             QStringLiteral("-of"), QStringLiteral("csv=p=0"), input });
-    if (!process.waitForFinished(4000))
+    process.start(path, args);
+    if (!process.waitForFinished(FORMAT_PROBE_TIMEOUT_MS))
     {
         process.kill();
         process.waitForFinished(1000);
         return std::nullopt;
     }
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        return std::nullopt;
+    return process.readAllStandardOutput();
+}
+
+/* Only copied streams constrain the output container. Probe failures
+ * cannot certify a copy for MP4; it is still safe to use Matroska. */
+static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied,
+                                        bool audioCopied, bool allAudio,
+                                        const QList<int> &audioTracks,
+                                        const ClipExporter::CaptureProbe &capture)
+{
+    const QString ffprobe = findTool(QStringLiteral("ffprobe"));
+    if (ffprobe.isEmpty())
+        return std::nullopt;
+    const QStringList args{ QStringLiteral("-v"), QStringLiteral("error"),
+                            QStringLiteral("-show_entries"),
+                            QStringLiteral("stream=codec_type,codec_name:stream_disposition=attached_pic"),
+                            QStringLiteral("-of"), QStringLiteral("csv=p=0"), input };
+    const auto data = capture ? capture(ffprobe, args) : captureFormatProbe(ffprobe, args);
+    if (!data)
         return std::nullopt;
     static const QStringList videoOk = { QStringLiteral("h264"), QStringLiteral("hevc"), QStringLiteral("av1"),
                                          QStringLiteral("mpeg4"), QStringLiteral("vp9") };
@@ -176,7 +195,7 @@ static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, 
                                          QStringLiteral("alac") };
     bool videoSeen = false, found = false;
     int audioIndex = 0;
-    for (const QString &line : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
+    for (const QString &line : QString::fromUtf8(*data).split(QLatin1Char('\n')))
     {
         const QStringList f = line.trimmed().split(QLatin1Char(','));
         if (f.size() < 2)
@@ -201,7 +220,8 @@ static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, 
 }
 
 static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
-                    bool allAudio, const QList<int> &audioTracks)
+                    bool allAudio, const QList<int> &audioTracks,
+                    const ClipExporter::CaptureProbe &capture)
 {
     if (!videoCopied && !audioCopied)
         return true;
@@ -219,7 +239,7 @@ static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
         if (const auto it = known.constFind(key); it != known.constEnd())
             return it.value();
     }
-    const auto fits = probeFitsMp4(input, videoCopied, audioCopied, allAudio, audioTracks);
+    const auto fits = probeFitsMp4(input, videoCopied, audioCopied, allAudio, audioTracks, capture);
     if (fits.has_value())
     {
         // A transient ffprobe failure or a missing component must not stick.
@@ -384,6 +404,14 @@ void ClipExporter::refreshEncoders()
 ClipExporter::~ClipExporter()
 {
     stopMeasuring();
+    if (auto *probe = std::exchange(m_savePathProbe, nullptr))
+    {
+        // No completion can re-enter the exporter while it shuts down.
+        probe->disconnect(this);
+        probe->kill();
+        probe->waitForFinished(1000);
+        delete probe;
+    }
     if (m_process)
     {
         m_process->disconnect(this);
@@ -400,7 +428,8 @@ static bool validClipRange(double start, double end)
         && start >= 0. && end > start && end <= 1e11;
 }
 
-ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &passLogPrefix)
+ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &passLogPrefix,
+                                      PlanDetail detail, const CaptureProbe &capture)
 {
     Plan p;
 
@@ -483,7 +512,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     QString extension = QFileInfo(output).suffix().toLower();
     const bool mp4Capable = extension != QLatin1String("mkv")
         && (extension == QLatin1String("mp4") || outputTracks <= 1)
-        && fitsMp4(input, copyVideo, audioCopied, allAudio, selectedAudio);
+        && fitsMp4(input, copyVideo, audioCopied, allAudio, selectedAudio, capture);
     if (extension.isEmpty())
     {
         extension = mp4Capable ? QStringLiteral("mp4") : QStringLiteral("mkv");
@@ -504,7 +533,8 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         const QDir folder = params.value(QStringLiteral("temporary")).toBool()
             ? QDir(QDir::temp().filePath(QStringLiteral("terrikon-clips")))
             : source.dir();
-        QDir().mkpath(folder.absolutePath());
+        if (detail != PlanDetail::PathOnly)
+            QDir().mkpath(folder.absolutePath());
         const qint64 s = qint64(start);
         const QString stamp = QStringLiteral("%1-%2-%3")
             .arg(s / 3600, 2, 10, QLatin1Char('0'))
@@ -533,6 +563,9 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
             return p;
         }
     }
+    if (detail == PlanDetail::PathOnly)
+        return p;
+
     if (!passLogPrefix.isEmpty())
     {
         /* Encoding only. A private directory on the output volume
@@ -755,6 +788,9 @@ static QVariantMap measurementKey(QVariantMap params)
 
 bool ClipExporter::start(const QVariantMap &params)
 {
+    if (choosingSavePath())
+        return false;
+
     if (m_process)
         return false;
 
@@ -1081,19 +1117,170 @@ void ClipExporter::measureNextSample()
     });
 }
 
-QString ClipExporter::defaultOutput(const QVariantMap &params) const
+void ClipExporter::chooseSavePath(const QVariantMap &params, QWindow *window)
 {
-    return plan(params, QString()).output;
+    if (running() || choosingSavePath())
+        return;
+
+    auto request = std::make_unique<SavePathRequest>();
+    request->id = ++m_savePathId;
+    request->params = params;
+    request->window = window;
+    if (window)
+        request->windowDestroyed = connect(window, &QObject::destroyed, this, [this, id = request->id] {
+            if (m_savePathRequest && m_savePathRequest->id == id)
+                cancelSavePath();
+        });
+    m_savePathRequest = std::move(request);
+    prepareSavePath();
+    emit choosingSavePathChanged();
 }
 
-QString ClipExporter::askSavePath(const QString &suggested) const
+/* The path planner runs on a detached filesystem worker. Its FFprobe
+ * belongs to this exporter instead, so cancelling or exiting cannot
+ * abandon a live child. A discarded Qt callback also releases the worker. */
+struct ClipExporter::SavePathProbe
 {
-    const QString extension = QFileInfo(suggested).suffix();
-    const QString filter = extension.isEmpty()
-        ? QString()
-        : QStringLiteral("%1 (*.%2)").arg(extension.toUpper(), extension);
-    return QFileDialog::getSaveFileName(nullptr, qtr("Save clip as"), suggested, filter,
-                                        nullptr, QFileDialog::DontConfirmOverwrite);
+    QString program;
+    QStringList args;
+    std::promise<std::optional<QByteArray>> answer;
+    bool completed = false;
+
+    void finish(std::optional<QByteArray> data = std::nullopt)
+    {
+        if (completed)
+            return;
+        answer.set_value(std::move(data));
+        completed = true;
+    }
+
+    ~SavePathProbe() { finish(); }
+};
+
+void ClipExporter::runSavePathProbe(const std::shared_ptr<SavePathProbe> &probe)
+{
+    assert(!m_savePathProbe);
+    auto *process = m_savePathProbe = new QProcess(this);
+    const auto finish = [this, process, probe](std::optional<QByteArray> data) {
+        if (m_savePathProbe != process)
+            return;
+        m_savePathProbe = nullptr;
+        process->deleteLater();
+        probe->finish(std::move(data));
+    };
+    connect(process, &QProcess::finished, this, [process, finish](int code, QProcess::ExitStatus status) {
+        finish(status == QProcess::NormalExit && code == 0
+                   ? std::optional<QByteArray>(process->readAllStandardOutput()) : std::nullopt);
+    });
+    connect(process, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            finish(std::nullopt);
+    });
+    QTimer::singleShot(FORMAT_PROBE_TIMEOUT_MS, Qt::PreciseTimer, process, [process] {
+        if (process->state() != QProcess::NotRunning)
+            process->kill();
+    });
+    process->start(probe->program, probe->args);
+}
+
+void ClipExporter::prepareSavePath()
+{
+    if (m_savePathWorkerActive || !m_savePathRequest)
+        return;
+
+    const auto id = m_savePathRequest->id;
+    const auto params = m_savePathRequest->params;
+    m_savePathWorkerActive = true;
+    auto *receiver = new WorkerReply(this);
+    const auto capture = [this, inbox = receiver->inbox(), id](const QString &program,
+                                                               const QStringList &args) {
+        auto probe = std::make_shared<SavePathProbe>();
+        probe->program = program;
+        probe->args = args;
+        auto answer = probe->answer.get_future();
+        inbox->post(std::move(probe), [this, id](const auto &request) {
+            if (m_savePathRequest && m_savePathRequest->id == id)
+                runSavePathProbe(request);
+        });
+        return answer.get();
+    };
+    // The probe callback receiver is unused on a cache hit or validation
+    // failure; dispose of it on plan completion as well.
+    offThread(this, [params, capture] { return plan(params, {}, PlanDetail::PathOnly, capture); },
+              [this, id, probeReceiver = QPointer<WorkerReply>(receiver)](const Plan &suggestion) {
+        if (probeReceiver)
+            probeReceiver->deleteLater();
+        m_savePathWorkerActive = false;
+        if (!m_savePathRequest || m_savePathRequest->id != id)
+        {
+            /* A blocked filesystem query cannot always be interrupted.
+             * Discard its answer, then serve only the latest request. */
+            prepareSavePath();
+            return;
+        }
+        if (!suggestion.error.isEmpty())
+        {
+            m_savePathRequest.reset();
+            QPointer<ClipExporter> self(this);
+            emit savePathError(suggestion.error);
+            if (self)
+                emit choosingSavePathChanged();
+            return;
+        }
+        showSavePathDialog(suggestion.output);
+    });
+}
+
+void ClipExporter::showSavePathDialog(const QString &suggested)
+{
+    const QFileInfo info(suggested);
+    const QString extension = info.suffix();
+    m_savePathDialog = std::make_unique<QFileDialog>();
+    auto *dialog = m_savePathDialog.get();
+    dialog->setOption(QFileDialog::DontConfirmOverwrite);
+    dialog->setAcceptMode(QFileDialog::AcceptSave);
+    dialog->setFileMode(QFileDialog::AnyFile);
+    dialog->setWindowTitle(qtr("Save clip as"));
+    if (!extension.isEmpty())
+    {
+        dialog->setNameFilter(QStringLiteral("%1 (*.%2)").arg(extension.toUpper(), extension));
+        dialog->setDefaultSuffix(extension);
+    }
+    dialog->setDirectory(info.absolutePath());
+    dialog->selectFile(info.fileName());
+    dialog->setWindowModality(Qt::ApplicationModal);
+    if (auto *window = m_savePathRequest->window.data())
+    {
+        dialog->winId();
+        dialog->windowHandle()->setTransientParent(window);
+    }
+    connect(dialog, &QDialog::finished, this, [this, dialog](int code) {
+        auto request = std::move(m_savePathRequest);
+        const auto path = code == QDialog::Accepted ? dialog->selectedFiles().value(0) : QString();
+        m_savePathDialog.release()->deleteLater();
+        QPointer<ClipExporter> self(this);
+        if (!path.isEmpty())
+        {
+            request->params.insert(QStringLiteral("output"), path);
+            emit savePathChosen(request->params);
+        }
+        if (self)
+            emit choosingSavePathChanged();
+    });
+    dialog->show();
+}
+
+void ClipExporter::cancelSavePath()
+{
+    if (m_savePathDialog)
+        m_savePathDialog->reject();
+    else if (m_savePathRequest)
+    {
+        m_savePathRequest.reset();
+        if (m_savePathProbe)
+            m_savePathProbe->kill();
+        emit choosingSavePathChanged();
+    }
 }
 
 void ClipExporter::reveal(const QString &path) const
