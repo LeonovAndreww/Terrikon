@@ -22,7 +22,6 @@ import QtQml.Models
 
 import VLC.Style
 import VLC.Widgets as Widgets
-import VLC.MediaLibrary
 
 import VLC.MainInterface
 import VLC.Dialogs
@@ -277,9 +276,11 @@ T.Pane {
                          && foldersRepeater.count > 0
                          && root.height > VLCStyle.dp(380, VLCStyle.scale)
 
-                MLFolderModel {
+                Loader {
                     id: sideFolders
-                    ctx: MainCtx
+                    active: MainCtx.mediaLibraryAvailable
+                    visible: false
+                    source: "qrc:///qt/qml/VLC/MediaLibrary/LibraryFolderModel.qml"
                 }
 
                 Text {
@@ -294,7 +295,7 @@ T.Pane {
                 Repeater {
                     id: foldersRepeater
 
-                    model: sideFolders
+                    model: sideFolders.item
 
                     delegate: Item {
                         id: folderRow

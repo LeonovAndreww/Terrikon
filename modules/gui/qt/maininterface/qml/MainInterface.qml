@@ -335,7 +335,7 @@ Item {
             Loader {
                 id: dropFolders
                 active: MainCtx.mediaLibraryAvailable
-                sourceComponent: MLFolderModel { ctx: MainCtx }
+                source: "qrc:///qt/qml/VLC/MediaLibrary/LibraryFolderModel.qml"
             }
         }
 

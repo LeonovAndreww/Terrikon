@@ -773,6 +773,7 @@ qml_modules += {
         'medialibrary/qml/VideoListDisplay.qml',
         'medialibrary/qml/VideoGridDisplay.qml',
         'medialibrary/qml/MusicAlbumSectionDelegate.qml',
+        'medialibrary/qml/LibraryFolderModel.qml',
         'medialibrary/qml/MLGlobalShortcuts.qml',
         'medialibrary/qml/Bookmarks.qml',
         'medialibrary/qml/MLContextMenu.qml',
