@@ -437,3 +437,9 @@ vlc_tests += {
     'suite' : ['src', 'test_src'],
     'link_with' : [libvlc, libvlccore],
 }
+
+vlc_tests += {
+    'name' : 'test_src_audio_output_timeline',
+    'sources' : files('audio_output/timeline.c'),
+    'suite' : ['src', 'test_src'],
+}
