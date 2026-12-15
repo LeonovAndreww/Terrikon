@@ -1557,6 +1557,40 @@ if qt6_dep.found()
         }
     endif
 
+    # The shell runs the linked probe and FFmpeg directly, without Meson's
+    # cross-execution wrapper. The fault shim and volume are Linux-specific.
+    if (host_system == 'linux' and not meson.is_cross_build()
+        and get_option('tests').allowed() and qtest_qt6_dep.found())
+        export_ffmpeg = find_program('ffmpeg', required: false)
+        export_bash = find_program('bash', required: false)
+        if export_ffmpeg.found() and export_bash.found()
+            export_test_moc = qt6.compile_moc(
+                headers: files('terrikon/components.hpp', 'terrikon/media_tools.hpp'),
+                dependencies: qt6_dep,
+                include_directories: qt_include_dir)
+            export_test = executable('test_qt_clip_export',
+                files('tests/clip_export/export_failures.cpp',
+                      'terrikon/components.cpp', 'terrikon/media_tools.cpp'),
+                export_test_moc,
+                build_by_default: false,
+                include_directories: [qt_include_dir, vlc_include_dirs],
+                dependencies: [qt6_dep, qtest_qt6_dep, dl_lib, threads_dep],
+                link_with: [libvlccore, vlc_libcompat])
+            export_faults = shared_module('test_qt_clip_export_faults',
+                'tests/clip_export/export_faults.c',
+                build_by_default: false,
+                dependencies: dl_lib)
+            export_test_args = files('tests/clip_export/run.sh') + [
+                                export_test, export_faults, export_ffmpeg.full_path()]
+            test('clip-export-failures', export_bash, args: export_test_args,
+                suite: ['qt', 'export'], timeout: 75)
+            test('clip-export-write-full', export_bash, args: export_test_args + ['full'],
+                suite: ['qt', 'export'], timeout: 45)
+            test('clip-export-full-volume', export_bash, args: export_test_args + ['volume'],
+                suite: ['qt', 'export'], timeout: 45)
+        endif
+    endif
+
     quicktest_qt6_dep = dependency('qt6', version: '=' + qt6_dep.version(), modules: ['QuickTest'], required: false)
     if quicktest_qt6_dep.found() and  qtest_qt6_dep.found()
         qml_test_moc = qt6.compile_moc(
