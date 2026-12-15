@@ -227,6 +227,19 @@ void aout_stream_TimingReport(aout_stream_t *s, vlc_tick_t system_ts,
 }
 
 static inline
+void aout_stream_PositionReport(aout_stream_t *s, vlc_tick_t system,
+                                vlc_tick_t position)
+{
+    aout_TimingReportPosition(aout_stream_owner(s)->aout, system, position);
+}
+
+static inline
+bool aout_stream_RatePending(aout_stream_t *s)
+{
+    return aout_TimingRatePending(aout_stream_owner(s)->aout);
+}
+
+static inline
 HRESULT aout_stream_Activate(aout_stream_t *s, REFIID iid,
                              PROPVARIANT *actparms, void **pv)
 {
