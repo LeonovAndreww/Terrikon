@@ -243,6 +243,107 @@ static void test_flush_stops_resampling(libvlc_int_t *vlc)
     vlc_clock_main_Delete(clockbus);
 }
 
+struct observed_position
+{
+    vlc_tick_t pts;
+    double rate;
+    unsigned reports;
+};
+
+static void record_position(vlc_tick_t system, vlc_tick_t pts, double rate,
+                            unsigned framerate, unsigned base, void *opaque)
+{
+    (void)framerate;
+    (void)base;
+    if (system == VLC_TICK_INVALID || system == VLC_TICK_MAX)
+        return;
+    struct observed_position *last = opaque;
+    last->pts = pts;
+    last->rate = rate;
+    ++last->reports;
+}
+
+static void test_played_samples_select_rate(libvlc_int_t *vlc)
+{
+    audio_sample_format_t fmt = {
+        .i_format = VLC_CODEC_S16N,
+        .i_rate = 48000,
+        .i_physical_channels = AOUT_CHANS_STEREO,
+    };
+    aout_FormatPrepare(&fmt);
+    var_Create(vlc, "audio-time-stretch", VLC_VAR_BOOL);
+    var_SetBool(vlc, "audio-time-stretch", false);
+
+    struct observed_position last = {0};
+    const struct vlc_clock_cbs callbacks = { .on_update = record_position };
+    vlc_clock_main_t *bus = vlc_clock_main_New(vlc->obj.logger, NULL);
+    assert(bus != NULL);
+    vlc_clock_main_Lock(bus);
+    vlc_clock_main_SetInputDejitter(bus, 0);
+    vlc_clock_main_SetDejitter(bus, 0);
+    vlc_clock_t *clock = vlc_clock_main_CreateMaster(bus, "audio",
+                                                   &callbacks, &last);
+    assert(clock != NULL);
+    vlc_clock_main_Unlock(bus);
+
+    audio_output_t *aout = aout_New(vlc);
+    assert(aout != NULL);
+    const struct vlc_aout_stream_cfg cfg = {
+        .fmt = &fmt, .clock = clock, .str_id = "audio",
+    };
+    const vlc_tick_t sys0 = VLC_TICK_FROM_SEC(5);
+    const vlc_tick_t media0 = VLC_TICK_0 + VLC_TICK_FROM_SEC(10);
+    mock_now = sys0;
+    vlc_aout_stream *stream = vlc_aout_stream_New(aout, &cfg);
+    assert(stream != NULL);
+
+    start_output(clock, sys0, media0);
+    const vlc_tick_t fast = vlc_tick_from_samples(4*NB_SAMPLES, fmt.i_rate);
+    const vlc_tick_t normal = vlc_tick_from_samples(6*NB_SAMPLES, fmt.i_rate);
+    const vlc_tick_t step = vlc_tick_from_samples(NB_SAMPLES, fmt.i_rate);
+    const vlc_tick_t media_normal = media0 + fast + 2 * (normal-fast);
+    for (unsigned i=0; i<4; ++i)
+        vlc_aout_stream_Play(stream, make_frame(&fmt, media0 + i * step));
+    vlc_aout_stream_ChangeRate(stream, 2.f);
+    for (unsigned i=0; i<2; ++i)
+        vlc_aout_stream_Play(stream, make_frame(&fmt, media0 + fast + 2*i*step));
+    vlc_aout_stream_ChangeRate(stream, 1.f);
+    vlc_aout_stream_Play(stream, make_frame(&fmt, media_normal));
+    assert(aout_TimingRatePending(aout));
+
+    /* Even though the UI selected two different rates in the meantime,
+     * the device is still consuming the initial slow PCM at this point. */
+    const unsigned seen = last.reports;
+    aout_TimingReportPosition(aout, sys0 + fast - 10, fast - 10);
+    assert(last.reports == seen + 1);
+    assert(last.rate == 1.f && last.pts == media0 + fast - 10);
+    aout_TimingReportPosition(aout, sys0 + fast + 10, fast + 10);
+    assert(last.reports == seen + 2);
+    assert(last.rate == 2.f && last.pts == media0 + fast + 20);
+    aout_TimingReportPosition(aout, sys0 + normal + 10, normal + 10);
+    assert(last.reports == seen + 3);
+    assert(last.rate == 1.f && last.pts == media_normal + 10);
+    assert(!aout_TimingRatePending(aout));
+
+    mock_now = sys0 + VLC_TICK_FROM_SEC(1);
+    vlc_aout_stream_Flush(stream);
+    const vlc_tick_t after_seek = VLC_TICK_0 + VLC_TICK_FROM_SEC(33);
+    start_output(clock, mock_now, after_seek);
+    vlc_aout_stream_Play(stream, make_frame(&fmt, after_seek));
+    const unsigned since_flush = last.reports;
+    aout_TimingReportPosition(aout, mock_now - 1, 10);
+    assert(last.reports == since_flush);
+    aout_TimingReportPosition(aout, mock_now + 10, 10);
+    assert(last.reports == since_flush + 1);
+    assert(last.rate == 1.f && last.pts == after_seek + 10);
+
+    vlc_aout_stream_Delete(stream);
+    aout_Release(aout);
+    vlc_clock_Delete(clock);
+    vlc_clock_main_Delete(bus);
+    var_Destroy(vlc, "audio-time-stretch");
+}
+
 int main(void)
 {
     test_init();
@@ -251,6 +352,7 @@ int main(void)
     assert(vlc != NULL);
 
     test_flush_stops_resampling(vlc->p_libvlc_int);
+    test_played_samples_select_rate(vlc->p_libvlc_int);
 
     libvlc_release(vlc);
     return 0;

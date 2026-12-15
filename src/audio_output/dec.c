@@ -28,6 +28,7 @@
 #endif
 
 #include <assert.h>
+#include "timeline.h"
 
 #include <math.h>
 
@@ -79,7 +80,9 @@ struct vlc_aout_stream
         vlc_tick_t last_drift;
 
         vlc_tick_t first_pts;
-        int64_t played_samples; /* Used for stream_GetDelay() emulation */
+        int64_t played_samples; /* Samples submitted to the output */
+        struct aout_timeline timeline;
+        bool timeline_paused;
 
         vlc_tick_t rate_system_ts;
         vlc_tick_t rate_audio_ts;
@@ -273,10 +276,12 @@ static void stream_ResetTimings(vlc_aout_stream *stream)
     stream->timing.last_drift = VLC_TICK_INVALID;
     stream->timing.system_ts = VLC_TICK_INVALID;
     stream->timing.audio_ts = VLC_TICK_INVALID;
+    stream->timing.played_samples = 0;
+    aout_timeline_reset(&stream->timing.timeline, vlc_tick_now());
+    stream->timing.timeline_paused = false;
     vlc_mutex_unlock(&stream->timing.lock);
 
     stream->timing.pause_date = VLC_TICK_INVALID;
-    stream->timing.played_samples = 0;
 }
 
 static void stream_Reset(vlc_aout_stream *stream)
@@ -579,6 +584,20 @@ static void stream_Play(audio_output_t *aout, block_t *block,
     aout->play(aout, block, date);
 }
 
+static void stream_Submit(vlc_aout_stream *stream, const block_t *block,
+                          float rate)
+{
+    vlc_mutex_lock(&stream->timing.lock);
+    int64_t samples = stream->timing.played_samples;
+    if (AOUT_FMT_LINEAR(&stream->mixer_format))
+        aout_timeline_submit(&stream->timing.timeline,
+            vlc_tick_from_samples(samples, stream->mixer_format.i_rate),
+            block->i_pts, rate);
+    if (block->i_nb_samples <= INT64_MAX - samples)
+        stream->timing.played_samples += block->i_nb_samples;
+    vlc_mutex_unlock(&stream->timing.lock);
+}
+
 static void stream_Silence (vlc_aout_stream *stream, vlc_tick_t length, vlc_tick_t pts)
 {
     assert(length > 0);
@@ -607,7 +626,7 @@ static void stream_Silence (vlc_aout_stream *stream, vlc_tick_t length, vlc_tick
        vlc_clock_ConvertToSystem(stream->sync.clock, system_now, pts,
                                  stream->sync.rate, NULL);
     vlc_clock_Unlock(stream->sync.clock);
-    stream->timing.played_samples += block->i_nb_samples;
+    stream_Submit(stream, block, 0.f);
     stream_Play(aout, block, system_pts);
 }
 
@@ -821,6 +840,42 @@ void vlc_aout_stream_NotifyTiming(vlc_aout_stream *stream, vlc_tick_t system_ts,
     vlc_mutex_unlock(&stream->timing.lock);
 }
 
+bool vlc_aout_stream_RatePending(vlc_aout_stream *stream)
+{
+    vlc_mutex_lock(&stream->timing.lock);
+    bool pending = stream->timing.timeline.count > 1;
+    vlc_mutex_unlock(&stream->timing.lock);
+    return pending;
+}
+
+void vlc_aout_stream_NotifyPosition(vlc_aout_stream *stream, vlc_tick_t system,
+                                   vlc_tick_t position)
+{
+    vlc_mutex_lock(&stream->timing.lock);
+    const vlc_tick_t submitted = vlc_tick_from_samples(
+        stream->timing.played_samples, stream->mixer_format.i_rate);
+    vlc_tick_t media;
+    float rate;
+    if (position < 0 || system == VLC_TICK_INVALID || system == VLC_TICK_MAX ||
+        stream->timing.timeline_paused ||
+        stream->timing.first_pts == VLC_TICK_INVALID ||
+        stream->timing.first_pts > INT64_MAX - position ||
+        !aout_timeline_observe(&stream->timing.timeline, system,
+                               position, submitted, &media, &rate))
+    {
+        vlc_mutex_unlock(&stream->timing.lock);
+        return;
+    }
+
+    stream->timing.system_ts = system;
+    stream->timing.audio_ts = stream->timing.first_pts + position;
+    vlc_clock_Lock(stream->sync.clock);
+    stream->timing.last_drift =
+        vlc_clock_Update(stream->sync.clock, system, media, rate);
+    vlc_clock_Unlock(stream->sync.clock);
+    vlc_mutex_unlock(&stream->timing.lock);
+}
+
 static vlc_tick_t stream_ClockConvert(vlc_aout_stream *stream,
                                       vlc_tick_t system_now, vlc_tick_t pts)
 {
@@ -929,7 +984,7 @@ int vlc_aout_stream_Play(vlc_aout_stream *stream, block_t *block)
 
     /* Output */
     stream->sync.played = true;
-    stream->timing.played_samples += block->i_nb_samples;
+    stream_Submit(stream, block, stream->sync.rate);
     stream_Play(aout, block, play_date);
 
     atomic_fetch_add_explicit(&stream->buffers_played, 1, memory_order_relaxed);
@@ -977,6 +1032,11 @@ void vlc_aout_stream_ChangePause(vlc_aout_stream *stream, bool paused, vlc_tick_
             vlc_mutex_unlock(&stream->timing.lock);
             stream->timing.pause_date = VLC_TICK_INVALID;
         }
+
+        vlc_mutex_lock(&stream->timing.lock);
+        aout_timeline_barrier(&stream->timing.timeline, vlc_tick_now());
+        stream->timing.timeline_paused = paused;
+        vlc_mutex_unlock(&stream->timing.lock);
 
         if (aout->pause != NULL)
             aout->pause(aout, paused, date);
@@ -1079,7 +1139,7 @@ void vlc_aout_stream_Drain(vlc_aout_stream *stream)
         if (block)
         {
             assert (block->i_pts != VLC_TICK_INVALID);
-            stream->timing.played_samples += block->i_nb_samples;
+            stream_Submit(stream, block, 0.f);
             stream_Play(aout, block, vlc_tick_now());
         }
     }

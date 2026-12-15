@@ -184,6 +184,8 @@ void vlc_aout_stream_SetTrackVolume(vlc_aout_stream *stream, float volume);
 /* Called from output.c */
 void vlc_aout_stream_NotifyTiming(vlc_aout_stream *stream, vlc_tick_t system_ts,
                                   vlc_tick_t audio_ts);
+void vlc_aout_stream_NotifyPosition(vlc_aout_stream *, vlc_tick_t, vlc_tick_t);
+bool vlc_aout_stream_RatePending(vlc_aout_stream *);
 void vlc_aout_stream_NotifyDrained(vlc_aout_stream *stream);
 void vlc_aout_stream_NotifyGain(vlc_aout_stream *stream, float gain);
 
