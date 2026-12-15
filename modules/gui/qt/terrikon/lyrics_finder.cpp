@@ -37,7 +37,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTimer>
-#include <QEventLoop>
+#include <QElapsedTimer>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <utility>
 
 namespace terrikon {
 
@@ -70,57 +71,6 @@ QString cacheFile(const QString &key)
         return {};
     const QByteArray hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha1).toHex();
     return folder + QLatin1Char('/') + QString::fromLatin1(hash) + QStringLiteral(".lrc");
-}
-
-/* The worker owns the Qt network session: it never borrows the VLC
- * interface or logger. A wall-clock deadline also covers DNS and trickle
- * responses, rather than waiting until there is no network activity. */
-QByteArray fetch(QNetworkAccessManager &network, const QUrl &url,
-                 const std::atomic<bool> &cancelled, bool *reached)
-{
-    constexpr qsizetype maximum = 2 * 1024 * 1024;
-    if (cancelled)
-        return {};
-    QNetworkRequest request(url);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::SameOriginRedirectPolicy);
-    std::unique_ptr<QNetworkReply> reply(network.get(request));
-    reply->setReadBufferSize(16384);
-    QEventLoop loop;
-    QTimer deadline, cancellation;
-    deadline.setSingleShot(true);
-    QByteArray body;
-    bool aborted = false;
-    const auto abort = [&] {
-        aborted = true;
-        reply->abort();
-    };
-    const auto consume = [&] {
-        const auto chunk = reply->readAll();
-        if (chunk.size() > maximum - body.size())
-            abort();
-        else
-            body.append(chunk);
-    };
-    QObject::connect(reply.get(), &QNetworkReply::readyRead, &loop, consume);
-    QObject::connect(reply.get(), &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    QObject::connect(&deadline, &QTimer::timeout, &loop, abort);
-    QObject::connect(&cancellation, &QTimer::timeout, &loop, [&] {
-        if (cancelled)
-            abort();
-    });
-    deadline.start(5000);
-    cancellation.start(100);
-    if (!reply->isFinished())
-        loop.exec();
-    if (!aborted && reply->bytesAvailable())
-        consume();
-    if (aborted || cancelled)
-        return {};
-    const int http = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (http == 404 || (http == 200 && reply->error() == QNetworkReply::NoError))
-        *reached = true;
-    return http == 200 && reply->error() == QNetworkReply::NoError ? body : QByteArray();
 }
 
 /* LRC with its times multiplied by factor (a version played faster) */
@@ -150,6 +100,77 @@ QString lyricsOf(const QJsonObject &o)
 }
 
 }
+
+struct LyricsFinder::Search
+{
+    struct Tally
+    {
+        QSet<qint64> seen;
+        QList<Candidate> found;
+    };
+
+    Song song;
+    QList<QUrl> requests;
+    Tally tally;
+    qsizetype next = 0;
+    bool all = false;
+    bool otherSpeed = false;
+    bool reached = false;
+    bool exactFirst = false;
+
+    static Tally parse(const QByteArray &body, bool exact, const Song &song,
+                       bool otherSpeed, Tally tally)
+    {
+        /* each answer kept as a choice: the nearest by length first, with
+         * times before without; one of another length only for a version
+         * sped up or slowed down, its times stretched to the file's */
+        const auto consider = [&](const QJsonObject &o) {
+            const qint64 id = o.value(QStringLiteral("id")).toInteger();
+            const QString text = lyricsOf(o);
+            if (text.isEmpty() || tally.seen.contains(id))
+                return;
+            tally.seen.insert(id);
+            const double length = o.value(QStringLiteral("duration")).toDouble();
+            const bool synced = !o.value(QStringLiteral("syncedLyrics")).toString().isEmpty();
+            double score = song.seconds > 0 ? std::abs(length - song.seconds) : 0;
+            double scale = 1;
+            if (score > 15)
+            {
+                const double ratio = length > 0 ? song.seconds / length : 0;
+                if (!otherSpeed || ratio < 0.5 || ratio > 2)
+                    return;
+                scale = ratio;
+                score += 100;
+            }
+            if (!synced)
+                score += 1000;
+            Candidate c;
+            const int secs = int(std::lround(length));
+            c.label = QStringLiteral("%1 — %2  (%3:%4%5)")
+                .arg(o.value(QStringLiteral("artistName")).toString(),
+                     o.value(QStringLiteral("trackName")).toString())
+                .arg(secs / 60).arg(secs % 60, 2, 10, QLatin1Char('0'))
+                .arg(synced ? QStringLiteral(", ") + qtr("in time with the song")
+                            : QStringLiteral(", ") + qtr("text only"));
+            c.lrc = scale != 1 ? scaleLrc(text, scale) : text;
+            c.score = score;
+            tally.found << c;
+        };
+
+        const auto doc = QJsonDocument::fromJson(body);
+        if (exact)
+        {
+            if (doc.isObject())
+                consider(doc.object());
+        }
+        else
+        {
+            for (const QJsonValue &v : doc.array())
+                consider(v.toObject());
+        }
+        return tally;
+    }
+};
 
 LyricsFinder::LyricsFinder(qt_intf_t *intf, QObject *parent)
     : QObject(parent), m_intf(intf)
@@ -244,9 +265,17 @@ LyricsFinder::~LyricsFinder()
 
 void LyricsFinder::cancelSearch()
 {
-    if (m_cancel)
-        *m_cancel = true;
-    m_cancel.reset();
+    // Invalidate parsing results before abort() can emit finished().
+    m_search.reset();
+    auto *reply = std::exchange(m_pendingReply, nullptr);
+    auto *deadline = std::exchange(m_requestDeadline, nullptr);
+    if (!reply)
+        return;
+    if (deadline)
+        deadline->stop();
+    disconnect(reply, nullptr, this, nullptr);
+    reply->abort();
+    reply->deleteLater();
 }
 
 void LyricsFinder::find(bool all)
@@ -261,134 +290,194 @@ void LyricsFinder::find(bool all)
         setState(NotFound);
         return;
     }
+
+    auto search = std::make_shared<Search>();
+    search->song = song;
+    search->all = all;
+    const QString base = QStringLiteral("https://lrclib.net/api/");
+
+    /* What to ask for: the tags as they are, then the title cleaned of
+     * what is in brackets ("(speed up)", "[Official Video]") and split
+     * when it holds the artist too ("Artist - Title", as files from the
+     * web often are) */
+    static const QRegularExpression brackets(QStringLiteral("\\s*[\\(\\[][^\\)\\]]*[\\)\\]]"));
+    static const QRegularExpression speedMark(
+        QStringLiteral("speed|sped|nightcore|slowed|ускор|замедл"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QString title = song.title.isEmpty()
+        ? QFileInfo(QUrl(song.url).path()).completeBaseName() : song.title;
+    /* a version played faster or slower: the same words, other times */
+    search->otherSpeed = speedMark.match(title).hasMatch();
+    struct Ask { QString artist, title; };
+    QList<Ask> asks;
+    if (!song.title.isEmpty())
+        asks << Ask{ song.artist, song.title };
+    QString clean = title;
+    clean.remove(brackets);
+    clean = clean.trimmed();
+    if (const qsizetype dash = clean.indexOf(QStringLiteral(" - ")); dash > 0)
+        asks << Ask{ clean.left(dash).trimmed(), clean.mid(dash + 3).trimmed() };
+    else if (clean != song.title || song.title.isEmpty())
+        asks << Ask{ song.artist, clean };
+
+
+    /* Try the exact tuple first, then the normal and loose search queries. */
+    if (!song.artist.isEmpty() && !song.title.isEmpty() && song.seconds > 0)
+    {
+        QUrl url(base + QStringLiteral("get"));
+        QUrlQuery q;
+        q.addQueryItem(QStringLiteral("artist_name"), song.artist);
+        q.addQueryItem(QStringLiteral("track_name"), song.title);
+        if (!song.album.isEmpty())
+            q.addQueryItem(QStringLiteral("album_name"), song.album);
+        q.addQueryItem(QStringLiteral("duration"), QString::number(song.seconds));
+        url.setQuery(q);
+        search->requests << url;
+        search->exactFirst = true;
+    }
+
+    for (const Ask &ask : asks)
+    {
+        QUrl url(base + QStringLiteral("search"));
+        QUrlQuery q;
+        q.addQueryItem(QStringLiteral("track_name"), ask.title);
+        if (!ask.artist.isEmpty())
+            q.addQueryItem(QStringLiteral("artist_name"), ask.artist);
+        url.setQuery(q);
+        search->requests << url;
+        if (!ask.artist.isEmpty())
+        {
+            QUrlQuery loose;
+            loose.addQueryItem(QStringLiteral("q"), ask.artist + QLatin1Char(' ') + ask.title);
+            url.setQuery(loose);
+            search->requests << url;
+        }
+    }
+
+    m_search = search;
     setState(Searching);
+    fetchNext(search);
+}
 
-    auto cancel = m_cancel = std::make_shared<std::atomic<bool>>(false);
-    struct Result { QList<Candidate> found; bool reached = false; };
-    offThread(this, [song, all, cancel] {
-        QNetworkAccessManager network;
-        Result result;
-        const QString base = QStringLiteral("https://lrclib.net/api/");
+void LyricsFinder::fetchNext(const std::shared_ptr<Search> &search)
+{
+    if (search != m_search)
+        return;
+    if (search->next == search->requests.size() ||
+        (!search->all && !search->tally.found.isEmpty()))
+    {
+        finishSearch(search);
+        return;
+    }
 
-        /* What to ask for: the tags as they are, then the title cleaned of
-         * what is in brackets ("(speed up)", "[Official Video]") and split
-         * when it holds the artist too ("Artist - Title", as files from the
-         * web often are) */
-        static const QRegularExpression brackets(QStringLiteral("\\s*[\\(\\[][^\\)\\]]*[\\)\\]]"));
-        static const QRegularExpression speedMark(
-            QStringLiteral("speed|sped|nightcore|slowed|ускор|замедл"),
-            QRegularExpression::CaseInsensitiveOption);
-        const QString title = song.title.isEmpty()
-            ? QFileInfo(QUrl(song.url).path()).completeBaseName() : song.title;
-        /* a version played faster or slower: the same words, other times */
-        const bool otherSpeed = speedMark.match(title).hasMatch();
-        struct Ask { QString artist, title; };
-        QList<Ask> asks;
-        if (!song.title.isEmpty())
-            asks << Ask{ song.artist, song.title };
-        QString clean = title;
-        clean.remove(brackets);
-        clean = clean.trimmed();
-        if (const qsizetype dash = clean.indexOf(QStringLiteral(" - ")); dash > 0)
-            asks << Ask{ clean.left(dash).trimmed(), clean.mid(dash + 3).trimmed() };
-        else if (clean != song.title || song.title.isEmpty())
-            asks << Ask{ song.artist, clean };
+    // The interface owns all network handles. Parsing alone goes to a worker.
+    // In particular shutdown aborts the reply before the Qt loop goes away.
+    if (!m_network)
+        m_network = std::make_unique<QNetworkAccessManager>();
+    Q_ASSERT(!m_pendingReply);
+    const bool exact = search->exactFirst && search->next == 0;
+    QNetworkRequest request(search->requests.at(search->next++));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::SameOriginRedirectPolicy);
+    auto *reply = m_pendingReply = m_network->get(request);
+    reply->setReadBufferSize(16384);
 
-        QSet<qint64> seen;
-        /* each answer kept as a choice: the nearest by length first, with
-         * times before without; one of another length only for a version
-         * sped up or slowed down, its times stretched to the file's */
-        const auto consider = [&](const QJsonObject &o) {
-            const qint64 id = o.value(QStringLiteral("id")).toInteger();
-            const QString text = lyricsOf(o);
-            if (text.isEmpty() || seen.contains(id))
+    constexpr qsizetype maximum = 2 * 1024 * 1024;
+    constexpr int limitMs = 5000;
+    struct Response
+    {
+        QByteArray data;
+        QElapsedTimer age;
+        bool rejected = false;
+    };
+    auto bytes = std::make_shared<Response>();
+    bytes->age.start();
+    auto *deadline = m_requestDeadline = new QTimer(reply);
+    deadline->setSingleShot(true);
+    deadline->setTimerType(Qt::PreciseTimer);
+    const auto acceptBytes = [reply, bytes] {
+        if (bytes->rejected || bytes->age.hasExpired(limitMs))
+            return false;
+        const auto chunk = reply->readAll();
+        if (chunk.size() > maximum - bytes->data.size())
+            return false;
+        bytes->data.append(chunk);
+        return true;
+    };
+    const auto reject = [reply, bytes] {
+        bytes->rejected = true;
+        reply->abort();
+    };
+    connect(reply, &QNetworkReply::readyRead, this, [acceptBytes, reject] {
+        if (!acceptBytes())
+            reject();
+    });
+    connect(deadline, &QTimer::timeout, this, reject);
+
+    const auto complete = [this, search, exact, reply, deadline, bytes, acceptBytes] {
+        if (search != m_search || reply != m_pendingReply)
+            return;
+        m_pendingReply = nullptr;
+        m_requestDeadline = nullptr;
+        deadline->stop();
+        const bool accepted = acceptBytes();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool ok = accepted && status == 200 && reply->error() == QNetworkReply::NoError;
+        reply->deleteLater();
+        search->reached |= ok || (accepted && status == 404);
+        if (!ok)
+        {
+            fetchNext(search);
+            return;
+        }
+        offThread(this, [data = std::move(bytes->data), exact, song = search->song,
+                        faster = search->otherSpeed, tally = search->tally] {
+            return Search::parse(data, exact, song, faster, tally);
+        }, [this, search](const Search::Tally &parsed) {
+            if (search != m_search)
                 return;
-            seen.insert(id);
-            const double length = o.value(QStringLiteral("duration")).toDouble();
-            const bool synced = !o.value(QStringLiteral("syncedLyrics")).toString().isEmpty();
-            double score = song.seconds > 0 ? std::abs(length - song.seconds) : 0;
-            double scale = 1;
-            if (score > 15)
-            {
-                const double ratio = length > 0 ? song.seconds / length : 0;
-                if (!otherSpeed || ratio < 0.5 || ratio > 2)
-                    return;
-                scale = ratio;
-                score += 100;
-            }
-            if (!synced)
-                score += 1000;
-            Candidate c;
-            const int secs = int(std::lround(length));
-            c.label = QStringLiteral("%1 — %2  (%3:%4%5)")
-                .arg(o.value(QStringLiteral("artistName")).toString(),
-                     o.value(QStringLiteral("trackName")).toString())
-                .arg(secs / 60).arg(secs % 60, 2, 10, QLatin1Char('0'))
-                .arg(synced ? QStringLiteral(", ") + qtr("in time with the song")
-                            : QStringLiteral(", ") + qtr("text only"));
-            c.lrc = scale != 1 ? scaleLrc(text, scale) : text;
-            c.score = score;
-            result.found << c;
-        };
+            search->tally = parsed;
+            fetchNext(search);
+        });
+    };
+    connect(reply, &QNetworkReply::finished, this, complete);
+    deadline->start(limitMs);
+    if (reply->isFinished())
+        complete();
+}
 
-        /* the exact song first: by its artist, title, album and length */
-        if (!song.artist.isEmpty() && !song.title.isEmpty() && song.seconds > 0)
-        {
-            QUrl url(base + QStringLiteral("get"));
-            QUrlQuery q;
-            q.addQueryItem(QStringLiteral("artist_name"), song.artist);
-            q.addQueryItem(QStringLiteral("track_name"), song.title);
-            if (!song.album.isEmpty())
-                q.addQueryItem(QStringLiteral("album_name"), song.album);
-            q.addQueryItem(QStringLiteral("duration"), QString::number(song.seconds));
-            url.setQuery(q);
-            const QJsonDocument doc = QJsonDocument::fromJson(fetch(network, url, *cancel, &result.reached));
-            if (doc.isObject())
-                consider(doc.object());
-        }
-
-        /* then each way of asking, all of them when choices are wanted */
-        for (int i = 0; i < asks.size() * 2 && !*cancel && (all || result.found.isEmpty()); ++i)
-        {
-            const Ask &ask = asks[i / 2];
-            QUrl url(base + QStringLiteral("search"));
-            QUrlQuery q;
-            if (i % 2 == 0)
-            {
-                q.addQueryItem(QStringLiteral("track_name"), ask.title);
-                if (!ask.artist.isEmpty())
-                    q.addQueryItem(QStringLiteral("artist_name"), ask.artist);
-            }
-            else if (!ask.artist.isEmpty())
-                q.addQueryItem(QStringLiteral("q"), ask.artist + QLatin1Char(' ') + ask.title);
-            else
-                continue;
-            url.setQuery(q);
-            for (const QJsonValue &v : QJsonDocument::fromJson(fetch(network, url, *cancel, &result.reached)).array())
-                consider(v.toObject());
-        }
-        std::stable_sort(result.found.begin(), result.found.end(),
-                         [](const Candidate &x, const Candidate &y) { return x.score < y.score; });
-        return result;
-    }, [this, song, all, cancel](const Result &result) {
-        if (cancel != m_cancel || current().url != song.url)
+void LyricsFinder::finishSearch(const std::shared_ptr<Search> &search)
+{
+    const auto publish = [this, search](const QList<Candidate> &found) {
+        if (search != m_search || current().url != search->song.url)
             return;
-        m_cancel.reset();
-        m_candidates = result.found;
+        m_search.reset();
+        m_candidates = found;
         emit candidatesChanged();
-        if (result.found.isEmpty())
+        if (found.isEmpty())
         {
-            setState(result.reached ? NotFound : Failed);
+            setState(search->reached ? NotFound : Failed);
             return;
         }
-        if (all)
+        if (search->all)
         {
             setState(Found);
             emit choicesReady();
         }
         else
-            choose(0); // Found when the lyrics are in
-    });
+            choose(0);
+    };
+    if (search->tally.found.size() < 2)
+    {
+        publish(search->tally.found);
+        return;
+    }
+    offThread(this, [found = std::move(search->tally.found)] {
+        auto sorted = found;
+        std::stable_sort(sorted.begin(), sorted.end(),
+                         [](const Candidate &a, const Candidate &b) { return a.score < b.score; });
+        return sorted;
+    }, publish);
 }
 
 void LyricsFinder::choose(int index)

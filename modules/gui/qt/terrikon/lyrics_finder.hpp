@@ -24,8 +24,11 @@
 
 #include "qt.hpp"
 
-#include <atomic>
 #include <memory>
+
+class QNetworkAccessManager;
+class QNetworkReply;
+class QTimer;
 
 namespace terrikon {
 
@@ -76,8 +79,14 @@ private:
     void setState(State state);
     void apply(const QString &url, const QByteArray &raw);
 
+    struct Search;
     void cancelSearch();
-    std::shared_ptr<std::atomic<bool>> m_cancel;
+    void fetchNext(const std::shared_ptr<Search> &search);
+    void finishSearch(const std::shared_ptr<Search> &search);
+    std::unique_ptr<QNetworkAccessManager> m_network;
+    std::shared_ptr<Search> m_search;
+    QNetworkReply *m_pendingReply = nullptr;
+    QTimer *m_requestDeadline = nullptr;
 
     qt_intf_t *m_intf;
     State m_state = Idle;
