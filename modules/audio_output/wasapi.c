@@ -115,6 +115,7 @@ typedef struct aout_stream_sys
 #define STARTED_STATE_INIT 0
 #define STARTED_STATE_OK 1
 #define STARTED_STATE_ERROR 2
+#define STARTED_STATE_RESET_FAILED 3
     uint8_t started_state;
 
     uint8_t chans_table[AOUT_CHAN_MAX];
@@ -179,6 +180,9 @@ static HRESULT StartNow(aout_stream_t *s)
 {
     aout_stream_sys_t *sys = s->sys;
 
+    if (sys->started_state == STARTED_STATE_RESET_FAILED)
+        return E_FAIL;
+
     HRESULT hr = IAudioClient_Start(sys->client);
 
     sys->started_state = SUCCEEDED(hr) ? STARTED_STATE_OK : STARTED_STATE_ERROR;
@@ -232,7 +236,8 @@ static HRESULT Play(aout_stream_t *s, block_t *block, vlc_tick_t date)
     const bool rest = sys->partial;
     sys->partial = false;
 
-    if (unlikely(sys->started_state == STARTED_STATE_ERROR))
+    if (unlikely(sys->started_state == STARTED_STATE_ERROR ||
+                 sys->started_state == STARTED_STATE_RESET_FAILED))
     {
         hr = E_FAIL;
         goto out;
@@ -370,28 +375,39 @@ static HRESULT Pause(aout_stream_t *s, bool paused)
 static HRESULT Flush(aout_stream_t *s)
 {
     aout_stream_sys_t *sys = s->sys;
-    HRESULT hr;
 
     aout_stream_DisarmTimer(s);
-    /* Reset the timer state, the next start need to be deferred. */
-    if (sys->started_state == STARTED_STATE_OK)
-    {
-        sys->started_state = STARTED_STATE_INIT;
-        IAudioClient_Stop(sys->client);
-        hr = IAudioClient_Reset(sys->client);
-    }
-    else
-        hr = S_OK;
-
+    sys->timing_deadline = VLC_TICK_INVALID;
     sys->first_pts = VLC_TICK_INVALID;
     sys->partial = false;
+
+    HRESULT hr = S_OK;
+    if (sys->started_state != STARTED_STATE_INIT)
+        hr = IAudioClient_Stop(sys->client);
     if (SUCCEEDED(hr))
     {
-        msg_Dbg(s, "reset");
-        sys->written = 0;
+        /* Play may already have filled a stopped client while its start
+         * timer is pending. Reset the native queue and clock together
+         * before resetting the submitted-sample coordinate. */
+        hr = IAudioClient_Reset(sys->client);
+    }
+
+    if (FAILED(hr))
+    {
+        sys->started_state = STARTED_STATE_RESET_FAILED;
+        msg_Warn(s, "cannot reset stream (error 0x%lX)", hr);
+        /* The owner already handles endpoint removal. Other failures
+         * cannot safely reuse this client's old native position. */
+        if (hr != AUDCLNT_E_DEVICE_INVALIDATED &&
+            hr != AUDCLNT_E_RESOURCES_INVALIDATED)
+            aout_stream_RestartRequest(s);
     }
     else
-        msg_Warn(s, "cannot reset stream (error 0x%lX)", hr);
+    {
+        sys->written = 0;
+        sys->started_state = STARTED_STATE_INIT;
+        msg_Dbg(s, "reset");
+    }
     return hr;
 }
 
@@ -635,7 +651,8 @@ static void Stop(aout_stream_t *s)
 
     aout_stream_DisarmTimer(s);
 
-    if (sys->started_state == STARTED_STATE_OK)
+    if (sys->started_state == STARTED_STATE_OK ||
+        sys->started_state == STARTED_STATE_RESET_FAILED)
         IAudioClient_Stop(sys->client);
 
     IAudioClient_Release(sys->client);
