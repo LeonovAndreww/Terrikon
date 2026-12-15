@@ -237,6 +237,14 @@ vlc_tests += {
 }
 
 vlc_tests += {
+    'name' : 'test_src_playlist_transition',
+    'sources' : files('playlist/transition.c'),
+    'suite' : ['src', 'test_src'],
+    'link_with' : [libvlc, libvlccore],
+    'module_depends' : ['demux_mock', 'adummy', 'araw']
+}
+
+vlc_tests += {
     'name' : 'test_src_player_next_prev',
     'sources' : files(
         'player/common.h',

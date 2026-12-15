@@ -435,6 +435,11 @@ vlc_playlist_UpdateNextMedia(vlc_playlist_t *playlist)
 {
     /* the playlist and the player share the lock */
     vlc_playlist_AssertLocked(playlist);
+    if (vlc_player_IsMediaReplacementPending(playlist->player))
+        /* The current-media callback picks the automatic successor once
+         * the requested input is installed, from the updated playlist. */
+        return;
+
     input_item_t *media = NULL;
 
     switch (playlist->stopped_action)

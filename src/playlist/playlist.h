@@ -41,6 +41,7 @@ typedef struct input_item_t input_item_t;
 # define vlc_player_SetCurrentMedia(a,b) (VLC_UNUSED(b), VLC_SUCCESS)
 # define vlc_player_SetNextMedia(a,b) ((void) ((a)->next_media = (b)))
 # define vlc_player_GetNextMedia(p) ((p)->next_media)
+# define vlc_player_IsMediaReplacementPending(p) (VLC_UNUSED(p), false)
 # define vlc_player_osd_Message(p, fmt...) VLC_UNUSED(p)
 #endif /* TEST_PLAYLIST */
 

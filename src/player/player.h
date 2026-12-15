@@ -284,6 +284,7 @@ struct vlc_player_t
 
     bool releasing_media;
     input_item_t *next_media;
+    bool next_media_is_replacement;
 
     char *video_string_ids;
     char *audio_string_ids;
@@ -379,6 +380,10 @@ es_format_category_to_string(enum es_format_category_e cat)
 
 vlc_object_t *
 vlc_player_GetObject(vlc_player_t *player);
+
+/* Whether a requested input change is still waiting for the old input. */
+bool
+vlc_player_IsMediaReplacementPending(vlc_player_t *player);
 
 int
 vlc_player_OpenNextMedia(vlc_player_t *player);

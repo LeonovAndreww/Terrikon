@@ -81,6 +81,7 @@ vlc_player_OpenNextMedia(vlc_player_t *player)
             input_item_Release(player->media);
         player->media = player->next_media;
         player->next_media = NULL;
+        player->next_media_is_replacement = false;
 
         struct vlc_player_input *input = player->input =
             vlc_player_input_New(player, player->media);
@@ -1074,6 +1075,7 @@ static void
 vlc_player_InvalidateNextMedia(vlc_player_t *player)
 {
     vlc_player_assert_locked(player);
+    player->next_media_is_replacement = false;
     if (player->next_media)
     {
         input_item_Release(player->next_media);
@@ -1094,6 +1096,7 @@ vlc_player_SetCurrentMedia(vlc_player_t *player, input_item_t *media)
     {
         /* Switch to this new media when the current input is stopped */
         player->next_media = input_item_Hold(media);
+        player->next_media_is_replacement = true;
         player->releasing_media = false;
     }
     else if (player->media)
@@ -1134,6 +1137,15 @@ vlc_player_SetNextMedia(vlc_player_t *player, input_item_t *media)
         input_item_Release(player->next_media);
 
     player->next_media = next_media;
+    player->next_media_is_replacement = false;
+}
+
+bool
+vlc_player_IsMediaReplacementPending(vlc_player_t *player)
+{
+    vlc_player_assert_locked(player);
+    assert(!player->next_media_is_replacement || player->next_media != NULL);
+    return player->next_media_is_replacement;
 }
 
 input_item_t *
@@ -1248,6 +1260,7 @@ vlc_player_Start(vlc_player_t *player)
              * ready. */
             player->started = true;
             player->next_media = input_item_Hold(player->media);
+            player->next_media_is_replacement = true;
             player->releasing_media = false;
             return VLC_SUCCESS;
         }
@@ -2209,6 +2222,7 @@ vlc_player_New(vlc_object_t *parent, enum vlc_player_lock_type lock_type)
 
     player->releasing_media = false;
     player->next_media = NULL;
+    player->next_media_is_replacement = false;
 
     player->video_string_ids = player->audio_string_ids =
     player->sub_string_ids = NULL;
