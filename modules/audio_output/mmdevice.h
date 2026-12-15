@@ -240,6 +240,12 @@ bool aout_stream_RatePending(aout_stream_t *s)
 }
 
 static inline
+void aout_stream_RestartRequest(aout_stream_t *s)
+{
+    aout_RestartRequest(aout_stream_owner(s)->aout, false);
+}
+
+static inline
 HRESULT aout_stream_Activate(aout_stream_t *s, REFIID iid,
                              PROPVARIANT *actparms, void **pv)
 {
