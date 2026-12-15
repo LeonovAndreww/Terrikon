@@ -268,7 +268,12 @@ vlc_player_input_HandleState(struct vlc_player_input *input,
 
             if (!player->deleting)
             {
-                vlc_player_OpenNextMedia(player);
+                /* Keep a playlist successor queued after Stop without
+                 * changing the selected media. Explicit changes and clears
+                 * can still complete while playback is stopped. */
+                if (player->started || player->releasing_media
+                 || player->next_media_origin != VLC_PLAYER_NEXT_PLAYLIST)
+                    vlc_player_OpenNextMedia(player);
                 /* It is possible to open several medias in a stopped state */
                 if (player->input && player->started)
                     vlc_player_input_Start(player->input);

@@ -27,7 +27,8 @@ player_programs = \
 	test_src_player_timers \
 	test_src_player_titles \
 	test_src_player_tracks \
-	test_src_player_tracks_ids
+	test_src_player_tracks_ids \
+	test_src_playlist_shuffle_transition
 
 noinst_PROGRAMS =
 check_PROGRAMS = \
@@ -292,6 +293,8 @@ test_src_player_media_LDADD = $(LIBVLCCORE) $(LIBVLC) $(LIBM)
 test_src_player_next_prev_SOURCES = src/player/common.h src/player/modules.c \
 	src/player/next_prev.c
 test_src_player_next_prev_LDADD = $(LIBVLCCORE) $(LIBVLC) $(LIBM)
+test_src_playlist_shuffle_transition_SOURCES = src/playlist/shuffle-transition.c
+test_src_playlist_shuffle_transition_LDADD = $(LIBVLCCORE) $(LIBVLC)
 test_src_player_outputs_SOURCES = src/player/common.h src/player/modules.c \
 	src/player/outputs.c
 test_src_player_outputs_LDADD = $(LIBVLCCORE) $(LIBVLC) $(LIBM)

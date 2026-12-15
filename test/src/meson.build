@@ -368,6 +368,14 @@ vlc_tests += {
 }
 
 vlc_tests += {
+    'name' : 'test_src_playlist_shuffle_transition',
+    'sources' : files('playlist/shuffle-transition.c'),
+    'suite' : ['src', 'test_src'],
+    'link_with' : [libvlc, libvlccore],
+    'module_depends' : ['demux_mock', 'adummy', 'araw'],
+}
+
+vlc_tests += {
     'name' : 'test_src_video_output_opengl',
     'sources' : files('video_output/opengl.c'),
     'suite' : ['src', 'test_src'],

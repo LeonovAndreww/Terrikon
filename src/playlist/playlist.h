@@ -39,8 +39,9 @@ typedef struct input_item_t input_item_t;
 # define vlc_player_AddListener(a,b,c) (VLC_UNUSED(b), malloc(sizeof(vlc_player_listener_id)))
 # define vlc_player_RemoveListener(a,b) free(b)
 # define vlc_player_SetCurrentMedia(a,b) (VLC_UNUSED(b), VLC_SUCCESS)
-# define vlc_player_SetNextMedia(a,b) ((void) ((a)->next_media = (b)))
+# define vlc_player_SetPlaylistNextMedia(a,b) ((void) ((a)->next_media = (b)))
 # define vlc_player_GetNextMedia(p) ((p)->next_media)
+# define vlc_player_IsMediaReplacementPending(p) (VLC_UNUSED(p), false)
 # define vlc_player_osd_Message(p, fmt...) VLC_UNUSED(p)
 #endif /* TEST_PLAYLIST */
 
@@ -55,6 +56,8 @@ struct vlc_playlist
     enum vlc_playlist_preparsing recursive;
     /* all remaining fields are protected by the lock of the player */
     struct vlc_player_listener_id *player_listener;
+    /* Borrowed from items during a synchronous manual selection. */
+    input_item_t *requested_media;
     playlist_item_vector_t items;
     struct randomizer randomizer;
     ssize_t current;

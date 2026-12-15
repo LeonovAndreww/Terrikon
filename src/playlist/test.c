@@ -2153,7 +2153,10 @@ test_random(void)
     assert(!vlc_playlist_HasPrev(playlist));
 
     bool selected[5] = { false, false, false, false, false };
-    for (int i = 0; i < 5; ++i)
+    ssize_t shuffle_start = vlc_playlist_GetCurrentIndex(playlist);
+    assert(shuffle_start == 2);
+    selected[shuffle_start] = true; /* already selected when Shuffle was enabled */
+    for (int i = 1; i < 5; ++i)
     {
         assert(vlc_playlist_HasNext(playlist));
         ret = vlc_playlist_Next(playlist);

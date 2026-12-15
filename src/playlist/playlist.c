@@ -61,6 +61,7 @@ vlc_playlist_New(vlc_object_t *parent, enum vlc_playlist_preparsing rec,
     else
         playlist->parser = NULL;
     playlist->recursive = rec;
+    playlist->requested_media = NULL;
 
     bool ok = vlc_playlist_PlayerInit(playlist, parent);
     if (unlikely(!ok))

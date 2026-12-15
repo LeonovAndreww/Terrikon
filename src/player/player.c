@@ -81,6 +81,7 @@ vlc_player_OpenNextMedia(vlc_player_t *player)
             input_item_Release(player->media);
         player->media = player->next_media;
         player->next_media = NULL;
+        player->next_media_origin = VLC_PLAYER_NEXT_NONE;
 
         struct vlc_player_input *input = player->input =
             vlc_player_input_New(player, player->media);
@@ -1074,6 +1075,7 @@ static void
 vlc_player_InvalidateNextMedia(vlc_player_t *player)
 {
     vlc_player_assert_locked(player);
+    player->next_media_origin = VLC_PLAYER_NEXT_NONE;
     if (player->next_media)
     {
         input_item_Release(player->next_media);
@@ -1094,6 +1096,7 @@ vlc_player_SetCurrentMedia(vlc_player_t *player, input_item_t *media)
     {
         /* Switch to this new media when the current input is stopped */
         player->next_media = input_item_Hold(media);
+        player->next_media_origin = VLC_PLAYER_NEXT_REPLACEMENT;
         player->releasing_media = false;
     }
     else if (player->media)
@@ -1122,8 +1125,9 @@ vlc_player_SetCurrentMedia(vlc_player_t *player, input_item_t *media)
     return vlc_player_OpenNextMedia(player);
 }
 
-void
-vlc_player_SetNextMedia(vlc_player_t *player, input_item_t *media)
+static void
+vlc_player_SetPendingNextMedia(vlc_player_t *player, input_item_t *media,
+                               enum vlc_player_next_media_origin origin)
 {
     vlc_player_assert_locked(player);
 
@@ -1134,6 +1138,30 @@ vlc_player_SetNextMedia(vlc_player_t *player, input_item_t *media)
         input_item_Release(player->next_media);
 
     player->next_media = next_media;
+    player->next_media_origin = next_media ? origin : VLC_PLAYER_NEXT_NONE;
+}
+
+void
+vlc_player_SetNextMedia(vlc_player_t *player, input_item_t *media)
+{
+    vlc_player_SetPendingNextMedia(player, media, VLC_PLAYER_NEXT_REQUESTED);
+}
+
+void
+vlc_player_SetPlaylistNextMedia(vlc_player_t *player, input_item_t *media)
+{
+    vlc_player_SetPendingNextMedia(player, media, VLC_PLAYER_NEXT_PLAYLIST);
+}
+
+bool
+vlc_player_IsMediaReplacementPending(vlc_player_t *player)
+{
+    vlc_player_assert_locked(player);
+    assert((player->next_media_origin == VLC_PLAYER_NEXT_NONE)
+           == (player->next_media == NULL));
+    /* Clearing the current media is also an explicit transition. */
+    return player->next_media_origin == VLC_PLAYER_NEXT_REPLACEMENT
+        || player->releasing_media;
 }
 
 input_item_t *
@@ -1236,18 +1264,21 @@ vlc_player_Start(vlc_player_t *player)
 
     if (!vlc_player_destructor_IsEmpty(player))
     {
-        if (player->next_media)
+        if (player->next_media &&
+            (player->next_media_origin != VLC_PLAYER_NEXT_PLAYLIST ||
+             player->media == NULL))
         {
             player->started = true;
             return VLC_SUCCESS;
         }
         else if (unlikely(player->media != NULL))
         {
-            /* The current media is being stopped while the user requested to
-             * play it again. Tell the thread to play the same media when
-             * ready. */
+            /* Start after Stop restarts the current media. An automatic
+             * successor refreshed during teardown is not a replacement. */
             player->started = true;
+            vlc_player_InvalidateNextMedia(player);
             player->next_media = input_item_Hold(player->media);
+            player->next_media_origin = VLC_PLAYER_NEXT_REPLACEMENT;
             player->releasing_media = false;
             return VLC_SUCCESS;
         }
@@ -2209,6 +2240,7 @@ vlc_player_New(vlc_object_t *parent, enum vlc_player_lock_type lock_type)
 
     player->releasing_media = false;
     player->next_media = NULL;
+    player->next_media_origin = VLC_PLAYER_NEXT_NONE;
 
     player->video_string_ids = player->audio_string_ids =
     player->sub_string_ids = NULL;

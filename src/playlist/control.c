@@ -30,22 +30,30 @@
 #include "player.h"
 
 static void
-vlc_playlist_PlaybackOrderChanged(vlc_playlist_t *playlist)
+vlc_playlist_ChangePlaybackOrder(vlc_playlist_t *playlist,
+                                 enum vlc_playlist_playback_order order)
 {
-    if (playlist->order == VLC_PLAYLIST_PLAYBACK_ORDER_RANDOM)
+    if (order == VLC_PLAYLIST_PLAYBACK_ORDER_RANDOM)
     {
-        /* randomizer is expected to be empty at this point */
+        /* Leave the current order and its successor intact on failure. */
         assert(randomizer_Count(&playlist->randomizer) == 0);
-        if (playlist->items.size)
-            randomizer_Add(&playlist->randomizer, playlist->items.data,
-                           playlist->items.size);
+        if (playlist->items.size
+         && !randomizer_Add(&playlist->randomizer, playlist->items.data,
+                            playlist->items.size))
+            return;
 
         bool loop = playlist->repeat == VLC_PLAYLIST_PLAYBACK_REPEAT_ALL;
         randomizer_SetLoop(&playlist->randomizer, loop);
+        if (playlist->current != -1)
+            /* The selected item is already the start of this cycle. */
+            randomizer_Select(&playlist->randomizer,
+                              playlist->items.data[playlist->current]);
     }
     else
         /* we don't use the randomizer anymore */
         randomizer_Clear(&playlist->randomizer);
+
+    playlist->order = order;
 
     struct vlc_playlist_state state;
     vlc_playlist_state_Save(playlist, &state);
@@ -53,6 +61,7 @@ vlc_playlist_PlaybackOrderChanged(vlc_playlist_t *playlist)
     playlist->has_prev = vlc_playlist_ComputeHasPrev(playlist);
     playlist->has_next = vlc_playlist_ComputeHasNext(playlist);
 
+    vlc_playlist_UpdateNextMedia(playlist);
     vlc_playlist_Notify(playlist, on_playback_order_changed, playlist->order);
     vlc_playlist_state_NotifyChanges(playlist, &state);
 
@@ -146,8 +155,7 @@ vlc_playlist_SetPlaybackOrder(vlc_playlist_t *playlist,
     if (playlist->order == order)
         return;
 
-    playlist->order = order;
-    vlc_playlist_PlaybackOrderChanged(playlist);
+    vlc_playlist_ChangePlaybackOrder(playlist, order);
 }
 
 int
@@ -159,6 +167,19 @@ vlc_playlist_SetCurrentMedia(vlc_playlist_t *playlist, ssize_t index)
                         ? playlist->items.data[index]->media
                         : NULL;
     return vlc_player_SetCurrentMedia(playlist->player, media);
+}
+
+static int
+vlc_playlist_RequestCurrentMedia(vlc_playlist_t *playlist, ssize_t index)
+{
+    /* Opening a stopped input can notify us synchronously. In that case
+     * Prev/Next/GoTo still own the cursor update and successor selection. */
+    assert(!playlist->requested_media);
+    if (index != -1)
+        playlist->requested_media = playlist->items.data[index]->media;
+    int ret = vlc_playlist_SetCurrentMedia(playlist, index);
+    playlist->requested_media = NULL;
+    return ret;
 }
 
 static inline bool
@@ -328,6 +349,7 @@ vlc_playlist_SetCurrentIndex(vlc_playlist_t *playlist, ssize_t index)
     playlist->has_prev = vlc_playlist_ComputeHasPrev(playlist);
     playlist->has_next = vlc_playlist_ComputeHasNext(playlist);
 
+    vlc_playlist_UpdateNextMedia(playlist);
     vlc_playlist_state_NotifyChanges(playlist, &state);
 }
 
@@ -356,7 +378,7 @@ vlc_playlist_Prev(vlc_playlist_t *playlist)
     ssize_t index = vlc_playlist_GetPrevIndex(playlist);
     assert(index != -1);
 
-    int ret = vlc_playlist_SetCurrentMedia(playlist, index);
+    int ret = vlc_playlist_RequestCurrentMedia(playlist, index);
     if (ret != VLC_SUCCESS)
         return ret;
 
@@ -382,7 +404,7 @@ vlc_playlist_Next(vlc_playlist_t *playlist)
         return VLC_EGENERIC;
 
     ssize_t index = (ssize_t)vlc_playlist_GetNextIndex(playlist);
-    int ret = vlc_playlist_SetCurrentMedia(playlist, index);
+    int ret = vlc_playlist_RequestCurrentMedia(playlist, index);
     if (ret != VLC_SUCCESS)
         return ret;
 
@@ -405,7 +427,7 @@ vlc_playlist_GoTo(vlc_playlist_t *playlist, ssize_t index)
     vlc_playlist_AssertLocked(playlist);
     assert(index == -1 || (size_t) index < playlist->items.size);
 
-    int ret = vlc_playlist_SetCurrentMedia(playlist, index);
+    int ret = vlc_playlist_RequestCurrentMedia(playlist, index);
     if (ret != VLC_SUCCESS)
         return ret;
 
@@ -435,6 +457,11 @@ vlc_playlist_UpdateNextMedia(vlc_playlist_t *playlist)
 {
     /* the playlist and the player share the lock */
     vlc_playlist_AssertLocked(playlist);
+    if (vlc_player_IsMediaReplacementPending(playlist->player))
+        /* The current-media callback picks the automatic successor once
+         * the requested input is installed, from the updated playlist. */
+        return;
+
     input_item_t *media = NULL;
 
     switch (playlist->stopped_action)
@@ -453,5 +480,5 @@ vlc_playlist_UpdateNextMedia(vlc_playlist_t *playlist)
             vlc_assert_unreachable();
     }
 
-    vlc_player_SetNextMedia(playlist->player, media);
+    vlc_player_SetPlaylistNextMedia(playlist->player, media);
 }

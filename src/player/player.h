@@ -284,6 +284,13 @@ struct vlc_player_t
 
     bool releasing_media;
     input_item_t *next_media;
+    enum vlc_player_next_media_origin
+    {
+        VLC_PLAYER_NEXT_NONE,
+        VLC_PLAYER_NEXT_PLAYLIST,
+        VLC_PLAYER_NEXT_REQUESTED,
+        VLC_PLAYER_NEXT_REPLACEMENT,
+    } next_media_origin;
 
     char *video_string_ids;
     char *audio_string_ids;
@@ -379,6 +386,14 @@ es_format_category_to_string(enum es_format_category_e cat)
 
 vlc_object_t *
 vlc_player_GetObject(vlc_player_t *player);
+
+/* Whether a requested input change is still waiting for the old input. */
+bool
+vlc_player_IsMediaReplacementPending(vlc_player_t *player);
+
+/* Set the automatic successor computed by the playlist. */
+void
+vlc_player_SetPlaylistNextMedia(vlc_player_t *player, input_item_t *media);
 
 int
 vlc_player_OpenNextMedia(vlc_player_t *player);
