@@ -41,6 +41,7 @@
 #include <vlc_codecs.h> // GUID_FMT/GUID_PRINT
 
 #define TIMING_REPORT_DELAY VLC_TICK_FROM_MS(1000)
+#define TIMING_TRANSITION_DELAY VLC_TICK_FROM_MS(50)
 
 /* 00000092-0000-0010-8000-00aa00389b71 */
 DEFINE_GUID(_KSDATAFORMAT_SUBTYPE_IEC61937_DOLBY_DIGITAL,
@@ -126,6 +127,8 @@ typedef struct aout_stream_sys
     UINT64 written; /**< Frames written to the buffer */
     UINT32 frames; /**< Total buffer size (frames) */
     bool s24s32; /**< Output configured as S24N, but input as S32N */
+    bool pcm;
+    vlc_tick_t timing_deadline;
     vlc_tick_t first_pts;
 } aout_stream_sys_t;
 
@@ -141,29 +144,33 @@ static void TimingReport(aout_stream_t *s)
 
     hr = IAudioClient_GetService(sys->client, &IID_IAudioClock, &pv);
     if (FAILED(hr))
-    {
         msg_Err(s, "cannot get clock (error 0x%lX)", hr);
-        return;
-    }
-
-    IAudioClock *clock = pv;
-
-    hr = IAudioClock_GetPosition(clock, &pos, &qpcpos);
-    if (SUCCEEDED(hr))
-        hr = IAudioClock_GetFrequency(clock, &clock_freq);
-    IAudioClock_Release(clock);
-    if (FAILED(hr))
+    else
     {
-        msg_Err(s, "cannot get position (error 0x%lX)", hr);
-        return;
+        IAudioClock *clock = pv;
+        const HRESULT quality = IAudioClock_GetPosition(clock, &pos, &qpcpos);
+        hr = quality;
+        if (SUCCEEDED(hr))
+            hr = IAudioClock_GetFrequency(clock, &clock_freq);
+        IAudioClock_Release(clock);
+        if (FAILED(hr))
+            msg_Err(s, "cannot get position (error 0x%lX)", hr);
+        else if (clock_freq != 0 && sys->first_pts != VLC_TICK_INVALID)
+        {
+            const vlc_tick_t position = vlc_tick_from_frac(pos, clock_freq);
+            const vlc_tick_t system = VLC_TICK_FROM_MSFTIME(qpcpos);
+            if (!sys->pcm)
+                aout_stream_TimingReport(s, system, position + sys->first_pts);
+            else if (quality == S_OK &&
+                     position < vlc_tick_from_frac(sys->written, sys->rate))
+                aout_stream_PositionReport(s, system, position);
+        }
     }
 
-    aout_stream_TimingReport(s, VLC_TICK_FROM_MSFTIME(qpcpos),
-                             vlc_tick_from_frac(pos, clock_freq) +
-                             sys->first_pts);
-
-    aout_stream_TriggerTimer(s, TimingReport,
-                             vlc_tick_now() + TIMING_REPORT_DELAY);
+    const bool pending = sys->pcm && aout_stream_RatePending(s);
+    sys->timing_deadline = vlc_tick_now() +
+        (pending ? TIMING_TRANSITION_DELAY : TIMING_REPORT_DELAY);
+    aout_stream_TriggerTimer(s, TimingReport, sys->timing_deadline);
 
     static_assert((10000000 % CLOCK_FREQ) == 0, "Frequency conversion broken");
 }
@@ -240,6 +247,17 @@ static HRESULT Play(aout_stream_t *s, block_t *block, vlc_tick_t date)
 
     if (sys->first_pts == VLC_TICK_INVALID)
         sys->first_pts = block->i_pts;
+
+    if (sys->started_state == STARTED_STATE_OK && sys->pcm &&
+        aout_stream_RatePending(s))
+    {
+        const vlc_tick_t deadline = vlc_tick_now() + TIMING_TRANSITION_DELAY;
+        if (sys->timing_deadline > deadline)
+        {
+            sys->timing_deadline = deadline;
+            aout_stream_TriggerTimer(s, TimingReport, deadline);
+        }
+    }
 
     if (sys->chans_to_reorder && !rest)
         aout_ChannelReorder(block->p_buffer, block->i_buffer,
@@ -952,6 +970,8 @@ static HRESULT Start(aout_stream_t *s, audio_sample_format_t *restrict pfmt,
     CoTaskMemFree(pwf_mix);
     *pfmt = fmt;
     sys->written = 0;
+    sys->pcm = AOUT_FMT_LINEAR(&fmt);
+    sys->timing_deadline = VLC_TICK_INVALID;
     sys->first_pts = VLC_TICK_INVALID;
     sys->partial = false;
     s->sys = sys;
