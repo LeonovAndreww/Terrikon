@@ -1008,6 +1008,18 @@ static void on_player_playback_restore_queried(vlc_player_t *, void *data)
     });
 }
 
+static void on_player_rate_changed(vlc_player_t *, float rate, void *data)
+{
+    auto *that = static_cast<PlayerControllerPrivate *>(data);
+    that->callAsync([that, rate]() {
+        if (that->m_rate == rate)
+            return;
+
+        that->m_rate = rate;
+        emit that->q_func()->rateChanged(rate);
+    });
+}
+
 static void on_player_timer_update(const struct vlc_player_timer_point *point,
                                    void *data)
 {
@@ -1018,8 +1030,11 @@ static void on_player_timer_update(const struct vlc_player_timer_point *point,
     that->callAsync([that,point_copy = *point](){
         PlayerController* q = that->q_func();
 
+        // A timer point describes presented media, which may still be at
+        // the old rate while queued audio drains. Keep it for interpolation
+        // without changing the rate acknowledged by the input.
+        bool lengthOrRateChanged = that->m_player_time.rate != point_copy.rate;
         that->m_player_time = point_copy;
-        bool lengthOrRateChanged = false;
 
         /* Terrikon: the first point after a seek comes without a date, so
          * that nothing is interpolated before a second one, which only
@@ -1038,14 +1053,6 @@ static void on_player_timer_update(const struct vlc_player_timer_point *point,
 
             lengthOrRateChanged = true;
         }
-        if (that->m_rate != that->m_player_time.rate)
-        {
-            that->m_rate = that->m_player_time.rate;
-            emit q->rateChanged(that->m_rate);
-
-            lengthOrRateChanged = true;
-        }
-
         vlc_tick_t system_now = vlc_tick_now();
         if (that->interpolateTime(system_now) == VLC_SUCCESS)
         {
@@ -1150,6 +1157,7 @@ static const struct vlc_player_cbs player_cbs = [] {
     struct vlc_player_cbs cbs {};
     cbs.on_current_media_changed = on_player_current_media_changed;
     cbs.on_state_changed = on_player_state_changed;
+    cbs.on_rate_changed = on_player_rate_changed;
     cbs.on_error_changed = on_player_error_changed;
     cbs.on_buffering_changed = on_player_buffering;
     cbs.on_capabilities_changed = on_player_capabilities_changed;
@@ -1244,6 +1252,7 @@ PlayerControllerPrivate::PlayerControllerPrivate(PlayerController *playercontrol
 {
     {
         vlc_player_locker locker{m_player};
+        m_rate = vlc_player_GetRate(m_player);
         m_player_listener = vlc_player_AddListener( m_player, &player_cbs, this );
         m_player_aout_listener = vlc_player_aout_AddListener( m_player, &player_aout_cbs, this );
         m_player_vout_listener = vlc_player_vout_AddListener( m_player, &player_vout_cbs, this );
@@ -1340,25 +1349,14 @@ void PlayerController::setRate( float new_rate )
 {
     Q_D(PlayerController);
 
-    if (qFuzzyCompare(d->m_rate, new_rate))
-        return;
-
-    msg_Dbg( d->p_intf, "setRate %f", new_rate);
+    vlc_player_locker lock{ d->m_player };
+    if (vlc_player_CanChangeRate(d->m_player))
     {
-        vlc_player_locker lock{ d->m_player };
-        if ( !vlc_player_CanChangeRate( d->m_player ) )
-            return;
-        vlc_player_ChangeRate( d->m_player, new_rate );
-
-        // Until the timer notifies the change, we need to still change
-        // the rate, because player timer update may take a long time.
-        // For position, it is supposed to be interpolated but for rate
-        // the new value can be taken as is:
-        d->m_rate = new_rate;
+        // Do not discard a request that counteracts one still in the input
+        // queue. The player's rate event reports the accepted result.
+        msg_Dbg(d->p_intf, "setRate %f", new_rate);
+        vlc_player_ChangeRate(d->m_player, new_rate);
     }
-    // Emit with the player unlocked: the player lock is not recursive and a
-    // receiver may lock it again
-    emit rateChanged(d->m_rate);
 }
 
 void PlayerController::slower()

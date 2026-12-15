@@ -100,7 +100,7 @@ public:
     void setPausedAtEof(bool);
     QString         m_name;
     float           m_buffering = 0.f;
-    float           m_rate = 1.f;
+    float           m_rate = 1.f; // Rate acknowledged by the input.
 
     VLCTime      m_time;
     VLCDuration  m_remainingTime;
@@ -137,7 +137,9 @@ public:
     //timer
     vlc_player_timer_id* m_player_timer = nullptr;
     vlc_player_timer_id* m_player_timer_smpte = nullptr;
-    struct vlc_player_timer_point m_player_time;
+    struct vlc_player_timer_point m_player_time {
+        0.0, 1.0, VLC_TICK_INVALID, VLC_TICK_INVALID, false, VLC_TICK_MAX
+    };
     bool seeking = false;
     // Terrikon: a seek just ended, the next point starts the playback again
     bool m_resumingFromSeek = false;

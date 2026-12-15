@@ -81,3 +81,12 @@ For an X11 render-control regression check, start with `--qt-compositor=x11`
 on llvmpipe, play a local track with varying volume, and add `--check-animation`.
 The main music visualizer must sample the playing audio in economy mode
 even though its Qt Quick scene renders into a different native window.
+
+## Playback-rate control (Linux)
+
+Play a local clip of at least 30 seconds at 1x in an automation-enabled,
+disposable profile with a clocked audio output, such as PulseAudio. Run
+`python3 test/terrikon/check_rate_control.py --port PORT` with the same
+automation token. The check compares the input rate with the Qt rate during
+rapid reversals and verifies that the last of two queued requests wins.
+A dummy output does not exercise the original audio-clock interaction.
