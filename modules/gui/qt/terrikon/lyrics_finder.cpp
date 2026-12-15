@@ -404,6 +404,8 @@ void LyricsFinder::use(const QString &lrc)
     const QByteArray raw = fromLrc(lrc);
     if (song.url.isEmpty() || raw.isEmpty())
         return;
+    /* A valid selection supersedes a lookup that has not completed yet. */
+    cancelSearch();
     m_intf->p_mainPlayerController->setExternalLyrics(raw);
     /* kept: the next time the song plays, these */
     const QString kept = cacheFile(song.key);
