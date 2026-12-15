@@ -42,6 +42,16 @@ touch "$CLIP_TEST_ROOT/encoder-started"
 case "$CLIP_TEST_MODE" in
     # Flush early data so Qt can cancel during the real, paced encode.
     cancel) exec "$REAL_FFMPEG" -re "${@:1:$#-1}" -flush_packets 1 "${!#}" ;;
+    cancel-exited)
+        "$REAL_FFMPEG" "$@"
+        printf '%s\n' "$$" > "$CLIP_TEST_ROOT/encoder-ready.tmp"
+        mv -- "$CLIP_TEST_ROOT/encoder-ready.tmp" "$CLIP_TEST_ROOT/encoder-ready"
+        for i in {1..400}; do
+            if [ -f "$CLIP_TEST_ROOT/allow-encoder-exit" ]; then exit 0; fi
+            sleep 0.01
+        done
+        exit 22
+        ;;
     empty) : > "${!#}" ;;
     encoder|publish|occupied)
         "$REAL_FFMPEG" "$@"
@@ -61,11 +71,11 @@ chmod +x "$XDG_DATA_HOME/terrikon/tools/ffmpeg"
 "$REAL_FFMPEG" -nostdin -v error -f lavfi -i color=s=160x90:r=25:d=3 \
   -f lavfi -i sine=frequency=880:duration=3 -c:v libx264 -threads 2 -c:a aac \
   -shortest "$t/fixture/prior.mkv"
-if [ "$#" = 0 ]; then set -- publish occupied encoder cancel empty same symlink sibling; fi
+if [ "$#" = 0 ]; then set -- publish occupied encoder cancel cancel-exited empty same symlink sibling; fi
 ulimit -c 0
 for mode in "$@"; do
   case "$mode" in
-      same|symlink|empty|sibling|cancel|encoder|occupied|publish|full|private-volume) ;;
+      same|symlink|empty|sibling|cancel|cancel-exited|encoder|occupied|publish|full|private-volume) ;;
       *) echo "Unknown export test mode: $mode" >&2; exit 2 ;;
   esac
   if [ "$mode" = full ] && { [ ! -c /dev/full ] || [ ! -w /dev/full ]; }; then

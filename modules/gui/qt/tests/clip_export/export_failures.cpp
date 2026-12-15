@@ -29,8 +29,11 @@
 #include <QFileInfo>
 #include <QMimeData>
 #include <QTest>
+#include <QThread>
 
+#include <cerrno>
 #include <functional>
+#include <sys/wait.h>
 
 extern "C" const char vlc_module_name[] = "qt";
 
@@ -79,6 +82,42 @@ static bool staging(const QDir &root)
     return !root.entryList({u".terrikon-clip-*"_s}, QDir::Dirs | QDir::Hidden).isEmpty();
 }
 
+/* Hold dispatch on the UI thread until the encoder has exited successfully.
+ * The exporter still owns the job because QProcess::finished is pending. */
+static void waitForSuccessfulExit(const QDir &root)
+{
+    QFile ready(root.filePath(u"encoder-ready"_s));
+    demand(ready.open(QIODevice::ReadOnly), "encoder did not write its PID");
+    bool ok = false;
+    const auto pid = ready.readAll().trimmed().toUInt(&ok);
+    demand(ok && pid > 0, "invalid encoder PID");
+    ready.close();
+    QFile release(root.filePath(u"allow-encoder-exit"_s));
+    demand(release.open(QIODevice::WriteOnly), "could not release successful encoder");
+    release.close();
+
+    QElapsedTimer time;
+    time.start();
+    while (time.elapsed() < 4000)
+    {
+        siginfo_t status{};
+        if (waitid(P_PID, pid, &status, WEXITED | WNOWAIT | WNOHANG) == 0)
+        {
+            if (status.si_pid != 0)
+            {
+                demand(status.si_code == CLD_EXITED && status.si_status == 0,
+                       "encoder did not exit normally with status 0");
+                qInfo("encoder exited successfully before Qt received completion");
+                return;
+            }
+        }
+        else
+            demand(errno == EINTR, "failed to observe the Qt child without reaping it");
+        QThread::msleep(2);
+    }
+    qFatal("successful encoder exit not observed without dispatching Qt events");
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
@@ -115,6 +154,15 @@ int main(int argc, char **argv)
         until([&]{ return partial(dir) && exporter.progress() > 0; },
               "encoder did not report progress and write private bytes");
         demand(results.isEmpty() && exporter.running(), "cancel did not occur during encode");
+        exporter.cancel();
+    }
+    else if (mode == u"cancel-exited"_s)
+    {
+        until([&]{ return QFileInfo::exists(dir.filePath(u"encoder-ready"_s)); },
+              "real encode did not finish before the cancellation test");
+        demand(partial(dir), "completed encoder did not leave staged bytes");
+        waitForSuccessfulExit(dir);
+        demand(results.isEmpty() && exporter.running(), "export completed before dispatch");
         exporter.cancel();
     }
     until([&]{return !results.isEmpty();}, "missing terminal export signal");
@@ -161,7 +209,7 @@ int main(int argc, char **argv)
         demand(QFileInfo::exists(dir.filePath(u"encoder-ok"_s))
                && err.contains(u"Test encoder failure"_s),
                "nonzero exit did not propagate after bytes were produced");
-    else if (mode == u"cancel"_s)
+    else if (mode == u"cancel"_s || mode == u"cancel-exited"_s)
         demand(err == u"Cancelled."_s, "unexpected cancel result");
     else if (mode == u"empty"_s)
         demand(err == u"ffmpeg made an empty file."_s,

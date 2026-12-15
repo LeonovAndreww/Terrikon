@@ -177,6 +177,7 @@ private:
 
     QProcess *m_process = nullptr;
     bool m_starting = false;      /* the plan is being made */
+    bool m_cancelRequested = false;
     quint64 m_starts = 0;
     mutable QHash<QString, qint64> m_sourceSizes;
     int m_sourceRevision = 0;

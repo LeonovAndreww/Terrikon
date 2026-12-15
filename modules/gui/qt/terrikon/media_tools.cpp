@@ -780,6 +780,7 @@ bool ClipExporter::start(const QVariantMap &params)
     stopMeasuring();
     m_params = planned;
     m_retried = false;
+    m_cancelRequested = false;
     m_starting = true;
     emit runningChanged();
     if (wasMeasuring)
@@ -1125,7 +1126,7 @@ void ClipExporter::cancel()
     }
     if (!m_process)
         return;
-    m_errors = "Cancelled.";
+    m_cancelRequested = true;
     m_process->kill();
 }
 
@@ -1147,7 +1148,8 @@ void ClipExporter::runPass()
             return;
         m_process->deleteLater();
         m_process = nullptr;
-        finish(false, QStringLiteral("ffmpeg could not be started."));
+        finish(false, m_cancelRequested ? QStringLiteral("Cancelled.")
+                                        : QStringLiteral("ffmpeg could not be started."));
     });
     m_elapsed.start();
     m_process->start();
@@ -1188,6 +1190,14 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
 {
     m_process->deleteLater();
     m_process = nullptr;
+
+    /* The child may have exited successfully before its Qt notification.
+     * A cancellation accepted before publication still owns the outcome. */
+    if (m_cancelRequested)
+    {
+        finish(false, QStringLiteral("Cancelled."));
+        return;
+    }
 
     if (status != QProcess::NormalExit || exitCode != 0)
     {
