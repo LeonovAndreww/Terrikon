@@ -31624,6 +31624,18 @@ msgstr "Скопировано. Вставьте в чат или папку."
 msgid "Saved to %1"
 msgstr "Сохранено: %1"
 
+#: modules/gui/qt/player/qml/ClipPanel.qml
+msgid "Unknown source"
+msgstr "Неизвестный источник"
+
+#: modules/gui/qt/player/qml/ClipPanel.qml
+msgid "Exporting earlier clip: %1"
+msgstr "Экспортируется предыдущий клип: %1"
+
+#: modules/gui/qt/player/qml/ClipPanel.qml
+msgid "Earlier clip: %1"
+msgstr "Предыдущий клип: %1"
+
 #: modules/gui/qt/player/qml/ClipPanel.qml:451
 msgid "Show in folder"
 msgstr "Показать в папке"

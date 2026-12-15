@@ -81,3 +81,13 @@ For an X11 render-control regression check, start with `--qt-compositor=x11`
 on llvmpipe, play a local track with varying volume, and add `--check-animation`.
 The main music visualizer must sample the playing audio in economy mode
 even though its Qt Quick scene renders into a different native window.
+
+## Clip export origin (Linux)
+
+Run `bash test/terrikon/check_clip_origin.sh /path/to/meson-build` with
+a Qt-enabled build, FFmpeg, FFprobe and Python 3. It starts Terrikon
+offscreen with a disposable profile and gates the encoder on generated
+media. It verifies that changing the current video does not relabel
+the previous job, and decodes the exports from both inputs to confirm
+their source. The optional second argument selects another case:
+`current`, `range`, `reopen`, `same-name`, `copy` or `error`.

@@ -49,9 +49,15 @@ FocusScope {
     readonly property int _includedTracks: tracks.filter(t => t.enabled).length
 
     readonly property bool _running: exporter.running
-    property string _resultPath: ""
-    property bool _resultCopied: false
-    property string _error: ""
+    // A job can outlive the selection that started it. Keep its identity
+    // with the request, and keep the last outcome with that same job.
+    property int _selectionRevision: 0
+    property var _job: null
+    property var _result: null
+    readonly property var _earlierJob: {
+        const job = _running ? _job : (_result && _result.job)
+        return job && !_belongsToSelection(job) ? job : null
+    }
 
     implicitWidth: Math.min(VLCStyle.dp(560, VLCStyle.scale), parent ? parent.width : 0)
     implicitHeight: column.implicitHeight + 2 * VLCStyle.margin_normal
@@ -104,21 +110,72 @@ FocusScope {
         return mb < 10 ? qsTr("%1 MB").arg(mb.toFixed(1)) : qsTr("%1 MB").arg(Math.round(mb))
     }
 
+    function _exportParams(extra) {
+        const params = _params(extra)
+        const leaf = params.input.slice(params.input.lastIndexOf("/") + 1)
+        let name = leaf || params.input || qsTr("Unknown source")
+        try {
+            name = decodeURIComponent(name)
+        } catch (error) {
+            // A display name can contain an unescaped percent sign.
+        }
+        params.clipOrigin = {
+            revision: _selectionRevision,
+            source: params.input,
+            name: name,
+            start: params.start,
+            end: params.end,
+            copied: !!params.copyToClipboard && !!params.temporary
+        }
+        return params
+    }
+
+    function _belongsToSelection(job) {
+        return ClipSelection.active && job.revision === _selectionRevision
+    }
+
+    function _originText(job) {
+        // Insert the filename last: a literal "%2" in it is not a placeholder.
+        return qsTr("%3 (%1–%2)").arg(ClipSelection.formatTime(job.start))
+            .arg(ClipSelection.formatTime(job.end)).arg(job.name)
+    }
+
+    function _recordResult(job, ok, output, error) {
+        _result = {
+            job: job,
+            output: ok ? output : "",
+            error: ok ? "" : error,
+            overLimit: ok ? exporter.overLimitBytes : 0
+        }
+    }
+
+    function _complete(ok, output, error) {
+        const job = _job
+        if (!job)
+            return
+        _job = null
+        _recordResult(job, ok, output, error)
+    }
+
     function _start(params) {
-        _resultPath = ""
-        _error = ""
-        _resultCopied = !!params.copyToClipboard && !!params.temporary
-        // a refusal reports its reason through finished(), keep that one
-        if (!exporter.start(params) && _error === "")
-            _error = qsTr("Could not start making the clip.")
+        if (_running)
+            return
+        const exportParams = Object.assign({}, params)
+        _job = exportParams.clipOrigin
+        _result = null
+        // Presentation data must not affect the encoder's measurement key.
+        delete exportParams.clipOrigin
+        // A synchronous refusal can already complete the request.
+        if (!exporter.start(exportParams) && _job)
+            _complete(false, "", qsTr("Could not start making the clip."))
     }
 
     function save() {
-        _start(_params({}))
+        _start(_exportParams({}))
     }
 
     function saveAs() {
-        const params = _params({})
+        const params = _exportParams({})
         const path = exporter.askSavePath(exporter.defaultOutput(params))
         if (path !== "") {
             params.output = path
@@ -127,14 +184,17 @@ FocusScope {
     }
 
     function copy() {
-        _start(_params({ temporary: true, copyToClipboard: true }))
+        _start(_exportParams({ temporary: true, copyToClipboard: true }))
     }
 
     // The size is measured again once the settings stop changing: the
     // packets of the file are summed when copying, a few pieces are
     // encoded when re-encoding
     readonly property var _measureKey: JSON.stringify(_params({}))
-    on_MeasureKeyChanged: measureTimer.restart()
+    on_MeasureKeyChanged: {
+        ++_selectionRevision
+        measureTimer.restart()
+    }
     Component.onCompleted: measureTimer.restart()
 
     Timer {
@@ -161,31 +221,27 @@ FocusScope {
     ClipExporter {
         id: exporter
 
-        onFinished: (ok, output, error) => {
-            root._resultPath = ok ? output : ""
-            root._error = ok ? "" : error
-        }
+        onFinished: (ok, output, error) => root._complete(ok, output, error)
     }
 
     Connections {
         target: ClipSelection
 
         function onActiveChanged() {
+            ++root._selectionRevision
             if (!ClipSelection.active)
                 return
             root.tracks = Player.audioTracks.trackStates()
             root.boost = Math.max(1, Player.volume)
-            root._resultPath = ""
-            root._error = ""
             // Show the range from its start; it then plays in a loop
             if (ClipSelection.mediaLength > 0)
                 Player.position = ClipSelection.start / ClipSelection.mediaLength
         }
+    }
 
-        function onRangeChanged() {
-            root._resultPath = ""
-            root._error = ""
-        }
+    Connections {
+        target: Player
+        function onInputChanged() { ++root._selectionRevision }
     }
 
     // Loop the range: past its end, back to its start. A seek far beyond the
@@ -519,33 +575,58 @@ FocusScope {
             font.pixelSize: VLCStyle.fontSize_normal
         }
 
-        // What happened
+        // Earlier work is not the outcome of whatever clip is open now.
+        Text {
+            Layout.fillWidth: true
+            visible: !!root._earlierJob
+            text: {
+                const job = root._earlierJob
+                if (!job)
+                    return ""
+                const origin = root._originText(job)
+                return root._running ? qsTr("Exporting earlier clip: %1").arg(origin)
+                                     : qsTr("Earlier clip: %1").arg(origin)
+            }
+            textFormat: Text.PlainText
+            elide: Text.ElideMiddle
+            color: theme.fg.secondary
+            font.pixelSize: VLCStyle.fontSize_normal
+            HoverHandler { id: originHover }
+            T.ToolTip.visible: visible && originHover.hovered
+            T.ToolTip.text: root._earlierJob ? root._earlierJob.source : ""
+            Accessible.description: T.ToolTip.text
+        }
+
         RowLayout {
             Layout.fillWidth: true
-            visible: !root._running && (root._resultPath !== "" || root._error !== "")
+            visible: !root._running && !!root._result
             spacing: VLCStyle.margin_small
 
             Text {
                 Layout.fillWidth: true
                 elide: Text.ElideMiddle
+                textFormat: Text.PlainText
                 text: {
-                    if (root._error !== "")
-                        return root._error
-                    if (exporter.overLimitBytes > 0)
+                    const result = root._result
+                    if (!result)
+                        return ""
+                    if (result.error !== "")
+                        return result.error
+                    if (result.overLimit > 0)
                         return qsTr("Came out at %1, over the limit; the file is kept.")
-                                   .arg(root._formatSize(exporter.overLimitBytes))
-                    if (root._resultCopied)
+                                   .arg(root._formatSize(result.overLimit))
+                    if (result.job.copied)
                         return qsTr("Copied. Paste it into a chat or a folder.")
-                    return qsTr("Saved to %1").arg(root._resultPath)
+                    return qsTr("Saved to %1").arg(result.output)
                 }
-                color: root._error !== "" ? theme.fg.negative : theme.fg.primary
+                color: root._result && root._result.error !== "" ? theme.fg.negative : theme.fg.primary
                 font.pixelSize: VLCStyle.fontSize_normal
             }
 
             Widgets.TextToolButton {
-                visible: root._resultPath !== "" && !root._resultCopied
+                visible: !!root._result && root._result.output !== "" && !root._result.job.copied
                 text: qsTr("Show in folder")
-                onClicked: exporter.reveal(root._resultPath)
+                onClicked: exporter.reveal(root._result.output)
             }
         }
     }
