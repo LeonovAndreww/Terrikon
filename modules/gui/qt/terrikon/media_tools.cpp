@@ -400,7 +400,7 @@ static bool validClipRange(double start, double end)
         && start >= 0. && end > start && end <= 1e11;
 }
 
-ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &passLogPrefix)
+ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, PlanUse use)
 {
     Plan p;
 
@@ -533,7 +533,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
             return p;
         }
     }
-    if (!passLogPrefix.isEmpty())
+    if (use == PlanUse::Export)
     {
         /* Encoding only. A private directory on the output volume
          * owns every intermediate file, including an abandoned plan. */
@@ -711,7 +711,6 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     if (extension == QLatin1String("mp4"))
         tail << QStringLiteral("-movflags") << QStringLiteral("+faststart");
 
-    (void) passLogPrefix;
     QStringList single = head;
     single << video << audio << tail << p.part;
     p.passes << single;
@@ -755,7 +754,7 @@ static QVariantMap measurementKey(QVariantMap params)
 
 bool ClipExporter::start(const QVariantMap &params)
 {
-    if (m_process)
+    if (running())
         return false;
 
     if (findTool(QStringLiteral("ffmpeg")).isEmpty())
@@ -768,10 +767,6 @@ bool ClipExporter::start(const QVariantMap &params)
         return false;
     }
 
-    if (m_starting)
-        return false;
-
-    m_tmp = std::make_unique<QTemporaryDir>();
     QVariantMap planned = params;
     if (!planned.contains(QStringLiteral("bestBytes")) && m_bestBytes > 0.
             && measurementKey(planned) == measurementKey(m_measureParams))
@@ -780,21 +775,18 @@ bool ClipExporter::start(const QVariantMap &params)
     stopMeasuring();
     m_params = planned;
     m_retried = false;
-    m_starting = true;
+    m_state = ExportState::Planning;
+    /* making the plan looks at the files and may run ffprobe: not on the
+     * interface thread */
+    const quint64 request = ++m_planRequest;
+    offThread(this, [planned] { return plan(planned, PlanUse::Export); },
+              [this, request](const Plan &p) {
+        if (request == m_planRequest && m_state == ExportState::Planning)
+            started(p);
+    });
     emit runningChanged();
     if (wasMeasuring)
         emit measuredChanged();
-    /* making the plan looks at the files and may run ffprobe: not on the
-     * interface thread */
-    const quint64 start = ++m_starts;
-    const QString prefix = m_tmp->filePath(QStringLiteral("x264"));
-    offThread(this, [planned, prefix] { return plan(planned, prefix); },
-              [this, start](const Plan &p) {
-        if (start != m_starts)
-            return;
-        m_starting = false;
-        started(p);
-    });
     return true;
 }
 
@@ -803,9 +795,7 @@ void ClipExporter::started(const Plan &plan)
     m_plan = plan;
     if (!m_plan.error.isEmpty())
     {
-        m_tmp.reset();
-        emit runningChanged();
-        emit finished(false, {}, m_plan.error);
+        finish(false, m_plan.error);
         return;
     }
     const QVariantMap &params = m_params;
@@ -817,9 +807,9 @@ void ClipExporter::started(const Plan &plan)
     m_copyToClipboard = params.value(QStringLiteral("copyToClipboard")).toBool();
     m_pass = 0;
     m_errors.clear();
+    m_state = ExportState::Encoding;
     setProgress(0.);
     runPass();
-    emit runningChanged();
 }
 
 double ClipExporter::estimateBytes(const QVariantMap &params) const
@@ -1033,7 +1023,7 @@ void ClipExporter::measureNextSample()
     const quint64 request = m_measureRequest;
     m_samplePlanning = true;
     emit measuredChanged();
-    offThread(this, [params] { return plan(params, QString()); }, [this, length, request](const Plan &p) {
+    offThread(this, [params] { return plan(params); }, [this, length, request](const Plan &p) {
         if (request != m_measureRequest)
             return;
         m_samplePlanning = false;
@@ -1083,7 +1073,7 @@ void ClipExporter::measureNextSample()
 
 QString ClipExporter::defaultOutput(const QVariantMap &params) const
 {
-    return plan(params, QString()).output;
+    return plan(params).output;
 }
 
 QString ClipExporter::askSavePath(const QString &suggested) const
@@ -1114,26 +1104,35 @@ void ClipExporter::reveal(const QString &path) const
 
 void ClipExporter::cancel()
 {
-    if (m_starting)
-    {
-        ++m_starts; /* its plan will be dropped */
-        m_starting = false;
-        m_tmp.reset();
-        emit runningChanged();
-        emit finished(false, {}, QStringLiteral("Cancelled."));
+    const auto state = m_state;
+    if (state != ExportState::Planning && state != ExportState::Encoding)
         return;
-    }
-    if (!m_process)
-        return;
-    m_errors = "Cancelled.";
-    m_process->kill();
+
+    /* The child might already have exited successfully. Keep the user's
+     * decision separately from the process result until the pass is reaped. */
+    m_state = ExportState::Cancelling;
+    if (state == ExportState::Planning)
+        finish(false, {});
+    else if (m_process)
+        m_process->kill();
 }
 
 void ClipExporter::runPass()
 {
+    if (m_state == ExportState::Cancelling)
+    {
+        finish(false, {});
+        return;
+    }
+
     m_process = new QProcess(this);
     m_process->setProgram(findTool(QStringLiteral("ffmpeg")));
     m_process->setArguments(m_plan.passes.at(m_pass));
+    connect(m_process, &QProcess::started, this, [this] {
+        /* A kill requested in Starting need not terminate a child yet. */
+        if (m_state == ExportState::Cancelling)
+            m_process->kill();
+    });
     connect(m_process, &QProcess::readyReadStandardOutput, this, &ClipExporter::onOutput);
     connect(m_process, &QProcess::readyReadStandardError, this, [this] {
         m_errors += m_process->readAllStandardError();
@@ -1142,8 +1141,8 @@ void ClipExporter::runPass()
     });
     connect(m_process, &QProcess::finished, this, &ClipExporter::onFinished);
     connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        /* Not started: no finished() will come */
-        if (error != QProcess::FailedToStart || !m_process)
+        /* Not started: no finished() will come. */
+        if (error != QProcess::FailedToStart)
             return;
         m_process->deleteLater();
         m_process = nullptr;
@@ -1158,7 +1157,11 @@ void ClipExporter::onOutput()
     /* -progress writes key=value lines; out_time_us is the position
      * reached. A read can end in the middle of a line: keep that part. */
     static const QRegularExpression outTime(QStringLiteral("out_time_(?:us|ms)=(\\d+)\\n"));
-    m_progressLine += m_process->readAllStandardOutput();
+    auto *const process = m_process;
+    const QByteArray output = process->readAllStandardOutput();
+    if (m_state != ExportState::Encoding)
+        return;
+    m_progressLine += output;
     const int end = m_progressLine.lastIndexOf('\n');
     if (end < 0)
         return;
@@ -1172,6 +1175,8 @@ void ClipExporter::onOutput()
 
     const double passes = m_plan.passes.size();
     setProgress((m_pass + std::clamp(reached / m_length, 0., 1.)) / passes);
+    if (m_process != process || m_state != ExportState::Encoding)
+        return;
 
     /* Time left at the pace so far, once there is a pace to go by */
     const double elapsed = m_elapsed.elapsed() / 1000.;
@@ -1188,6 +1193,12 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
 {
     m_process->deleteLater();
     m_process = nullptr;
+
+    if (m_state == ExportState::Cancelling)
+    {
+        finish(false, {});
+        return;
+    }
 
     if (status != QProcess::NormalExit || exitCode != 0)
     {
@@ -1217,7 +1228,7 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
         QVariantMap again = m_params;
         again.insert(QStringLiteral("bestBytes"), 1e18);
         again.insert(QStringLiteral("rateScale"), m_targetBytes / double(size) * 0.93);
-        const Plan retry = plan(again, m_tmp->filePath(QStringLiteral("x264")));
+        const Plan retry = plan(again, PlanUse::Export);
         if (retry.error.isEmpty())
         {
             m_plan = retry;
@@ -1231,6 +1242,9 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
         m_overLimitBytes = size;
     else
         m_overLimitBytes = 0;
+    /* Publishing is synchronous on this object's thread. A cancellation
+     * accepted before this point prevents both publication and copying. */
+    m_state = ExportState::Finishing;
     const QString error = publish();
     finish(error.isEmpty(), error);
 }
@@ -1266,9 +1280,16 @@ QString ClipExporter::publish()
     return QStringLiteral("The clip could not be saved as %1.").arg(QDir::toNativeSeparators(m_plan.output));
 }
 
-void ClipExporter::finish(bool ok, const QString &error)
+void ClipExporter::finish(bool ok, QString error)
 {
-    m_plan.staging.reset();
+    if (m_state == ExportState::Cancelling)
+    {
+        ok = false;
+        error = QStringLiteral("Cancelled.");
+    }
+    const QString output = ok ? m_plan.output : QString();
+    m_state = ExportState::Finishing;
+    m_plan = {};
     m_progressLine.clear();
     m_secondsLeft = -1.;
     emit secondsLeftChanged();
@@ -1279,13 +1300,13 @@ void ClipExporter::finish(bool ok, const QString &error)
         {
             /* As a file, so it can be pasted into a chat or a folder */
             auto mime = new QMimeData;
-            mime->setUrls({ QUrl::fromLocalFile(m_plan.output) });
+            mime->setUrls({ QUrl::fromLocalFile(output) });
             QGuiApplication::clipboard()->setMimeData(mime);
         }
     }
-    m_tmp.reset();
+    m_state = ExportState::Idle;
     emit runningChanged();
-    emit finished(ok, ok ? m_plan.output : QString(), error);
+    emit finished(ok, output, error);
 }
 
 void ClipExporter::setProgress(double progress)

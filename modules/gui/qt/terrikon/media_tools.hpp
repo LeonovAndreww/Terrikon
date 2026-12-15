@@ -132,7 +132,7 @@ public:
     /* Whether the ffmpeg found can encode "h264", "hevc" or "av1" */
     Q_INVOKABLE bool canEncode(const QString &codec) const;
 
-    bool running() const { return m_process != nullptr || m_starting; }
+    bool running() const { return m_state != ExportState::Idle; }
     int sourceRevision() const { return m_sourceRevision; }
     double progress() const { return m_progress; }
     double measuredBytes() const { return m_measuredBytes; }
@@ -140,17 +140,6 @@ public:
     int encoderRevision() const { return m_encoderRevision; }
     double secondsLeft() const { return m_secondsLeft; }
     double overLimitBytes() const { return double(m_overLimitBytes); }
-
-    struct Plan
-    {
-        QList<QStringList> passes; /* ffmpeg arguments of each pass */
-        QString output;
-        QString part;   /* what ffmpeg writes, published when done */
-        std::shared_ptr<QTemporaryDir> staging;
-        QString error;
-    };
-    static Plan plan(const QVariantMap &params, const QString &passLogPrefix);
-    QString publish();
 
 signals:
     void runningChanged();
@@ -162,6 +151,17 @@ signals:
     void encodersChanged();
 
 private:
+    struct Plan
+    {
+        QList<QStringList> passes; /* ffmpeg arguments of each pass */
+        QString output;
+        QString part;   /* what ffmpeg writes, published when done */
+        std::shared_ptr<QTemporaryDir> staging;
+        QString error;
+    };
+    enum class PlanUse { Preview, Export };
+    static Plan plan(const QVariantMap &params, PlanUse use = PlanUse::Preview);
+
     /* Size of a source file, 0 if it does not exist, -1 while it is being
      * looked up away from the interface thread (sourceChanged follows) */
     qint64 sourceSize(const QString &path) const;
@@ -169,15 +169,17 @@ private:
     void runPass();
     void onOutput();
     void onFinished(int exitCode, QProcess::ExitStatus status);
-    void finish(bool ok, const QString &error);
+    QString publish();
+    void finish(bool ok, QString error);
     void setProgress(double progress);
     void refreshEncoders();
     void stopMeasuring();
     void measureNextSample();
 
     QProcess *m_process = nullptr;
-    bool m_starting = false;      /* the plan is being made */
-    quint64 m_starts = 0;
+    enum class ExportState { Idle, Planning, Encoding, Cancelling, Finishing };
+    ExportState m_state = ExportState::Idle;
+    quint64 m_planRequest = 0;
     mutable QHash<QString, qint64> m_sourceSizes;
     int m_sourceRevision = 0;
     bool m_measureWaiting = false; /* measure() waits for the source size */
@@ -192,7 +194,6 @@ private:
     double m_secondsLeft = -1.;
     double m_targetBytes = 0.;
     qint64 m_overLimitBytes = 0;
-    std::unique_ptr<QTemporaryDir> m_tmp;
 
     QProcess *m_meter = nullptr;
     QStringList m_encoders;

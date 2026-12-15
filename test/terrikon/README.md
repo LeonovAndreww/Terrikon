@@ -52,6 +52,15 @@ one line of JSON: `items`, `at X Y`, `hover`, `click`, `wheel`, `key`, `type`,
 lists them. `Send-TkUi` in tk.psm1 sends them. Pointer, clicks and keys go to
 Qt itself, so hovering works without taking the desktop's mouse.
 
+## Clip copy and cancellation (Linux)
+
+Run `bash test/terrikon/check_clip_copy.sh /path/to/meson-build` after building
+the Qt plugin. The check needs FFmpeg and Qt development packages. It tests
+track selection and then gates a synthetic export so it can cancel during
+encoding or after FFmpeg exits, just before Qt signals process completion.
+It also checks planning cancellation, launch failure, and successful reuse
+without changing the source, an existing destination, or a cancelled clipboard.
+
 ## Continue Watching (Linux)
 
 Run `test/terrikon/check_continue_watching.sh /path/to/meson-build` with Qt,
