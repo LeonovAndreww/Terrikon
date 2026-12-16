@@ -37,7 +37,7 @@ if __name__ == "__main__":
     #ensure outdir exists
     os.makedirs(os.path.dirname(args.output), exist_ok=True)
 
-    with open(args.output, "w+") as fd:
+    with open(args.output, "w+", encoding="utf-8") as fd:
         genQrc(fd, files, prefix)
 
     if args.depfile:
