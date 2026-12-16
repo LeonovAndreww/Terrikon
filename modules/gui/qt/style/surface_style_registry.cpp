@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSet>
 #include <QJsonDocument>
 #include <QSaveFile>
 
@@ -149,10 +150,41 @@ bool SurfaceStyleRegistry::save(const QString &id, const QJsonObject &document, 
         *error = QStringLiteral("cannot create %1").arg(m_userDir);
         return false;
     }
-    if (!writeFile(QDir(m_userDir).filePath(id + suffix), document, error))
+    const QString path = QDir(m_userDir).filePath(id + suffix);
+    // check() sees this style alone: the styles based on it are only
+    // checked again by the reload. If one of them stops working, put the
+    // former file back.
+    QSet<QString> usable;
+    for (const SurfaceStyle &style : m_catalog.styles())
+        usable.insert(style.id);
+    QByteArray former;
+    const bool existed = QFileInfo::exists(path);
+    if (existed && !readFile(path, &former, error))
+        return false;
+    if (!writeFile(path, document, error))
         return false;
     reload();
-    return true;
+    QStringList broken;
+    for (const QString &other : std::as_const(usable))
+        if (other != id && !m_catalog.find(other))
+            broken.append(other);
+    if (broken.isEmpty())
+        return true;
+    broken.sort();
+    if (existed)
+    {
+        QSaveFile file(path);
+        if (file.open(QIODevice::WriteOnly))
+        {
+            file.write(former);
+            file.commit();
+        }
+    }
+    else
+        QFile::remove(path);
+    reload();
+    *error = QStringLiteral("styles based on it would stop working: %1").arg(broken.join(QStringLiteral(", ")));
+    return false;
 }
 
 bool SurfaceStyleRegistry::remove(const QString &id, QString *error)
@@ -162,6 +194,15 @@ bool SurfaceStyleRegistry::remove(const QString &id, QString *error)
     if ((style && style->builtin) || !SurfaceStyleCatalog::isValidId(id))
     {
         *error = QStringLiteral("built-in styles cannot be deleted");
+        return false;
+    }
+    QStringList children;
+    for (const SurfaceStyle &other : m_catalog.styles())
+        if (other.base == id)
+            children.append(other.id);
+    if (!children.isEmpty())
+    {
+        *error = QStringLiteral("other styles are based on it: %1").arg(children.join(QStringLiteral(", ")));
         return false;
     }
     if (!QFile::remove(path))

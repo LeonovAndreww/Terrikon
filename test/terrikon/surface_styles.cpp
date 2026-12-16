@@ -243,6 +243,28 @@ void registry()
     require(styles.catalog().find(imported), "the other user styles still work");
     require(styles.remove(imported, &error) && !styles.catalog().find(imported), "delete: " + error);
     require(!styles.remove(QStringLiteral("fluid"), &error), "built-in styles cannot be deleted");
+
+    // A style other styles are based on: kept while they need it.
+    const QJsonObject parent{{"schema", 1}, {"name", "Dusk"}, {"base", "classic"}};
+    const QJsonObject child{{"schema", 1}, {"name", "Dusk light"}, {"base", "dusk"},
+                            {"text", QJsonObject{{"primary", "#c8c8c8"}, {"secondary", "#c8c8c8"}}}};
+    require(styles.save(QStringLiteral("dusk"), parent, &error), "save the parent: " + error);
+    require(styles.save(QStringLiteral("dusk-light"), child, &error), "save the child: " + error);
+    require(!styles.remove(QStringLiteral("dusk"), &error) && error.contains(QStringLiteral("dusk-light"))
+            && styles.catalog().find(QStringLiteral("dusk")), "a parent is not deleted under its child: " + error);
+    // Light panels with dark text are fine for the parent, not for the
+    // light text of the child: refused, the former parent stays.
+    QJsonObject light = parent;
+    light.insert(QStringLiteral("surface"), QJsonObject{{"color", "#f2f2f2"}});
+    light.insert(QStringLiteral("notice"), QJsonObject{{"color", "#f2f2f2"}});
+    light.insert(QStringLiteral("text"), QJsonObject{{"primary", "#101010"}, {"secondary", "#202020"}});
+    require(!styles.save(QStringLiteral("dusk"), light, &error) && error.contains(QStringLiteral("dusk-light")),
+            "a change that breaks a child is refused: " + error);
+    require(styles.catalog().find(QStringLiteral("dusk-light"))
+            && styles.catalog().find(QStringLiteral("dusk"))->surfaceColor == styles.catalog().find(QStringLiteral("classic"))->surfaceColor,
+            "and the former parent file is back");
+    require(styles.remove(QStringLiteral("dusk-light"), &error) && styles.remove(QStringLiteral("dusk"), &error),
+            "children first, then the parent: " + error);
 }
 
 // Every token the former switch produced must come out the same from the files.
