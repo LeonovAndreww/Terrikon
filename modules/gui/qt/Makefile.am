@@ -81,6 +81,10 @@ if HAVE_AVFORMAT
 libqt_smart_clip_la_SOURCES += terrikon/smart_clip_h264.cpp ../../packetizer/h264_nal.c
 libqt_smart_clip_la_CXXFLAGS += $(AVFORMAT_CFLAGS) -DTERRIKON_SMART_CLIP_AVFORMAT
 libqt_smart_clip_la_LIBADD = $(AVFORMAT_LIBS)
+# Also on the plugin itself: libtool leaves static-only libraries that come
+# with a .la file (libmp3lame in the Windows contribs) out of the
+# dependencies of a convenience library, but not out of a module link
+libqt_plugin_la_LIBADD += $(AVFORMAT_LIBS)
 endif
 if HAVE_LIBATOMIC
 libqt_plugin_la_CXXFLAGS += -DQT_HAS_LIBATOMIC
