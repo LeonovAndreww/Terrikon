@@ -83,6 +83,8 @@ class ClipExporter : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool running READ running NOTIFY runningChanged FINAL)
+    // Set when the last clip could not be cut exactly: what was done instead
+    Q_PROPERTY(QString note READ note NOTIFY runningChanged FINAL)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged FINAL)
     /* Seconds into the clip the encoder has reached in the current pass */
     /* Size of the clip measure() was last asked about, in bytes; 0 while
@@ -143,6 +145,7 @@ public:
     bool measuring() const { return m_meter != nullptr || m_measureWaiting || m_samplePlanning; }
     int encoderRevision() const { return m_encoderRevision; }
     double secondsLeft() const { return m_secondsLeft; }
+    QString note() const { return m_note; }
     double overLimitBytes() const { return double(m_overLimitBytes); }
 
     struct Plan
@@ -152,6 +155,7 @@ public:
         QString part;   /* what ffmpeg writes, published when done */
         std::shared_ptr<QTemporaryDir> staging;
         std::optional<SmartClip> smart;
+        QString note;   /* what was done instead of the exact cut */
         QString error;
     };
     static Plan plan(const QVariantMap &params, const QString &passLogPrefix);
@@ -191,6 +195,7 @@ private:
     int m_sourceRevision = 0;
     bool m_measureWaiting = false; /* measure() waits for the source size */
     Plan m_plan;
+    QString m_note;
     int m_pass = 0;
     double m_length = 0.;
     double m_progress = 0.;

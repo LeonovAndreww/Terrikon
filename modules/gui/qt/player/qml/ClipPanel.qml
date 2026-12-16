@@ -35,6 +35,9 @@ FocusScope {
     // Original copies intact GOPs and encodes frames at the cuts as needed.
     // Re-encode also lets the user choose a codec or fit a file size.
     property bool reencode: false
+    // Original on video that cannot be cut exactly (not H.264): re-encode
+    // the clip instead of starting it at a keyframe
+    property bool reencodeInexact: false
     property string codec: "h264"
     property bool fitSize: false
     property int targetMB: 25
@@ -84,6 +87,7 @@ FocusScope {
             boost: boost,
             merge: mix && _includedTracks > 1,
             preset: _preset,
+            reencodeInexact: reencodeInexact,
             codec: codec,
             vertical: ClipSelection.vertical,
             cropX: ClipSelection.cropX,
@@ -389,6 +393,14 @@ FocusScope {
             }
         }
 
+        Widgets.CheckBoxExt {
+            visible: !root.reencode && !ClipSelection.vertical
+            text: qsTr("Re-encode videos that cannot be cut exactly")
+            checked: root.reencodeInexact
+            enabled: !root._running
+            onClicked: root.reencodeInexact = checked
+        }
+
         // Re-encoding: codec, then quality or a file size to fit
         RowLayout {
             Layout.fillWidth: true
@@ -549,6 +561,16 @@ FocusScope {
                 text: qsTr("Show in folder")
                 onClicked: exporter.reveal(root._resultPath)
             }
+        }
+
+        // Not cut exactly: what was done instead
+        Text {
+            Layout.fillWidth: true
+            visible: !root._running && root._resultPath !== "" && exporter.note !== ""
+            wrapMode: Text.Wrap
+            text: exporter.note
+            color: theme.fg.secondary
+            font.pixelSize: VLCStyle.fontSize_small
         }
     }
 }

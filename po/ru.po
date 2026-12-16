@@ -44862,3 +44862,15 @@ msgstr "Не удалось сохранить стиль: %1."
 #: modules/gui/qt/player/qml/ClipPanel.qml
 msgid "Frame-accurate H.264 cut. Encodes only where needed."
 msgstr "Точный до кадра рез H.264. Перекодирует только там, где нужно."
+
+#: modules/gui/qt/player/qml/ClipPanel.qml
+msgid "Re-encode videos that cannot be cut exactly"
+msgstr "Перекодировать видео, которое нельзя вырезать точно"
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "%1 video cannot be cut exactly yet: the clip was re-encoded."
+msgstr "Видео %1 пока нельзя вырезать точно: клип перекодирован."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "%1 video cannot be cut exactly yet: the clip starts at the nearest keyframe."
+msgstr "Видео %1 пока нельзя вырезать точно: клип начинается с ближайшего ключевого кадра."

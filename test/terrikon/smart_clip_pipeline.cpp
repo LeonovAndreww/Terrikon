@@ -49,6 +49,7 @@ int main(int argc, char **argv)
             {QStringLiteral("progressValid"), progressValid},
             {QStringLiteral("heartbeats"), heartbeats},
             {QStringLiteral("cancelledWhileWorking"), cancelledWhileWorking},
+            {QStringLiteral("note"), exporter.note()},
         };
         const QByteArray json = QJsonDocument(reply).toJson(QJsonDocument::Compact);
         std::puts(json.constData());

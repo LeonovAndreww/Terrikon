@@ -74,10 +74,11 @@ def decode(path):
 
 
 def export(runner, workspace, source, name, start, end, *,
-           preset="copy", cancel=False, tracks=None, merge=False):
+           preset="copy", cancel=False, tracks=None, merge=False, reencode_inexact=False):
     output = workspace / name
     request = {"input": str(source), "output": str(output), "preset": preset,
-               "start": float(start), "end": float(end), "cancel": cancel, "merge": merge}
+               "start": float(start), "end": float(end), "cancel": cancel, "merge": merge,
+               "reencodeInexact": reencode_inexact}
     if tracks is not None:
         request["tracks"] = tracks
     cfg = workspace / "request.json"
@@ -267,8 +268,17 @@ def main(runner, workspace):
         check_auxiliary(auxiliary, dst, seconds(1.2), seconds(4.12))
     check_delayed_mix(runner, workspace, closed)
 
-    _, refused = export(runner, workspace, workspace / "mixed.mkv", "refused.mp4", 0, 2)
-    assert not refused["ok"] and "Re-encode" in refused["error"], refused
+    # MPEG-4 Part 2 cannot be cut exactly: Original cuts it at keyframes as
+    # before, or re-encodes it when asked to, and says which it did.
+    copied, keyframe = export(runner, workspace, workspace / "mixed.mkv", "keyframe.mkv", 1.05, 3)
+    assert keyframe["ok"] and "keyframe" in keyframe["note"], keyframe
+    assert probe(copied, "-select_streams", "v", "-show_streams")["streams"][0]["codec_name"] == "mpeg4"
+    encoded, reencoded = export(runner, workspace, workspace / "mixed.mkv", "reencoded.mkv", 1.05, 3,
+                                reencode_inexact=True)
+    assert reencoded["ok"] and "re-encoded" in reencoded["note"], reencoded
+    assert probe(encoded, "-select_streams", "v", "-show_streams")["streams"][0]["codec_name"] != "mpeg4"
+    _, exact = export(runner, workspace, closed, "exact-note.mp4", seconds(1.2), seconds(2.4))
+    assert exact["ok"] and exact["note"] == "", exact
     _, fallback = export(runner, workspace, workspace / "mixed.mkv", "fallback.mkv", 0, 2,
                          preset="quality")
     assert fallback["ok"], fallback
@@ -278,7 +288,7 @@ def main(runner, workspace):
     _, cancelled = export(runner, workspace, slow, "cancelled.mp4", seconds(.3), 7, cancel=True)
     assert not cancelled["ok"] and cancelled["cancelledWhileWorking"] and cancelled["heartbeats"] > 3, cancelled
     assert cancelled["error"] == "Cancelled.", cancelled
-    print("Unsupported codec, full re-encode fallback and mid-work cancellation: passed")
+    print("Keyframe and re-encode fallbacks with their note, full re-encode and mid-work cancellation: passed")
 
 
 if __name__ == "__main__":
