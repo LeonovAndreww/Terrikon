@@ -44868,9 +44868,9 @@ msgid "Re-encode videos that cannot be cut exactly"
 msgstr "Перекодировать видео, которое нельзя вырезать точно"
 
 #: modules/gui/qt/terrikon/media_tools.cpp
-msgid "%1 video cannot be cut exactly yet: the clip was re-encoded."
-msgstr "Видео %1 пока нельзя вырезать точно: клип перекодирован."
+msgid "This video cannot be cut exactly: the clip was re-encoded."
+msgstr "Это видео нельзя вырезать точно: клип перекодирован."
 
 #: modules/gui/qt/terrikon/media_tools.cpp
-msgid "%1 video cannot be cut exactly yet: the clip starts at the nearest keyframe."
-msgstr "Видео %1 пока нельзя вырезать точно: клип начинается с ближайшего ключевого кадра."
+msgid "This video cannot be cut exactly: the clip starts at the keyframe before the chosen start."
+msgstr "Это видео нельзя вырезать точно: клип начинается с ключевого кадра перед выбранным началом."

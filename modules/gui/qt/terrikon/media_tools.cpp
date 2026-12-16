@@ -204,51 +204,6 @@ static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, 
     return found ? std::optional<bool>(true) : std::nullopt;
 }
 
-/* The codec of the first video stream that is not a cover, empty when
- * ffprobe is missing or cannot tell */
-static QString sourceVideoCodec(const QString &input)
-{
-    static QMutex mutex;
-    static QHash<QString, QString> known;
-    const QFileInfo info(input);
-    const QString key = input + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
-        + QString::number(info.lastModified().toMSecsSinceEpoch());
-    {
-        QMutexLocker lock(&mutex);
-        if (const auto it = known.constFind(key); it != known.constEnd())
-            return *it;
-    }
-    const QString ffprobe = findTool(QStringLiteral("ffprobe"));
-    if (ffprobe.isEmpty())
-        return {};
-    QProcess process;
-    process.start(ffprobe, { QStringLiteral("-v"), QStringLiteral("error"),
-                             QStringLiteral("-select_streams"), QStringLiteral("v"),
-                             QStringLiteral("-show_entries"), QStringLiteral("stream=codec_name:stream_disposition=attached_pic"),
-                             QStringLiteral("-of"), QStringLiteral("csv=p=0"), input });
-    if (!process.waitForFinished(4000))
-    {
-        process.kill();
-        process.waitForFinished(1000);
-        return {};
-    }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-        return {};
-    QString codec;
-    for (const QString &line : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
-    {
-        const QStringList f = line.trimmed().split(QLatin1Char(','));
-        if (!f.value(0).isEmpty() && f.value(1) != QLatin1String("1"))
-        {
-            codec = f[0];
-            break;
-        }
-    }
-    QMutexLocker lock(&mutex);
-    known.insert(key, codec);
-    return codec;
-}
-
 static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
                     bool allAudio, const QList<int> &audioTracks)
 {
@@ -479,28 +434,8 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         return p;
     }
 
-    QString preset = params.value(QStringLiteral("preset"), QStringLiteral("copy")).toString();
+    const QString preset = params.value(QStringLiteral("preset"), QStringLiteral("copy")).toString();
     const bool vertical = params.value(QStringLiteral("vertical")).toBool();
-    /* The exact cut handles H.264 only. Other video is cut at keyframes as
-     * before, or re-encoded when the user asked for it; the note says which */
-    if (preset == QLatin1String("copy") && !vertical)
-    {
-        const QString source = sourceVideoCodec(input);
-        if (!source.isEmpty() && source != QLatin1String("h264"))
-        {
-            const QString name = source == QLatin1String("hevc") ? QStringLiteral("H.265") : source.toUpper();
-            if (params.value(QStringLiteral("reencodeInexact")).toBool())
-            {
-                preset = QStringLiteral("quality");
-                p.note = qtr("%1 video cannot be cut exactly yet: the clip was re-encoded.").arg(name);
-            }
-            else
-            {
-                preset = QStringLiteral("keyframe");
-                p.note = qtr("%1 video cannot be cut exactly yet: the clip starts at the nearest keyframe.").arg(name);
-            }
-        }
-    }
     const bool sizeLimited = preset == QLatin1String("size");
     const bool merge = params.value(QStringLiteral("merge")).toBool();
     const bool smart = preset == QLatin1String("copy") && !vertical;
@@ -922,13 +857,45 @@ void ClipExporter::runSmartClip()
         return error;
     }, [this](QString error) {
         m_smartPoll.stop();
-        if (m_smart->cancelled)
-            error = QStringLiteral("Cancelled.");
+        const bool cancelled = m_smart->cancelled;
+        const bool unsupported = m_smart->unsupported;
         m_smart.reset();
+        if (cancelled)
+            error = QStringLiteral("Cancelled.");
+        else if (unsupported)
+        {
+            startFallback();
+            return;
+        }
         if (error.isEmpty())
             error = QFileInfo(m_plan.part).size() > 0
                 ? publish() : QStringLiteral("The clip contains no data.");
         finish(error.isEmpty(), error);
+    });
+}
+
+/* The exact cut cannot handle this video (another codec, or an H.264 stream
+ * it cannot splice): cut it at keyframes as Original did before, or
+ * re-encode it when the user asked for that. The note says which. */
+void ClipExporter::startFallback()
+{
+    const bool reencode = m_params.value(QStringLiteral("reencodeInexact")).toBool();
+    QVariantMap params = m_params;
+    params.insert(QStringLiteral("preset"), reencode ? QStringLiteral("quality") : QStringLiteral("keyframe"));
+    m_params = params;
+    const QString note = reencode
+        ? qtr("This video cannot be cut exactly: the clip was re-encoded.")
+        : qtr("This video cannot be cut exactly: the clip starts at the keyframe before the chosen start.");
+    m_starting = true;
+    const quint64 start = ++m_starts;
+    const QString prefix = m_tmp ? m_tmp->filePath(QStringLiteral("x264")) : QString();
+    offThread(this, [params, prefix] { return plan(params, prefix); },
+              [this, start, note](Plan p) {
+        if (start != m_starts)
+            return;
+        m_starting = false;
+        p.note = note;
+        started(p);
     });
 }
 

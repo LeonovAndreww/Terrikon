@@ -33,6 +33,9 @@ struct SmartClipStatus
 {
     std::atomic_bool cancelled{false};
     std::atomic<double> progress{0.};
+    // Set with the error when the video is one the exact cut does not
+    // handle (another codec, an H.264 variant it cannot splice)
+    std::atomic_bool unsupported{false};
 };
 
 // Runs on a worker. The caller owns the private output directory and publishes

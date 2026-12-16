@@ -39,7 +39,7 @@ using namespace Qt::StringLiterals;
 using Tick = int64_t;
 constexpr AVRational microseconds{1, AV_TIME_BASE};
 
-struct Failure { QString message; };
+struct Failure { QString message; bool unsupported = false; };
 
 [[noreturn]] void fail(QString message)
 {
@@ -48,7 +48,7 @@ struct Failure { QString message; };
 
 [[noreturn]] void unsupported(const QString &reason)
 {
-    fail(u"%1 Choose Re-encode to export this clip."_s.arg(reason));
+    throw Failure{u"%1 Choose Re-encode to export this clip."_s.arg(reason), true};
 }
 
 void check(int result, const QString &action)
@@ -1105,6 +1105,7 @@ QString exportSmartClip(const SmartClip &clip, SmartClipStatus &status)
     }
     catch (const Failure &error)
     {
+        status.unsupported = error.unsupported;
         return status.cancelled ? u"Cancelled."_s : error.message;
     }
     catch (const std::bad_alloc &)
@@ -1117,8 +1118,9 @@ QString exportSmartClip(const SmartClip &clip, SmartClipStatus &status)
 
 #else // No libavformat in this build.
 
-QString terrikon::exportSmartClip(const SmartClip &, SmartClipStatus &)
+QString terrikon::exportSmartClip(const SmartClip &, SmartClipStatus &status)
 {
+    status.unsupported = true;
     return QStringLiteral("Original export is unavailable in this build. Choose Re-encode to export this clip.");
 }
 

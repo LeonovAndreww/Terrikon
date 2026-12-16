@@ -176,6 +176,7 @@ private:
     qint64 sourceSize(const QString &path) const;
     void started(const Plan &plan);
     void runSmartClip();
+    void startFallback();
     void runPass();
     void onOutput();
     void onFinished(int exitCode, QProcess::ExitStatus status);
