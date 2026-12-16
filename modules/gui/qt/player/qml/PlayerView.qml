@@ -457,6 +457,15 @@ FocusScope {
                 onPicked: Visualizer.economyMode = !Visualizer.economyMode
             }
 
+            // Only where the graphics card is not used: the full blur is off there
+            Chip {
+                visible: rootPlayer._softwareRenderer
+                label: qsTr("Simplified cover blur")
+                on: Visualizer.softBlur === Visualizer.SoftBlurCheap
+                onPicked: Visualizer.softBlur = (Visualizer.softBlur === Visualizer.SoftBlurCheap
+                                                 ? Visualizer.SoftBlurOff : Visualizer.SoftBlurCheap)
+            }
+
             Section { text: qsTr("More"); visible: Visualizer.style !== 0 }
             Flow {
                 visible: Visualizer.style !== 0
@@ -1030,6 +1039,34 @@ FocusScope {
                     color: bgtheme.bg.primary
                 }
 
+                // Without a graphics card the real blur costs too much. A cover
+                // decoded at 24 px and stretched smoothly looks blurred for the
+                // price of one small image, and only redraws when the cover changes.
+                Image {
+                    id: cheapBlur
+                    anchors.fill: parent
+                    visible: visualizer.economyRendering && visualizer.softwareRenderer
+                             && !Visualizer.economyMode
+                             && Visualizer.softBlur === Visualizer.SoftBlurCheap
+                             && Visualizer.background === 0
+                             && status === Image.Ready
+                    source: (visualizer.softwareRenderer && Visualizer.softBlur === Visualizer.SoftBlurCheap)
+                            ? cover.targetSource : ""
+                    sourceSize: Qt.size(24, 24)
+                    fillMode: Image.PreserveAspectCrop
+                    smooth: true
+                    mipmap: false
+                    asynchronous: true
+                    cache: false
+
+                    // the same tint as the full blur
+                    Rectangle {
+                        anchors.fill: parent
+                        color: bgtheme.palette.isDark ? "black" : "white"
+                        opacity: 0.5
+                    }
+                }
+
                 // background image
                 Widgets.DualKawaseBlur {
                     id: blurredBackground
@@ -1169,6 +1206,14 @@ FocusScope {
                     }
                 }
 
+                // The music view comes and goes with its loader: what the
+                // visualizer learnt of the renderer is kept on the player
+                Binding {
+                    target: rootPlayer
+                    property: "_softwareRenderer"
+                    value: visualizer.softwareRenderer
+                }
+
                 AudioVisualizer {
                     id: visualizer
 
@@ -1184,7 +1229,7 @@ FocusScope {
                     visible: style !== 0 && !audioFocusScope.lyricsLayoutActive
                     // The default white bars need the themed foreground
                     // when economy replaces the dark artwork tint.
-                    readonly property bool useThemeColor: economyRendering
+                    readonly property bool useThemeColor: economyRendering && !cheapBlur.visible
                         && Visualizer.background === Visualizer.BlurredCover
                         && Visualizer.colorMode === Visualizer.White
                     color: useThemeColor ? bgtheme.fg.primary : Visualizer.color
@@ -2378,6 +2423,61 @@ FocusScope {
 
     // Speed before a press and hold, 0 when not holding
     property real _heldRate: 0
+
+    // Qt draws without the graphics card (set by the music view)
+    property bool _softwareRenderer: false
+
+    // There the blurred cover behind the music is off, as the real blur
+    // costs too much. Asked once: a cheap blur instead, or none. The
+    // music menu keeps the switch.
+    Rectangle {
+        id: softBlurCard
+
+        objectName: "softBlurCard"
+        visible: rootPlayer._softwareRenderer && !MainCtx.hasEmbededVideo
+                 && Visualizer.softBlur === Visualizer.SoftBlurAsk
+                 && !Visualizer.economyMode && Visualizer.background === 0
+        z: 10
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: VLCStyle.dp(72, VLCStyle.scale)
+
+        width: Math.min(VLCStyle.dp(440, VLCStyle.scale), rootPlayer.width - VLCStyle.margin_large * 2)
+        height: softBlurColumn.implicitHeight + VLCStyle.margin_normal * 2
+        radius: VLCStyle.dp(8, VLCStyle.scale)
+        color: VLCStyle.playerSurfaces.noticeFill
+
+        Column {
+            id: softBlurColumn
+
+            anchors.fill: parent
+            anchors.margins: VLCStyle.margin_normal
+            spacing: VLCStyle.margin_small
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: qsTr("Terrikon is drawn without the graphics card here, so the blurred cover is off. A simplified blur costs almost nothing.")
+                color: VLCStyle.playerSurfaces.overlayText
+                font.pixelSize: VLCStyle.fontSize_normal
+            }
+
+            Row {
+                anchors.right: parent.right
+                spacing: VLCStyle.margin_small
+
+                Widgets.ActionButtonOverlay {
+                    text: qsTr("Keep it off")
+                    onClicked: Visualizer.softBlur = Visualizer.SoftBlurOff
+                }
+
+                Widgets.ActionButtonPrimary {
+                    text: qsTr("Use simplified blur")
+                    onClicked: Visualizer.softBlur = Visualizer.SoftBlurCheap
+                }
+            }
+        }
+    }
     property double _holdEndedAt: 0
 
     // Short messages for what keys and wheels do: a jump, the volume, the

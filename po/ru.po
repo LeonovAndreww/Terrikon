@@ -44634,6 +44634,22 @@ msgid "Up next"
 msgstr "Далее"
 
 #: modules/gui/qt/player/qml/PlayerView.qml
+msgid "Simplified cover blur"
+msgstr "Упрощённое размытие обложки"
+
+#: modules/gui/qt/player/qml/PlayerView.qml
+msgid "Terrikon is drawn without the graphics card here, so the blurred cover is off. A simplified blur costs almost nothing."
+msgstr "Здесь Terrikon рисуется без видеокарты, поэтому размытая обложка отключена. Упрощённое размытие почти ничего не стоит."
+
+#: modules/gui/qt/player/qml/PlayerView.qml
+msgid "Keep it off"
+msgstr "Оставить выключенным"
+
+#: modules/gui/qt/player/qml/PlayerView.qml
+msgid "Use simplified blur"
+msgstr "Включить упрощённое"
+
+#: modules/gui/qt/player/qml/PlayerView.qml
 msgid "Playlist order"
 msgstr "Порядок списка"
 

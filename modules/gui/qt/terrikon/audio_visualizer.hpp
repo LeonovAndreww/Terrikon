@@ -89,6 +89,9 @@ class Visualizer : public QObject
     // The mini window asked for by the picture in picture button, until
     // the player is back
     Q_PROPERTY(bool miniAsked READ miniAsked WRITE setMiniAsked NOTIFY miniAskedChanged FINAL)
+    // Drawn without a graphics card, the player has no blurred cover:
+    // ask once, then a cheap one (a scaled-down cover) or none
+    Q_PROPERTY(int softBlur READ softBlur WRITE setSoftBlur NOTIFY softBlurChanged FINAL)
 
 public:
     bool colorByHeight() const { return m_colorMode == CoverHeight; }
@@ -98,6 +101,10 @@ public:
     void setMusicCards(bool on);
     bool musicAutoHide() const { return m_musicAutoHide; }
     void setMusicAutoHide(bool on);
+    enum SoftBlur { SoftBlurAsk, SoftBlurCheap, SoftBlurOff };
+    Q_ENUM(SoftBlur)
+    int softBlur() const { return m_softBlur; }
+    void setSoftBlur(int mode);
     bool miniAsked() const { return m_miniAsked; }
     void setMiniAsked(bool asked)
     {
@@ -198,6 +205,7 @@ signals:
     void miniDismissedChanged();
     void musicLookChanged();
     void miniAskedChanged();
+    void softBlurChanged();
     void hideMusicInterfaceRequested();
 
 private:
@@ -207,6 +215,7 @@ private:
     bool m_musicCards = true;
     bool m_musicAutoHide = false;
     bool m_miniAsked = false;
+    int m_softBlur = SoftBlurAsk;
     bool m_onTimeLine = true;
     qreal m_bottomGap = 0;
     void listen();
@@ -239,6 +248,8 @@ class AudioVisualizer : public QQuickItem
 {
     Q_OBJECT
     Q_PROPERTY(bool economyRendering READ economyRendering NOTIFY economyRenderingChanged FINAL)
+    // Qt Quick's software renderer or a CPU rasterizer (llvmpipe, WARP...)
+    Q_PROPERTY(bool softwareRenderer READ softwareRenderer NOTIFY softwareRendererChanged FINAL)
     Q_PROPERTY(int style READ style WRITE setStyle NOTIFY styleChanged FINAL)
     Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY colorChanged FINAL)
     Q_PROPERTY(QColor color2 READ color2 WRITE setColor2 NOTIFY colorChanged FINAL)
@@ -262,6 +273,7 @@ public:
     void setByHeight(bool on);
     explicit AudioVisualizer(QQuickItem *parent = nullptr);
     bool economyRendering() const { return m_economyRendering; }
+    bool softwareRenderer() const { return m_softwareRenderer; }
 
     int style() const { return m_style; }
     void setStyle(int style);
@@ -281,6 +293,7 @@ public:
 
 signals:
     void economyRenderingChanged();
+    void softwareRendererChanged();
     void bottomRadiusChanged();
     void styleChanged();
     void colorChanged();

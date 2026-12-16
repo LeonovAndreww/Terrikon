@@ -80,6 +80,9 @@ Visualizer::Visualizer(qt_intf_t *intf, QObject *parent)
                           BackgroundCount - 1);
 
     m_economyMode = m_intf->mainSettings->value(QStringLiteral("Visualizer/economyMode"), false).toBool();
+    m_softBlur = qBound(int(SoftBlurAsk),
+                        m_intf->mainSettings->value(QStringLiteral("Visualizer/softBlur"), int(SoftBlurAsk)).toInt(),
+                        int(SoftBlurOff));
     m_miniWindow = m_intf->mainSettings->value(QString::fromLatin1(miniKey), false).toBool();
     m_echoes = m_intf->mainSettings->value(QStringLiteral("Visualizer/echoes"), true).toBool();
     m_roundCover = m_intf->mainSettings->value(QStringLiteral("Visualizer/roundCover"), true).toBool();
@@ -108,6 +111,16 @@ Visualizer::Visualizer(qt_intf_t *intf, QObject *parent)
     connect(m_intf->p_mainPlayerController, &PlayerController::playingStateChanged,
             this, [this]() { if (!m_listening) listen(); });
     listen();
+}
+
+void Visualizer::setSoftBlur(int mode)
+{
+    mode = qBound(int(SoftBlurAsk), mode, int(SoftBlurOff));
+    if (m_softBlur == mode)
+        return;
+    m_softBlur = mode;
+    m_intf->mainSettings->setValue(QStringLiteral("Visualizer/softBlur"), mode);
+    emit softBlurChanged();
 }
 
 void Visualizer::setEconomyMode(bool enabled)
@@ -737,7 +750,11 @@ void AudioVisualizer::observeRenderer(QQuickWindow *win)
     disconnect(m_invalidationConnection);
     ++m_rendererGeneration;
     m_rendererKnown = false;
-    m_softwareRenderer = false;
+    if (m_softwareRenderer)
+    {
+        m_softwareRenderer = false;
+        emit softwareRendererChanged();
+    }
     updateEconomyRendering();
     if (!win)
         return;
@@ -766,7 +783,11 @@ void AudioVisualizer::observeRenderer(QQuickWindow *win)
         QMetaObject::invokeMethod(this, [this, generation, software] {
             if (generation != m_rendererGeneration)
                 return;
-            m_softwareRenderer = software;
+            if (m_softwareRenderer != software)
+            {
+                m_softwareRenderer = software;
+                emit softwareRendererChanged();
+            }
             updateEconomyRendering();
         }, Qt::QueuedConnection);
     }, Qt::DirectConnection);
