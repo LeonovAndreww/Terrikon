@@ -1044,14 +1044,14 @@ FocusScope {
                 // price of one small image, and only redraws when the cover changes.
                 Image {
                     id: cheapBlur
+                    readonly property bool wanted: visualizer.economyRendering && visualizer.softwareRenderer
+                                                   && !Visualizer.economyMode
+                                                   && Visualizer.softBlur === Visualizer.SoftBlurCheap
+                                                   && Visualizer.background === 0
                     anchors.fill: parent
-                    visible: visualizer.economyRendering && visualizer.softwareRenderer
-                             && !Visualizer.economyMode
-                             && Visualizer.softBlur === Visualizer.SoftBlurCheap
-                             && Visualizer.background === 0
-                             && status === Image.Ready
-                    source: (visualizer.softwareRenderer && Visualizer.softBlur === Visualizer.SoftBlurCheap)
-                            ? cover.targetSource : ""
+                    visible: wanted && status === Image.Ready
+                    // not even decoded when it is not shown
+                    source: wanted ? cover.targetSource : ""
                     sourceSize: Qt.size(24, 24)
                     fillMode: Image.PreserveAspectCrop
                     smooth: true
@@ -1206,8 +1206,9 @@ FocusScope {
                     }
                 }
 
-                // The music view comes and goes with its loader: what the
-                // visualizer learnt of the renderer is kept on the player
+                // The music view comes and goes with its loader: while it is
+                // there, the player knows what the visualizer learnt of the
+                // renderer (back to false when it goes, as the card needs)
                 Binding {
                     target: rootPlayer
                     property: "_softwareRenderer"
@@ -1229,7 +1230,7 @@ FocusScope {
                     visible: style !== 0 && !audioFocusScope.lyricsLayoutActive
                     // The default white bars need the themed foreground
                     // when economy replaces the dark artwork tint.
-                    readonly property bool useThemeColor: economyRendering && !cheapBlur.visible
+                    readonly property bool useThemeColor: economyRendering
                         && Visualizer.background === Visualizer.BlurredCover
                         && Visualizer.colorMode === Visualizer.White
                     color: useThemeColor ? bgtheme.fg.primary : Visualizer.color
