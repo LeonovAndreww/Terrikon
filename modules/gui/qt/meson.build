@@ -1218,6 +1218,26 @@ if qt6_dep.found()
         dependencies: qt6_dep,
         rcc_extra_arguments: qt_rcc_extra_arguments)
 
+    # Built-in player styles: every JSON file in style/surfaces. The manifest
+    # is generated during the build (with a depfile), so that adding or
+    # removing a file needs no reconfiguration.
+    surface_styles_qrc = custom_target('surface-styles-manifest',
+        output: 'surfacestyles.qrc',
+        depfile: 'surfacestyles.d',
+        command: [prog_python, files('scripts/genqrc.py'), '-o', '@OUTPUT@',
+            '--prefix', 'surface-styles', '--depfile', '@DEPFILE@',
+            '--json-directory', meson.current_source_dir() / 'style/surfaces'])
+    surface_style_rcc = find_program('rcc6', 'rcc-qt6', 'rcc',
+        dirs: [
+            qt6_dep.get_variable(pkgconfig: 'libexecdir', configtool: 'QT_HOST_LIBEXECS', default_value: ''),
+            qt6_dep.get_variable(pkgconfig: 'bindir', configtool: 'QT_HOST_BINS', default_value: ''),
+        ],
+        native: true, version: '=' + qt6_dep.version())
+    surface_styles_resources = custom_target('surface-styles-resources',
+        input: surface_styles_qrc, output: 'surfacestyles-rcc.cpp',
+        command: [surface_style_rcc, '--name', 'surface_styles', '-o', '@OUTPUT@',
+            qt_rcc_extra_arguments, '@INPUT@'])
+
     qt_sources = files('qt.cpp')
 
     subdir('shaders')
@@ -1410,7 +1430,8 @@ if qt6_dep.found()
 
     vlc_modules += {
         'name' : 'qt',
-        'sources' : [qt6pre_files, qt6pre_qrc, shader_targets, shaders_processed, qt_sources, qt_plugin_sources, terrikon_media_sources],
+        'sources' : [qt6pre_files, qt6pre_qrc, shader_targets, shaders_processed, qt_sources, qt_plugin_sources, terrikon_media_sources,
+            surface_styles_resources],
         'extra_files' : [shader_files],
         'dependencies' : [qt_extra_deps, qt6_dep, corefoundation_dep, smart_clip_dep],
         'include_directories' : qt_include_dir,

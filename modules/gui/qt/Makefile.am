@@ -864,12 +864,6 @@ ui_%.h: %.ui
 # Resources
 
 libqt_plugin_la_RES = \
-	style/surfaces/classic.json \
-	style/surfaces/fluid.json \
-	style/surfaces/frosted.json \
-	style/surfaces/graphite.json \
-	style/surfaces/layered.json \
-	style/surfaces/mono.json \
 	pixmaps/VLCIcons.ttf \
 	pixmaps/addons/addon_default.svg \
 	pixmaps/addons/addon_broken.svg \
@@ -1669,6 +1663,21 @@ libqt_plugin_la_SOURCES += $(libqt_plugin_la_SHADER)
 CLEANFILES += shaders/shaders.qrc
 
 lib_qt_plugin_la_QRC = assets.qrc
+
+# Built-in player styles: every JSON file in style/surfaces, so that a new
+# style is one more file there
+surface_style_dir = $(srcdir)/style/surfaces
+surface_style_files = $(wildcard $(surface_style_dir)/*.json)
+EXTRA_DIST += $(patsubst $(srcdir)/%,%,$(surface_style_files))
+CLEANFILES += style/surfacestyles.qrc style/surfacestyles-rcc.cpp
+
+style/surfacestyles.qrc: $(surface_style_dir) $(surface_style_files) $(srcdir)/scripts/genqrc.py
+	$(AM_V_GEN)$(PYTHON3) $(srcdir)/scripts/genqrc.py -o $@ --prefix surface-styles --json-directory $(surface_style_dir)
+
+style/surfacestyles-rcc.cpp: style/surfacestyles.qrc
+	$(AM_V_GEN)$(RCC) $(RCC_EXTRA_PARAMS) --name surface_styles -o $@ $<
+
+nodist_libqt_plugin_la_SOURCES += style/surfacestyles-rcc.cpp
 
 if HAVE_WIN32
 lib_qt_plugin_la_QRC += windows.qrc

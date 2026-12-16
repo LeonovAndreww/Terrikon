@@ -6,10 +6,10 @@ Each style is one JSON file. The file name, without `.json`, is the style id
 (`a-z`, `0-9`, `-`, `_`), as used by the `--qt-player-surface-preset` option.
 
 - Built-in styles are the files in this folder, compiled into the Qt
-  resources under `:/surface-styles` (listed in `assets.qrc` and, for
-  autotools dependencies, in `libqt_plugin_la_RES`). Adding one needs no code.
+  resources under `:/surface-styles`. The build lists the folder itself, so
+  adding a style is adding its file here: no code, no list to update.
 - User styles live in the `player-styles` folder of the profile
-  (`~/.local/share/vlc/player-styles` on Linux, `%APPDATA%\vlc\player-styles`
+  (`~/.local/share/terrikon/player-styles` on Linux, `%APPDATA%\terrikon\player-styles`
   on Windows). Preferences > Interface > Appearance creates, imports, exports
   and deletes them; files edited by hand are picked up while the player runs.
 
