@@ -20,7 +20,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QSet>
 #include <QJsonDocument>
 #include <QSaveFile>
 
@@ -150,41 +149,16 @@ bool SurfaceStyleRegistry::save(const QString &id, const QJsonObject &document, 
         *error = QStringLiteral("cannot create %1").arg(m_userDir);
         return false;
     }
-    const QString path = QDir(m_userDir).filePath(id + suffix);
-    // check() sees this style alone: the styles based on it are only
-    // checked again by the reload. If one of them stops working, put the
-    // former file back.
-    QSet<QString> usable;
-    for (const SurfaceStyle &style : m_catalog.styles())
-        usable.insert(style.id);
-    QByteArray former;
-    const bool existed = QFileInfo::exists(path);
-    if (existed && !readFile(path, &former, error))
-        return false;
-    if (!writeFile(path, document, error))
-        return false;
-    reload();
-    QStringList broken;
-    for (const QString &other : std::as_const(usable))
-        if (other != id && !m_catalog.find(other))
-            broken.append(other);
-    if (broken.isEmpty())
-        return true;
-    broken.sort();
-    if (existed)
+    // check() sees this style alone: the styles based on it must still work
+    if (const QStringList broken = m_catalog.brokenBy(id, document); !broken.isEmpty())
     {
-        QSaveFile file(path);
-        if (file.open(QIODevice::WriteOnly))
-        {
-            file.write(former);
-            file.commit();
-        }
+        *error = QStringLiteral("styles based on it would stop working: %1").arg(broken.join(QStringLiteral(", ")));
+        return false;
     }
-    else
-        QFile::remove(path);
+    if (!writeFile(QDir(m_userDir).filePath(id + suffix), document, error))
+        return false;
     reload();
-    *error = QStringLiteral("styles based on it would stop working: %1").arg(broken.join(QStringLiteral(", ")));
-    return false;
+    return true;
 }
 
 bool SurfaceStyleRegistry::remove(const QString &id, QString *error)
@@ -196,13 +170,9 @@ bool SurfaceStyleRegistry::remove(const QString &id, QString *error)
         *error = QStringLiteral("built-in styles cannot be deleted");
         return false;
     }
-    QStringList children;
-    for (const SurfaceStyle &other : m_catalog.styles())
-        if (other.base == id)
-            children.append(other.id);
-    if (!children.isEmpty())
+    if (const QStringList broken = m_catalog.brokenBy(id, {}); !broken.isEmpty())
     {
-        *error = QStringLiteral("other styles are based on it: %1").arg(children.join(QStringLiteral(", ")));
+        *error = QStringLiteral("other styles are based on it: %1").arg(broken.join(QStringLiteral(", ")));
         return false;
     }
     if (!QFile::remove(path))

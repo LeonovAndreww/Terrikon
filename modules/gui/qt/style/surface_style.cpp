@@ -373,6 +373,23 @@ std::optional<SurfaceStyle> SurfaceStyleCatalog::build(const Source &source, con
     return style;
 }
 
+QStringList SurfaceStyleCatalog::brokenBy(const QString &id, const QJsonObject &document) const
+{
+    SurfaceStyleCatalog probe;
+    for (const auto &source : std::as_const(m_sources))
+        if (source.id != id)
+            probe.m_sources.append(source);
+    if (!document.isEmpty())
+        probe.m_sources.append({id, document, false, id});
+    probe.resolve();
+    QStringList broken;
+    for (const auto &style : std::as_const(m_styles))
+        if (style.id != id && !probe.find(style.id))
+            broken.append(style.id);
+    broken.sort();
+    return broken;
+}
+
 void SurfaceStyleCatalog::resolve()
 {
     m_styles.clear();

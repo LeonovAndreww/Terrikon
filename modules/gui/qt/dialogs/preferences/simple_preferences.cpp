@@ -1425,12 +1425,16 @@ void SPrefsPanel::setupPlayerStyles()
         const auto *style = registry->catalog().find(selectedPlayerStyle());
         if (!style || style->builtin)
             return;
+        // The folder is watched: the catalog may be reloaded while the
+        // question is open, so keep copies rather than the style itself
+        const QString id = style->id;
+        const QString name = style->name(QLocale().name());
         if (QMessageBox::question(this, qtr("Delete player style"),
-                qtr("Delete the style \"%1\"? Its file is removed from the profile.").arg(style->name(QLocale().name())))
+                qtr("Delete the style \"%1\"? Its file is removed from the profile.").arg(name))
             != QMessageBox::Yes)
             return;
         QString error;
-        if (!registry->remove(style->id, &error))
+        if (!registry->remove(id, &error))
             QMessageBox::warning(this, qtr("Delete player style"), error);
         else
             select(SurfaceStyleCatalog::defaultId());

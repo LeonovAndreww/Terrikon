@@ -97,6 +97,9 @@ public:
     // Parses and checks a standalone document against the resolved catalog
     // without adding it. Returns the style or puts a message in `error`.
     std::optional<SurfaceStyle> check(const QString &id, const QJsonObject &document, QString *error) const;
+    // The usable styles that would stop working if `id` became `document`
+    // (an empty document: if it were deleted). Nothing is changed.
+    QStringList brokenBy(const QString &id, const QJsonObject &document) const;
 
 private:
     struct Source
