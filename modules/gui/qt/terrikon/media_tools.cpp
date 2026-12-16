@@ -836,6 +836,7 @@ void ClipExporter::started(const Plan &plan)
     m_copyToClipboard = params.value(QStringLiteral("copyToClipboard")).toBool();
     m_pass = 0;
     m_errors.clear();
+    m_cancelled = false;
     m_note = plan.note;
     setProgress(0.);
     if (m_plan.smart)
@@ -882,19 +883,33 @@ void ClipExporter::startFallback()
     const bool reencode = m_params.value(QStringLiteral("reencodeInexact")).toBool();
     QVariantMap params = m_params;
     params.insert(QStringLiteral("preset"), reencode ? QStringLiteral("quality") : QStringLiteral("keyframe"));
-    m_params = params;
-    const QString note = reencode
-        ? qtr("This video cannot be cut exactly: the clip was re-encoded.")
-        : qtr("This video cannot be cut exactly: the clip starts at the keyframe before the chosen start.");
+    const QString reencoded = qtr("This video cannot be cut exactly: the clip was re-encoded.");
+    const QString atKeyframe = qtr("This video cannot be cut exactly: the clip starts at the keyframe before the chosen start.");
     m_starting = true;
     const quint64 start = ++m_starts;
     const QString prefix = m_tmp ? m_tmp->filePath(QStringLiteral("x264")) : QString();
-    offThread(this, [params, prefix] { return plan(params, prefix); },
-              [this, start, note](Plan p) {
+    offThread(this, [params, prefix, reencode, reencoded, atKeyframe]() mutable {
+        Plan p = plan(params, prefix);
+        p.note = reencode ? reencoded : atKeyframe;
+        /* The name was chosen for an exact cut, whose video fits MP4; the
+         * original video may not (VP8 in an .mp4): re-encode it then */
+        if (!p.error.isEmpty() && !reencode)
+        {
+            params.insert(QStringLiteral("preset"), QStringLiteral("quality"));
+            Plan again = plan(params, prefix);
+            if (again.error.isEmpty())
+            {
+                p = again;
+                p.note = reencoded;
+            }
+        }
+        p.params = params;
+        return p;
+    }, [this, start](Plan p) {
         if (start != m_starts)
             return;
         m_starting = false;
-        p.note = note;
+        m_params = p.params;
         started(p);
     });
 }
@@ -1223,6 +1238,7 @@ void ClipExporter::cancel()
     if (!m_process)
         return;
     m_errors = "Cancelled.";
+    m_cancelled = true;
     m_process->kill();
 }
 
@@ -1290,6 +1306,13 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
     m_process->deleteLater();
     m_process = nullptr;
 
+    /* ffmpeg may have ended on its own just before the cancel: no kill
+     * then, but the clip is not published either */
+    if (m_cancelled)
+    {
+        finish(false, QStringLiteral("Cancelled."));
+        return;
+    }
     if (status != QProcess::NormalExit || exitCode != 0)
     {
         const QString error = QString::fromUtf8(m_errors).trimmed();

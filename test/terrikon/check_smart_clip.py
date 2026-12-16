@@ -277,6 +277,14 @@ def main(runner, workspace):
                                 reencode_inexact=True)
     assert reencoded["ok"] and "re-encoded" in reencoded["note"], reencoded
     assert probe(encoded, "-select_streams", "v", "-show_streams")["streams"][0]["codec_name"] != "mpeg4"
+    # An MP4 name chosen for the exact cut, a video MP4 does not take: the
+    # keyframe cut cannot keep it, so it is re-encoded and says so
+    vp8 = workspace / "vp8.webm"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25", "-t", "4",
+           "-c:v", "libvpx", "-g", "50", "-y", str(vp8))
+    encoded, vp8_mp4 = export(runner, workspace, vp8, "vp8.mp4", 1.05, 3)
+    assert vp8_mp4["ok"] and "re-encoded" in vp8_mp4["note"], vp8_mp4
+    assert probe(encoded, "-select_streams", "v", "-show_streams")["streams"][0]["codec_name"] != "vp8"
     _, exact = export(runner, workspace, closed, "exact-note.mp4", seconds(1.2), seconds(2.4))
     assert exact["ok"] and exact["note"] == "", exact
     _, fallback = export(runner, workspace, workspace / "mixed.mkv", "fallback.mkv", 0, 2,

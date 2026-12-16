@@ -156,6 +156,7 @@ public:
         std::shared_ptr<QTemporaryDir> staging;
         std::optional<SmartClip> smart;
         QString note;   /* what was done instead of the exact cut */
+        QVariantMap params; /* what a fallback planned with */
         QString error;
     };
     static Plan plan(const QVariantMap &params, const QString &passLogPrefix);
@@ -219,6 +220,7 @@ private:
     double m_bestBytes = 0.; /* full quality, measured, for the size limit */
     QVariantMap m_params;     /* of the clip being made */
     bool m_retried = false;
+    bool m_cancelled = false; /* cancel() asked, whatever ffmpeg did */
     QVariantMap m_measureParams;
     QList<QPair<double, double>> m_samples; /* start, length still to encode */
     double m_sampledSeconds = 0.;
