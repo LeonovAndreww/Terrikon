@@ -44718,3 +44718,147 @@ msgstr "Оформление плеера"
 
 msgid "Choose the material for the player panels and overlays."
 msgstr "Материал панелей и уведомлений плеера."
+
+#: modules/gui/qt/qt.cpp
+msgid "Player style"
+msgstr "Стиль плеера"
+
+#: modules/gui/qt/qt.cpp
+msgid "Style of the player panels and overlays: a built-in one such as \"classic\", or the name (without \".json\") of a style file in the \"player-styles\" folder of the profile."
+msgstr "Стиль панелей и уведомлений плеера: встроенный, например «classic», или имя (без «.json») файла стиля в папке «player-styles» профиля."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Import player style"
+msgstr "Импорт стиля плеера"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Player styles (*.json)"
+msgstr "Стили плеера (*.json)"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "This file cannot be used as a player style:\n%1."
+msgstr "Этот файл нельзя использовать как стиль плеера:\n%1."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Export player style"
+msgstr "Экспорт стиля плеера"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "The style could not be exported:\n%1."
+msgstr "Не удалось экспортировать стиль:\n%1."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Delete player style"
+msgstr "Удаление стиля плеера"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Delete the style \"%1\"? Its file is removed from the profile."
+msgstr "Удалить стиль «%1»? Его файл будет удалён из профиля."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Built-in style"
+msgstr "Встроенный стиль"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Your style, saved in %1"
+msgstr "Ваш стиль, сохранён в %1"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Some style files are not used:"
+msgstr "Некоторые файлы стилей не используются:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Edit player style"
+msgstr "Изменение стиля плеера"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "New player style"
+msgstr "Новый стиль плеера"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "%1 (mine)"
+msgstr "%1 (мой)"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "See-through (follows the player opacity)"
+msgstr "Прозрачный (по прозрачности плеера)"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Glass"
+msgstr "Стекло"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Material:"
+msgstr "Материал:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Panel color:"
+msgstr "Цвет панелей:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Panel color"
+msgstr "Цвет панелей"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Text color:"
+msgstr "Цвет текста:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Text color"
+msgstr "Цвет текста"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Secondary text:"
+msgstr "Второстепенный текст:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Secondary text color"
+msgstr "Цвет второстепенного текста"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Glass tint"
+msgstr "Оттенок стекла"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Glass tint:"
+msgstr "Оттенок стекла:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Tint strength:"
+msgstr "Сила оттенка:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Edge refraction:"
+msgstr "Преломление у края:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Refraction width:"
+msgstr "Ширина преломления:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Edge highlight:"
+msgstr "Блик по краю:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Rim:"
+msgstr "Кромка:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Corner radius:"
+msgstr "Радиус углов:"
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Text contrast: %1:1 (at least 4.5:1 is needed)."
+msgstr "Контраст текста: %1:1 (нужно не меньше 4,5:1)."
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "Cannot be saved: %1."
+msgstr "Нельзя сохранить: %1."
+
+#: modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
+msgid "The style could not be saved: %1."
+msgstr "Не удалось сохранить стиль: %1."
+
+#: modules/gui/qt/player/qml/ClipPanel.qml
+msgid "Frame-accurate H.264 cut. Encodes only where needed."
+msgstr "Точный до кадра рез H.264. Перекодирует только там, где нужно."
