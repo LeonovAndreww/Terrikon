@@ -235,13 +235,13 @@ static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
     return fits.value_or(false);
 }
 
-/* The codec of each subtitle track, in order; empty when there are none
- * or ffprobe cannot tell */
-static QStringList subtitleCodecs(const QString &input)
+/* The codec of each subtitle track, in order; nullopt when ffprobe
+ * cannot tell (not the same as a file without subtitles) */
+static std::optional<QStringList> subtitleCodecs(const QString &input)
 {
     const QString ffprobe = findTool(QStringLiteral("ffprobe"));
     if (ffprobe.isEmpty())
-        return {};
+        return std::nullopt;
     QProcess process;
     process.start(ffprobe, { QStringLiteral("-v"), QStringLiteral("error"),
                              QStringLiteral("-select_streams"), QStringLiteral("s"),
@@ -251,10 +251,10 @@ static QStringList subtitleCodecs(const QString &input)
     {
         process.kill();
         process.waitForFinished(1000);
-        return {};
+        return std::nullopt;
     }
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-        return {};
+        return std::nullopt;
     QStringList codecs;
     for (const QString &line : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
         if (const QString codec = line.trimmed(); !codec.isEmpty())
@@ -262,33 +262,162 @@ static QStringList subtitleCodecs(const QString &input)
     return codecs;
 }
 
-/* How each subtitle track goes into the clip: MKV takes text and picture
- * subtitles as they are (mov_text as SRT), MP4 only text, as mov_text */
-static QStringList subtitleMaps(const QStringList &codecs, bool mp4)
+static bool isTextSubtitle(const QString &codec)
 {
     static const QStringList text = { QStringLiteral("subrip"), QStringLiteral("srt"), QStringLiteral("ass"),
                                       QStringLiteral("ssa"), QStringLiteral("webvtt"), QStringLiteral("mov_text"),
                                       QStringLiteral("text") };
-    static const QStringList pictures = { QStringLiteral("hdmv_pgs_subtitle"), QStringLiteral("dvd_subtitle"),
-                                          QStringLiteral("dvb_subtitle") };
-    QStringList maps;
-    int kept = 0;
-    for (int i = 0; i < codecs.size(); ++i)
+    return text.contains(codec);
+}
+
+struct SubtitleCue
+{
+    double start;
+    double end;
+    QString text;
+};
+
+/* "HH:MM:SS,mmm" in seconds, -1 when it is not one */
+static double srtTime(QStringView t)
+{
+    static const QRegularExpression format(QStringLiteral("^(\\d+):(\\d\\d):(\\d\\d)[,.](\\d{1,3})$"));
+    const auto m = format.matchView(t.trimmed());
+    if (!m.hasMatch())
+        return -1.;
+    return m.capturedView(1).toInt() * 3600. + m.capturedView(2).toInt() * 60.
+         + m.capturedView(3).toInt() + m.capturedView(4).toString().leftJustified(3, QLatin1Char('0')).toInt() / 1000.;
+}
+
+static QString srtStamp(double seconds)
+{
+    const qint64 ms = qint64(std::llround(std::max(seconds, 0.) * 1000.));
+    return QStringLiteral("%1:%2:%3,%4")
+        .arg(ms / 3600000, 2, 10, QLatin1Char('0'))
+        .arg(ms / 60000 % 60, 2, 10, QLatin1Char('0'))
+        .arg(ms / 1000 % 60, 2, 10, QLatin1Char('0'))
+        .arg(ms % 1000, 3, 10, QLatin1Char('0'));
+}
+
+static QVector<SubtitleCue> readSrt(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QString all = QString::fromUtf8(file.readAll()).replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    QVector<SubtitleCue> cues;
+    for (const QString &block : all.split(QStringLiteral("\n\n"), Qt::SkipEmptyParts))
     {
-        const QString &codec = codecs[i];
-        QString to;
-        if (mp4)
-            to = text.contains(codec) ? QStringLiteral("mov_text") : QString();
-        else if (codec == QLatin1String("mov_text"))
-            to = QStringLiteral("srt");
-        else if (text.contains(codec) || pictures.contains(codec))
-            to = QStringLiteral("copy");
-        if (to.isEmpty())
+        QStringList lines = block.split(QLatin1Char('\n'));
+        while (!lines.isEmpty() && !lines.first().contains(QStringLiteral("-->")))
+            lines.removeFirst();
+        if (lines.isEmpty())
             continue;
-        maps << QStringLiteral("-map") << QStringLiteral("0:s:%1").arg(i)
-             << QStringLiteral("-c:s:%1").arg(kept++) << to;
+        const QString timing = lines.takeFirst();
+        const qsizetype arrow = timing.indexOf(QStringLiteral("-->"));
+        const double from = srtTime(QStringView(timing).left(arrow));
+        const double to = srtTime(QStringView(timing).mid(arrow + 3).trimmed().split(QLatin1Char(' ')).first());
+        if (from < 0. || to < from || lines.isEmpty())
+            continue;
+        cues.push_back({ from, to, lines.join(QLatin1Char('\n')) });
     }
-    return maps;
+    return cues;
+}
+
+/* The cues shown between start and end, cut to that range and moved to
+ * start at zero: a cue begun before the start keeps its tail, the last
+ * one does not run past the end */
+static QVector<SubtitleCue> clipCues(const QVector<SubtitleCue> &cues, double start, double end)
+{
+    QVector<SubtitleCue> kept;
+    for (const SubtitleCue &cue : cues)
+    {
+        const double from = std::max(cue.start, start), to = std::min(cue.end, end);
+        if (to - from >= 0.01)
+            kept.push_back({ from - start, to - start, cue.text });
+    }
+    return kept;
+}
+
+static bool writeSrt(const QString &path, const QVector<SubtitleCue> &cues)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    QString out;
+    for (qsizetype i = 0; i < cues.size(); ++i)
+        out += QStringLiteral("%1\n%2 --> %3\n%4\n\n")
+                   .arg(i + 1).arg(srtStamp(cues[i].start), srtStamp(cues[i].end), cues[i].text);
+    return file.write(out.toUtf8()) >= 0 && file.flush();
+}
+
+struct ClipSubtitles
+{
+    QStringList inputs;   /* -i of each clipped track */
+    QStringList maps;     /* -map and -c:s of each */
+    QString note;         /* what could not be kept */
+};
+
+/* The text subtitles of the range as SRT files of their own, cut by
+ * Terrikon: ffmpeg's own seeking drops a cue begun before the start and
+ * lets the last one lengthen the clip. Picture subtitles cannot be cut
+ * this way and are left out. Reads the file up to the end of the range. */
+static ClipSubtitles prepareClipSubtitles(const QString &input, double start, double end,
+                                          bool mp4, const QDir &stage, int firstInput)
+{
+    ClipSubtitles result;
+    const auto codecs = subtitleCodecs(input);
+    if (!codecs)
+    {
+        result.note = qtr("The subtitles could not be read and were left out.");
+        return result;
+    }
+    QList<int> text;
+    int pictures = 0;
+    for (int i = 0; i < codecs->size(); ++i)
+    {
+        if (isTextSubtitle(codecs->at(i)))
+            text << i;
+        else
+            ++pictures;
+    }
+    if (pictures > 0)
+        result.note = qtr("Picture subtitles were left out of the clip.");
+    if (text.isEmpty())
+        return result;
+
+    QStringList args = { QStringLiteral("-hide_banner"), QStringLiteral("-nostdin"), QStringLiteral("-y"),
+                         QStringLiteral("-loglevel"), QStringLiteral("error"), QStringLiteral("-i"), input };
+    for (const int track : text)
+        args << QStringLiteral("-map") << QStringLiteral("0:s:%1").arg(track)
+             << QStringLiteral("-c:s") << QStringLiteral("srt")
+             << QStringLiteral("-to") << QString::number(end, 'f', 3)
+             << QStringLiteral("-f") << QStringLiteral("srt")
+             << stage.filePath(QStringLiteral("subtitles-%1.srt").arg(track));
+    QProcess process;
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.start(findTool(QStringLiteral("ffmpeg")), args);
+    /* The whole range has to be read: long for the end of a film on a slow disk */
+    if (!process.waitForFinished(180000) || process.exitStatus() != QProcess::NormalExit
+            || process.exitCode() != 0)
+    {
+        process.kill();
+        process.waitForFinished(1000);
+        result.note = qtr("The subtitles could not be read and were left out.");
+        return result;
+    }
+    for (const int track : text)
+    {
+        const QString clipped = stage.filePath(QStringLiteral("subtitles-%1-clip.srt").arg(track));
+        if (!writeSrt(clipped, clipCues(readSrt(stage.filePath(QStringLiteral("subtitles-%1.srt").arg(track))),
+                                        start, end)))
+            continue;
+        const qsizetype kept = result.inputs.size() / 2;
+        result.maps << QStringLiteral("-map") << QStringLiteral("%1:s:0").arg(firstInput + kept)
+                    << QStringLiteral("-c:s:%1").arg(kept)
+                    << (mp4 ? QStringLiteral("mov_text") : QStringLiteral("srt"));
+        result.inputs << QStringLiteral("-i") << clipped;
+    }
+    return result;
 }
 
 /* The software encoder used for a codec, empty when the ffmpeg found has
@@ -691,7 +820,6 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         QStringLiteral("-loglevel"), QStringLiteral("error"),
         QStringLiteral("-progress"), QStringLiteral("pipe:1"), QStringLiteral("-nostats"),
         QStringLiteral("-ss"), seconds(start), QStringLiteral("-i"), input,
-        QStringLiteral("-t"), seconds(length),
     };
 
     QStringList video = { QStringLiteral("-map"), QStringLiteral("0:V:0?") };
@@ -786,10 +914,15 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         audio = QStringList{ QStringLiteral("-filter_complex"), graph.join(QLatin1Char(';')) } + audio;
 
     /* The subtitles go along, as in an exact cut, unless the clip is made
-     * to be shared (vertical, or held to a size) */
-    QStringList subtitles;
-    if (!vertical && !sizeLimited)
-        subtitles = subtitleMaps(subtitleCodecs(input), extension == QLatin1String("mp4"));
+     * to be shared (vertical, or held to a size); not for a plan that
+     * only names the file */
+    ClipSubtitles subtitles;
+    if (!vertical && !sizeLimited && p.staging)
+    {
+        subtitles = prepareClipSubtitles(input, start, end, extension == QLatin1String("mp4"),
+                                         QDir(p.staging->path()), 1);
+        p.note = subtitles.note;
+    }
 
     QStringList tail;
     if (extension == QLatin1String("mp4"))
@@ -797,7 +930,9 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
 
     (void) passLogPrefix;
     QStringList single = head;
-    single << video << audio << subtitles << tail << p.part;
+    /* After every input: -t before one would apply to that input */
+    single << subtitles.inputs << QStringLiteral("-t") << seconds(length)
+           << video << audio << subtitles.maps << tail << p.part;
     p.passes << single;
     return p;
 }
@@ -952,7 +1087,10 @@ void ClipExporter::startFallback()
     const QString prefix = m_tmp ? m_tmp->filePath(QStringLiteral("x264")) : QString();
     offThread(this, [params, prefix, reencode, reencoded, atKeyframe]() mutable {
         Plan p = plan(params, prefix);
-        p.note = reencode ? reencoded : atKeyframe;
+        const auto noted = [](const QString &what, const QString &more) {
+            return more.isEmpty() ? what : what + QLatin1Char(' ') + more;
+        };
+        p.note = noted(reencode ? reencoded : atKeyframe, p.note);
         /* The name was chosen for an exact cut, whose video fits MP4; the
          * original video may not (VP8 in an .mp4): re-encode it then */
         if (!p.error.isEmpty() && !reencode)
@@ -962,7 +1100,7 @@ void ClipExporter::startFallback()
             if (again.error.isEmpty())
             {
                 p = again;
-                p.note = reencoded;
+                p.note = noted(reencoded, again.note);
             }
         }
         p.params = params;

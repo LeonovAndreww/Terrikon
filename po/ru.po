@@ -44926,3 +44926,11 @@ msgstr "Миниатюры при перемотке"
 #: modules/gui/qt/qt.cpp
 msgid "Show frames of a local video over the seek bar. ffmpeg builds them in the background on first play."
 msgstr "Показывать кадры локального видео над полосой перемотки. ffmpeg строит их в фоне при первом просмотре."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "The subtitles could not be read and were left out."
+msgstr "Не удалось прочитать субтитры, они не включены в клип."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "Picture subtitles were left out of the clip."
+msgstr "Графические субтитры не включены в клип."

@@ -5,6 +5,7 @@ from array import array
 from fractions import Fraction
 import hashlib
 import json
+import re
 import math
 from pathlib import Path
 import subprocess
@@ -285,12 +286,14 @@ def main(runner, workspace):
     encoded, vp8_mp4 = export(runner, workspace, vp8, "vp8.mp4", 1.05, 3)
     assert vp8_mp4["ok"] and "re-encoded" in vp8_mp4["note"], vp8_mp4
     assert probe(encoded, "-select_streams", "v", "-show_streams")["streams"][0]["codec_name"] != "vp8"
-    # The fallbacks keep the subtitle tracks: as they are in MKV, as
-    # mov_text in MP4
+    # The fallbacks keep the subtitle tracks, cut to the clip: a cue begun
+    # before the start keeps its tail, the last one does not lengthen the
+    # file. As they are in MKV, as mov_text in MP4.
     with_cues = workspace / "mpeg4 with subtitles.mkv"
     cues = workspace / "fallback.srt"
-    cues.write_text("1\n00:00:00,500 --> 00:00:02,500\nInside the clip\n", encoding="utf-8")
-    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:d=4", "-i", str(cues),
+    cues.write_text("1\n00:00:00,500 --> 00:00:02,500\nBegun before\n\n"
+                    "2\n00:00:02,600 --> 00:00:03,800\nRuns past the end\n", encoding="utf-8")
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:d=5", "-i", str(cues),
            "-map", "0:v", "-map", "1:s", "-c:v", "mpeg4", "-g", "25", "-c:s", "srt", "-y", str(with_cues))
     for name, options, wanted in [("keyframe-subs.mkv", {}, "subrip"),
                                   ("keyframe-subs.mp4", {}, "mov_text"),
@@ -299,6 +302,18 @@ def main(runner, workspace):
         assert reply["ok"] and reply["note"], reply
         streams = probe(output, "-select_streams", "s", "-show_streams")["streams"]
         assert [s["codec_name"] for s in streams] == [wanted], (name, streams)
+        # The keyframe cut starts up to 0.05 s early, and everything with it
+        early = 0.05 if "keyframe" in name else 0.
+        text = command("ffmpeg", "-v", "error", "-i", str(output), "-map", "0:s:0", "-f", "srt", "-").decode()
+        got = re.findall(r"(\d\d):(\d\d):(\d\d),(\d{3}) --> (\d\d):(\d\d):(\d\d),(\d{3})\s*\n([^\n]+)", text)
+        spans = [(int(h) * 3600 + int(m) * 60 + int(x) + int(ms) / 1000,
+                  int(h2) * 3600 + int(m2) * 60 + int(x2) + int(ms2) / 1000, line.strip())
+                 for h, m, x, ms, h2, m2, x2, ms2, line in got]
+        expected = [(0 + early, 1.45 + early, "Begun before"), (1.55 + early, 1.95 + early, "Runs past the end")]
+        assert len(spans) == 2 and all(a[2] == b[2] and abs(a[0] - b[0]) < 0.06 and abs(a[1] - b[1]) < 0.06
+                                       for a, b in zip(spans, expected)), (name, spans)
+        length = float(probe(output, "-show_format")["format"]["duration"])
+        assert length < 1.95 + early + 0.1, (name, length)
     _, exact = export(runner, workspace, closed, "exact-note.mp4", seconds(1.2), seconds(2.4))
     assert exact["ok"] and exact["note"] == "", exact
     _, fallback = export(runner, workspace, workspace / "mixed.mkv", "fallback.mkv", 0, 2,
