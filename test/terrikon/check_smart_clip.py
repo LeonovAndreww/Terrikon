@@ -285,6 +285,20 @@ def main(runner, workspace):
     encoded, vp8_mp4 = export(runner, workspace, vp8, "vp8.mp4", 1.05, 3)
     assert vp8_mp4["ok"] and "re-encoded" in vp8_mp4["note"], vp8_mp4
     assert probe(encoded, "-select_streams", "v", "-show_streams")["streams"][0]["codec_name"] != "vp8"
+    # The fallbacks keep the subtitle tracks: as they are in MKV, as
+    # mov_text in MP4
+    with_cues = workspace / "mpeg4 with subtitles.mkv"
+    cues = workspace / "fallback.srt"
+    cues.write_text("1\n00:00:00,500 --> 00:00:02,500\nInside the clip\n", encoding="utf-8")
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:d=4", "-i", str(cues),
+           "-map", "0:v", "-map", "1:s", "-c:v", "mpeg4", "-g", "25", "-c:s", "srt", "-y", str(with_cues))
+    for name, options, wanted in [("keyframe-subs.mkv", {}, "subrip"),
+                                  ("keyframe-subs.mp4", {}, "mov_text"),
+                                  ("reencoded-subs.mp4", {"reencode_inexact": True}, "mov_text")]:
+        output, reply = export(runner, workspace, with_cues, name, 1.05, 3, **options)
+        assert reply["ok"] and reply["note"], reply
+        streams = probe(output, "-select_streams", "s", "-show_streams")["streams"]
+        assert [s["codec_name"] for s in streams] == [wanted], (name, streams)
     _, exact = export(runner, workspace, closed, "exact-note.mp4", seconds(1.2), seconds(2.4))
     assert exact["ok"] and exact["note"] == "", exact
     _, fallback = export(runner, workspace, workspace / "mixed.mkv", "fallback.mkv", 0, 2,
@@ -296,7 +310,7 @@ def main(runner, workspace):
     _, cancelled = export(runner, workspace, slow, "cancelled.mp4", seconds(.3), 7, cancel=True)
     assert not cancelled["ok"] and cancelled["cancelledWhileWorking"] and cancelled["heartbeats"] > 3, cancelled
     assert cancelled["error"] == "Cancelled.", cancelled
-    print("Keyframe and re-encode fallbacks with their note, full re-encode and mid-work cancellation: passed")
+    print("Keyframe and re-encode fallbacks with their note and subtitles, full re-encode and mid-work cancellation: passed")
 
 
 if __name__ == "__main__":

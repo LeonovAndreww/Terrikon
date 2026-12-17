@@ -235,6 +235,62 @@ static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
     return fits.value_or(false);
 }
 
+/* The codec of each subtitle track, in order; empty when there are none
+ * or ffprobe cannot tell */
+static QStringList subtitleCodecs(const QString &input)
+{
+    const QString ffprobe = findTool(QStringLiteral("ffprobe"));
+    if (ffprobe.isEmpty())
+        return {};
+    QProcess process;
+    process.start(ffprobe, { QStringLiteral("-v"), QStringLiteral("error"),
+                             QStringLiteral("-select_streams"), QStringLiteral("s"),
+                             QStringLiteral("-show_entries"), QStringLiteral("stream=codec_name"),
+                             QStringLiteral("-of"), QStringLiteral("csv=p=0"), input });
+    if (!process.waitForFinished(4000))
+    {
+        process.kill();
+        process.waitForFinished(1000);
+        return {};
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        return {};
+    QStringList codecs;
+    for (const QString &line : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
+        if (const QString codec = line.trimmed(); !codec.isEmpty())
+            codecs << codec;
+    return codecs;
+}
+
+/* How each subtitle track goes into the clip: MKV takes text and picture
+ * subtitles as they are (mov_text as SRT), MP4 only text, as mov_text */
+static QStringList subtitleMaps(const QStringList &codecs, bool mp4)
+{
+    static const QStringList text = { QStringLiteral("subrip"), QStringLiteral("srt"), QStringLiteral("ass"),
+                                      QStringLiteral("ssa"), QStringLiteral("webvtt"), QStringLiteral("mov_text"),
+                                      QStringLiteral("text") };
+    static const QStringList pictures = { QStringLiteral("hdmv_pgs_subtitle"), QStringLiteral("dvd_subtitle"),
+                                          QStringLiteral("dvb_subtitle") };
+    QStringList maps;
+    int kept = 0;
+    for (int i = 0; i < codecs.size(); ++i)
+    {
+        const QString &codec = codecs[i];
+        QString to;
+        if (mp4)
+            to = text.contains(codec) ? QStringLiteral("mov_text") : QString();
+        else if (codec == QLatin1String("mov_text"))
+            to = QStringLiteral("srt");
+        else if (text.contains(codec) || pictures.contains(codec))
+            to = QStringLiteral("copy");
+        if (to.isEmpty())
+            continue;
+        maps << QStringLiteral("-map") << QStringLiteral("0:s:%1").arg(i)
+             << QStringLiteral("-c:s:%1").arg(kept++) << to;
+    }
+    return maps;
+}
+
 /* The software encoder used for a codec, empty when the ffmpeg found has
  * none. Hardware ones are left out: whether they work depends on the
  * graphics card, not on the build. */
@@ -729,13 +785,19 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     if (!graph.isEmpty())
         audio = QStringList{ QStringLiteral("-filter_complex"), graph.join(QLatin1Char(';')) } + audio;
 
+    /* The subtitles go along, as in an exact cut, unless the clip is made
+     * to be shared (vertical, or held to a size) */
+    QStringList subtitles;
+    if (!vertical && !sizeLimited)
+        subtitles = subtitleMaps(subtitleCodecs(input), extension == QLatin1String("mp4"));
+
     QStringList tail;
     if (extension == QLatin1String("mp4"))
         tail << QStringLiteral("-movflags") << QStringLiteral("+faststart");
 
     (void) passLogPrefix;
     QStringList single = head;
-    single << video << audio << tail << p.part;
+    single << video << audio << subtitles << tail << p.part;
     p.passes << single;
     return p;
 }
