@@ -44934,3 +44934,23 @@ msgstr "Не удалось прочитать субтитры, они не в�
 #: modules/gui/qt/terrikon/media_tools.cpp
 msgid "Picture subtitles were left out of the clip."
 msgstr "Графические субтитры не включены в клип."
+
+#: modules/gui/qt/player/qml/PlayerView.qml
+msgid "Always reduce music effects"
+msgstr "Всегда упрощать эффекты музыки"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Monochrome"
+msgstr "Чёрно-белый"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Terrikon orange"
+msgstr "Оранжевый Terrikon"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "System accent"
+msgstr "Цвет системы"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Choose accent color"
+msgstr "Выбрать цвет акцента"
