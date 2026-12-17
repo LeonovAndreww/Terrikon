@@ -595,6 +595,13 @@ void MainCtx::loadPrefs(const bool callSignals)
         emit interfaceAlwaysOnTopChanged(b_interfaceOnTop);
     });
 
+    /* Read from the options each time: a reload may have changed them */
+    if (callSignals)
+    {
+        emit waveformStyleChanged();
+        emit seekThumbnailsChanged();
+    }
+
     loadFromVLCOption(m_hasToolbarMenu, "qt-menubar", &MainCtx::hasToolbarMenuChanged);
 
     loadFromVLCOption(m_windowTitlebar, "qt-titlebar" , &MainCtx::useClientSideDecorationChanged);

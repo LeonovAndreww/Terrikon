@@ -179,12 +179,19 @@ T.ProgressBar {
             waveformLoader.loadUrl(Player.url)
     }
 
-    Connections {
-        target: MainCtx
-        function onSeekThumbnailsChanged() {
-            thumbnailStrip.clear()
-            if (!mediaToolsDelay.running && Player.length.valid())
-                control._loadThumbnails(Player.length.toSeconds())
+    // Followed through properties: a settings reload notifies both, and
+    // only a real change of either acts
+    readonly property bool _thumbnailsOn: MainCtx.seekThumbnails
+    on_ThumbnailsOnChanged: {
+        thumbnailStrip.clear()
+        if (mediaToolsDelay.running)
+            return
+        if (Player.length.valid())
+            control._loadThumbnails(Player.length.toSeconds())
+        else {
+            // The length is not known yet: wait for it as on a new file
+            mediaToolsDelay._tries = 0
+            mediaToolsDelay.restart()
         }
     }
 
