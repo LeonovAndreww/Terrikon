@@ -322,10 +322,13 @@ static void ShowDialog   ( intf_thread_t *, int, int, intf_dialog_args_t * );
 #define WAVEFORM_STYLE_TEXT N_( "Sound waves along the seek bar" )
 #define WAVEFORM_STYLE_LONGTEXT N_( "How the sound of the playing audio tracks is drawn along the seek bar." )
 
-static const char *const waveform_style_values[] = { "curve", "bars", "mirror", "split" };
+static const char *const waveform_style_values[] = { "curve", "bars", "mirror", "split", "off" };
 static const char *const waveform_style_texts[] = {
     N_("Smooth line"), N_("Thin columns"), N_("Mirrored"),
-    N_("Above and below the bar (two tracks)") };
+    N_("Above and below the bar (two tracks)"), N_("Off") };
+
+#define SEEK_THUMBNAILS_TEXT N_( "Thumbnails while seeking" )
+#define SEEK_THUMBNAILS_LONGTEXT N_( "Show frames of a local video over the seek bar. ffmpeg builds them in the background on first play." )
 
 #define ACCENT_COLOR_TEXT N_( "Accent color" )
 #define ACCENT_COLOR_LONGTEXT N_( "Adjusts the accent color, special values are 'mono' (black and white), 'default' (orange) and 'system'." )
@@ -531,6 +534,7 @@ vlc_module_begin ()
 
     add_string( "qt-waveform-style", "curve", WAVEFORM_STYLE_TEXT, WAVEFORM_STYLE_LONGTEXT )
         change_string_list( waveform_style_values, waveform_style_texts )
+    add_bool( "qt-seek-thumbnails", true, SEEK_THUMBNAILS_TEXT, SEEK_THUMBNAILS_LONGTEXT )
 
     add_bool( "qt-window-transparent-unfocused", false, WINDOW_TRANSPARENT_UNFOCUSED_TEXT, WINDOW_TRANSPARENT_UNFOCUSED_LONGTEXT )
     add_float_with_range( "qt-window-transparency", 0.55, 0.0, 1.0, WINDOW_TRANSPARENCY_TEXT, WINDOW_TRANSPARENCY_LONGTEXT )

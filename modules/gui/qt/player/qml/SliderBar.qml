@@ -161,10 +161,39 @@ T.ProgressBar {
                 restart()
                 return
             }
+            control._loadThumbnails(length)
+            control._loadWaves()
+        }
+    }
+
+    // Each runs ffmpeg: neither is started when it is turned off
+    function _loadThumbnails(length) {
+        if (MainCtx.seekThumbnails) {
             thumbnailStrip.duration = Math.max(0, length)
             thumbnailStrip.loadUrl(Player.url)
-            waveformLoader.loadUrl(Player.url)
         }
+    }
+
+    function _loadWaves() {
+        if (MainCtx.waveformStyle !== "off")
+            waveformLoader.loadUrl(Player.url)
+    }
+
+    Connections {
+        target: MainCtx
+        function onSeekThumbnailsChanged() {
+            thumbnailStrip.clear()
+            if (!mediaToolsDelay.running && Player.length.valid())
+                control._loadThumbnails(Player.length.toSeconds())
+        }
+    }
+
+    // A change between two styles keeps the waves loaded
+    readonly property bool _wavesOff: MainCtx.waveformStyle === "off"
+    on_WavesOffChanged: {
+        waveformLoader.clear()
+        if (!mediaToolsDelay.running)
+            control._loadWaves()
     }
 
     function _reloadMediaTools() {
@@ -187,7 +216,7 @@ T.ProgressBar {
         loader: waveformLoader
         position: control.visualPosition
         // Always there while making a clip: the sound helps to find the cut
-        shown: control._pointerOver || ClipSelection.active
+        shown: !control._wavesOff && (control._pointerOver || ClipSelection.active)
         style: control._waveStyle === "bars" ? WaveformView.Bars
              : control._waveStyle === "mirror" ? WaveformView.Mirror
                                                 : WaveformView.Curve

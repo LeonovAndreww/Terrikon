@@ -44918,3 +44918,11 @@ msgstr "Уменьшить прозрачность плеера"
 #: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
 msgid "Blur player materials"
 msgstr "Размывать материалы плеера"
+
+#: modules/gui/qt/qt.cpp
+msgid "Thumbnails while seeking"
+msgstr "Миниатюры при перемотке"
+
+#: modules/gui/qt/qt.cpp
+msgid "Show frames of a local video over the seek bar. ffmpeg builds them in the background on first play."
+msgstr "Показывать кадры локального видео над полосой перемотки. ffmpeg строит их в фоне при первом просмотре."

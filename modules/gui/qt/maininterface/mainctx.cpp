@@ -366,6 +366,15 @@ void MainCtx::setWaveformStyle(const QString &style)
     emit waveformStyleChanged();
 }
 
+void MainCtx::setSeekThumbnails(bool on)
+{
+    if (on == seekThumbnails())
+        return;
+    config_PutInt("qt-seek-thumbnails", on);
+    config_SaveConfigFile(p_intf);
+    emit seekThumbnailsChanged();
+}
+
 void MainCtx::setWindowTransparentUnfocused(bool on)
 {
     config_PutInt("qt-window-transparent-unfocused", on);
