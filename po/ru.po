@@ -44874,3 +44874,47 @@ msgstr "Это видео нельзя вырезать точно: клип п�
 #: modules/gui/qt/terrikon/media_tools.cpp
 msgid "This video cannot be cut exactly: the clip starts at the keyframe before the chosen start."
 msgstr "Это видео нельзя вырезать точно: клип начинается с ключевого кадра перед выбранным началом."
+
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Accent color:"
+msgstr "Цвет акцента:"
+
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Choose custom accent color"
+msgstr "Выбрать свой цвет акцента"
+
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Player style:"
+msgstr "Стиль плеера:"
+
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Create from selected…"
+msgstr "Создать на основе выбранного…"
+
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Make your own style starting from the selected one"
+msgstr "Создать свой стиль на основе выбранного"
+
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Edit…"
+msgstr "Изменить…"
+
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Import…"
+msgstr "Импорт…"
+
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Export…"
+msgstr "Экспорт…"
+
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Player transparency:"
+msgstr "Прозрачность плеера:"
+
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Reduce player transparency"
+msgstr "Уменьшить прозрачность плеера"
+
+#: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Blur player materials"
+msgstr "Размывать материалы плеера"

@@ -32,6 +32,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLinearGradient>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
@@ -202,7 +203,7 @@ SurfaceStyleEditor::SurfaceStyleEditor(SurfaceStyleRegistry *registry, const QSt
     if (!source.glass)
         m_tint.setAlphaF(0.72);
 
-    m_name = new QLineEdit(editing ? source.name() : qtr("%1 (mine)").arg(source.name()), this);
+    m_name = new QLineEdit(editing ? source.name() : qtr("%1 (mine)").arg(source.name(QLocale().name())), this);
     m_name->setObjectName(QStringLiteral("styleName"));
     m_material = new QComboBox(this);
     m_material->setObjectName(QStringLiteral("styleMaterial"));
