@@ -206,7 +206,11 @@ mtp_dep = dependency('libmtp', version: '>=1.0.0', required: get_option('mtp'))
 avformat_dep = dependency('libavformat', version: '>= 58.76.100', required: get_option('avformat'))
 avcodec_dep  = dependency('libavcodec', version: '>= 58.134.100', required: get_option('avcodec'))
 avutil_dep   = dependency('libavutil', version: '>= 56.70.100', required: false)
-swresample_dep = dependency('libswresample', version: '>= 6.1.100', required: get_option('swresample'))
+swresample_opt = get_option('swresample')
+# Like Autotools, require the newer avutil only for the channel mixer.
+swresample_avutil_dep = dependency('libavutil', version: '>= 60.8.100', required: swresample_opt)
+swresample_dep = dependency('libswresample', version: '>= 6.1.100',
+    required: swresample_opt.disable_if(not swresample_avutil_dep.found()))
 
 # Freetype, used by text_renderer and ASS access
 freetype_dep = dependency('freetype2', 'freetype', required: get_option('freetype'))

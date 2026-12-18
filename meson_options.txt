@@ -227,8 +227,8 @@ option('avformat',
 
 option('swresample',
     type : 'feature',
-    value : 'enabled',
-    description : 'Enable/disable swresample support')
+    value : 'auto',
+    description : 'Enable/disable the libswresample channel mixer')
 
 option('alsa',
     type : 'feature',
