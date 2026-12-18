@@ -46,6 +46,7 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QMessageBox>
+#include <QOperatingSystemVersion>
 #include <QProcess>
 #include <QPushButton>
 #include <QSettings>
@@ -135,6 +136,23 @@ const Spec *specOf(const QString &id)
     return nullptr;
 }
 
+bool canDownloadComponents()
+{
+#ifdef _WIN32
+    // The Windows downloads rely on system curl/tar, and current
+    // yt-dlp releases no longer run on older Windows.
+    return QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows10;
+#else
+    return true;
+#endif
+}
+
+QString manualInstallNotice()
+{
+    return qtr("Automatic component downloads and updates require Windows 10 or later. "
+               "Put a compatible copy in the Terrikon tools folder or on PATH.");
+}
+
 QString systemTool(const char *name)
 {
 #ifndef _WIN32
@@ -165,6 +183,8 @@ void Components::installAskedByInstaller()
      * QSettings would make a file named after it in the profile */
     return;
 #else
+    if (!canDownloadComponents())
+        return;
     const QSettings machine(QStringLiteral("HKEY_LOCAL_MACHINE\\Software\\Terrikon"),
                             sizeof(void *) == 8 ? QSettings::Registry64Format : QSettings::Registry32Format);
     const QString installDir = machine.value(QStringLiteral("InstallDir")).toString();
@@ -333,6 +353,11 @@ void Components::install(const QString &id)
     const Spec *spec = specOf(id);
     if (!spec || m_busy.contains(id))
         return;
+    if (!canDownloadComponents())
+    {
+        emit failed(id, manualInstallNotice());
+        return;
+    }
     m_busy.insert(id, true);
     emit changed(id);
 
@@ -517,6 +542,13 @@ void Components::offer(const QString &id, const QString &why)
     if (!spec || installed(id) || m_busy.contains(id) || m_offered.value(id))
         return;
     m_offered.insert(id, true);
+    if (!canDownloadComponents())
+    {
+        QMessageBox::information(nullptr, QString::fromLatin1(spec->name),
+            qtr("%1 needs %2, which is not installed.").arg(why, QString::fromLatin1(spec->name))
+            + QStringLiteral("\n\n") + manualInstallNotice());
+        return;
+    }
     QMessageBox box;
     box.setWindowTitle(QString::fromLatin1(spec->name));
     box.setIcon(QMessageBox::Question);
@@ -566,7 +598,7 @@ void Components::setAutoUpdate(bool on)
 
 void Components::updateYtdlpInBackground()
 {
-    if (!autoUpdate())
+    if (!canDownloadComponents() || !autoUpdate())
         return;
     const QString ytdlp = QDir(toolsDir()).filePath(specOf(QStringLiteral("yt-dlp"))->exes.first());
     if (!QFileInfo::exists(ytdlp) || m_busy.contains(QStringLiteral("yt-dlp")))
@@ -630,7 +662,10 @@ void Components::showDialog()
     auto column = new QVBoxLayout(dialog);
     column->setContentsMargins(18, 16, 18, 16);
     column->setSpacing(12);
-    auto intro = new QLabel(qtr("Programs Terrikon uses for some of its features. They are free software, downloaded from their authors."));
+    const bool downloadsAvailable = canDownloadComponents();
+    auto intro = new QLabel(downloadsAvailable
+        ? qtr("Programs Terrikon uses for some of its features. They are free software, downloaded from their authors.")
+        : manualInstallNotice());
     intro->setWordWrap(true);
     column->addWidget(intro);
 
@@ -657,6 +692,7 @@ void Components::showDialog()
         auto action = new QPushButton;
         auto removeButton = new QPushButton(qtr("Remove"));
         action->setMinimumWidth(110);
+        action->setVisible(downloadsAvailable);
 
         grid->addWidget(name, 0, 0);
         grid->addWidget(what, 1, 0);
@@ -666,7 +702,7 @@ void Components::showDialog()
         grid->addWidget(removeButton, 0, 2, 2, 1, Qt::AlignVCenter);
         grid->setColumnStretch(0, 1);
 
-        if (id == QLatin1String("yt-dlp"))
+        if (downloadsAvailable && id == QLatin1String("yt-dlp"))
         {
             auto autoBox = new QCheckBox(qtr("Keep it up to date by itself (sites change, old versions stop working)"));
             autoBox->setChecked(autoUpdate());
