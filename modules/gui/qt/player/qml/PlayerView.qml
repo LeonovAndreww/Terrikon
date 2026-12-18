@@ -86,7 +86,7 @@ FocusScope {
     // Events
 
     Component.onCompleted: {
-        MainCtx.preferHotkeys = true
+        MainCtx.preferHotkeys = Qt.binding(() => !controlBar.menu)
         _vlcVisualization = _vlcVisualizationIndex()
     }
     Component.onDestruction: {
@@ -2030,7 +2030,7 @@ FocusScope {
         focus: true
         modal: true
         dim: false
-        closePolicy: T.Popup.CloseOnPressOutside
+        closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
 
         onAboutToShow: rootPlayer.lockUnlockAutoHide(true)
         onAboutToHide: rootPlayer.lockUnlockAutoHide(false)
@@ -2080,11 +2080,9 @@ FocusScope {
 
         // NOTE: With pinned controls, the top controls are hidden when switching to
         //       fullScreen. Except when resume is visible
-        visible: (MainCtx.pinVideoControls === false
-                  ||
-                  MainCtx.intfMainWindow.visibility !== Window.FullScreen
-                  ||
-                  resumeVisible)
+        visible: topBarFade.fadeVisible && (!MainCtx.pinVideoControls
+                  || MainCtx.intfMainWindow.visibility !== Window.FullScreen || resumeVisible)
+        opacity: topBarFade.fadeOpacity
 
         focus: true
         // Terrikon: with music the song's name is under the cover; the top
@@ -2135,7 +2133,8 @@ FocusScope {
         }
 
         FadeControllerStateGroup {
-            target: topBar
+            id: topBarFade
+            state: topBar.state
         }
 
         // TODO: Make TopBar a Control and use background
@@ -2194,16 +2193,14 @@ FocusScope {
             State {
                 name: "expanded"
                 PropertyChanges {
-                    target: playlistpopup
-                    width: playlistpopup.implicitWidth
-                    visible: true
+                    playlistpopup.width: playlistpopup.implicitWidth
+                    playlistpopup.visible: true
                 }
            }, State {
                 name: "retracted"
                 PropertyChanges {
-                    target: playlistpopup
-                    width: 0
-                    visible: false
+                    playlistpopup.width: 0
+                    playlistpopup.visible: false
                 }
            }
         ]
@@ -2886,6 +2883,9 @@ FocusScope {
     ControlBar {
         id: controlBar
 
+        visible: controlBarFade.fadeVisible
+        opacity: controlBarFade.fadeOpacity
+
         anchors {
             bottom: parent.bottom
             left: parent.left
@@ -2958,7 +2958,8 @@ FocusScope {
         }
 
         FadeControllerStateGroup {
-            target: controlBar
+            id: controlBarFade
+            state: controlBar.state
         }
     }
 

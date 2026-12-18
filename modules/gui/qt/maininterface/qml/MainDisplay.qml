@@ -630,6 +630,8 @@ FocusScope {
 
             readonly property bool needExternalBackgroundProvider: (visible && !background?.visible)
 
+            view.fadingEdge.uniformBackdrop: useAcrylic
+
             NavigationBarContextMenu {
                 id: navigationBarContextMenu
 
@@ -696,8 +698,7 @@ FocusScope {
             states: State {
                 name: "expanded"
                 PropertyChanges {
-                    target: sidebar
-                    width: sidebar.implicitWidth
+                    sidebar.width: sidebar.implicitWidth
                 }
             }
 
@@ -788,9 +789,8 @@ FocusScope {
             states: State {
                 name: "expanded"
                 PropertyChanges {
-                    target: playlistLoader
-                    width: playlistLoader.implicitWidth
-                    visible: true
+                    playlistLoader.width: playlistLoader.implicitWidth
+                    playlistLoader.visible: true
                 }
             }
 
@@ -830,6 +830,7 @@ FocusScope {
                 useAcrylic: !VLCStyle.isScreenSmall
 
                 view.fadingEdge.pixelAlignedForDPR: !miniPlayer.visible
+                view.fadingEdge.uniformBackdrop: useAcrylic
 
                 // Otherwise `stackViewParent`'s layer effect becomes the background provider
                 background.visible: useAcrylic || (!MainCtx.backdropBlurRequested() || (GraphicsInfo.shaderType !== GraphicsInfo.RhiShader))
@@ -896,6 +897,9 @@ FocusScope {
             if (UpdateModel.explicitCheck) {
                 return (UpdateModel.updateStatus !== UpdateModel.Unchecked)
             } else {
+                if (sidebar.loaderUpdateButton.active && !sidebar.loaderUpdateButton.suppressed)
+                    return false
+
                 if (UpdateModel.updateStatus === UpdateModel.updateStatusOnAcknowledgment)
                     return false // already dismissed with the same status
 

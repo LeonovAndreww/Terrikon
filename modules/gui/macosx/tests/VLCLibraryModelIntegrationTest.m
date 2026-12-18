@@ -176,15 +176,6 @@
     }];
 }
 
-- (NSArray<VLCMediaLibraryGroup *> *)groupsAfterFilter:(NSString *)filter
-{
-    return [self cachedItemsAfterFilter:filter
-                       notificationName:VLCLibraryModelListOfGroupsReset
-                                 loader:^NSArray *{
-        return self.model.listOfGroups;
-    }];
-}
-
 - (NSArray<VLCMediaLibraryShow *> *)showsAfterQuery
 {
     return [self cachedItemsAfterFilter:@"Factory"
@@ -678,24 +669,6 @@
         [self genresAfterFilter:@"No Matching Fixture Genre"];
 
     XCTAssertEqual(genres.count, (NSUInteger)0);
-}
-
-- (void)testGroupQueryReturnsMatchingFixtureGroup
-{
-    NSArray<VLCMediaLibraryGroup *> * const groups =
-        [self groupsAfterFilter:@"Factory Show"];
-
-    XCTAssertEqual(groups.count, (NSUInteger)1);
-    XCTAssertEqualObjects(groups.firstObject.displayString, @"Factory Show S01E01");
-    XCTAssertEqual(self.model.numberOfGroups, groups.count);
-}
-
-- (void)testGroupQueryRejectsNonMatchingFilter
-{
-    NSArray<VLCMediaLibraryGroup *> * const groups =
-        [self groupsAfterFilter:@"No Matching Fixture Group"];
-
-    XCTAssertEqual(groups.count, (NSUInteger)0);
 }
 
 - (void)testPlaylistQueryReturnsMatchingFixturePlaylist
@@ -1214,10 +1187,6 @@
             VLCLibraryModelGenreListReset
         },
         {
-            @selector(cachedListOfGroups),
-            VLCLibraryModelListOfGroupsReset
-        },
-        {
             @selector(cachedRecentAudioMedia),
             VLCLibraryModelRecentAudioMediaListReset
         },
@@ -1502,9 +1471,11 @@
 {
     const int64_t libraryID = VLCLibraryDataTypesIntegrationCreatePlaylist();
     XCTAssertGreaterThan(libraryID, (int64_t)0);
+    VLCMediaLibraryPlaylist * const playlist = [VLCMediaLibraryPlaylist playlistForLibraryID:libraryID];
+    XCTAssertNotNil(playlist);
     (void)self.model;
     NSString * const name = @"Native renamed playlist";
-    XCTestExpectation * const updated = [self expectationForNotification:VLCLibraryModelPlaylistUpdated
+    XCTestExpectation * const updated = [self expectationForNotification:playlist.containerUpdatedNotification
                                                                   object:nil
                                                                  handler:^BOOL(NSNotification *notification) {
         if (![notification.object isKindOfClass:VLCMediaLibraryPlaylist.class] ||
@@ -1524,8 +1495,10 @@
 {
     const int64_t libraryID = VLCLibraryDataTypesIntegrationCreatePlaylist();
     XCTAssertGreaterThan(libraryID, (int64_t)0);
+    VLCMediaLibraryPlaylist * const playlist = [VLCMediaLibraryPlaylist playlistForLibraryID:libraryID];
+    XCTAssertNotNil(playlist);
     (void)self.model;
-    XCTestExpectation * const deleted = [self expectationForNotification:VLCLibraryModelPlaylistDeleted
+    XCTestExpectation * const deleted = [self expectationForNotification:playlist.containerDeletedNotification
                                                                   object:nil
                                                                  handler:^BOOL(NSNotification *notification) {
         if (![notification.object isEqual:@(libraryID)])
@@ -1818,19 +1791,6 @@
     }
                             loader:^NSArray * {
         return self.model.listOfGenres;
-    }];
-}
-
-- (void)testColdGroupCountUsesActiveFilter
-{
-    [self assertColdCountForGetter:@selector(cachedListOfGroups)
-                            filter:@"Factory Show"
-                     expectedCount:1
-                           counter:^size_t {
-        return self.model.numberOfGroups;
-    }
-                            loader:^NSArray * {
-        return self.model.listOfGroups;
     }];
 }
 
@@ -2187,7 +2147,7 @@
     NSArray<NSNumber *> * const beforeIDs = [self libraryIDsForItems:fixture.cachedItems];
     const NSUInteger queries = [fixture.model queryCountForGetter:fixture.cacheGetter];
     [self setMediaIDs:mediaIDs present:YES];
-    XCTestExpectation * const updated = [self expectationForNotification:VLCLibraryModelGenreUpdated
+    XCTestExpectation * const updated = [self expectationForNotification:previous.containerUpdatedNotification
                                                                   object:nil
                                                                  handler:^BOOL(NSNotification *notification) {
         return [notification.object isKindOfClass:VLCMediaLibraryGenre.class] &&
@@ -2731,7 +2691,7 @@
     [self loadShows];
     XCTAssertNotNil([self cachedShowWithID:show.libraryID]);
     const NSUInteger fullQueryCount = self.model.showListQueryCount;
-    XCTestExpectation * const deleted = [self expectShowNotification:VLCLibraryModelShowDeleted showID:show.libraryID];
+    XCTestExpectation * const deleted = [self expectShowNotification:show.containerDeletedNotification showID:show.libraryID];
 
     [self deleteAndDeliverEpisode:mediaID];
     [self waitForExpectations:@[ deleted ] timeout:5.];

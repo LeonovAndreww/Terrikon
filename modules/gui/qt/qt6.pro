@@ -1,7 +1,7 @@
 TEMPLATE = app
 
 QT = core gui network qml svg quick widgets quickcontrols2
-QTPLUGIN = qsvgicon qsvg qjpeg qico
+QTPLUGIN = qsvgicon qsvg qjpeg
 
 CONFIG -= entrypoint
 CONFIG -= debug_and_release
@@ -40,7 +40,7 @@ DEFINES += QT_GUI_PRIVATE
 
 qtHaveModule(quick-private) {
 QT += quick-private
-DEFINES += QT_DECLARATIVE_PRIVATE
+DEFINES += QT_QUICK_PRIVATE
 }
 
 #Get default include paths for moc

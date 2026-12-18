@@ -127,6 +127,7 @@ extern NSString * const VLCLibraryCollectionViewItemAdjustmentKey;
 @property (class, readonly) const NSEdgeInsets libraryViewScrollViewScrollerInsets;
 
 @property (class, readonly) const CGFloat libraryWindowContentSafeTopInset;
+@property (class, readonly) const CGFloat libraryToolbarSectionTitleMaximumWidth;
 
 @property (class, readonly) const CGFloat controlsFadeAnimationDuration;
 
@@ -143,6 +144,13 @@ extern NSString * const VLCLibraryCollectionViewItemAdjustmentKey;
 @property (class, readonly) const CGFloat largePlaybackControlButtonSize;
 @property (class, readonly) const CGFloat mediumPlaybackControlButtonSize;
 @property (class, readonly) const CGFloat smallPlaybackControlButtonSize;
+
+@property (class, readonly) const CGFloat playbackSettingsPopoverControlColumnWidth;
+@property (class, readonly) const CGFloat playbackSettingsPopoverMinimumContentWidth;
+
+@property (class, readonly) const CGFloat bookmarksPopoverRowHeight;
+@property (class, readonly) const CGFloat bookmarksPopoverNameColumnWidth;
+@property (class, readonly) const CGFloat bookmarksPopoverTimeColumnWidth;
 
 @property (class, readonly) const CGFloat sliderTickThickness;
 

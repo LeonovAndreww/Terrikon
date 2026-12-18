@@ -17,6 +17,7 @@
  *****************************************************************************/
 
 import QtQuick
+import QtQuick.Templates as T
 
 
 import VLC.Widgets as Widgets
@@ -53,16 +54,7 @@ Widgets.IconToolButton {
 
     // Events
 
-    // The press that closes an open menu (outside of it) comes right
-    // before this click; it must not open it again
-    property double _closedAt: 0
-
-    onClicked: {
-        if (menuLoader.item.opened)
-            menuLoader.item.close()
-        else if (Date.now() - _closedAt > 300)
-            menuLoader.item.open()
-    }
+    onClicked: menuLoader.item.visible ? menuLoader.item.close() : menuLoader.item.open()
 
     // Children
 
@@ -78,15 +70,16 @@ Widgets.IconToolButton {
             y: -height - VLCStyle.margin_small
 
             focus: true
+            closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
+
+            onAboutToShow: root.requestLockUnlockAutoHide(true)
+            onAboutToHide: root.requestLockUnlockAutoHide(false)
 
             onOpened: {
-                root.requestLockUnlockAutoHide(true)
                 root.menuOpened(menu)
             }
 
             onClosed: {
-                root._closedAt = Date.now()
-                root.requestLockUnlockAutoHide(false)
                 root.forceActiveFocus()
                 root.menuOpened(null)
             }

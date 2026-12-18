@@ -45,9 +45,9 @@ FocusScope {
 
         // Terrikon: the logo only on the empty home page; next to the
         // button, over the library, it only repeated the one at the top
-        implicitWidth: orientation === Qt.Vertical ? Math.max(cone.implicitWidth, button.implicitWidth)
+        implicitWidth: orientation === Qt.Vertical ? Math.max(cone.effectiveImplicitWidth, button.implicitWidth)
                                                    : button.implicitWidth
-        implicitHeight: orientation === Qt.Vertical ? cone.implicitHeight + spacing + button.implicitHeight
+        implicitHeight: orientation === Qt.Vertical ? cone.effectiveImplicitHeight + spacing + button.implicitHeight
                                                     : button.implicitHeight
 
         states: [
@@ -68,9 +68,7 @@ FocusScope {
                     anchors.horizontalCenter: coneNButtons.horizontalCenter
                 }
                 PropertyChanges {
-                    target: button
-
-                    anchors.topMargin: coneNButtons.spacing
+                    button.anchors.topMargin: coneNButtons.spacing
                 }
             },
             State {
@@ -90,9 +88,7 @@ FocusScope {
                     anchors.verticalCenter: coneNButtons.verticalCenter
                 }
                 PropertyChanges {
-                    target: cone
-
-                    visible: false
+                    cone.visible: false
                 }
             }
         ]
@@ -103,9 +99,15 @@ FocusScope {
         Image {
             id: cone
 
-            property real _eDPR: MainCtx.effectiveDevicePixelRatio(Window.window)
+            property real _eDPR: MainCtx.effectiveDevicePixelRatio(Window.window) || 1.0
 
-            sourceSize: Qt.size(0, orientation === Qt.Vertical ? VLCStyle.colWidth(1)
+            readonly property real effectiveImplicitWidth: implicitWidth / _eDPR
+            readonly property real effectiveImplicitHeight: implicitHeight / _eDPR
+
+            width: effectiveImplicitWidth
+            height: effectiveImplicitHeight
+
+            sourceSize: Qt.size(0, orientation === Qt.Vertical ? VLCStyle.colWidth(1) * _eDPR
                                                                : button.implicitHeight * 1.618 * _eDPR) // 1.618 = golden ratio approximation
 
             source: SVGColorImage.colorize("qrc:///misc/cone.svg").accent(theme.fg.primary).uri()
@@ -119,7 +121,7 @@ FocusScope {
                     // want, and we don't want to re-load all images on DPR change. But
                     // in this case we depend on the implicit size, so we should re-load
                     // the image with the updated DPR:
-                    cone._eDPR = MainCtx.effectiveDevicePixelRatio(cone.Window.window)
+                    cone._eDPR = MainCtx.effectiveDevicePixelRatio(cone.Window.window) || 1.0
                 }
             }
         }

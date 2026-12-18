@@ -253,8 +253,6 @@ skip_uninstall32_cleanup:
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\App Paths\terrikon.exe" "Path" "$INSTDIR"
 
   ; Windows default programs Registration
-  ; Vista and above detection
-  ${If} ${AtLeastWinVista}
     WriteRegStr HKLM "Software\RegisteredApplications" "Terrikon" "Software\Clients\Media\Terrikon\Capabilities"
     WriteRegStr HKLM "Software\Clients\Media\Terrikon\Capabilities" "ApplicationName" "${PRODUCT_NAME}"
     WriteRegStr HKLM "Software\Clients\Media\Terrikon\Capabilities" "ApplicationDescription" "Media player"
@@ -263,7 +261,6 @@ skip_uninstall32_cleanup:
     WriteRegStr HKLM "Software\Clients\Media\Terrikon\InstallInfo" "ShowIconsCommand" "$\"$INSTDIR\spad-setup.exe$\" /ShowIcons /S"
     WriteRegStr HKLM "Software\Clients\Media\Terrikon\InstallInfo" "ReinstallCommand" "$\"$INSTDIR\spad-setup.exe$\" /Reinstall /S"
     WriteRegDWORD HKLM "Software\Clients\Media\Terrikon\InstallInfo" "IconsVisible" 0x001
-  ${EndIf}
 ${MementoSectionEnd}
 
 ${MementoSection} "$(Name_Section02a)" SEC02a

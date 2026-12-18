@@ -217,7 +217,6 @@ T.Pane {
 
                 Widgets.ToolTipExt {
                     objectName: "playbackTimingToolTip"
-                    colorContext.palette: theme.palette
 
                     readonly property real playbackSpeed: Player.rate
                     readonly property bool timingKnown: Player.remainingTime.valid()

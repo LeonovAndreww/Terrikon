@@ -39,7 +39,7 @@
 #ifdef QT_STATIC
 #include <QtVersionChecks> // Available since Qt 6.8
 
-static_assert(QT_VERSION >= QT_VERSION_CHECK(6, 8, 3), "With static Qt, the Qt version must be greater than or equal to what we provide in the contribs.");
+static_assert(QT_VERSION >= QT_VERSION_CHECK(6, 12, 1), "With static Qt, the Qt version must be greater than or equal to what we provide in the contribs.");
 #endif
 
 #include <QString>
@@ -123,8 +123,8 @@ public:
 };
 
 #define THEDP DialogsProvider::getInstance()
-#define THEMIM p_intf->p_mainPlayerController
-#define THEMPL p_intf->p_mainPlaylistController
+#define THEMIM MainPlayerController::getInstance()
+#define THEMPL vlc::playlist::MainPlaylistController::getInstance()
 
 #define qfu( i ) QString::fromUtf8( i )
 #define qfue( i ) QString::fromUtf8( i ).replace( "&", "&&" ) /* for actions/buttons */

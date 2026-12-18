@@ -36,9 +36,22 @@ T.Popup {
     property bool settingsOnly: false
 
     // Terrikon: the time line leaves the pointer alone while this is open
-    onOpened: { stack.pop(null); MainCtx.openPlayerMenus += 1 }
-    onClosed: MainCtx.openPlayerMenus -= 1
-    Component.onDestruction: if (opened) MainCtx.openPlayerMenus -= 1
+    property bool _countsAsOpen: false
+
+    onAboutToShow: {
+        stack.pop(null)
+        if (!_countsAsOpen) {
+            _countsAsOpen = true
+            MainCtx.openPlayerMenus += 1
+        }
+    }
+    onClosed: {
+        if (_countsAsOpen) {
+            _countsAsOpen = false
+            MainCtx.openPlayerMenus -= 1
+        }
+    }
+    Component.onDestruction: if (_countsAsOpen) MainCtx.openPlayerMenus -= 1
 
     padding: VLCStyle.margin_xsmall
     // Stays inside the window, whichever side of the bar its button is on
