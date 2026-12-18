@@ -309,19 +309,48 @@ PS_INPUT main( d3d_vertex_t In )\n\
 }\n\
 ";
 
+typedef HRESULT (WINAPI *d3d_compile_fn)(LPCVOID, SIZE_T, LPCSTR,
+                                        const D3D_SHADER_MACRO *, ID3DInclude *,
+                                        LPCSTR, LPCSTR, UINT, UINT,
+                                        ID3DBlob **, ID3DBlob **);
+
+static HMODULE LoadShaderCompiler(const wchar_t *name)
+{
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+    HMODULE compiler = LoadLibraryExW(name, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (compiler != NULL || GetLastError() != ERROR_INVALID_PARAMETER)
+        return compiler;
+
+    /* Windows 7 without KB2533623 does not understand the search flag.
+     * Use an absolute system-directory path, never a bare DLL name. */
+    wchar_t path[MAX_PATH];
+    const UINT n = GetSystemDirectoryW(path, ARRAY_SIZE(path));
+    const size_t name_length = wcslen(name);
+    if (!n || n >= ARRAY_SIZE(path) || name_length + 2 > ARRAY_SIZE(path) - n)
+        return NULL;
+    path[n] = L'\\';
+    memcpy(path + n + 1, name, (name_length + 1) * sizeof(*path));
+    return LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+#elif WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP)
+    return LoadPackagedLibrary(name, 0);
+#else
+    return LoadLibraryExW(name, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+#endif
+}
+
+struct compiled_shader
+{
+    ID3D10Blob *blob;
+    HMODULE compiler;
+};
+
 static void ReleaseID3D10Blob(d3d_shader_blob *blob)
 {
-    ID3D10Blob_Release( (ID3D10Blob*)blob->opaque );
+    struct compiled_shader *compiled = blob->opaque;
+    ID3D10Blob_Release(compiled->blob);
+    FreeLibrary(compiled->compiler);
+    free(compiled);
 }
-
-static void ID3D10BlobtoBlob(ID3D10Blob *d3dblob, d3d_shader_blob *blob)
-{
-    blob->opaque = d3dblob;
-    blob->pf_release = ReleaseID3D10Blob;
-    blob->buf_size = ID3D10Blob_GetBufferSize(d3dblob);
-    blob->buffer = ID3D10Blob_GetBufferPointer(d3dblob);
-}
-
 
 static HRESULT CompileShader(vlc_object_t *obj,
                              D3D_FEATURE_LEVEL feature_level,
@@ -338,6 +367,34 @@ static HRESULT CompileShader(vlc_object_t *obj,
         compileFlags += D3DCOMPILE_DEBUG;
 # endif
 #endif
+    HMODULE compiler = NULL;
+    d3d_compile_fn compile = NULL;
+    static const wchar_t *const compilers[] = {
+        L"d3dcompiler_47.dll",
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+        L"d3dcompiler_46.dll", L"d3dcompiler_45.dll",
+        L"d3dcompiler_44.dll", L"d3dcompiler_43.dll",
+#endif
+    };
+
+    for (size_t i = 0; i < ARRAY_SIZE(compilers); ++i)
+    {
+        compiler = LoadShaderCompiler(compilers[i]);
+        if (compiler == NULL)
+            continue;
+
+        compile = (d3d_compile_fn)(void *)GetProcAddress(compiler, "D3DCompile");
+        if (compile != NULL)
+            break;
+
+        FreeLibrary(compiler);
+    }
+    if (compile == NULL)
+    {
+        msg_Err(obj, "no usable system Direct3D shader compiler was found");
+        return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
+    }
+
     HRESULT hr;
     {
         const char *target;
@@ -364,7 +421,7 @@ static HRESULT CompileShader(vlc_object_t *obj,
                 target = "vs_4_0_level_9_1";
         }
 
-        hr = D3DCompile(psz_shader, strlen(psz_shader),
+        hr = compile(psz_shader, strlen(psz_shader),
                         NULL, defines, NULL, "main", target,
                         compileFlags, 0, &pShaderBlob, &pErrBlob);
     }
@@ -377,12 +434,28 @@ static HRESULT CompileShader(vlc_object_t *obj,
             msg_Err(obj, "invalid %s Shader (hr=0x%lX): %s", pixelShader?"Pixel":"Vertex", hr, err );
         if (pErrBlob)
             ID3D10Blob_Release(pErrBlob);
-        if (FAILED(hr))
-            return hr;
     }
-    if (!pShaderBlob)
-        return E_INVALIDARG;
-    ID3D10BlobtoBlob(pShaderBlob, blob);
+    if (FAILED(hr) || !pShaderBlob)
+    {
+        if (pShaderBlob)
+            ID3D10Blob_Release(pShaderBlob);
+        FreeLibrary(compiler);
+        return FAILED(hr) ? hr : E_INVALIDARG;
+    }
+
+    struct compiled_shader *compiled = malloc(sizeof(*compiled));
+    if (unlikely(compiled == NULL))
+    {
+        ID3D10Blob_Release(pShaderBlob);
+        FreeLibrary(compiler);
+        return E_OUTOFMEMORY;
+    }
+    compiled->blob = pShaderBlob;
+    compiled->compiler = compiler;
+    blob->opaque = compiled;
+    blob->pf_release = ReleaseID3D10Blob;
+    blob->buf_size = ID3D10Blob_GetBufferSize(pShaderBlob);
+    blob->buffer = ID3D10Blob_GetBufferPointer(pShaderBlob);
     return S_OK;
 }
 
