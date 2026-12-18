@@ -1423,8 +1423,8 @@ libqml_module_style_a_ModulePath = VLC/Style
 libqml_module_style_a_CXXFLAGS = $(libqt_plugin_la_CXXFLAGS)
 libqml_module_style_a_CPPFLAGS = $(libqt_plugin_la_CPPFLAGS)
 libqml_module_style_a_QML = \
-	style/PlayerSurface.qml \
-	style/PlayerSurfaceTokens.qml
+	style/qml/PlayerSurface.qml \
+	style/qml/PlayerSurfaceTokens.qml
 libqml_module_style_a_Singleton_QML = \
 	style/qml/AcrylicController.qml \
 	style/qml/VLCStyle.qml

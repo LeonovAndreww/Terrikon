@@ -272,7 +272,7 @@ void legacyValues()
 {
     QQmlEngine engine;
     QQmlComponent legacy(&engine, QUrl::fromLocalFile(repo + QStringLiteral("/test/terrikon/legacy_player_surface_tokens.qml")));
-    QQmlComponent current(&engine, QUrl::fromLocalFile(repo + QStringLiteral("/modules/gui/qt/style/PlayerSurfaceTokens.qml")));
+    QQmlComponent current(&engine, QUrl::fromLocalFile(repo + QStringLiteral("/modules/gui/qt/style/qml/PlayerSurfaceTokens.qml")));
     require(legacy.isReady(), "legacy tokens load: " + legacy.errorString());
     require(current.isReady(), "tokens load: " + current.errorString());
     const QVariantMap styles = builtinStyleValues(repo);

@@ -1,6 +1,6 @@
 """Check that Terrikon's Qt sources and moc inputs agree across build systems."""
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import unittest
 
@@ -21,8 +21,8 @@ class QtSourcesTest(unittest.TestCase):
         autotools = (QT / "Makefile.am").read_text()
         meson = (QT / "meson.build").read_text().split("'name' : 'VLC.Style'", 1)[1]
         meson = meson.split("qml_modules +=", 1)[0]
-        qml_pattern = r"style/[A-Za-z0-9_]+[.]qml"
-        files = {"style/" + f.name for f in (QT / "style").glob("*.qml")}
+        qml_pattern = r"style/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+[.]qml"
+        files = {f.relative_to(QT).as_posix() for f in (QT / "style").rglob("*.qml")}
         singletons = {
             f for f in files
             if re.search(r"^\s*pragma Singleton\s*$", (QT / f).read_text(), re.MULTILINE)
@@ -37,6 +37,24 @@ class QtSourcesTest(unittest.TestCase):
                 ms_text = meson.split(f"'{ms}': files(", 1)[1].split(")", 1)[0]
                 self.assertEqual(set(re.findall(qml_pattern, au_text)), expected)
                 self.assertEqual(set(re.findall(qml_pattern, ms_text)), expected)
+
+    def test_qml_sources_do_not_overlap_the_build_import_links(self):
+        # Autotools keeps flat import links at <module>/<basename> in the
+        # build tree. If the source uses that relative path, VPATH can
+        # pick the link instead, which qmlcachegen cannot match in res.qrc.
+        makefile = (QT / "Makefile.am").read_text().replace("\\\n", " ")
+        source_lists = re.findall(
+            r"^libqml_module_(\w+)_a_(?:Singleton_)?QML[ \t]*\+?=[ \t]*(.*)$",
+            makefile, re.MULTILINE,
+        )
+        self.assertTrue(source_lists)
+        for module, sources in source_lists:
+            for source in map(PurePosixPath, sources.split()):
+                if source.suffix not in (".qml", ".js", ".mjs"):
+                    continue
+                with self.subTest(module=module, source=source):
+                    self.assertNotEqual(source.as_posix().casefold(),
+                                        f"{module}/{source.name}".casefold())
 
     def test_terrikon_moc_inputs_in_both_builds(self):
         autotools = set(re.findall(r"\b(terrikon/\w+)\.moc\.cpp", (QT / "Makefile.am").read_text()))

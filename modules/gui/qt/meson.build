@@ -970,8 +970,8 @@ qml_modules += {
     'target' : 'style',
     'outdir' : 'VLC/Style',
     'sources': files(
-        'style/PlayerSurface.qml',
-        'style/PlayerSurfaceTokens.qml',
+        'style/qml/PlayerSurface.qml',
+        'style/qml/PlayerSurfaceTokens.qml',
     ),
     'singletons': files(
         'style/qml/AcrylicController.qml',
