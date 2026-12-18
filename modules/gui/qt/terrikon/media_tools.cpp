@@ -281,9 +281,11 @@ static std::optional<QVector<SubtitleTrack>> subtitleTracks(const QString &input
         /* An MP4 track keeps its name as the handler name */
         QString title = tags.value(QStringLiteral("title")).toString();
         if (title.isEmpty())
+        {
             title = tags.value(QStringLiteral("handler_name")).toString();
-        if (title == QLatin1String("SubtitleHandler"))
-            title.clear(); /* the muxer's own placeholder, not a name */
+            if (title == QLatin1String("SubtitleHandler"))
+                title.clear(); /* the muxer's own placeholder, not a name */
+        }
         tracks.push_back({ stream.value(QStringLiteral("codec_name")).toString(),
                            tags.value(QStringLiteral("language")).toString(),
                            title,

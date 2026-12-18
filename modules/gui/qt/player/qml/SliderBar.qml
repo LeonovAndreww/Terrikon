@@ -216,14 +216,10 @@ T.ProgressBar {
             control._loadWaves()
     }
 
-    // Stopping cancels a load still waiting on its timer
+    // Stopping cancels the loads, waiting or running; playing again,
+    // even the same file (no input change then), loads them once more
     readonly property bool _playerStarted: Player.isStarted
-    on_PlayerStartedChanged: {
-        if (!_playerStarted) {
-            mediaToolsDelay.stop()
-            wavesDelay.stop()
-        }
-    }
+    on_PlayerStartedChanged: control._reloadMediaTools(_playerStarted)
 
     function _reloadMediaTools(hasInput) {
         ClipSelection.close()
@@ -533,7 +529,7 @@ T.ProgressBar {
 
     Component.onCompleted: {
         value = playbackPosition(Player.position)
-        _reloadMediaTools(Player.playingState !== Player.PLAYING_STATE_STOPPED)
+        _reloadMediaTools(Player.isStarted)
     }
 
     implicitHeight: control.barHeight
