@@ -82,8 +82,8 @@ QTBASE_CONFIG += -DQT_QMAKE_DEVICE_OPTIONS:STRING=CROSS_COMPILE=$(HOST)-
 endif
 
 ifdef HAVE_WIN32
-# Terrikon: Fusion draws the widget dialogs dark
-# QTBASE_CONFIG += -DFEATURE_style_fusion=OFF
+# Terrikon uses the Qt Widgets Fusion style for dark dialogs.
+QTBASE_CONFIG += -DFEATURE_style_fusion=ON
 # Enable direct2d, but do not build the direct2d platform plugin:
 QTBASE_CONFIG += -DFEATURE_direct2d=ON -DFEATURE_direct2d1_1=OFF
 endif
