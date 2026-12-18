@@ -30,6 +30,7 @@
 #include <QVariant>
 #include <QVector>
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include "smart_clip.hpp"
@@ -159,7 +160,9 @@ public:
         QVariantMap params; /* what a fallback planned with */
         QString error;
     };
-    static Plan plan(const QVariantMap &params, const QString &passLogPrefix);
+    /* "cancelled" stops reading the subtitles of a plan no longer wanted */
+    static Plan plan(const QVariantMap &params, const QString &passLogPrefix,
+                     std::shared_ptr<std::atomic_bool> cancelled = {});
     QString publish();
 
 signals:
@@ -193,6 +196,7 @@ private:
     QTimer m_smartPoll;
     bool m_starting = false;      /* the plan is being made */
     quint64 m_starts = 0;
+    std::shared_ptr<std::atomic_bool> m_planCancelled; /* of the plan being made */
     mutable QHash<QString, qint64> m_sourceSizes;
     int m_sourceRevision = 0;
     bool m_measureWaiting = false; /* measure() waits for the source size */
@@ -300,6 +304,11 @@ class ThumbnailStrip : public QObject
      * few frames, each sought to, then comes first, in a moment even for a
      * long file */
     Q_PROPERTY(double duration MEMBER m_duration FINAL)
+    /* Whether the dense pass, which decodes every frame, may run now: the
+     * seek bar allows it only while the video is paused. Turned off, a
+     * running dense pass stops; it starts again a moment after it is
+     * allowed, once the stopped one has exited. */
+    Q_PROPERTY(bool denseAllowed READ denseAllowed WRITE setDenseAllowed FINAL)
 
 public:
     static constexpr int cellWidth = 160;
@@ -325,6 +334,8 @@ public:
 
     bool ready() const { return m_ready; }
     int count() const { return m_times.size(); }
+    bool denseAllowed() const { return m_denseAllowed; }
+    void setDenseAllowed(bool allowed);
 
 signals:
     void readyChanged();
@@ -333,6 +344,8 @@ private:
     void loadFrom(const QString &dir);
     bool readIndex(const QString &dir, int cellsPerSheet = columns * rows);
     void startPass(bool dense);
+    void startDensePass();
+    void tryDensePass();
     void startQuickPass();
     void startQuickBatch(const QString &ffmpeg, int batch);
     void onFinished(int exitCode, QProcess::ExitStatus status);
@@ -348,6 +361,11 @@ private:
     QString m_sheetDir; /* where the sheets in use are */
     int m_cellsPerSheet = columns * rows;
     bool m_densePass = false;
+    bool m_denseAllowed = true;
+    bool m_denseWaiting = false; /* wanted, not started yet */
+    bool m_denseSoftware = false; /* the GPU decoding failed once */
+    QPointer<QProcess> m_denseExiting; /* a stopped dense pass not gone yet */
+    QTimer m_denseDelay;          /* a pause has to last a moment */
     int m_quickBatch = -1;
     double m_duration = 0.;
     std::shared_ptr<QTemporaryDir> m_stage;

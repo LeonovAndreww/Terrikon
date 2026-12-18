@@ -249,6 +249,12 @@ T.Popup {
             }
             Row {
                 visible: root.settingsOnly
+                text: qsTr("Thumbnails while seeking")
+                checkMark: MainCtx.seekThumbnails
+                onClicked: MainCtx.seekThumbnails = !MainCtx.seekThumbnails
+            }
+            Row {
+                visible: root.settingsOnly
                 text: qsTr("Transparency")
                 opensPage: true
                 onClicked: stack.push(opacityPage)
@@ -371,7 +377,8 @@ T.Popup {
         { id: "curve", name: qsTr("Smooth line"), style: WaveformView.Curve },
         { id: "bars", name: qsTr("Thin columns"), style: WaveformView.Bars },
         { id: "mirror", name: qsTr("Mirrored"), style: WaveformView.Mirror },
-        { id: "split", name: qsTr("Above and below the bar (two tracks)"), style: WaveformView.Curve }
+        { id: "split", name: qsTr("Above and below the bar (two tracks)"), style: WaveformView.Curve },
+        { id: "off", name: qsTr("Off"), style: WaveformView.Curve }
     ]
 
     Component {
@@ -424,6 +431,7 @@ T.Popup {
 
                         // The bar with the waves over it (and under it, split)
                         Item {
+                            visible: choice.modelData.id !== "off"
                             Layout.fillWidth: true
                             implicitHeight: VLCStyle.dp(choice.modelData.id === "split" ? 40 : 30, VLCStyle.scale)
 

@@ -366,6 +366,15 @@ void MainCtx::setWaveformStyle(const QString &style)
     emit waveformStyleChanged();
 }
 
+void MainCtx::setSeekThumbnails(bool on)
+{
+    if (on == seekThumbnails())
+        return;
+    config_PutInt("qt-seek-thumbnails", on);
+    config_SaveConfigFile(p_intf);
+    emit seekThumbnailsChanged();
+}
+
 void MainCtx::setWindowTransparentUnfocused(bool on)
 {
     config_PutInt("qt-window-transparent-unfocused", on);
@@ -585,6 +594,13 @@ void MainCtx::loadPrefs(const bool callSignals)
     {
         emit interfaceAlwaysOnTopChanged(b_interfaceOnTop);
     });
+
+    /* Read from the options each time: a reload may have changed them */
+    if (callSignals)
+    {
+        emit waveformStyleChanged();
+        emit seekThumbnailsChanged();
+    }
 
     loadFromVLCOption(m_hasToolbarMenu, "qt-menubar", &MainCtx::hasToolbarMenuChanged);
 

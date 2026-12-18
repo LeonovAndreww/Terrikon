@@ -141,16 +141,22 @@ T.ProgressBar {
     // by ffmpeg and cached on disk; only local files have them
     ThumbnailStrip {
         id: thumbnailStrip
+
+        // Decoding every frame of the file alongside the playing video
+        // costs it GPU time and up to a GB of memory on 4K: the key frame
+        // thumbnails do meanwhile, the dense ones are made while paused
+        // (not while a file starts or stops, its path about to change)
+        denseAllowed: Player.playingState === Player.PLAYING_STATE_PAUSED
     }
 
     WaveformLoader {
         id: waveformLoader
     }
 
+    // Let playback start before ffmpeg competes for the disk
     Timer {
         id: mediaToolsDelay
 
-        // Let playback start before ffmpeg competes for the disk
         interval: 1500
         property int _tries: 0
         onTriggered: {
@@ -161,19 +167,74 @@ T.ProgressBar {
                 restart()
                 return
             }
-            thumbnailStrip.duration = Math.max(0, length)
-            thumbnailStrip.loadUrl(Player.url)
-            waveformLoader.loadUrl(Player.url)
+            control._loadThumbnails(length)
         }
     }
 
-    function _reloadMediaTools() {
+    Timer {
+        id: wavesDelay
+
+        interval: 1500
+        onTriggered: control._loadWaves()
+    }
+
+    // Each runs ffmpeg: neither is started when it is turned off
+    function _loadThumbnails(length) {
+        // Player.url stays set after Stop: no reading a stopped file
+        if (MainCtx.seekThumbnails && Player.isStarted) {
+            thumbnailStrip.duration = Math.max(0, length)
+            thumbnailStrip.loadUrl(Player.url)
+        }
+    }
+
+    function _loadWaves() {
+        if (MainCtx.waveformStyle !== "off" && Player.isStarted)
+            waveformLoader.loadUrl(Player.url)
+    }
+
+    // Followed through properties: a settings reload notifies both, and
+    // only a real change of either acts
+    readonly property bool _thumbnailsOn: MainCtx.seekThumbnails
+    on_ThumbnailsOnChanged: {
+        thumbnailStrip.clear()
+        if (mediaToolsDelay.running)
+            return
+        if (Player.length.valid())
+            control._loadThumbnails(Player.length.toSeconds())
+        else {
+            // The length is not known yet: wait for it as on a new file
+            mediaToolsDelay._tries = 0
+            mediaToolsDelay.restart()
+        }
+    }
+
+    // A change between two styles keeps the waves loaded
+    readonly property bool _wavesOff: MainCtx.waveformStyle === "off"
+    on_WavesOffChanged: {
+        waveformLoader.clear()
+        if (!wavesDelay.running)
+            control._loadWaves()
+    }
+
+    // Stopping cancels the loads, waiting or running; playing again,
+    // even the same file (no input change then), loads them once more
+    readonly property bool _playerStarted: Player.isStarted
+    on_PlayerStartedChanged: control._reloadMediaTools(_playerStarted)
+
+    function _reloadMediaTools(hasInput) {
         ClipSelection.close()
         MomentMarks.loadUrl(Player.url)
         thumbnailStrip.clear()
         waveformLoader.clear()
+        // Stopped: nothing to read, and the old file may be gone
+        if (!hasInput) {
+            mediaToolsDelay.stop()
+            wavesDelay.stop()
+            return
+        }
         mediaToolsDelay._tries = 0
         mediaToolsDelay.restart()
+        wavesDelay.restart()
     }
 
     // "curve", "bars", "mirror" or "split": the first playing track above
@@ -187,7 +248,7 @@ T.ProgressBar {
         loader: waveformLoader
         position: control.visualPosition
         // Always there while making a clip: the sound helps to find the cut
-        shown: control._pointerOver || ClipSelection.active
+        shown: !control._wavesOff && (control._pointerOver || ClipSelection.active)
         style: control._waveStyle === "bars" ? WaveformView.Bars
              : control._waveStyle === "mirror" ? WaveformView.Mirror
                                                 : WaveformView.Curve
@@ -459,16 +520,16 @@ T.ProgressBar {
             if (control._passivePlaybackProgress)
                 fsm.playerUpdatePosition(control.playbackPosition(Player.position))
         }
-        function onInputChanged() {
+        function onInputChanged(hasInput) {
             fsm.inputChanged()
             fsm.playerUpdatePosition(control.playbackPosition(Player.position))
-            control._reloadMediaTools()
+            control._reloadMediaTools(hasInput)
         }
     }
 
     Component.onCompleted: {
         value = playbackPosition(Player.position)
-        _reloadMediaTools()
+        _reloadMediaTools(Player.isStarted)
     }
 
     implicitHeight: control.barHeight

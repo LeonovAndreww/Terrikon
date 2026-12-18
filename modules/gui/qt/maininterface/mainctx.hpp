@@ -137,6 +137,8 @@ class MainCtx : public QObject, public QMLSingleton<MainCtx>
     /* How the sound waves along the seek bar look: "curve", "bars",
      * "mirror" or "split" (the qt-waveform-style option) */
     Q_PROPERTY(QString waveformStyle READ waveformStyle WRITE setWaveformStyle NOTIFY waveformStyleChanged FINAL)
+    /* Thumbnails over the seek bar (the qt-seek-thumbnails option) */
+    Q_PROPERTY(bool seekThumbnails READ seekThumbnails WRITE setSeekThumbnails NOTIFY seekThumbnailsChanged FINAL)
     // Terrikon: how opaque the see-through parts of the player are (menus
     // over the video, messages), and its solid ones (queue, clip panel)
     Q_PROPERTY(bool windowTransparentUnfocused READ windowTransparentUnfocused WRITE setWindowTransparentUnfocused NOTIFY windowTransparentUnfocusedChanged FINAL)
@@ -322,6 +324,7 @@ public:
     inline bool backToPip() const { return var_InheritBool(p_intf, "qt-back-to-pip"); }
     /* Value of a string option of the interface */
     QString waveformStyle() const { return stringOption(QStringLiteral("qt-waveform-style")); }
+    bool seekThumbnails() const { return var_InheritBool(p_intf, "qt-seek-thumbnails"); }
     bool windowTransparentUnfocused() const { return var_InheritBool(p_intf, "qt-window-transparent-unfocused"); }
     double windowTransparency() const { return var_InheritFloat(p_intf, "qt-window-transparency"); }
     double windowContentTransparency() const { return var_InheritFloat(p_intf, "qt-window-content-transparency"); }
@@ -348,6 +351,7 @@ public:
     /* Writes the settings changed so far to the disk */
     Q_INVOKABLE void saveConfig();
     void setWaveformStyle(const QString &style);
+    void setSeekThumbnails(bool on);
 
     Q_INVOKABLE QString stringOption(const QString &name) const
     {
@@ -677,6 +681,7 @@ protected slots:
 signals:
     void playerFromPipChanged();
     void waveformStyleChanged();
+    void seekThumbnailsChanged();
     void windowTransparentUnfocusedChanged();
     void windowTransparencyChanged();
     void windowContentTransparencyChanged();
