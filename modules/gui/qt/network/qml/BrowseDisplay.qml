@@ -53,6 +53,11 @@ Widgets.PageLoader {
         guard: function (prop) { return !!prop.tree }
     }]
 
+    Component.onCompleted: {
+        if (MainCtx.mediaLibraryAvailable)
+            MainCtx.mediaLibrary.startNetworkDiscovery()
+    }
+
     Accessible.role: Accessible.Client
     Accessible.name: qsTr("Browse view")
 

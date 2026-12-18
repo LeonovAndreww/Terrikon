@@ -48,6 +48,8 @@ struct vlc_preparser_t;
 
 class Logger;
 
+namespace vlc::medialibrary { class DeviceLister; }
+
 class EmbeddedThumbnail : public medialibrary::parser::IEmbeddedThumbnail
 {
 public:
@@ -180,9 +182,11 @@ private:
     static medialibrary::SortingCriteria sortingCriteria( int sort );
 
 private:
-    MediaLibrary( vlc_medialibrary_module_t* vlc_ml, medialibrary::IMediaLibrary* ml );
+    MediaLibrary( vlc_medialibrary_module_t* vlc_ml, medialibrary::IMediaLibrary* ml,
+                  std::shared_ptr<vlc::medialibrary::DeviceLister> deviceLister );
 
     vlc_medialibrary_module_t* m_vlc_ml;
+    std::shared_ptr<vlc::medialibrary::DeviceLister> m_deviceLister;
     std::unique_ptr<medialibrary::IMediaLibrary> m_ml;
 
     vlc::threads::mutex m_mutex;

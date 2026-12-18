@@ -41,7 +41,10 @@ class DeviceLister : public ml::IDeviceLister
 public:
     DeviceLister(vlc_object_t* parent);
 
+    void setDiscoveryDeferred( bool defer );
+
 private:
+    bool startDiscovery(); // requires m_mutex
     /*
      * Only used by the media library through the IDeviceLister interface, so
      * it's fine to keep those private for the implementation
@@ -68,8 +71,9 @@ private:
 
 private:
     vlc_object_t* m_parent;
-    ml::IDeviceListerCb* m_cb;
+    ml::IDeviceListerCb* m_cb = nullptr;
     vlc::threads::mutex m_mutex;
+    bool m_discoveryDeferred = false; // protected by m_mutex
     struct MediaSource
     {
         MediaSource( vlc_media_source_t* );

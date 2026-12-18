@@ -419,6 +419,13 @@ void MediaLib::reload()
     });
 }
 
+void MediaLib::startNetworkDiscovery()
+{
+    runOnMLThread(this, [](vlc_medialibrary_t* ml) {
+        vlc_ml_defer_network_discovery(ml, false);
+    });
+}
+
 void MediaLib::mlInputItem(const QVector<MLItemId>& itemIdVector, QJSValue callback)
 {
     if (!callback.isCallable()) // invalid argument

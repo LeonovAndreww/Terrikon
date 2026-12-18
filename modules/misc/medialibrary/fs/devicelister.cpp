@@ -46,10 +46,35 @@ void DeviceLister::refresh()
      */
 }
 
+void DeviceLister::setDiscoveryDeferred( bool defer )
+{
+    vlc::threads::mutex_locker lock( m_mutex );
+
+    // Deferral is only for startup, not for stopping an active scan.
+    if ( m_discoveryDeferred == defer || ( defer && m_cb != nullptr ) )
+        return;
+
+    m_discoveryDeferred = defer;
+    if ( !defer && m_cb != nullptr )
+        startDiscovery();
+}
+
 bool DeviceLister::start( ml::IDeviceListerCb* cb )
 {
     vlc::threads::mutex_locker lock( m_mutex );
 
+    m_cb = cb;
+    // Keep the factory registered; it will receive the normal device
+    // callbacks once discovery is allowed.
+    if ( m_discoveryDeferred || startDiscovery() )
+        return true;
+
+    m_cb = nullptr;
+    return false;
+}
+
+bool DeviceLister::startDiscovery()
+{
     auto provider = vlc_media_source_provider_Get( vlc_object_instance( m_parent ) );
 
     using SourceMetaPtr = std::unique_ptr<vlc_media_source_meta_list_t,
@@ -62,8 +87,6 @@ bool DeviceLister::start( ml::IDeviceListerCb* cb )
 
     if (providerList.get() == nullptr)
         return false;
-
-    m_cb = cb;
 
     auto nbProviders = vlc_media_source_meta_list_Count( providerList.get() );
 

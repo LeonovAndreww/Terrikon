@@ -669,6 +669,10 @@ enum vlc_ml_control
     VLC_ML_PLAYLIST_SET_FAVORITE, /**< arg1: playlist id; arg2: bool; can fail */
 
     VLC_ML_CLEAR_HISTORY_BY_MEDIA_TYPE, /**< arg1: vlc_ml_media_type_t (audio or video); can fail */
+
+    /* Defer LAN discovery before starting the media library, or allow it
+     * when the user opens the network browser. The preference still applies. */
+    VLC_ML_DEFER_NETWORK_DISCOVERY, /**< arg1: int (boolean) */
 };
 
 /**
@@ -1069,6 +1073,11 @@ static inline int vlc_ml_is_indexed( vlc_medialibrary_t* p_ml,
                                      const char* psz_mrl, bool* p_res )
 {
     return vlc_ml_control( p_ml, VLC_ML_IS_INDEXED, psz_mrl, p_res );
+}
+
+static inline int vlc_ml_defer_network_discovery( vlc_medialibrary_t* p_ml, bool defer )
+{
+    return vlc_ml_control( p_ml, VLC_ML_DEFER_NETWORK_DISCOVERY, (int)defer );
 }
 
 static inline int vlc_ml_reload_folder( vlc_medialibrary_t* p_ml, const char* psz_mrl )

@@ -516,8 +516,9 @@ MediaLibrary* MediaLibrary::create( vlc_medialibrary_module_t* vlc_ml )
     auto dbPath = mlDir + "ml.db";
     auto mlFolderPath = mlDir + "mlstorage/";
     medialibrary::SetupConfig cfg;
-    cfg.deviceListers = { { "smb://", std::make_shared<vlc::medialibrary::DeviceLister>(
-                                           VLC_OBJECT(vlc_ml) ) } };
+    auto deviceLister = std::make_shared<vlc::medialibrary::DeviceLister>(
+                            VLC_OBJECT( vlc_ml ) );
+    cfg.deviceListers = { { "smb://", deviceLister } };
     cfg.fsFactories = {
         std::make_shared<vlc::medialibrary::SDFileSystemFactory>(
                                     VLC_OBJECT( vlc_ml ), "file://"),
@@ -538,12 +539,14 @@ MediaLibrary* MediaLibrary::create( vlc_medialibrary_module_t* vlc_ml )
     if ( !ml )
         return nullptr;
 
-    return new MediaLibrary( vlc_ml, ml );
+    return new MediaLibrary( vlc_ml, ml, std::move( deviceLister ) );
 }
 
 MediaLibrary::MediaLibrary( vlc_medialibrary_module_t* vlc_ml,
-                            medialibrary::IMediaLibrary* ml )
+                            medialibrary::IMediaLibrary* ml,
+                            std::shared_ptr<vlc::medialibrary::DeviceLister> deviceLister )
     : m_vlc_ml( vlc_ml )
+    , m_deviceLister( std::move( deviceLister ) )
     , m_ml( ml )
 {
 }
@@ -658,6 +661,9 @@ int MediaLibrary::Control( int query, va_list args )
 
     switch ( query )
     {
+        case VLC_ML_DEFER_NETWORK_DISCOVERY:
+            m_deviceLister->setDiscoveryDeferred( va_arg( args, int ) != 0 );
+            break;
         case VLC_ML_ADD_FOLDER:
         case VLC_ML_REMOVE_FOLDER:
         case VLC_ML_BAN_FOLDER:
