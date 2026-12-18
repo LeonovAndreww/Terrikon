@@ -30,6 +30,7 @@
 #include <QVariant>
 #include <QVector>
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include "smart_clip.hpp"
@@ -159,7 +160,9 @@ public:
         QVariantMap params; /* what a fallback planned with */
         QString error;
     };
-    static Plan plan(const QVariantMap &params, const QString &passLogPrefix);
+    /* "cancelled" stops reading the subtitles of a plan no longer wanted */
+    static Plan plan(const QVariantMap &params, const QString &passLogPrefix,
+                     std::shared_ptr<std::atomic_bool> cancelled = {});
     QString publish();
 
 signals:
@@ -193,6 +196,7 @@ private:
     QTimer m_smartPoll;
     bool m_starting = false;      /* the plan is being made */
     quint64 m_starts = 0;
+    std::shared_ptr<std::atomic_bool> m_planCancelled; /* of the plan being made */
     mutable QHash<QString, qint64> m_sourceSizes;
     int m_sourceRevision = 0;
     bool m_measureWaiting = false; /* measure() waits for the source size */

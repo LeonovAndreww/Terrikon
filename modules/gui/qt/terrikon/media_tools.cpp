@@ -54,6 +54,9 @@
 #include <QTextStream>
 #include "waveform_peaks.hpp"
 #include <QUrl>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #ifndef _WIN32
 # include <sys/resource.h>
@@ -235,9 +238,18 @@ static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
     return fits.value_or(false);
 }
 
-/* The codec of each subtitle track, in order; nullopt when ffprobe
- * cannot tell (not the same as a file without subtitles) */
-static std::optional<QStringList> subtitleCodecs(const QString &input)
+struct SubtitleTrack
+{
+    QString codec;
+    QString language;
+    QString title;
+    bool forced = false;
+    bool isDefault = false;
+};
+
+/* Each subtitle track, in order; nullopt when ffprobe cannot tell (not
+ * the same as a file without subtitles) */
+static std::optional<QVector<SubtitleTrack>> subtitleTracks(const QString &input)
 {
     const QString ffprobe = findTool(QStringLiteral("ffprobe"));
     if (ffprobe.isEmpty())
@@ -245,8 +257,10 @@ static std::optional<QStringList> subtitleCodecs(const QString &input)
     QProcess process;
     process.start(ffprobe, { QStringLiteral("-v"), QStringLiteral("error"),
                              QStringLiteral("-select_streams"), QStringLiteral("s"),
-                             QStringLiteral("-show_entries"), QStringLiteral("stream=codec_name"),
-                             QStringLiteral("-of"), QStringLiteral("csv=p=0"), input });
+                             QStringLiteral("-show_entries"),
+                             QStringLiteral("stream=codec_name:stream_tags=language,title"
+                                            ":stream_disposition=forced,default"),
+                             QStringLiteral("-of"), QStringLiteral("json"), input });
     if (!process.waitForFinished(4000))
     {
         process.kill();
@@ -255,11 +269,22 @@ static std::optional<QStringList> subtitleCodecs(const QString &input)
     }
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
         return std::nullopt;
-    QStringList codecs;
-    for (const QString &line : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
-        if (const QString codec = line.trimmed(); !codec.isEmpty())
-            codecs << codec;
-    return codecs;
+    const QJsonDocument doc = QJsonDocument::fromJson(process.readAllStandardOutput());
+    if (!doc.isObject())
+        return std::nullopt;
+    QVector<SubtitleTrack> tracks;
+    for (const QJsonValue &value : doc.object().value(QStringLiteral("streams")).toArray())
+    {
+        const QJsonObject stream = value.toObject();
+        const QJsonObject tags = stream.value(QStringLiteral("tags")).toObject();
+        const QJsonObject disposition = stream.value(QStringLiteral("disposition")).toObject();
+        tracks.push_back({ stream.value(QStringLiteral("codec_name")).toString(),
+                           tags.value(QStringLiteral("language")).toString(),
+                           tags.value(QStringLiteral("title")).toString(),
+                           disposition.value(QStringLiteral("forced")).toInt() != 0,
+                           disposition.value(QStringLiteral("default")).toInt() != 0 });
+    }
+    return tracks;
 }
 
 static bool isTextSubtitle(const QString &codec)
@@ -362,20 +387,21 @@ struct ClipSubtitles
  * lets the last one lengthen the clip. Picture subtitles cannot be cut
  * this way and are left out. Reads the file up to the end of the range. */
 static ClipSubtitles prepareClipSubtitles(const QString &input, double start, double end,
-                                          bool mp4, const QDir &stage, int firstInput)
+                                          bool mp4, const QDir &stage, int firstInput,
+                                          const std::atomic_bool *cancelled)
 {
     ClipSubtitles result;
-    const auto codecs = subtitleCodecs(input);
-    if (!codecs)
+    const auto tracks = subtitleTracks(input);
+    if (!tracks)
     {
         result.note = qtr("The subtitles could not be read and were left out.");
         return result;
     }
     QList<int> text;
     int pictures = 0;
-    for (int i = 0; i < codecs->size(); ++i)
+    for (int i = 0; i < tracks->size(); ++i)
     {
-        if (isTextSubtitle(codecs->at(i)))
+        if (isTextSubtitle(tracks->at(i).codec))
             text << i;
         else
             ++pictures;
@@ -396,25 +422,49 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
     QProcess process;
     process.setStandardOutputFile(QProcess::nullDevice());
     process.start(findTool(QStringLiteral("ffmpeg")), args);
-    /* The whole range has to be read: long for the end of a film on a slow disk */
-    if (!process.waitForFinished(180000) || process.exitStatus() != QProcess::NormalExit
-            || process.exitCode() != 0)
+    /* The whole range has to be read: long for the end of a film on a slow
+     * disk. A cancelled export stops it at once. */
+    QElapsedTimer reading;
+    reading.start();
+    bool done = false;
+    while (!(done = process.waitForFinished(200)) && process.state() != QProcess::NotRunning
+           && reading.elapsed() < 180000 && !(cancelled && *cancelled))
+        ;
+    if (!done || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
     {
         process.kill();
         process.waitForFinished(1000);
-        result.note = qtr("The subtitles could not be read and were left out.");
+        if (!(cancelled && *cancelled))
+            result.note = qtr("The subtitles could not be read and were left out.");
         return result;
     }
     for (const int track : text)
     {
+        /* A track with nothing said in the range is left out: ffmpeg
+         * refuses an empty SRT file, and the whole clip with it */
+        const auto cues = clipCues(readSrt(stage.filePath(QStringLiteral("subtitles-%1.srt").arg(track))),
+                                   start, end);
         const QString clipped = stage.filePath(QStringLiteral("subtitles-%1-clip.srt").arg(track));
-        if (!writeSrt(clipped, clipCues(readSrt(stage.filePath(QStringLiteral("subtitles-%1.srt").arg(track))),
-                                        start, end)))
+        if (cues.isEmpty() || !writeSrt(clipped, cues))
             continue;
         const qsizetype kept = result.inputs.size() / 2;
+        const SubtitleTrack &source = tracks->at(track);
         result.maps << QStringLiteral("-map") << QStringLiteral("%1:s:0").arg(firstInput + kept)
                     << QStringLiteral("-c:s:%1").arg(kept)
-                    << (mp4 ? QStringLiteral("mov_text") : QStringLiteral("srt"));
+                    << (mp4 ? QStringLiteral("mov_text") : QStringLiteral("srt"))
+                    /* The new input has none of the track's own tags */
+                    << QStringLiteral("-metadata:s:s:%1").arg(kept)
+                    << QStringLiteral("language=%1").arg(source.language.isEmpty() ? QStringLiteral("und")
+                                                                                   : source.language)
+                    << QStringLiteral("-metadata:s:s:%1").arg(kept)
+                    << QStringLiteral("title=%1").arg(source.title);
+        QStringList disposition;
+        if (source.isDefault)
+            disposition << QStringLiteral("default");
+        if (source.forced)
+            disposition << QStringLiteral("forced");
+        result.maps << QStringLiteral("-disposition:s:%1").arg(kept)
+                    << (disposition.isEmpty() ? QStringLiteral("0") : disposition.join(QLatin1Char('+')));
         result.inputs << QStringLiteral("-i") << clipped;
     }
     return result;
@@ -596,7 +646,8 @@ static bool validClipRange(double start, double end)
         && start >= 0. && end > start && end <= 1e11;
 }
 
-ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &passLogPrefix)
+ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &passLogPrefix,
+                                       std::shared_ptr<std::atomic_bool> cancelled)
 {
     Plan p;
 
@@ -920,7 +971,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     if (!vertical && !sizeLimited && p.staging)
     {
         subtitles = prepareClipSubtitles(input, start, end, extension == QLatin1String("mp4"),
-                                         QDir(p.staging->path()), 1);
+                                         QDir(p.staging->path()), 1, cancelled.get());
         p.note = subtitles.note;
     }
 
@@ -1004,7 +1055,8 @@ bool ClipExporter::start(const QVariantMap &params)
      * interface thread */
     const quint64 start = ++m_starts;
     const QString prefix = m_tmp->filePath(QStringLiteral("x264"));
-    offThread(this, [planned, prefix] { return plan(planned, prefix); },
+    m_planCancelled = std::make_shared<std::atomic_bool>(false);
+    offThread(this, [planned, prefix, cancelled = m_planCancelled] { return plan(planned, prefix, cancelled); },
               [this, start](const Plan &p) {
         if (start != m_starts)
             return;
@@ -1085,8 +1137,9 @@ void ClipExporter::startFallback()
     m_starting = true;
     const quint64 start = ++m_starts;
     const QString prefix = m_tmp ? m_tmp->filePath(QStringLiteral("x264")) : QString();
-    offThread(this, [params, prefix, reencode, reencoded, atKeyframe]() mutable {
-        Plan p = plan(params, prefix);
+    m_planCancelled = std::make_shared<std::atomic_bool>(false);
+    offThread(this, [params, prefix, reencode, reencoded, atKeyframe, cancelled = m_planCancelled]() mutable {
+        Plan p = plan(params, prefix, cancelled);
         const auto noted = [](const QString &what, const QString &more) {
             return more.isEmpty() ? what : what + QLatin1Char(' ') + more;
         };
@@ -1096,7 +1149,7 @@ void ClipExporter::startFallback()
         if (!p.error.isEmpty() && !reencode)
         {
             params.insert(QStringLiteral("preset"), QStringLiteral("quality"));
-            Plan again = plan(params, prefix);
+            Plan again = plan(params, prefix, cancelled);
             if (again.error.isEmpty())
             {
                 p = again;
@@ -1429,6 +1482,8 @@ void ClipExporter::cancel()
     if (m_starting)
     {
         ++m_starts; /* its plan will be dropped */
+        if (m_planCancelled)
+            *m_planCancelled = true;
         m_starting = false;
         m_tmp.reset();
         emit runningChanged();

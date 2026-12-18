@@ -314,6 +314,25 @@ def main(runner, workspace):
                                        for a, b in zip(spans, expected)), (name, spans)
         length = float(probe(output, "-show_format")["format"]["duration"])
         assert length < 1.95 + early + 0.1, (name, length)
+    # A track with nothing said in the range is left out, not the clip;
+    # the one kept still has its language, title and forced flag
+    two_tracks = workspace / "two subtitle tracks.mkv"
+    early_only = workspace / "early.srt"
+    early_only.write_text("1\n00:00:00,100 --> 00:00:00,600\nOnly at the start\n", encoding="utf-8")
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:d=5", "-i", str(early_only), "-i", str(cues),
+           "-map", "0:v", "-map", "1:s", "-map", "2:s", "-c:v", "mpeg4", "-g", "25", "-c:s", "srt",
+           "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=jpn",
+           "-metadata:s:s:1", "title=Signs", "-disposition:s:1", "forced", "-y", str(two_tracks))
+    for name in ("one-track.mkv", "one-track.mp4"):
+        output, reply = export(runner, workspace, two_tracks, name, 1.05, 3)
+        assert reply["ok"], (name, reply)
+        streams = probe(output, "-select_streams", "s", "-show_streams")["streams"]
+        assert len(streams) == 1, (name, streams)
+        tags = {k.lower(): v for k, v in streams[0].get("tags", {}).items()}
+        assert tags.get("language") == "jpn", (name, streams[0])
+        assert streams[0]["disposition"]["forced"] == 1, (name, streams[0])
+        if name.endswith(".mkv"):
+            assert tags.get("title") == "Signs", (name, streams[0])
     _, exact = export(runner, workspace, closed, "exact-note.mp4", seconds(1.2), seconds(2.4))
     assert exact["ok"] and exact["note"] == "", exact
     _, fallback = export(runner, workspace, workspace / "mixed.mkv", "fallback.mkv", 0, 2,
@@ -325,7 +344,7 @@ def main(runner, workspace):
     _, cancelled = export(runner, workspace, slow, "cancelled.mp4", seconds(.3), 7, cancel=True)
     assert not cancelled["ok"] and cancelled["cancelledWhileWorking"] and cancelled["heartbeats"] > 3, cancelled
     assert cancelled["error"] == "Cancelled.", cancelled
-    print("Keyframe and re-encode fallbacks with their note and subtitles, full re-encode and mid-work cancellation: passed")
+    print("Keyframe and re-encode fallbacks with their note and subtitles (an empty track left out, tags kept), full re-encode and mid-work cancellation: passed")
 
 
 if __name__ == "__main__":
