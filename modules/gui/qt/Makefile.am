@@ -36,7 +36,7 @@ include ../../common.am
 # Generate vlc_modules_list for Qt plugins
 include ../../modulelist.mk
 
-SUFFIXES += .ui .h .hpp .moc.cpp .qml .js .mjs .moc
+SUFFIXES += .ui .h .hpp .moc.cpp .moc.cpp.json .qml .js .mjs .moc
 TEST_EXTENSIONS = .qml
 EXTRA_DIST = qt6.pro qtest.pro quicktest.pro scripts
 vlc_qt_libs = $(QT_LIBS)
@@ -458,21 +458,26 @@ moc_verbose_ = $(moc_verbose__$(AM_DEFAULT_VERBOSITY))
 moc_verbose_0 = @echo "  MOC     " $@;
 moc_verbose__0 = $(moc_verbose_0)
 
-MOC_EXTRA_ARGS =
-if HAVE_QMLTYPEREGISTRAR
-if HAVE_QMLCACHEGEN
-MOC_EXTRA_ARGS += --output-json
-endif
-endif
-
 .hpp.moc.cpp:
-	$(moc_verbose)$(MOC) $(MOC_CPPFLAGS) -o $@ $< $(MOC_EXTRA_ARGS)
+	$(moc_verbose)$(MOC) $(MOC_CPPFLAGS) -o $@ $<
 
 .cpp.moc:
-	$(moc_verbose)$(MOC) $(MOC_CPPFLAGS) -o $@ $< $(MOC_EXTRA_ARGS)
+	$(moc_verbose)$(MOC) $(MOC_CPPFLAGS) -o $@ $<
+
+# An existing moc.cpp does not imply that its JSON was generated. Keep
+# the two outputs independent so Make can rebuild either in parallel.
+.hpp.moc.cpp.json:
+	$(AM_V_at)$(MKDIR_P) "$(@D)"
+	$(moc_verbose)set -e; \
+	tmp="$@.tmp"; \
+	trap 'rm -f "$$tmp" "$$tmp.json"' 0; \
+	rm -f "$$tmp.json"; \
+	$(MOC) $(MOC_CPPFLAGS) --output-json -o "$$tmp" "$<"; \
+	mv -f "$$tmp.json" "$@"
 
 # These MOC files depend on the configure settings:
 dialogs/dialogs_provider.moc.cpp dialogs/vlm/vlm.moc.cpp: $(top_builddir)/config.h
+dialogs/dialogs_provider.moc.cpp.json dialogs/vlm/vlm.moc.cpp.json: $(top_builddir)/config.h
 
 nodist_libqt_plugin_la_SOURCES = \
 	$(terrikon_media_moc_sources) \
@@ -632,12 +637,6 @@ nodist_libqt_plugin_la_SOURCES = \
 	widgets/native/backdropblenditem.moc.cpp \
 	widgets/native/roundedcornermask.moc.cpp \
 	widgets/native/fadingedgemask.moc.cpp
-
-if HAVE_QMLTYPEREGISTRAR
-if HAVE_QMLCACHEGEN
-CLEANFILES += $(nodist_libqt_plugin_la_SOURCES:.moc.cpp=.moc.cpp.json)
-endif
-endif
 
 nodist_libqt_plugin_la_SOURCES += \
 	dialogs/extended/ui_equalizer.h \
@@ -1778,8 +1777,16 @@ $(QML_RULES_DEPS): Makefile
 	$(AM_V_at){ \
 	  echo '$(@D)/qmldir.qrc: $(@D)/qmldir'; \
 	  echo '$(@D)/res.qrc $(@D)/qmldir: $(@D)/qml_modules.stamp $(QML_QMLTYPES_DEP)'; \
-	  echo '$(@D)/metatypes.moc.json: $(@D)/metatypes.stamp'; \
-	  echo '$(@D)/plugins.qmltypes: $(@D)/qmltypes.stamp'; \
+	  if [ -n "$(QML_QMLTYPES_DEP)" ]; then \
+	    files=; \
+	    for f in $(nodist_libqt_plugin_la_SOURCES); do \
+	      case "$$f" in $(@D)/*.moc.cpp) files="$$files $$f.json" ;; esac; \
+	    done; \
+	    echo '$(@D)/metatypes.stamp: $(@D)/qml.deps'"$$files"; \
+	    echo '$(@D)/metatypes.moc.json: $(@D)/metatypes.stamp'; \
+	    echo '$(@D)/plugins.qmltypes: $(@D)/qmltypes.stamp'; \
+	    echo "CLEANFILES +=$$files"; \
+	  fi; \
 	  echo '$(@D)/qmlcachegen.rsp: $$(builddir)/$(@D)/res.qrc'; \
 	  echo '$(@D)/qmlcache_loader.cpp: $(@D)/qmlcachegen.rsp'; \
 	  echo '$(@D)/qmlassets.cpp: $$(builddir)/$(@D)/qmldir.qrc $$(builddir)/$(@D)/res.qrc'; \
@@ -1871,17 +1878,18 @@ BUILT_SOURCES += $(QML_SYMLINK_FILE_DEPS)
 # qmldir must remain because `qmlcachegen` needs it:
 .PRECIOUS: $(libqt_plugin_la_QML_MODULES:=/qmldir)
 
+if HAVE_QMLTYPEREGISTRAR
+if HAVE_QMLCACHEGEN
+
 # The metatypes and qmltypes files are only rewritten when their content
 # changes, so that a change in one module does not trigger a rebuild of
 # every other modules
 QT_METATYPES = $(libqt_plugin_la_QML_MODULES:=/metatypes.moc.json)
 QT_METATYPES_STAMPS = $(libqt_plugin_la_QML_MODULES:=/metatypes.stamp)
-$(QT_METATYPES_STAMPS): $(nodist_libqt_plugin_la_SOURCES)
+$(QT_METATYPES_STAMPS):
 	$(AM_V_GEN)files=; \
-	for f in $(nodist_libqt_plugin_la_SOURCES); do \
-	    case "$$f" in \
-	        $(@D)/*.moc.cpp) files="$$files $$f.json" ;; \
-	    esac; \
+	for f in $^; do \
+	    case "$$f" in *.moc.cpp.json) files="$$files $$f" ;; esac; \
 	done; \
 	if [ -n "$$files" ]; then \
 	    $(MOC) --collect-json -o $(@D)/metatypes.moc.json.tmp $$files; \
@@ -1903,9 +1911,6 @@ CLEANFILES += $(QT_METATYPES_STAMPS)
 
 # FIXME: It does not seem qmake is able to query the path for metatypes
 QT_METATYPES_DIR = $(QT_ARCHDATA_DIRECTORY)/metatypes
-
-if HAVE_QMLTYPEREGISTRAR
-if HAVE_QMLCACHEGEN
 
 qmltyperegistrar_verbose = $(qmltyperegistrar_verbose_$(V))
 qmltyperegistrar_verbose_ = $(qmltyperegistrar_verbose__$(AM_DEFAULT_VERBOSITY))
