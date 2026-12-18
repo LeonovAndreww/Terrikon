@@ -23,6 +23,7 @@
 #include "video_window_handler.hpp"
 #include <QWidget>
 #include <QAbstractNativeEventFilter>
+#include <atomic>
 #include <memory>
 
 class WinTaskbarWidget;
@@ -35,9 +36,14 @@ class Win7NativeEventFilter : public QObject, public QAbstractNativeEventFilter 
 public:
     Win7NativeEventFilter( QObject* parent = nullptr );
 
-    bool nativeEventFilter(const QByteArray &, void *message, qintptr* /* result */);
+    bool nativeEventFilter(const QByteArray &, void *message, qintptr *) override;
+    void setInterface(HWND window) { m_interface = window; }
 signals:
     void windowStyleChanged();
+    void compositionChanged();
+
+private:
+    HWND m_interface = nullptr;
 };
 
 class CompositorWin7 : public CompositorVideo
@@ -76,13 +82,28 @@ private slots:
     void onSurfaceSizeChanged(const QSizeF& size) override;
 
 private:
+    void updateComposition();
+    bool reparentVideo(QWindow *);
+    void updateVideoVisibility();
+    bool forwardVideoMouseEvent(QEvent *);
+
     QWidget* m_videoWidget = nullptr;
-    QWidget* m_stable = nullptr;
+    bool m_allowChildVideo = true;
+    std::atomic_bool m_nativeChild {false}; // read by setupVoutWindow()
+    bool m_videoEnabled = false;
+    bool m_clipChildrenAdded = false;
+    QRect m_nativeRect;
+    QRect m_behindRect;
+    bool m_forwardingMouse = false;
     std::unique_ptr<QQuickView> m_qmlView;
+    std::unique_ptr<QQuickView> m_deferredView;
+    // Destroy the video child before either of its possible QWindow parents.
+    std::unique_ptr<QWindow> m_stable;
     std::unique_ptr<Win7NativeEventFilter> m_nativeEventFilter;
 
     HWND m_qmlWindowHWND = nullptr;
     HWND m_videoWindowHWND = nullptr;
+    HWND m_stableHWND = nullptr;
 
     std::optional<QSize> m_pendingSize;
     std::optional<QPoint> m_pendingPosition;

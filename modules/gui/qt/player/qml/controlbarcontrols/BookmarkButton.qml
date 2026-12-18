@@ -53,6 +53,7 @@ Widgets.IconToolButton {
 
     T.Popup {
         id: popup
+        popupType: MainCtx.nativeVideoChild && MainCtx.hasEmbededVideo ? T.Popup.Window : T.Popup.Item
 
         parent: root
         x: 0

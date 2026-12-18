@@ -32,6 +32,7 @@ import VLC.Widgets as Widgets
 // instead of the tracks.
 T.Popup {
     id: root
+    popupType: MainCtx.nativeVideoChild && MainCtx.hasEmbededVideo ? T.Popup.Window : T.Popup.Item
 
     property bool settingsOnly: false
 

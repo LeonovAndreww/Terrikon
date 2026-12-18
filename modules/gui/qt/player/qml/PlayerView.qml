@@ -58,9 +58,10 @@ FocusScope {
 
     // Private
 
-    property bool _controlsUnderVideo: (MainCtx.pinVideoControls
-                                        &&
-                                        (MainCtx.intfMainWindow.visibility !== Window.FullScreen))
+    readonly property bool _nativeVideo: MainCtx.nativeVideoChild && MainCtx.hasEmbededVideo
+    property bool _controlsUnderVideo: _nativeVideo ||
+                                       (MainCtx.pinVideoControls &&
+                                        MainCtx.intfMainWindow.visibility !== Window.FullScreen)
 
     property bool _keyPressed: false
 
@@ -307,6 +308,7 @@ FocusScope {
     // VLC's own visualizations
     T.Popup {
         id: visPanel
+        popupType: MainCtx.nativeVideoChild && MainCtx.hasEmbededVideo ? T.Popup.Window : T.Popup.Item
 
         width: VLCStyle.dp(360, VLCStyle.scale)
         height: implicitContentHeight + topPadding + bottomPadding
@@ -608,7 +610,8 @@ FocusScope {
 
         anchors {
             left: parent.left
-            right: parent.right
+            right: rootPlayer._nativeVideo && playlistpopup.active && playlistpopup.visible
+                   ? playlistpopup.left : parent.right
             top: (MainCtx.hasEmbededVideo && rootPlayer._controlsUnderVideo) ? topBar.bottom : parent.top
             bottom: (MainCtx.hasEmbededVideo && rootPlayer._controlsUnderVideo) ? controlBar.top : parent.bottom
         }
@@ -687,7 +690,7 @@ FocusScope {
                 // the ring takes the video cut to a circle, made smaller to
                 // fit in it, on the background chosen
                 readonly property bool _visOn: Visualizer.style !== 0
-                readonly property bool _ring: _visOn && Visualizer.style === 1
+                readonly property bool _ring: !rootPlayer._nativeVideo && _visOn && Visualizer.style === 1
                 property size _videoSize: TerrikonActions.videoSize()
                 readonly property real _aspect: _videoSize.width > 0 && _videoSize.height > 0
                                                 ? _videoSize.width / _videoSize.height : 16 / 9
@@ -2080,7 +2083,7 @@ FocusScope {
 
         // NOTE: With pinned controls, the top controls are hidden when switching to
         //       fullScreen. Except when resume is visible
-        visible: topBarFade.fadeVisible && (!MainCtx.pinVideoControls
+        visible: topBarFade.fadeVisible && (rootPlayer._nativeVideo || !MainCtx.pinVideoControls
                   || MainCtx.intfMainWindow.visibility !== Window.FullScreen || resumeVisible)
         opacity: topBarFade.fadeOpacity
 

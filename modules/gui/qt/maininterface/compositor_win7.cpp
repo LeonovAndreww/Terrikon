@@ -18,7 +18,10 @@
 #include "compositor_win7.hpp"
 
 #include <QApplication>
-#include <QLibrary>
+#include <QMouseEvent>
+#include <QWheelEvent>
+#include <QScopedValueRollback>
+#include <QtMath>
 
 #include "mainctx_win32.hpp"
 #include "mainui.hpp"
@@ -29,14 +32,27 @@
 
 using namespace vlc;
 
+namespace {
+bool desktopCompositionEnabled()
+{
+    BOOL enabled = FALSE;
+    return SUCCEEDED(DwmIsCompositionEnabled(&enabled)) && enabled;
+}
+}
+
 int CompositorWin7::windowEnable(const vlc_window_cfg_t *)
 {
+    m_videoEnabled = true;
     commonWindowEnable();
+    updateComposition();
+    updateVideoVisibility();
     return VLC_SUCCESS;
 }
 
 void CompositorWin7::windowDisable()
 {
+    m_videoEnabled = false;
+    updateVideoVisibility();
     commonWindowDisable();
 }
 
@@ -58,6 +74,7 @@ bool CompositorWin7::init()
             return false;
     }
 
+    m_allowChildVideo = var_InheritBool(m_intf, "qt-win7-child-video");
     return true;
 }
 
@@ -65,27 +82,20 @@ bool CompositorWin7::makeMainInterface(MainCtx* mainCtx, std::function<void (QQu
 {
     m_mainCtx = mainCtx;
 
-    /*
-     * m_stable is not attached to the main interface because dialogs are attached to the mainCtx
-     * and showing them would raise the video widget above the interface
-     */
+    // Keep the composited video behind the transparent interface. The
+    // decoder gets the child HWND, which survives either parent choice.
     m_videoWidget = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint);
-    m_stable = new QWidget(m_videoWidget);
-    m_stable->setContextMenuPolicy( Qt::PreventContextMenu );
+    m_videoWidget->setAttribute(Qt::WA_ShowWithoutActivating);
+    QPalette palette = m_videoWidget->palette();
+    palette.setColor(QPalette::Window, Qt::black);
+    m_videoWidget->setPalette(palette);
+    m_videoWidget->setAutoFillBackground(true);
+    m_videoWindowHWND = reinterpret_cast<HWND>(m_videoWidget->winId());
 
-    QPalette plt = m_stable->palette();
-    plt.setColor( QPalette::Window, Qt::black );
-    m_stable->setPalette( plt );
-    m_stable->setAutoFillBackground(true);
-    /* Force the widget to be native so that it gets a winId() */
-    m_stable->setAttribute( Qt::WA_NativeWindow, true );
-    m_stable->setAttribute( Qt::WA_PaintOnScreen, true );
-    m_stable->setMouseTracking( true );
-    m_stable->setAttribute( Qt::WA_ShowWithoutActivating );
-    m_stable->setVisible(true);
-
-    m_videoWidget->setVisible(true);
-    m_videoWindowHWND = (HWND)m_videoWidget->winId();
+    m_stable = std::make_unique<QWindow>(m_videoWidget->windowHandle());
+    m_stable->setFlags(Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+    m_stable->installEventFilter(this);
+    m_stableHWND = reinterpret_cast<HWND>(m_stable->winId());
 
     BOOL excluseFromPeek = TRUE;
     DwmSetWindowAttribute(m_videoWindowHWND, DWMWA_EXCLUDED_FROM_PEEK, &excluseFromPeek, sizeof(excluseFromPeek));
@@ -93,7 +103,8 @@ bool CompositorWin7::makeMainInterface(MainCtx* mainCtx, std::function<void (QQu
 
     m_qmlView = std::make_unique<QQuickView>();
     m_qmlView->setResizeMode(QQuickView::SizeRootObjectToView);
-    m_qmlView->setColor(QColor(Qt::transparent));
+    m_qmlView->setColor(m_allowChildVideo && !desktopCompositionEnabled()
+                        ? QColor(Qt::black) : QColor(Qt::transparent));
 
     m_qmlView->installEventFilter(this);
     m_nativeEventFilter = std::make_unique<Win7NativeEventFilter>();
@@ -101,12 +112,20 @@ bool CompositorWin7::makeMainInterface(MainCtx* mainCtx, std::function<void (QQu
     connect(m_nativeEventFilter.get(), &Win7NativeEventFilter::windowStyleChanged,
             this, &CompositorWin7::resetVideoZOrder);
 
-    m_qmlWindowHWND = (HWND)m_qmlView->winId();
+    m_qmlWindowHWND = reinterpret_cast<HWND>(m_qmlView->winId());
+    m_nativeEventFilter->setInterface(m_qmlWindowHWND);
+    connect(m_nativeEventFilter.get(), &Win7NativeEventFilter::compositionChanged,
+            this, &CompositorWin7::updateComposition, Qt::QueuedConnection);
+    connect(m_qmlView.get(), &QQuickWindow::afterAnimating, this, [this] {
+        if (m_nativeChild)
+            updateVideoVisibility();
+    });
 
     const bool ret = commonGUICreate(m_qmlView.get(), m_qmlView.get(), CompositorVideo::CAN_SHOW_PIP);
 
     if (ret)
     {
+        updateComposition();
         if (aboutToShowQuickWindowCallback)
             aboutToShowQuickWindowCallback(m_qmlView.get());
         m_qmlView->setVisible(true);
@@ -118,6 +137,9 @@ bool CompositorWin7::makeMainInterface(MainCtx* mainCtx, std::function<void (QQu
 void CompositorWin7::destroyMainInterface()
 {
     commonIntfDestroy();
+    m_stable.reset();
+    m_stableHWND = nullptr;
+    m_deferredView.reset();
     if (m_videoWidget)
     {
         delete m_videoWidget;
@@ -127,27 +149,53 @@ void CompositorWin7::destroyMainInterface()
 
 void CompositorWin7::unloadGUI()
 {
+    if (!m_qmlView)
+        return;
+
     m_interfaceWindowHandler.reset();
-    m_qmlView.reset();
+    m_qmlView->removeEventFilter(this);
+    if (m_videoSurfaceProvider)
+        QObject::disconnect(m_videoSurfaceProvider.get(), nullptr, this, nullptr);
+    if (m_nativeEventFilter)
+    {
+        qApp->removeNativeEventFilter(m_nativeEventFilter.get());
+        m_nativeEventFilter.reset();
+    }
+    if (m_stable)
+    {
+        m_stable->removeEventFilter(this);
+        m_stable->hide();
+    }
+    m_qmlView->hide();
+
+    // The vout HWND outlives the interface on shutdown. Park the child
+    // before deleting its native parent. If that fails, keep the hidden
+    // parent alive until destroyMainInterface() can destroy both windows.
+    const bool parked = !m_nativeChild || reparentVideo(m_videoWidget->windowHandle());
+    if (parked)
+        m_qmlView.reset();
+    else
+    {
+        // Stop QML work before MainCtx and the other singletons are torn down.
+        m_qmlView->setContent(QUrl(), nullptr, nullptr);
+        m_deferredView = std::move(m_qmlView);
+    }
+    m_qmlWindowHWND = nullptr;
     commonGUIDestroy();
 }
 
 bool CompositorWin7::setupVoutWindow(vlc_window_t *p_wnd, VoutDestroyCb destroyCb)
 {
-    if (m_wnd)
+    // Called under the Qt interface lock on a vout thread. Do not call
+    // QWindow methods here; the GUI thread owns all HWND changes.
+    if (m_wnd || !m_stableHWND)
         return false;
-
-    BOOL isCompositionEnabled;
-    HRESULT hr = DwmIsCompositionEnabled(&isCompositionEnabled);
-
-    //composition is disabled, video can't be seen through the interface,
-    //so we fallback to a separate window.
-    if (FAILED(hr) || !isCompositionEnabled)
-        return false;
+    if (!desktopCompositionEnabled() && !m_nativeChild.load(std::memory_order_relaxed))
+        return false; // opt-out, or couldn't attach a native child yet
 
     commonSetupVoutWindow(p_wnd, destroyCb);
     p_wnd->type = VLC_WINDOW_TYPE_HWND;
-    p_wnd->handle.hwnd = (HWND)m_stable->winId();
+    p_wnd->handle.hwnd = m_stableHWND;
     p_wnd->display.x11 = nullptr;
     return true;
 }
@@ -167,76 +215,222 @@ QQuickItem * CompositorWin7::activeFocusItem() const /* override */
     return m_qmlView->activeFocusItem();
 }
 
-bool CompositorWin7::eventFilter(QObject*, QEvent* ev)
+bool CompositorWin7::eventFilter(QObject *watched, QEvent *ev)
 {
     if (!m_videoWidget || !m_qmlView)
         return false;
+
+    if (watched == m_stable.get())
+        return m_nativeChild && forwardVideoMouseEvent(ev);
 
     switch (ev->type())
     {
     case QEvent::Move:
     case QEvent::Resize:
     case QEvent::ApplicationStateChange:
-        m_videoWidget->setGeometry(m_qmlView->geometry());
-        resetVideoZOrder();
-        break;
-    case QEvent::WindowStateChange:
-        if (m_qmlView->windowStates() & Qt::WindowMinimized)
-            m_videoWidget->hide();
-        else
+        if (!m_nativeChild)
         {
-            m_videoWidget->setVisible(true);
             m_videoWidget->setGeometry(m_qmlView->geometry());
             resetVideoZOrder();
         }
         break;
-
+    case QEvent::WindowStateChange:
+    case QEvent::Show:
+    case QEvent::Hide:
+        updateVideoVisibility();
+        break;
     case QEvent::FocusIn:
         resetVideoZOrder();
-        break;
-    case QEvent::Show:
-        m_videoWidget->setVisible(true);
-        resetVideoZOrder();
-        break;
-    case QEvent::Hide:
-        m_videoWidget->hide();
         break;
     default:
         break;
     }
-
     return false;
+}
+
+bool CompositorWin7::reparentVideo(QWindow *parent)
+{
+    if (!m_stable || !parent || !m_stableHWND)
+        return false;
+
+    auto *oldParent = m_stable->parent();
+    const HWND target = reinterpret_cast<HWND>(parent->winId());
+    if (GetAncestor(m_stableHWND, GA_PARENT) == target)
+        return true;
+
+    // Both sides are native windows of the Windows QPA on the GUI thread.
+    // Switching between two existing parents uses SetParent, not destroy().
+    m_stable->setParent(parent);
+    if (GetAncestor(m_stableHWND, GA_PARENT) == target)
+        return true;
+
+    m_stable->setParent(oldParent);
+    msg_Warn(m_intf, "cannot reparent the embedded video window");
+    return false;
+}
+
+void CompositorWin7::updateComposition()
+{
+    if (!m_qmlView || !m_mainCtx || !m_stable)
+        return;
+
+    const bool native = m_allowChildVideo && !desktopCompositionEnabled();
+    if (native == m_nativeChild)
+        return;
+
+    m_stable->hide();
+    QWindow *parent = native ? m_qmlView.get() : m_videoWidget->windowHandle();
+    if (!reparentVideo(parent))
+    {
+        updateVideoVisibility();
+        return;
+    }
+
+    m_nativeChild = native;
+    msg_Dbg(m_intf, "Win7 video embedding: %s", native ? "native child" : "DWM");
+    m_nativeRect = {};
+    m_qmlView->setColor(native ? QColor(Qt::black) : QColor(Qt::transparent));
+    const LONG_PTR style = GetWindowLongPtrW(m_qmlWindowHWND, GWL_STYLE);
+    if (native && !(style & WS_CLIPCHILDREN))
+    {
+        SetWindowLongPtrW(m_qmlWindowHWND, GWL_STYLE, style | WS_CLIPCHILDREN);
+        m_clipChildrenAdded = true;
+    }
+    else if (!native && m_clipChildrenAdded)
+    {
+        SetWindowLongPtrW(m_qmlWindowHWND, GWL_STYLE, style & ~WS_CLIPCHILDREN);
+        m_clipChildrenAdded = false;
+    }
+
+    // If a small QML video is active, move back to the full player before
+    // exposing the native child. An HWND cannot be clipped by the PiP mask.
+    const auto surface = m_videoSurfaceProvider->videoSurface();
+    if (native && m_videoEnabled && !m_mainCtx->isPlayerView()
+     && surface && surface->isVisible())
+        m_mainCtx->setPlayerView(true);
+    m_mainCtx->setNativeVideoChild(native);
+    if (!native)
+        commitSurface();
+    updateVideoVisibility();
+}
+
+void CompositorWin7::updateVideoVisibility()
+{
+    if (!m_qmlView || !m_stable)
+        return;
+
+    const bool visible = m_qmlView->isVisible()
+                      && !(m_qmlView->windowStates() & Qt::WindowMinimized);
+    if (!m_nativeChild)
+    {
+        m_videoWidget->setVisible(visible);
+        if (visible)
+        {
+            m_videoWidget->setGeometry(m_qmlView->geometry());
+            resetVideoZOrder();
+        }
+        m_stable->setVisible(visible && m_videoEnabled);
+        return;
+    }
+
+    m_videoWidget->hide();
+    const auto surface = m_videoSurfaceProvider
+                       ? m_videoSurfaceProvider->videoSurface() : QPointer<VideoSurface>();
+    if (!visible || !m_videoEnabled || !m_mainCtx->isPlayerView() || !surface
+     || !surface->isVisible() || surface->window() != m_qmlView.get())
+    {
+        m_stable->hide();
+        return;
+    }
+
+    // QML coordinates are logical; the HWND uses physical parent-client
+    // pixels. Mapping both edges together keeps resize/DPI changes atomic.
+    const QRectF rect = surface->mapRectToScene({0, 0, surface->width(), surface->height()});
+    const qreal dpr = m_qmlView->effectiveDevicePixelRatio();
+    const int left = qRound(rect.left() * dpr);
+    const int top = qRound(rect.top() * dpr);
+    const QRect pixels(left, top, qRound(rect.right() * dpr) - left,
+                                 qRound(rect.bottom() * dpr) - top);
+    if (pixels.isEmpty())
+    {
+        m_stable->hide();
+        return;
+    }
+
+    if (pixels != m_nativeRect)
+    {
+        if (!SetWindowPos(m_stableHWND, HWND_TOP, pixels.x(), pixels.y(),
+                          pixels.width(), pixels.height(), SWP_NOACTIVATE))
+            return;
+        m_nativeRect = pixels;
+    }
+    if (!m_stable->isVisible())
+        m_stable->show();
+}
+
+bool CompositorWin7::forwardVideoMouseEvent(QEvent *event)
+{
+    // Keep the existing VideoSurface click, seek and mouse reporting paths
+    // for input delivered to the video HWND, without moving keyboard focus.
+    if (m_forwardingMouse)
+        return false;
+    QScopedValueRollback guard(m_forwardingMouse, true);
+
+    switch (event->type())
+    {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::MouseMove:
+    {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        const QPointF scene = m_qmlView->mapFromGlobal(mouse->globalPosition());
+        QMouseEvent forwarded(event->type(), scene, scene, mouse->globalPosition(),
+                              mouse->button(), mouse->buttons(), mouse->modifiers(),
+                              mouse->pointingDevice());
+        forwarded.setTimestamp(mouse->timestamp());
+        QCoreApplication::sendEvent(m_qmlView.get(), &forwarded);
+        return true;
+    }
+    case QEvent::Wheel:
+    {
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        const QPointF scene = m_qmlView->mapFromGlobal(wheel->globalPosition());
+        QWheelEvent forwarded(scene, wheel->globalPosition(), wheel->pixelDelta(),
+                              wheel->angleDelta(), wheel->buttons(), wheel->modifiers(),
+                              wheel->phase(), wheel->inverted(), wheel->source(),
+                              wheel->pointingDevice());
+        forwarded.setTimestamp(wheel->timestamp());
+        QCoreApplication::sendEvent(m_qmlView.get(), &forwarded);
+        return true;
+    }
+    default:
+        return false;
+    }
 }
 
 void CompositorWin7::commitSurface()
 {
-    if (!m_stable)
+    if (!m_stable || !m_qmlView)
         return;
-
-    if (m_pendingPosition && m_pendingSize)
+    if (m_nativeChild)
     {
-        m_stable->setGeometry(m_pendingPosition->x(), m_pendingPosition->y(),
-                              m_pendingSize->width(), m_pendingSize->height());
-        m_pendingPosition.reset();
-        m_pendingSize.reset();
+        updateVideoVisibility();
+        return;
     }
-    else
-    {
-        if (m_pendingSize)
-        {
-            m_stable->resize(*m_pendingSize);
-            m_pendingSize.reset();
-        }
-        else if (m_pendingPosition)
-        {
-            m_stable->move(*m_pendingPosition);
-            m_pendingPosition.reset();
-        }
-    }
+    if (m_pendingPosition)
+        m_behindRect.moveTopLeft(*m_pendingPosition);
+    if (m_pendingSize)
+        m_behindRect.setSize(*m_pendingSize);
+    m_pendingPosition.reset();
+    m_pendingSize.reset();
+    m_stable->setGeometry(m_behindRect);
 }
 
 void CompositorWin7::resetVideoZOrder()
 {
+    if (m_nativeChild || !m_qmlWindowHWND)
+        return;
     //Place the video wdiget right behind the interface
     HWND bottomHWND = m_qmlWindowHWND;
     HWND currentHWND = bottomHWND;
@@ -256,13 +450,17 @@ void CompositorWin7::resetVideoZOrder()
 
 void CompositorWin7::onSurfacePositionChanged(const QPointF& position)
 {
-    const QPointF point = position / m_stable->window()->devicePixelRatioF();
+    if (!m_qmlView)
+        return;
+    const QPointF point = position / m_qmlView->effectiveDevicePixelRatio();
     m_pendingPosition = QPoint{static_cast<int>(point.x()), static_cast<int>(point.y())};
 }
 
 void CompositorWin7::onSurfaceSizeChanged(const QSizeF& size)
 {
-    const QSizeF area = (size / m_stable->window()->devicePixelRatioF());
+    if (!m_qmlView)
+        return;
+    const QSizeF area = (size / m_qmlView->effectiveDevicePixelRatio());
     m_pendingSize = QSize{static_cast<int>(std::ceil(area.width())), static_cast<int>(std::ceil(area.height()))};
 }
 
@@ -282,6 +480,10 @@ bool Win7NativeEventFilter::nativeEventFilter(const QByteArray&, void* message, 
         //style like "always on top" changed
         case WM_STYLECHANGED:
             emit windowStyleChanged();
+            break;
+        case WM_DWMCOMPOSITIONCHANGED:
+            if (m_interface && msg->hwnd == m_interface)
+                emit compositionChanged();
             break;
     }
     return false;

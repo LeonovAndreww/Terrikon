@@ -525,6 +525,10 @@ vlc_module_begin ()
 
     add_bool( "qt-backdrop-blur", true, BACKDROP_BLUR_FILTER_TEXT, BACKDROP_BLUR_FILTER_LONGTEXT )
 
+#ifdef _WIN32
+    add_bool( "qt-win7-child-video", true, N_("Embed video without desktop composition"),
+        N_("Use a native child window for video in the Win7 compositor when desktop composition is off.") )
+#endif
     add_bool( "qt-pip-mode", true, PIP_MODE_TEXT, PIP_MODE_LONGTEXT )
 
     add_bool( "qt-pip-rounded", true, PIP_ROUNDED_TEXT, PIP_ROUNDED_LONGTEXT )

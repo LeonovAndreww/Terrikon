@@ -132,7 +132,8 @@ class MainCtx : public QObject, public QMLSingleton<MainCtx>
     Q_PROPERTY(bool hasFirstrun READ hasFirstrun CONSTANT FINAL)
     Q_PROPERTY(int  csdBorderSize READ CSDBorderSize NOTIFY useClientSideDecorationChanged FINAL)
     Q_PROPERTY(bool hasToolbarMenu READ hasToolbarMenu WRITE setHasToolbarMenu NOTIFY hasToolbarMenuChanged FINAL)
-    Q_PROPERTY(bool canShowVideoPIP READ canShowVideoPIP CONSTANT FINAL)
+    Q_PROPERTY(bool canShowVideoPIP READ canShowVideoPIP NOTIFY canShowVideoPIPChanged FINAL)
+    Q_PROPERTY(bool nativeVideoChild READ nativeVideoChild NOTIFY nativeVideoChildChanged FINAL)
     Q_PROPERTY(bool backToPip READ backToPip CONSTANT FINAL)
     /* How the sound waves along the seek bar look: "curve", "bars",
      * "mirror" or "split" (the qt-waveform-style option) */
@@ -319,8 +320,25 @@ public:
     bool useClientSideDecoration() const;
     bool hasFirstrun() const;
     inline bool hasToolbarMenu() const { return m_hasToolbarMenu; }
-    inline bool canShowVideoPIP() const { return m_canShowVideoPIP; }
-    inline void setCanShowVideoPIP(bool canShowVideoPIP) { m_canShowVideoPIP = canShowVideoPIP; }
+    bool canShowVideoPIP() const { return m_canShowVideoPIP && !m_nativeVideoChild; }
+    void setCanShowVideoPIP(bool available)
+    {
+        const bool old = canShowVideoPIP();
+        m_canShowVideoPIP = available;
+        if (old != canShowVideoPIP())
+            emit canShowVideoPIPChanged();
+    }
+    bool nativeVideoChild() const { return m_nativeVideoChild; }
+    void setNativeVideoChild(bool enabled)
+    {
+        if (m_nativeVideoChild == enabled)
+            return;
+        const bool old = canShowVideoPIP();
+        m_nativeVideoChild = enabled;
+        emit nativeVideoChildChanged();
+        if (old != canShowVideoPIP())
+            emit canShowVideoPIPChanged();
+    }
     inline bool backToPip() const { return var_InheritBool(p_intf, "qt-back-to-pip"); }
     /* Value of a string option of the interface */
     QString waveformStyle() const { return stringOption(QStringLiteral("qt-waveform-style")); }
@@ -566,6 +584,7 @@ protected:
     // NOTE: Ideally this should be a QVLCBool.
     bool                 m_hasToolbarMenu = false;
     bool                 m_canShowVideoPIP = false;
+    bool                 m_nativeVideoChild = false;
     bool                 m_playerFromPip = false;
 
     /* Pinned */
@@ -679,6 +698,8 @@ protected slots:
     void onVOutChanged( bool );
 
 signals:
+    void canShowVideoPIPChanged();
+    void nativeVideoChildChanged();
     void playerFromPipChanged();
     void waveformStyleChanged();
     void seekThumbnailsChanged();
