@@ -305,8 +305,9 @@ class ThumbnailStrip : public QObject
      * long file */
     Q_PROPERTY(double duration MEMBER m_duration FINAL)
     /* Whether the dense pass, which decodes every frame, may run now: the
-     * seek bar allows it only while the video is not playing. Turned off,
-     * a running dense pass stops; it starts again when allowed. */
+     * seek bar allows it only while the video is paused. Turned off, a
+     * running dense pass stops; it starts again a moment after it is
+     * allowed, once the stopped one has exited. */
     Q_PROPERTY(bool denseAllowed READ denseAllowed WRITE setDenseAllowed FINAL)
 
 public:
@@ -344,6 +345,7 @@ private:
     bool readIndex(const QString &dir, int cellsPerSheet = columns * rows);
     void startPass(bool dense);
     void startDensePass();
+    void tryDensePass();
     void startQuickPass();
     void startQuickBatch(const QString &ffmpeg, int batch);
     void onFinished(int exitCode, QProcess::ExitStatus status);
@@ -360,7 +362,10 @@ private:
     int m_cellsPerSheet = columns * rows;
     bool m_densePass = false;
     bool m_denseAllowed = true;
-    bool m_denseWaiting = false; /* wanted, not allowed yet */
+    bool m_denseWaiting = false; /* wanted, not started yet */
+    bool m_denseSoftware = false; /* the GPU decoding failed once */
+    QPointer<QProcess> m_denseExiting; /* a stopped dense pass not gone yet */
+    QTimer m_denseDelay;          /* a pause has to last a moment */
     int m_quickBatch = -1;
     double m_duration = 0.;
     std::shared_ptr<QTemporaryDir> m_stage;

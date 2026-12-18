@@ -145,17 +145,18 @@ T.ProgressBar {
         // Decoding every frame of the file alongside the playing video
         // costs it GPU time and up to a GB of memory on 4K: the key frame
         // thumbnails do meanwhile, the dense ones are made while paused
-        denseAllowed: Player.playingState !== Player.PLAYING_STATE_PLAYING
+        // (not while a file starts or stops, its path about to change)
+        denseAllowed: Player.playingState === Player.PLAYING_STATE_PAUSED
     }
 
     WaveformLoader {
         id: waveformLoader
     }
 
+    // Let playback start before ffmpeg competes for the disk
     Timer {
         id: mediaToolsDelay
 
-        // Let playback start before ffmpeg competes for the disk
         interval: 1500
         property int _tries: 0
         onTriggered: {
@@ -167,8 +168,14 @@ T.ProgressBar {
                 return
             }
             control._loadThumbnails(length)
-            control._loadWaves()
         }
+    }
+
+    Timer {
+        id: wavesDelay
+
+        interval: 1500
+        onTriggered: control._loadWaves()
     }
 
     // Each runs ffmpeg: neither is started when it is turned off
@@ -204,7 +211,7 @@ T.ProgressBar {
     readonly property bool _wavesOff: MainCtx.waveformStyle === "off"
     on_WavesOffChanged: {
         waveformLoader.clear()
-        if (!mediaToolsDelay.running)
+        if (!wavesDelay.running)
             control._loadWaves()
     }
 
@@ -215,6 +222,7 @@ T.ProgressBar {
         waveformLoader.clear()
         mediaToolsDelay._tries = 0
         mediaToolsDelay.restart()
+        wavesDelay.restart()
     }
 
     // "curve", "bars", "mirror" or "split": the first playing track above

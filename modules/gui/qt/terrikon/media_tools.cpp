@@ -1980,6 +1980,10 @@ QVariantList WaveformLoader::peaks(int track, int count) const
 ThumbnailStrip::ThumbnailStrip(QObject *parent)
     : QObject(parent)
 {
+    /* Not for each pause of a quick play/pause */
+    m_denseDelay.setSingleShot(true);
+    m_denseDelay.setInterval(1000);
+    connect(&m_denseDelay, &QTimer::timeout, this, &ThumbnailStrip::tryDensePass);
 }
 
 ThumbnailStrip::~ThumbnailStrip()
@@ -1999,6 +2003,16 @@ void ThumbnailStrip::stop()
         process->deleteLater();
         return;
     }
+    /* No second dense pass on the same disk and GPU before this one is gone */
+    if (m_densePass)
+    {
+        m_denseExiting = process;
+        connect(process, &QProcess::finished, this, [this, process] {
+            if (m_denseExiting == process)
+                m_denseExiting = nullptr;
+            tryDensePass();
+        });
+    }
     /* Keep private sheets alive until the old writer actually exits.
      * Changing media never waits for a process blocked on its input. */
     connect(process, &QProcess::finished, process, [process, stage] { process->deleteLater(); });
@@ -2011,6 +2025,8 @@ void ThumbnailStrip::clear()
     ++m_loads;
     stop();
     m_denseWaiting = false;
+    m_denseSoftware = false;
+    m_denseDelay.stop();
     m_times.clear();
     m_path.clear();
     m_cacheDir.clear();
@@ -2160,9 +2176,17 @@ void ThumbnailStrip::startQuickBatch(const QString &ffmpeg, int batch)
 
 void ThumbnailStrip::startDensePass()
 {
-    m_denseWaiting = !m_denseAllowed;
-    if (m_denseAllowed)
-        startPass(true);
+    m_denseWaiting = true;
+    tryDensePass();
+}
+
+void ThumbnailStrip::tryDensePass()
+{
+    if (!m_denseWaiting || !m_denseAllowed || m_denseDelay.isActive() || m_process
+            || m_denseExiting || m_cacheDir.isEmpty() || m_path.isEmpty())
+        return;
+    m_denseWaiting = false;
+    startPass(true);
 }
 
 void ThumbnailStrip::setDenseAllowed(bool allowed)
@@ -2171,15 +2195,16 @@ void ThumbnailStrip::setDenseAllowed(bool allowed)
         return;
     m_denseAllowed = allowed;
     if (allowed)
+        m_denseDelay.start(); /* then tryDensePass() */
+    else
     {
-        if (m_denseWaiting && !m_process && !m_cacheDir.isEmpty())
-            startDensePass();
-    }
-    else if (m_process && m_densePass)
-    {
-        /* Started over when allowed again: what it wrote is in its stage */
-        stop();
-        m_denseWaiting = true;
+        m_denseDelay.stop();
+        if (m_process && m_densePass)
+        {
+            /* Started over when allowed again: what it wrote is in its stage */
+            stop();
+            m_denseWaiting = true;
+        }
     }
 }
 
@@ -2211,13 +2236,16 @@ void ThumbnailStrip::startPass(bool dense)
          * playing: let the GPU do it where it can, and else on two cores.
          * On Windows "auto" picks a path that keeps twice the memory and
          * CPU of D3D11 (4K: 760 MB against 400) */
-        args << QStringLiteral("-hwaccel")
+    {
+        if (!m_denseSoftware)
+            args << QStringLiteral("-hwaccel")
 #ifdef _WIN32
-             << QStringLiteral("d3d11va")
+                 << QStringLiteral("d3d11va");
 #else
-             << QStringLiteral("auto")
+                 << QStringLiteral("auto");
 #endif
-             << QStringLiteral("-threads") << QStringLiteral("2");
+        args << QStringLiteral("-threads") << QStringLiteral("2");
+    }
     else
         /* Key frames only: no real decoding, ready in a moment */
         args << QStringLiteral("-skip_frame") << QStringLiteral("nokey");
@@ -2352,6 +2380,12 @@ void ThumbnailStrip::onFinished(int exitCode, QProcess::ExitStatus status)
         startPass(false);
     else if (!quick && !dense && !m_keyFramesOnly && status == QProcess::NormalExit && exitCode == 0)
         startDensePass();
+    else if (dense && !success && !m_denseSoftware)
+    {
+        /* Not every graphics card decodes every codec: once without it */
+        m_denseSoftware = true;
+        startDensePass();
+    }
 }
 
 QVariantMap ThumbnailStrip::frameNumber(int index) const
