@@ -1955,6 +1955,7 @@ void ThumbnailStrip::clear()
 {
     ++m_loads;
     stop();
+    m_denseWaiting = false;
     m_times.clear();
     m_path.clear();
     m_cacheDir.clear();
@@ -2019,7 +2020,7 @@ void ThumbnailStrip::loadFrom(const QString &dir)
         m_ready = true;
         emit readyChanged();
         if (!m_keyFramesOnly && !m_slow)
-            startPass(true);
+            startDensePass();
         return;
     }
     if (readIndex(quickRowsDir(m_cacheDir), quickSheetCells) || readIndex(quickDir(m_cacheDir)))
@@ -2102,6 +2103,31 @@ void ThumbnailStrip::startQuickBatch(const QString &ffmpeg, int batch)
     m_process->start();
 }
 
+void ThumbnailStrip::startDensePass()
+{
+    m_denseWaiting = !m_denseAllowed;
+    if (m_denseAllowed)
+        startPass(true);
+}
+
+void ThumbnailStrip::setDenseAllowed(bool allowed)
+{
+    if (allowed == m_denseAllowed)
+        return;
+    m_denseAllowed = allowed;
+    if (allowed)
+    {
+        if (m_denseWaiting && !m_process && !m_cacheDir.isEmpty())
+            startDensePass();
+    }
+    else if (m_process && m_densePass)
+    {
+        /* Started over when allowed again: what it wrote is in its stage */
+        stop();
+        m_denseWaiting = true;
+    }
+}
+
 void ThumbnailStrip::startPass(bool dense)
 {
     const QString ffmpeg = findTool(QStringLiteral("ffmpeg"));
@@ -2126,10 +2152,16 @@ void ThumbnailStrip::startPass(bool dense)
     QStringList args = { QStringLiteral("-hide_banner"), QStringLiteral("-nostdin"),
                          QStringLiteral("-y"), QStringLiteral("-loglevel"), QStringLiteral("info") };
     if (dense)
-        /* Every frame is decoded: let the GPU do it where it can, and
-         * else on two cores, not on all of them (ffmpeg's default) while
-         * the same file plays */
-        args << QStringLiteral("-hwaccel") << QStringLiteral("auto")
+        /* Every frame is decoded, so it runs only while the video is not
+         * playing: let the GPU do it where it can, and else on two cores.
+         * On Windows "auto" picks a path that keeps twice the memory and
+         * CPU of D3D11 (4K: 760 MB against 400) */
+        args << QStringLiteral("-hwaccel")
+#ifdef _WIN32
+             << QStringLiteral("d3d11va")
+#else
+             << QStringLiteral("auto")
+#endif
              << QStringLiteral("-threads") << QStringLiteral("2");
     else
         /* Key frames only: no real decoding, ready in a moment */
@@ -2264,7 +2296,7 @@ void ThumbnailStrip::onFinished(int exitCode, QProcess::ExitStatus status)
     if (quick && !m_slow)
         startPass(false);
     else if (!quick && !dense && !m_keyFramesOnly && status == QProcess::NormalExit && exitCode == 0)
-        startPass(true);
+        startDensePass();
 }
 
 QVariantMap ThumbnailStrip::frameNumber(int index) const

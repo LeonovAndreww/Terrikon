@@ -141,6 +141,11 @@ T.ProgressBar {
     // by ffmpeg and cached on disk; only local files have them
     ThumbnailStrip {
         id: thumbnailStrip
+
+        // Decoding every frame of the file alongside the playing video
+        // costs it GPU time and up to a GB of memory on 4K: the key frame
+        // thumbnails do meanwhile, the dense ones are made while paused
+        denseAllowed: Player.playingState !== Player.PLAYING_STATE_PLAYING
     }
 
     WaveformLoader {
