@@ -9,23 +9,23 @@ still run for adopted threads.
 diff --git a/src/corelib/thread/qthread_win.cpp b/src/corelib/thread/qthread_win.cpp
 --- a/src/corelib/thread/qthread_win.cpp
 +++ b/src/corelib/thread/qthread_win.cpp
-@@ -10,6 +10,7 @@
- #include <private/qeventdispatcher_win_p.h>
+@@ -11,6 +11,7 @@
+ #include <private/qsystemlibrary_p.h>
  #include "qloggingcategory.h"
  #include "qmutex.h"
 +#include <QtCore/qglobalstatic.h>
  #include <private/quniquehandle_types_p.h>
  #include <private/qwin32ticks_p.h>
  
-@@ -19,6 +20,7 @@
+@@ -20,6 +21,7 @@
  #  define _MT
  #endif // _MT
  #include <process.h>
 +#include <cstdlib>
  
- extern "C" {
- // MinGW is missing the declaration of SetThreadDescription:
-@@ -52,8 +54,59 @@
+ #ifndef THREAD_POWER_THROTTLING_EXECUTION_SPEED
+ #define THREAD_POWER_THROTTLING_EXECUTION_SPEED 0x1
+@@ -42,8 +44,59 @@
  
  #if QT_CONFIG(thread)
  
@@ -85,7 +85,7 @@ diff --git a/src/corelib/thread/qthread_win.cpp b/src/corelib/thread/qthread_win
  static void deref_current_thread_data(QThreadData *data);
  static void destroy_current_thread_data(void *p)
  {
-@@ -82,12 +135,7 @@
+@@ -72,12 +125,7 @@
  
      // ... but we must reset it to zero before returning so we aren't
      // leaving a dangling pointer.
@@ -99,7 +99,7 @@ diff --git a/src/corelib/thread/qthread_win.cpp b/src/corelib/thread/qthread_win
  }
  
  static void set_thread_data(QThreadData *data) noexcept
-@@ -95,11 +143,19 @@
+@@ -85,11 +133,19 @@
      if (data) {
          struct Cleanup {
              Cleanup() { QThreadStoragePrivate::init(); }
