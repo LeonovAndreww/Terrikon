@@ -779,6 +779,9 @@ prebuilt: vlc-contrib-$(HOST)-latest.tar.zst
 		$(foreach tool,$(filter-out $(PKGS_FOUND),$(PKGS.tools)),--binary $(PKGS.tools.$(tool).config-tool):$(PKGS.tools.$(tool).path)) \
 		"$(PREFIX)/share/meson/$(CROSS_OR_NATIVE)/contrib.ini"
 
+# Leave the original automatic thread count unless the builder sets a cap.
+CONTRIB_ZSTD_THREADS ?= 0
+
 package: install
 	rm -Rf tmp/
 	mkdir -p tmp/
@@ -791,7 +794,7 @@ package: install
 ifneq ($(notdir $(PREFIX)),$(HOST))
 	(cd tmp && mv $(notdir $(PREFIX)) $(HOST))
 endif
-	tar -c -C tmp $(HOST)/ | zstd --quiet --force --threads=0 -12 -c > ../vlc-contrib-$(HOST)-$(DATE).tar.zst
+	tar -c -C tmp $(HOST)/ | zstd --quiet --force --threads=$(CONTRIB_ZSTD_THREADS) -12 -c > ../vlc-contrib-$(HOST)-$(DATE).tar.zst
 
 list:
 	@echo All packages:
