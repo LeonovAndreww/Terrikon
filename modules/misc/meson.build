@@ -91,17 +91,19 @@ endif
 gnutls_dep = dependency('gnutls', version: '>= 3.7.0', required: get_option('gnutls'))
 if gnutls_dep.found()
 
-    gnutls_darwin_deps = []
+    gnutls_platform_deps = []
     if host_system == 'darwin'
         # In theory these deps should be in the gnutls .pc file,
         # apparently they are missing there.
-        gnutls_darwin_deps = [corefoundation_dep, security_dep]
+        gnutls_platform_deps = [corefoundation_dep, security_dep]
+    elif host_system == 'windows' and not have_win_store
+        gnutls_platform_deps = [cc.find_library('crypt32', required: true)]
     endif
 
     vlc_modules += {
         'name' : 'gnutls',
         'sources' : files('gnutls.c'),
-        'dependencies' : [gnutls_dep, gnutls_darwin_deps],
+        'dependencies' : [gnutls_dep, gnutls_platform_deps],
         'plugin_dir' : 'misc',
     }
 endif

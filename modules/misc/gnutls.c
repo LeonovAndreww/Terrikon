@@ -42,6 +42,15 @@
 #include <gnutls/gnutls.h>
 #include <gnutls/x509.h>
 
+#ifdef _WIN32
+# include <windows.h>
+# if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+#  define VLC_GNUTLS_WIN_TRUST
+#  include <vlc_charset.h>
+#  include <wincrypt.h>
+# endif
+#endif
+
 typedef struct vlc_tls_gnutls
 {
     vlc_tls_t tls;
@@ -394,6 +403,130 @@ static vlc_tls_t *gnutls_ClientSessionOpen(vlc_tls_client_t *crd,
     return &priv->tls;
 }
 
+#ifdef VLC_GNUTLS_WIN_TRUST
+/* Let GnuTLS verify the peer chain again with the anchor authenticated by
+ * Windows. Keep its configured priorities and verify flags. This temporary
+ * trust applies only to this verification, not the shared credentials. */
+static int gnutls_VerifyWithAnchor(gnutls_session_t session, const char *host,
+                                   PCCERT_CONTEXT anchor)
+{
+    void *original;
+    if (gnutls_credentials_get(session, GNUTLS_CRD_CERTIFICATE, &original) < 0)
+        return 0;
+
+    gnutls_certificate_credentials_t temporary;
+    if (gnutls_certificate_allocate_credentials(&temporary) < 0)
+        return 0;
+
+    gnutls_certificate_set_verify_flags(temporary,
+                                    gnutls_certificate_get_verify_flags(original));
+    gnutls_datum_t der = { anchor->pbCertEncoded, anchor->cbCertEncoded };
+    int trusted = 0;
+    if (gnutls_certificate_set_x509_trust_mem(temporary, &der,
+                                             GNUTLS_X509_FMT_DER) > 0
+     && gnutls_credentials_set(session, GNUTLS_CRD_CERTIFICATE, temporary) == 0)
+    {
+        unsigned status;
+        trusted = gnutls_certificate_verify_peers3(session, host, &status) == 0
+               && status == 0;
+        if (gnutls_credentials_set(session, GNUTLS_CRD_CERTIFICATE, original) < 0)
+        {
+            gnutls_credentials_clear(session);
+            trusted = -1; /* abort rather than continuing with changed credentials */
+        }
+    }
+    gnutls_certificate_free_credentials(temporary);
+    return trusted;
+}
+
+/* Let CryptoAPI use the current user's system trust, including AuthRoot.
+ * Peer certificates are only intermediate-search inputs, never anchors. */
+static int gnutls_WinVerifyChain(gnutls_session_t session, const char *host)
+{
+    unsigned count;
+    const gnutls_datum_t *peers = gnutls_certificate_get_peers(session, &count);
+    if (!host || !*host || gnutls_certificate_type_get(session) != GNUTLS_CRT_X509
+     || !peers || count == 0)
+        return false;
+
+    gnutls_x509_crt_t leaf;
+    if (gnutls_x509_crt_init(&leaf) < 0)
+        return false;
+    const bool leaf_ok = gnutls_x509_crt_import(leaf, &peers[0],
+                                               GNUTLS_X509_FMT_DER) == 0
+                      && gnutls_x509_crt_check_hostname(leaf, host)
+                      && gnutls_x509_crt_check_key_purpose(
+                              leaf, GNUTLS_KP_TLS_WWW_SERVER, 0);
+    gnutls_x509_crt_deinit(leaf);
+    if (!leaf_ok)
+        return false;
+
+    wchar_t *server = ToWide(host);
+    if (!server)
+        return false;
+
+    HCERTSTORE peer_store = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
+    PCCERT_CONTEXT peer_leaf = NULL;
+    PCCERT_CHAIN_CONTEXT chain = NULL;
+    int trusted = 0;
+    if (!peer_store)
+        goto out;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        if (!CertAddEncodedCertificateToStore(peer_store, X509_ASN_ENCODING,
+                    peers[i].data, peers[i].size, CERT_STORE_ADD_ALWAYS,
+                    i == 0 ? &peer_leaf : NULL))
+            goto out;
+    }
+
+    LPSTR server_usage = szOID_PKIX_KP_SERVER_AUTH;
+    CERT_CHAIN_PARA chain_params = {
+        .cbSize = sizeof(chain_params),
+        .RequestedUsage = {
+            .dwType = USAGE_MATCH_TYPE_AND,
+            .Usage = { .cUsageIdentifier = 1,
+                       .rgpszUsageIdentifier = &server_usage },
+        },
+    };
+    /* Suppress fetching peer issuers via AIA, not the OS root update. */
+    if (!CertGetCertificateChain(NULL, peer_leaf, NULL, peer_store,
+              &chain_params, CERT_CHAIN_DISABLE_AIA, NULL, &chain)
+     || chain->TrustStatus.dwErrorStatus != CERT_TRUST_NO_ERROR)
+        goto out;
+
+    SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl = {
+        .cbSize = sizeof(ssl),
+        .dwAuthType = AUTHTYPE_SERVER,
+        .pwszServerName = server,
+    };
+    CERT_CHAIN_POLICY_PARA policy = {
+        .cbSize = sizeof(policy),
+        .pvExtraPolicyPara = &ssl,
+    };
+    CERT_CHAIN_POLICY_STATUS status = { .cbSize = sizeof(status) };
+    if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain,
+                                          &policy, &status)
+     || status.dwError != ERROR_SUCCESS
+     || chain->cChain != 1 || chain->rgpChain[0]->cElement == 0)
+        goto out;
+
+    PCERT_SIMPLE_CHAIN verified = chain->rgpChain[0];
+    PCCERT_CONTEXT anchor =
+        verified->rgpElement[verified->cElement - 1]->pCertContext;
+    trusted = gnutls_VerifyWithAnchor(session, host, anchor);
+
+out:
+    if (chain)
+        CertFreeCertificateChain(chain);
+    if (peer_leaf)
+        CertFreeCertificateContext(peer_leaf);
+    if (peer_store)
+        CertCloseStore(peer_store, 0);
+    free(server);
+    return trusted;
+}
+#endif
+
 static int gnutls_ClientHandshake(vlc_tls_t *tls,
                                   const char *host, const char *service,
                                   char **restrict alp)
@@ -419,6 +552,23 @@ static int gnutls_ClientHandshake(vlc_tls_t *tls,
 
     if (status == 0) /* Good certificate */
         return 0;
+
+#ifdef VLC_GNUTLS_WIN_TRUST
+    /* The platform verifier may complete system trust that GnuTLS did
+     * not load. Never override any other GnuTLS verification failure. */
+    if ((status & ~GNUTLS_CERT_INVALID) == GNUTLS_CERT_SIGNER_NOT_FOUND
+     && var_InheritBool(obj, "gnutls-system-trust"))
+    {
+        int verified = gnutls_WinVerifyChain(session, host);
+        if (verified < 0)
+            goto error;
+        if (verified > 0)
+        {
+            msg_Dbg(obj, "certificate issuer verified by Windows for %s", host);
+            return 0;
+        }
+    }
+#endif
 
     /* Bad certificate */
     gnutls_datum_t desc;

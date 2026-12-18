@@ -36,6 +36,9 @@ libgnutls_plugin_la_CFLAGS = $(AM_CFLAGS) $(GNUTLS_CFLAGS)
 libgnutls_plugin_la_LIBADD = $(GNUTLS_LIBS)
 if HAVE_WIN32
 libgnutls_plugin_la_LIBADD += $(SOCKET_LIBS)
+if !HAVE_WINSTORE
+libgnutls_plugin_la_LIBADD += -lcrypt32
+endif
 endif
 libgnutls_plugin_la_LDFLAGS = $(AM_LDFLAGS) $(misc_RPATH)
 if HAVE_DARWIN
