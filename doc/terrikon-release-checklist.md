@@ -1,0 +1,99 @@
+# Terrikon merge and package gates
+
+Record per run: exact Git SHA, OS edition/build and updates, architecture,
+Qt/runtime versions, GPU driver and rendering path, package SHA-256,
+install/upgrade result, scenario results, and logs. Do not promote a build
+between test and release if the source or bundled dependencies changed.
+
+| Target | Required evidence before claiming support |
+| --- | --- |
+| Windows 7 SP1 x64 | Check Home Basic or Classic without DWM, plus an Aero-capable system. Verify embedded video, controls, resize, seek and fullscreen. Switch Aero off/on during playback; PiP is intentionally unavailable in child mode and should work again with DWM. Test clean installation and upgrade, in a VM and on a physical GPU. |
+| Windows 8.1 x64 | Native clean install and upgrade, embedded video/resize/PiP, explicit manual-tools behavior. Do not infer a pass from Windows 7 or 10. |
+| Windows 10 x64 | Record edition and build (including oldest version advertised), clean setup and portable launch, upgrade then restart, uninstall, supported FFmpeg and yt-dlp download/smoke. Confirm whole-file signatures/checksums per distribution policy. |
+| Windows 11 x64 | Repeat Windows 10 gates on the advertised versions; include maximized/fullscreen PiP and mixed-DPI monitor move; run standard-user setup/update. |
+| RED OS 8 x86_64 | Updated system, distro-specific RPM, install/upgrade/remove via DNF, X11 and Wayland where enabled, regular user. Record enabled vendor repos and installed runtime ABI. |
+| ALT p11 x86_64 | Independent ALT RPM build on p11, install/upgrade/remove through APT-RPM, test graphics sessions actually supported. Do not reuse the RED OS RPM. |
+| Astra Linux 1.8 x86_64, Extended | Exact release/update level and security profile, target-built DEB, APT install/upgrade/remove, launch as regular user in Fly session; do not assume Debian 13 ABI compatibility. |
+
+## Common smoke before merge
+
+- Install fresh and upgrade from previous public package without overwriting
+  preferences/library or colliding with VLC; remove package and verify what remains.
+- Open local H.264/AAC and MKV with two audio tracks and subtitles; seek repeatedly,
+  change playback speed to 2x and back, reach EOF/restart, and reopen a second file.
+- Check waveform/thumbnail seek, select audio/subtitles, volume, and hotkeys.
+  Enter/exit fullscreen and, where available, PiP starting normal and maximized;
+  check geometry and focus.
+- Export a clip from a fixture with two audio tracks. For success, cancel, and
+  intentional output conflict, verify source and existing destination survive
+  unless overwrite of that destination was explicitly approved. Check ETA/progress.
+  Include styled ASS/SSA subtitles in an MKV fallback case; check appearance,
+  not just that a subtitle track is present.
+- Add a test SMB share, rescan with it online, then disconnect it; UI stays responsive,
+  existing library entries are not accidentally removed, reconnect rescans.
+- Supported Windows updater: check normal update with a controlled fixture and
+  failed download/verification/cancel, starting the previous binary after failure.
+  Legacy Windows: no automatic tools offer; compatible manual installation works.
+- Native packages: verify dependency resolution on a clean VM, package ownership and
+  split paths, desktop launcher/file association, translations, audio/video,
+  Qt QML plugins, coexistence, upgrades and removal. Package manager owns updates.
+  No native test means unverified, not supported. Wine is supplemental only.
+
+## Windows compatibility checks
+
+- Create the legacy desktop package with `extras/package/win32/build.sh -7`
+  in a fresh application build and package staging directory. The profile
+  omits rav1e (AV1 encoding), Vulkan and libplacebo, even with a prebuilt SDK.
+  AV1 playback via dav1d remains a release test. The normal profile keeps
+  these optional modules.
+- Inspect the import tables of **every EXE and DLL in the finished package**
+  with the target `objdump -p`. Compare them with a clean Win7 SP1 snapshot,
+  accounting for API-set aliases, forwarded exports and bundled runtime DLLs.
+  Test startup without an installed Vulkan loader or D3DCompiler on that
+  snapshot; with a supported compiler installed, test D3D11 again.
+- Test the updater with system trust enabled on a clean Win7 profile
+  without the GitHub root cached. Check that an unknown issuer can be
+  validated through Windows system trust, not by accepting an untrusted,
+  expired or wrong-host certificate.
+- Before Windows 10 the installer does not offer the optional tools and
+  the player does not download or update them. On newer Windows the
+  combined installer option requires system curl and tar; within the app,
+  curl alone is enough for the yt-dlp download. Verify that manually
+  installed, compatible binaries remain discoverable.
+
+### Qt 6.12.1 adopted-thread probe
+
+Use the same GCC MinGW POSIX toolchain and static Qt SDK as the package.
+For a cross build, the probe builds both a direct EXE and a DLL with static
+Qt, loaded by an EXE without Qt:
+
+```sh
+test/terrikon/qt_mingw_thread_exit/build.sh /absolute/qt-sdk /absolute/probe-build \
+  -DCMAKE_TOOLCHAIN_FILE=/absolute/toolchain.cmake
+```
+
+Copy the two standalone executables and their probe DLL together. Run
+`qt_thread_exit_exe.exe` and `qt_thread_exit_dll.exe` separately on Windows,
+with a process watchdog. Record the exit status and output. Both should
+exit 0 and report `adopted=1 finished=1 destroyed=1 TLS destructor=1`.
+No crash alone is not a pass: a null guard can leak the adopted thread.
+Use `-DPROBE_STATIC_MINGW_RUNTIME=OFF` only when comparing with a package
+that links the compiler and winpthreads runtimes dynamically.
+
+## Linux package preparation
+
+Pin one source commit and use each distribution's isolated native build root.
+Inventory Qt >= 6.8, medialibrary 0.15.x when enabled, and other
+dependency versions before attempting native builds. If the default repos
+cannot support the branch's minimum ABI, record the exact blockers rather than
+repackaging an incompatible host binary.
+Build and test upstream sources in each root; use staged DESTDIR install and split
+package metadata per distro. Use a distinct Terrikon package/application identity;
+inspect executable, desktop file, icon, MIME and cache paths and plugin paths.
+Preserve vendor system components. Run package inspection and install/upgrade
+from a clean VM snapshot; archive build logs and checksums.
+
+The existing VideoLAN Flatpak and Snap recipes are starting points, not native
+packages, and cannot establish RED OS, ALT or Astra support. Port branding and
+desktop/application IDs explicitly before producing any distributable universal
+package. Do not replace the user's VLC or publish to Flathub/Snap Store.

@@ -42,8 +42,10 @@ It builds like VLC 4; see VideoLAN's
 
 - Windows builds are cross-compiled on Linux in VideoLAN's Docker image
   `registry.videolan.org/vlc-debian-win64-posix`
-  (`extras/package/win32/build.sh`), with Qt 6.8.
-- On Linux: Qt 6.8 and medialibrary 0.14, then
+  (`extras/package/win32/build.sh`), with static Qt 6.12.1. See the
+  [release checklist](doc/terrikon-release-checklist.md) for the Windows 7
+  package profile and native test gates.
+- On Linux: Qt 6.8 or later and medialibrary 0.15.x, then
   `./bootstrap && ./configure --enable-qt && make`.
 
 ## License
