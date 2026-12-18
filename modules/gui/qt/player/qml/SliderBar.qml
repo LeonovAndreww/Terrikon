@@ -215,11 +215,17 @@ T.ProgressBar {
             control._loadWaves()
     }
 
-    function _reloadMediaTools() {
+    function _reloadMediaTools(hasInput) {
         ClipSelection.close()
         MomentMarks.loadUrl(Player.url)
         thumbnailStrip.clear()
         waveformLoader.clear()
+        // Stopped: nothing to read, and the old file may be gone
+        if (!hasInput) {
+            mediaToolsDelay.stop()
+            wavesDelay.stop()
+            return
+        }
         mediaToolsDelay._tries = 0
         mediaToolsDelay.restart()
         wavesDelay.restart()
@@ -508,16 +514,16 @@ T.ProgressBar {
             if (control._passivePlaybackProgress)
                 fsm.playerUpdatePosition(control.playbackPosition(Player.position))
         }
-        function onInputChanged() {
+        function onInputChanged(hasInput) {
             fsm.inputChanged()
             fsm.playerUpdatePosition(control.playbackPosition(Player.position))
-            control._reloadMediaTools()
+            control._reloadMediaTools(hasInput)
         }
     }
 
     Component.onCompleted: {
         value = playbackPosition(Player.position)
-        _reloadMediaTools()
+        _reloadMediaTools(Player.playingState !== Player.PLAYING_STATE_STOPPED)
     }
 
     implicitHeight: control.barHeight

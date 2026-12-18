@@ -391,7 +391,12 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
                                           const std::atomic_bool *cancelled)
 {
     ClipSubtitles result;
+    const auto isCancelled = [cancelled] { return cancelled && *cancelled; };
+    if (isCancelled())
+        return result;
     const auto tracks = subtitleTracks(input);
+    if (isCancelled())
+        return result;
     if (!tracks)
     {
         result.note = qtr("The subtitles could not be read and were left out.");
@@ -419,6 +424,8 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
              << QStringLiteral("-to") << QString::number(end, 'f', 3)
              << QStringLiteral("-f") << QStringLiteral("srt")
              << stage.filePath(QStringLiteral("subtitles-%1.srt").arg(track));
+    if (isCancelled())
+        return result;
     QProcess process;
     process.setStandardOutputFile(QProcess::nullDevice());
     process.start(findTool(QStringLiteral("ffmpeg")), args);
@@ -428,13 +435,13 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
     reading.start();
     bool done = false;
     while (!(done = process.waitForFinished(200)) && process.state() != QProcess::NotRunning
-           && reading.elapsed() < 180000 && !(cancelled && *cancelled))
+           && reading.elapsed() < 180000 && !isCancelled())
         ;
     if (!done || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
     {
         process.kill();
         process.waitForFinished(1000);
-        if (!(cancelled && *cancelled))
+        if (!isCancelled())
             result.note = qtr("The subtitles could not be read and were left out.");
         return result;
     }
@@ -458,6 +465,10 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
                                                                                    : source.language)
                     << QStringLiteral("-metadata:s:s:%1").arg(kept)
                     << QStringLiteral("title=%1").arg(source.title);
+        /* MP4 keeps a track's name as its handler name */
+        if (mp4 && !source.title.isEmpty())
+            result.maps << QStringLiteral("-metadata:s:s:%1").arg(kept)
+                        << QStringLiteral("handler_name=%1").arg(source.title);
         QStringList disposition;
         if (source.isDefault)
             disposition << QStringLiteral("default");
@@ -630,6 +641,9 @@ ClipExporter::~ClipExporter()
     stopMeasuring();
     if (m_smart)
         m_smart->cancelled = true;
+    /* A plan still reading in the background stops at once */
+    if (m_planCancelled)
+        *m_planCancelled = true;
     if (m_process)
     {
         m_process->disconnect(this);
@@ -1146,7 +1160,7 @@ void ClipExporter::startFallback()
         p.note = noted(reencode ? reencoded : atKeyframe, p.note);
         /* The name was chosen for an exact cut, whose video fits MP4; the
          * original video may not (VP8 in an .mp4): re-encode it then */
-        if (!p.error.isEmpty() && !reencode)
+        if (!p.error.isEmpty() && !reencode && !*cancelled)
         {
             params.insert(QStringLiteral("preset"), QStringLiteral("quality"));
             Plan again = plan(params, prefix, cancelled);
@@ -2026,7 +2040,12 @@ void ThumbnailStrip::clear()
     stop();
     m_denseWaiting = false;
     m_denseSoftware = false;
-    m_denseDelay.stop();
+    /* New media or thumbnails turned back on while paused: the pause
+     * has to settle again before the dense pass */
+    if (m_denseAllowed)
+        m_denseDelay.start();
+    else
+        m_denseDelay.stop();
     m_times.clear();
     m_path.clear();
     m_cacheDir.clear();

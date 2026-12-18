@@ -331,8 +331,8 @@ def main(runner, workspace):
         tags = {k.lower(): v for k, v in streams[0].get("tags", {}).items()}
         assert tags.get("language") == "jpn", (name, streams[0])
         assert streams[0]["disposition"]["forced"] == 1, (name, streams[0])
-        if name.endswith(".mkv"):
-            assert tags.get("title") == "Signs", (name, streams[0])
+        name_tag = "title" if name.endswith(".mkv") else "handler_name"
+        assert tags.get(name_tag) == "Signs", (name, streams[0])
     _, exact = export(runner, workspace, closed, "exact-note.mp4", seconds(1.2), seconds(2.4))
     assert exact["ok"] and exact["note"] == "", exact
     _, fallback = export(runner, workspace, workspace / "mixed.mkv", "fallback.mkv", 0, 2,
