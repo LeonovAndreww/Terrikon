@@ -24,6 +24,7 @@ OPTIONS:
    -C <path>     Build and install contribs under this directory (default: CONTRIB_PATH or ./contrib)
    -p            Use a Prebuilt contrib package (speeds up compilation)
    -c            Create a Prebuilt contrib package (rarely used)
+   -B            Build and check contribs only, without building VLC
    -l            Enable translations (can be slow)
    -i <n|r|u|m>  Create an Installer (n: nightly, r: release, u: unsigned release archive, m: msi only)
    -W <wix_path> Set the path to the WIX binaries
@@ -48,7 +49,7 @@ EOF
 }
 
 ARCH="x86_64"
-while getopts "hra:C:pcli:W:sb:dD:txS:uwzo:mg:" OPTION
+while getopts "hra:C:pcBli:W:sb:dD:txS:uwzo:mg:" OPTION
 do
      case $OPTION in
          r)
@@ -66,6 +67,9 @@ do
          ;;
          c)
              PACKAGE="yes"
+         ;;
+         B)
+             CONTRIB_ONLY="yes"
          ;;
          l)
              I18N="yes"
@@ -505,9 +509,6 @@ make list
 if [ -n "$PREBUILT_FAILED" ]; then
     make -j$JOBS fetch
     make -j$JOBS -k || make -j1
-    if [ "$PACKAGE" = "yes" ]; then
-        make package
-    fi
 else
     make -j$JOBS tools
 fi
@@ -521,10 +522,19 @@ if [ -z "$DISABLEGUI" ]; then
         --qmake "$qt_bin/qmake6" --qtconf "$qt_bin/target_qt.conf" \
         --pro "$VLC_ROOT_PATH/modules/gui/qt/qt6.pro" \
         --builddir "$CONTRIB_BUILD_DIR/qt-sdk-check" --libs >/dev/null; then
-        echo "The Windows target Qt SDK must provide Qt Network and Schannel." >&2
+        echo "The Windows target Qt SDK must provide Widgets Fusion, Qt Network and Schannel." >&2
         echo "Use a compatible contrib archive or rebuild contribs in a clean build directory without -p." >&2
         exit 1
     fi
+fi
+
+if [ "$PACKAGE" = "yes" ] && [ -n "$PREBUILT_FAILED" ]; then
+    make -C "$CONTRIB_BUILD_DIR" package
+fi
+
+if [ "$CONTRIB_ONLY" = "yes" ]; then
+    info "Contrib SDK ready: $CONTRIB_DIR"
+    exit 0
 fi
 
 # configuration matching configure.sh (goom is called goom2, theora is theoradec+theoraenc)

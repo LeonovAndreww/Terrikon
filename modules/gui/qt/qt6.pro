@@ -11,6 +11,8 @@ win32 {
 !qtHaveModule(network): error("Terrikon requires Qt Network in the Windows Qt SDK")
 QTPLUGIN += qwindows qmodernwindowsstyle
 qtConfig(static) {
+    QT_FOR_CONFIG += widgets-private
+    !qtConfig(style-fusion): error("Terrikon requires the Widgets Fusion style in the static Windows Qt SDK")
     !qtConfig(schannel): error("Terrikon requires Schannel in the static Windows Qt SDK")
     QTPLUGIN.tls = qschannelbackend
 }

@@ -66,6 +66,9 @@ qt: qtbase-everywhere-src-$(QTBASE_VERSION_FULL).tar.xz .sum-qt
 	$(APPLY) $(SRC)/qt/0001-Windows-GDI-font-engine-check-GetOutlineTextMetrics.patch
 	$(APPLY) $(SRC)/qt/0001-rhi-make-QDxgiVSyncService-opt-in-on-Windows-7.patch
 	$(APPLY) $(SRC)/qt/0001-QIORing-win-fix-availability-with-old-MinGW.patch
+	$(APPLY) $(SRC)/qt/0001-rhi-keep-DXGI-adapter-references.patch
+	$(APPLY) $(SRC)/qt/0002-rhi-deliver-updates-after-DXGI-display-replacement.patch
+	$(APPLY) $(SRC)/qt/0001-qthread-win-keep-thread-data-in-native-TLS-on-MinGW.patch
 	$(MOVE)
 
 ifdef HAVE_WIN32
@@ -80,8 +83,8 @@ QTBASE_CONFIG += -DQT_QMAKE_DEVICE_OPTIONS:STRING=CROSS_COMPILE=$(HOST)-
 endif
 
 ifdef HAVE_WIN32
-# Terrikon: Fusion draws the widget dialogs dark
-# QTBASE_CONFIG += -DFEATURE_style_fusion=OFF
+# Terrikon uses the Qt Widgets Fusion style for dark dialogs.
+QTBASE_CONFIG += -DFEATURE_style_fusion=ON
 # Enable direct2d, but do not build the direct2d platform plugin:
 QTBASE_CONFIG += -DFEATURE_direct2d=ON -DFEATURE_direct2d1_1=OFF
 endif
