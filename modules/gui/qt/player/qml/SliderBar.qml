@@ -180,14 +180,15 @@ T.ProgressBar {
 
     // Each runs ffmpeg: neither is started when it is turned off
     function _loadThumbnails(length) {
-        if (MainCtx.seekThumbnails) {
+        // Player.url stays set after Stop: no reading a stopped file
+        if (MainCtx.seekThumbnails && Player.isStarted) {
             thumbnailStrip.duration = Math.max(0, length)
             thumbnailStrip.loadUrl(Player.url)
         }
     }
 
     function _loadWaves() {
-        if (MainCtx.waveformStyle !== "off")
+        if (MainCtx.waveformStyle !== "off" && Player.isStarted)
             waveformLoader.loadUrl(Player.url)
     }
 
@@ -213,6 +214,15 @@ T.ProgressBar {
         waveformLoader.clear()
         if (!wavesDelay.running)
             control._loadWaves()
+    }
+
+    // Stopping cancels a load still waiting on its timer
+    readonly property bool _playerStarted: Player.isStarted
+    on_PlayerStartedChanged: {
+        if (!_playerStarted) {
+            mediaToolsDelay.stop()
+            wavesDelay.stop()
+        }
     }
 
     function _reloadMediaTools(hasInput) {

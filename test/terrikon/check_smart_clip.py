@@ -333,6 +333,13 @@ def main(runner, workspace):
         assert streams[0]["disposition"]["forced"] == 1, (name, streams[0])
         name_tag = "title" if name.endswith(".mkv") else "handler_name"
         assert tags.get(name_tag) == "Signs", (name, streams[0])
+    # an MP4 source names its tracks by handler name only: kept from there too
+    output, reply = export(runner, workspace, workspace / "one-track.mp4", "from-mp4.mkv", 0.1, 1.9)
+    assert reply["ok"], reply
+    streams = probe(output, "-select_streams", "s", "-show_streams")["streams"]
+    assert len(streams) == 1, streams
+    tags = {k.lower(): v for k, v in streams[0].get("tags", {}).items()}
+    assert tags.get("title") == "Signs", streams[0]
     _, exact = export(runner, workspace, closed, "exact-note.mp4", seconds(1.2), seconds(2.4))
     assert exact["ok"] and exact["note"] == "", exact
     _, fallback = export(runner, workspace, workspace / "mixed.mkv", "fallback.mkv", 0, 2,

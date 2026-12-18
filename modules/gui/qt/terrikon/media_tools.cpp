@@ -258,7 +258,7 @@ static std::optional<QVector<SubtitleTrack>> subtitleTracks(const QString &input
     process.start(ffprobe, { QStringLiteral("-v"), QStringLiteral("error"),
                              QStringLiteral("-select_streams"), QStringLiteral("s"),
                              QStringLiteral("-show_entries"),
-                             QStringLiteral("stream=codec_name:stream_tags=language,title"
+                             QStringLiteral("stream=codec_name:stream_tags=language,title,handler_name"
                                             ":stream_disposition=forced,default"),
                              QStringLiteral("-of"), QStringLiteral("json"), input });
     if (!process.waitForFinished(4000))
@@ -278,9 +278,15 @@ static std::optional<QVector<SubtitleTrack>> subtitleTracks(const QString &input
         const QJsonObject stream = value.toObject();
         const QJsonObject tags = stream.value(QStringLiteral("tags")).toObject();
         const QJsonObject disposition = stream.value(QStringLiteral("disposition")).toObject();
+        /* An MP4 track keeps its name as the handler name */
+        QString title = tags.value(QStringLiteral("title")).toString();
+        if (title.isEmpty())
+            title = tags.value(QStringLiteral("handler_name")).toString();
+        if (title == QLatin1String("SubtitleHandler"))
+            title.clear(); /* the muxer's own placeholder, not a name */
         tracks.push_back({ stream.value(QStringLiteral("codec_name")).toString(),
                            tags.value(QStringLiteral("language")).toString(),
-                           tags.value(QStringLiteral("title")).toString(),
+                           title,
                            disposition.value(QStringLiteral("forced")).toInt() != 0,
                            disposition.value(QStringLiteral("default")).toInt() != 0 });
     }
@@ -445,6 +451,8 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
             result.note = qtr("The subtitles could not be read and were left out.");
         return result;
     }
+    if (isCancelled())
+        return result;
     for (const int track : text)
     {
         /* A track with nothing said in the range is left out: ffmpeg
