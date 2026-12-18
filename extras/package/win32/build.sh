@@ -36,6 +36,7 @@ OPTIONS:
    -t            Link Time Optimization (LTO)
    -x            Add extra checks when compiling
    -S <sdkver>   Use maximum Windows API version (0x06010000 Windows 7 by default)
+   -7            Build a Windows 7 desktop package without rav1e or Vulkan output
    -u            Use the Universal C Runtime (instead of msvcrt)
    -w            Restrict to Windows Store APIs
    -z            Build without GUI (libvlc only)
@@ -49,7 +50,7 @@ EOF
 }
 
 ARCH="x86_64"
-while getopts "hra:C:pcBli:W:sb:dD:txS:uwzo:mg:" OPTION
+while getopts "hra:C:pcBli:W:sb:dD:txS:7uwzo:mg:" OPTION
 do
      case $OPTION in
          r)
@@ -102,6 +103,9 @@ do
          S)
              NTDDI=$OPTARG
          ;;
+         7)
+             WIN7_PACKAGE="yes"
+         ;;
          u)
              BUILD_UCRT="yes"
          ;;
@@ -131,6 +135,17 @@ shift $(($OPTIND - 1))
 if [ "x$1" != "x" ]; then
     usage
     exit 1
+fi
+
+if [ "$WIN7_PACKAGE" = "yes" ]; then
+    case "$ARCH" in
+        x86_64|i686) ;;
+        *) echo "The Windows 7 package requires x86_64 or i686." >&2; exit 1 ;;
+    esac
+    if [ -n "$WINSTORE" ] || { [ -n "$NTDDI" ] && [ "$NTDDI" != 0x06010000 ]; }; then
+        echo "The Windows 7 package requires the Windows 7 desktop SDK target." >&2
+        exit 1
+    fi
 fi
 
 case $ARCH in
@@ -421,6 +436,11 @@ if [ -n "$WITH_LTO" ]; then
 fi
 
 CONTRIBFLAGS="$CONTRIBFLAGS --enable-sections"
+if [ "$WIN7_PACKAGE" = "yes" ]; then
+    # The usual Rust target imports Win8 synchronization APIs. Avoid
+    # pulling a Vulkan loader through libplacebo on this package, too.
+    CONTRIBFLAGS="$CONTRIBFLAGS --disable-rav1e --disable-vulkan-loader --disable-libplacebo"
+fi
 
 if [ "$COMPILING_WITH_CLANG" -gt 0 ]; then
     # avoid using gcc-ar with the clang toolchain, if both are installed
@@ -544,6 +564,11 @@ MCONFIGFLAGS="-Dlua=enabled -Dflac=enabled -Dtheoradec=enabled -Dtheoraenc=enabl
     -Dsse=enabled -Dvpx=enabled -Dzvbi=enabled -Dtelx=disabled $MCONFIGFLAGS"
 
 MCONFIGFLAGS="$MCONFIGFLAGS --prefer-static"
+if [ "$WIN7_PACKAGE" = "yes" ]; then
+    # Also gate the VLC modules: prebuilt contribs can still expose them.
+    CONFIGFLAGS="$CONFIGFLAGS --disable-rav1e --disable-vulkan --disable-libplacebo"
+    MCONFIGFLAGS="$MCONFIGFLAGS -Drav1e=disabled -Dvulkan=disabled -Dlibplacebo=disabled"
+fi
 if [ "$RELEASE" != "yes" ]; then
      CONFIGFLAGS="$CONFIGFLAGS --enable-debug"
      MCONFIGFLAGS="$MCONFIGFLAGS --buildtype debugoptimized -Doptimization=g"
