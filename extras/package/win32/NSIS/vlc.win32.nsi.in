@@ -76,6 +76,7 @@ RequestExecutionLevel admin
 !include WinVer.nsh
 !include FileFunc.nsh
 !include Sections.nsh
+@HAVE_WIN64_TRUE@ !include "x64.nsh"
 !include MUI2.nsh
 !include Memento.nsh
 
@@ -439,6 +440,27 @@ ${MementoSectionDone}
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC09} "$(Desc_Section09)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
+Function ConfigureComponentSection
+  Push $0
+  StrCpy $0 0
+  ${If} ${AtLeastWin10}
+    ; Check the System32 visible to the player, not a 32-bit
+    ; installer running under WOW64.
+@HAVE_WIN64_TRUE@    ${DisableX64FSRedirection}
+    IfFileExists "$SYSDIR\curl.exe" 0 components_checked
+    IfFileExists "$SYSDIR\tar.exe" 0 components_checked
+    StrCpy $0 1
+components_checked:
+@HAVE_WIN64_TRUE@    ${EnableX64FSRedirection}
+  ${EndIf}
+  ${If} $0 == 0
+    !insertmacro UnselectSection ${SEC09}
+    SectionSetInstTypes ${SEC09} 0
+    SectionSetText ${SEC09} ""
+  ${EndIf}
+  Pop $0
+FunctionEnd
+
 ;;; Start function
 Function .onInit
   Call ParseCommandline
@@ -450,7 +472,6 @@ Function .onInit
 
 ${MementoSectionRestore}
 
-@HAVE_WIN64_TRUE@ !include "x64.nsh"
 @HAVE_WIN64_TRUE@ ${Unless} ${RunningX64}
 @HAVE_WIN64_TRUE@    MessageBox MB_OK|MB_ICONSTOP "This version of Terrikon only runs on 64-bit operating systems.$\nPlease get the 32-bit version and try again." /SD IDOK
 @HAVE_WIN64_TRUE@    SetErrorLevel 2
@@ -471,6 +492,7 @@ WinTooOld:
     Quit
 
 WinOk:
+  Call ConfigureComponentSection
   ; See if a other bitness VLC version exists
   !ifdef VLC_64BIT_INSTALLER
     SetRegView 32

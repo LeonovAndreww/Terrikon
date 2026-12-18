@@ -136,7 +136,7 @@ const Spec *specOf(const QString &id)
     return nullptr;
 }
 
-bool canDownloadComponents()
+bool supportsAutomaticTools()
 {
 #ifdef _WIN32
     // The Windows downloads rely on system curl/tar, and current
@@ -163,6 +163,27 @@ QString systemTool(const char *name)
     return QDir(qEnvironmentVariable("SystemRoot", QStringLiteral("C:\\Windows")))
         .filePath(QStringLiteral("System32/%1.exe").arg(QLatin1String(name)));
 }
+
+QString downloadBlock(const Spec &spec)
+{
+    if (!supportsAutomaticTools())
+        return manualInstallNotice();
+#ifdef _WIN32
+    const auto missing = [](const char *tool) {
+        const QFileInfo file(systemTool(tool));
+        return !file.isFile() || !file.isExecutable();
+    };
+    const char *tool = missing("curl") ? "curl.exe"
+                     : spec.zip && missing("tar") ? "tar.exe" : nullptr;
+    if (tool)
+        return qtr("Automatic download requires the Windows system tool %1. "
+                   "Install a compatible copy of %2 in the Terrikon tools folder or on PATH.")
+            .arg(QLatin1String(tool), QLatin1String(spec.name));
+#else
+    (void)spec;
+#endif
+    return {};
+}
 }
 
 Components::Components(qt_intf_t *intf, QObject *parent)
@@ -183,7 +204,7 @@ void Components::installAskedByInstaller()
      * QSettings would make a file named after it in the profile */
     return;
 #else
-    if (!canDownloadComponents())
+    if (!supportsAutomaticTools())
         return;
     const QSettings machine(QStringLiteral("HKEY_LOCAL_MACHINE\\Software\\Terrikon"),
                             sizeof(void *) == 8 ? QSettings::Registry64Format : QSettings::Registry32Format);
@@ -219,7 +240,8 @@ void Components::installAskedByInstaller()
     bool any = false;
     for (const auto &tool : { QStringLiteral("ffmpeg"), QStringLiteral("yt-dlp") })
     {
-        if (!installed(tool))
+        const Spec *spec = specOf(tool);
+        if (spec && !installed(tool) && downloadBlock(*spec).isEmpty())
         {
             install(tool);
             any = true;
@@ -353,9 +375,9 @@ void Components::install(const QString &id)
     const Spec *spec = specOf(id);
     if (!spec || m_busy.contains(id))
         return;
-    if (!canDownloadComponents())
+    if (const QString block = downloadBlock(*spec); !block.isEmpty())
     {
-        emit failed(id, manualInstallNotice());
+        emit failed(id, block);
         return;
     }
     m_busy.insert(id, true);
@@ -542,11 +564,11 @@ void Components::offer(const QString &id, const QString &why)
     if (!spec || installed(id) || m_busy.contains(id) || m_offered.value(id))
         return;
     m_offered.insert(id, true);
-    if (!canDownloadComponents())
+    if (const QString block = downloadBlock(*spec); !block.isEmpty())
     {
         QMessageBox::information(nullptr, QString::fromLatin1(spec->name),
             qtr("%1 needs %2, which is not installed.").arg(why, QString::fromLatin1(spec->name))
-            + QStringLiteral("\n\n") + manualInstallNotice());
+            + QStringLiteral("\n\n") + block);
         return;
     }
     QMessageBox box;
@@ -598,7 +620,7 @@ void Components::setAutoUpdate(bool on)
 
 void Components::updateYtdlpInBackground()
 {
-    if (!canDownloadComponents() || !autoUpdate())
+    if (!supportsAutomaticTools() || !autoUpdate())
         return;
     const QString ytdlp = QDir(toolsDir()).filePath(specOf(QStringLiteral("yt-dlp"))->exes.first());
     if (!QFileInfo::exists(ytdlp) || m_busy.contains(QStringLiteral("yt-dlp")))
@@ -662,8 +684,8 @@ void Components::showDialog()
     auto column = new QVBoxLayout(dialog);
     column->setContentsMargins(18, 16, 18, 16);
     column->setSpacing(12);
-    const bool downloadsAvailable = canDownloadComponents();
-    auto intro = new QLabel(downloadsAvailable
+    const bool supportedOS = supportsAutomaticTools();
+    auto intro = new QLabel(supportedOS
         ? qtr("Programs Terrikon uses for some of its features. They are free software, downloaded from their authors.")
         : manualInstallNotice());
     intro->setWordWrap(true);
@@ -672,6 +694,8 @@ void Components::showDialog()
     for (const Spec &spec : specs())
     {
         const QString id = QString::fromLatin1(spec.id);
+        const QString block = downloadBlock(spec);
+        const QString helperNotice = supportedOS ? block : QString();
         auto card = new QFrame;
         card->setObjectName(QStringLiteral("card"));
         auto grid = new QGridLayout(card);
@@ -692,7 +716,7 @@ void Components::showDialog()
         auto action = new QPushButton;
         auto removeButton = new QPushButton(qtr("Remove"));
         action->setMinimumWidth(110);
-        action->setVisible(downloadsAvailable);
+        action->setVisible(block.isEmpty());
 
         grid->addWidget(name, 0, 0);
         grid->addWidget(what, 1, 0);
@@ -702,7 +726,7 @@ void Components::showDialog()
         grid->addWidget(removeButton, 0, 2, 2, 1, Qt::AlignVCenter);
         grid->setColumnStretch(0, 1);
 
-        if (downloadsAvailable && id == QLatin1String("yt-dlp"))
+        if (supportedOS && id == QLatin1String("yt-dlp"))
         {
             auto autoBox = new QCheckBox(qtr("Keep it up to date by itself (sites change, old versions stop working)"));
             autoBox->setChecked(autoUpdate());
@@ -710,7 +734,7 @@ void Components::showDialog()
             grid->addWidget(autoBox, 4, 0, 1, 3);
         }
 
-        auto refresh = [this, id, state, bar, action, removeButton] {
+        auto refresh = [this, id, state, bar, action, removeButton, helperNotice] {
             const bool downloading = busy(id);
             bar->setVisible(downloading);
             removeButton->setVisible(!downloading && ownCopy(id));
@@ -731,12 +755,15 @@ void Components::showDialog()
                 const QString where = ownCopy(id) ? qtr("downloaded by Terrikon")
                                                   : QDir::toNativeSeparators(QFileInfo(findTool(id)).absolutePath());
                 const QString number = version(id);
-                state->setText(number.isEmpty() ? where : qtr("Version %1, %2").arg(number, where));
+                QString status = number.isEmpty() ? where : qtr("Version %1, %2").arg(number, where);
+                if (!helperNotice.isEmpty())
+                    status += QLatin1Char('\n') + helperNotice;
+                state->setText(status);
                 action->setText(ownCopy(id) ? qtr("Update") : qtr("Download a copy"));
             }
             else
             {
-                state->setText(qtr("Not installed"));
+                state->setText(helperNotice.isEmpty() ? qtr("Not installed") : helperNotice);
                 action->setText(qtr("Download"));
             }
         };
