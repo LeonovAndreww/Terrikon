@@ -68,6 +68,7 @@ qt: qtbase-everywhere-src-$(QTBASE_VERSION_FULL).tar.xz .sum-qt
 	$(APPLY) $(SRC)/qt/0001-QIORing-win-fix-availability-with-old-MinGW.patch
 	$(APPLY) $(SRC)/qt/0001-rhi-keep-DXGI-adapter-references.patch
 	$(APPLY) $(SRC)/qt/0002-rhi-deliver-updates-after-DXGI-display-replacement.patch
+	$(APPLY) $(SRC)/qt/0001-qthread-win-keep-thread-data-in-native-TLS-on-MinGW.patch
 	$(MOVE)
 
 ifdef HAVE_WIN32
