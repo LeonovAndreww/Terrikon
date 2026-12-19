@@ -337,6 +337,7 @@ T.Pane {
         ClipPanel {
             id: clipPanel
 
+            nativeCropControls: MainCtx.nativeVideoChild && MainCtx.hasEmbededVideo
             Layout.preferredWidth: implicitWidth
             Layout.alignment: Qt.AlignLeft
             Layout.leftMargin: VLCStyle.margin_normal

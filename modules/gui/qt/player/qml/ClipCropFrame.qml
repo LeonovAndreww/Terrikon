@@ -26,7 +26,8 @@ import VLC.Terrikon
 Item {
     id: root
 
-    visible: ClipSelection.active && ClipSelection.vertical && _video.width > 0
+    property bool overlayEnabled: true
+    visible: overlayEnabled && ClipSelection.active && ClipSelection.vertical && _video.width > 0
 
     // The video as shown: fitted into this item, letterboxed
     property size _source: Qt.size(0, 0)

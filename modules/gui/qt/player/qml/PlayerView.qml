@@ -2421,7 +2421,8 @@ FocusScope {
     }
 
     ClipCropFrame {
-        anchors.fill: parent
+        anchors.fill: playerSpecializationLoader
+        overlayEnabled: !rootPlayer._nativeVideo
     }
 
     // Speed before a press and hold, 0 when not holding

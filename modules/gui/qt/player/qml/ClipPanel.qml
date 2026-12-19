@@ -35,6 +35,7 @@ FocusScope {
     // Original copies intact GOPs and encodes frames at the cuts as needed.
     // Re-encode also lets the user choose a codec or fit a file size.
     property bool reencode: false
+    property bool nativeCropControls: false
     // Original on video that cannot be cut exactly (not H.264): re-encode
     // the clip instead of starting it at a keyframe
     property bool reencodeInexact: false
@@ -390,6 +391,59 @@ FocusScope {
                 checked: ClipSelection.vertical
                 enabled: !root._running
                 onClicked: ClipSelection.vertical = checked
+            }
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: root.nativeCropControls && ClipSelection.vertical
+            enabled: !root._running
+
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("The crop preview needs desktop composition. You can still adjust the exported crop here.")
+                color: theme.fg.secondary
+                font.pixelSize: VLCStyle.fontSize_small
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                Repeater {
+                    model: [qsTr("Horizontal"), qsTr("Vertical"), qsTr("Zoom")]
+
+                    ColumnLayout {
+                        id: cropControl
+                        required property int index
+                        required property string modelData
+                        Layout.fillWidth: true
+
+                        Text {
+                            text: cropControl.modelData
+                            color: theme.fg.primary
+                            font.pixelSize: VLCStyle.fontSize_small
+                        }
+
+                        Widgets.SliderExt {
+                            Accessible.name: cropControl.modelData
+                            Layout.fillWidth: true
+                            from: cropControl.index === 2 ? 1 : 0
+                            to: cropControl.index === 2 ? 4 : 1
+                            stepSize: cropControl.index === 2 ? 0.05 : 0.01
+                            value: cropControl.index === 0 ? ClipSelection.cropX
+                                   : cropControl.index === 1 ? ClipSelection.cropY : ClipSelection.cropZoom
+                            onMoved: {
+                                if (cropControl.index === 0)
+                                    ClipSelection.cropX = value
+                                else if (cropControl.index === 1)
+                                    ClipSelection.cropY = value
+                                else
+                                    ClipSelection.cropZoom = value
+                            }
+                        }
+                    }
+                }
             }
         }
 
