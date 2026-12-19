@@ -230,6 +230,54 @@ def check_delayed_mix(runner, workspace, source_video):
     print("A track outside the range did not prevent export")
 
 
+def check_styled_fallback(runner, workspace):
+    script = workspace / "styled.ass"
+    script.write_text(r"""[Script Info]
+ScriptType: v4.00+
+PlayResX: 160
+PlayResY: 96
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sign,FreeSans,20,&H00AA00FF,&H0000FFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.10,0:00:00.40,Sign,,0,0,0,,Discard before
+Dialogue: 3,0:00:00.70,0:00:01.50,Sign,Test,10,20,30,,{\pos(80,55)\k18}Song, one
+Dialogue: 5,0:00:01.60,0:00:03.40,Sign,,0,0,0,,{\pos(90,10)\k10}Song, two
+Dialogue: 0,0:00:02.10,0:00:02.40,Sign,,0,0,0,,Discard after
+""", encoding="utf-8")
+    font = Path(__file__).resolve().parents[2] / "share/skins2/fonts/FreeSans.ttf"
+    source = workspace / "styled-fallback.mkv"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:d=5", "-i", str(script),
+           "-map", "0:v", "-map", "1:s", "-c:v", "mpeg4", "-g", "25", "-c:s", "copy",
+           "-metadata:s:s:0", "title=Signs", "-metadata:s:s:0", "language=jpn",
+           "-disposition:s:0", "forced", "-attach", str(font),
+           "-metadata:s:t:0", "filename=FreeSans.ttf",
+           "-metadata:s:t:0", "mimetype=application/x-truetype-font", "-y", str(source))
+    output, reply = export(runner, workspace, source, "kept-ass.mkv", 1, 2,
+                           reencode_inexact=True)
+    assert reply["ok"] and "animations" in reply["note"], reply
+    streams = probe(output, "-show_streams", "-show_data_hash", "SHA256")["streams"]
+    assert [s["codec_type"] for s in streams] == ["video", "subtitle", "attachment"], streams
+    subs, attachment = streams[1:]
+    assert subs["codec_name"] == "ass" and subs["disposition"]["forced"] == 1, subs
+    tags = {k.lower(): v for k, v in subs["tags"].items()}
+    assert tags.get("language") == "jpn" and tags.get("title") == "Signs", subs
+    assert attachment["extradata_hash"] == "SHA256:" + hashlib.sha256(font.read_bytes()).hexdigest()
+    text = ffmpeg("-i", str(output), "-map", "0:s:0", "-c:s", "copy", "-f", "ass", "-").decode()
+    assert "Style: Sign,FreeSans,20" in text
+    assert r"Dialogue: 3,0:00:00.00,0:00:00.50,Sign,Test,10,20,30,,{\pos(80,55)\k18}Song, one" in text
+    assert r"Dialogue: 5,0:00:00.60,0:00:01.00,Sign,,0,0,0,,{\pos(90,10)\k10}Song, two" in text
+    assert "Discard before" not in text and "Discard after" not in text
+    output, reply = export(runner, workspace, source, "flattened-ass.mp4", 1, 2,
+                           reencode_inexact=True)
+    assert reply["ok"] and "does not keep ASS" in reply["note"], reply
+    assert [s["codec_name"] for s in probe(output, "-select_streams", "s", "-show_streams")["streams"]] == ["mov_text"]
+    print("ASS fallback: styling, tags, attachments and cue bounds kept in MKV; MP4 reports conversion")
+
+
 def main(runner, workspace):
     closed = workspace / "closed.mp4"
     generate(closed, gop=50)
@@ -340,6 +388,7 @@ def main(runner, workspace):
     assert len(streams) == 1, streams
     tags = {k.lower(): v for k, v in streams[0].get("tags", {}).items()}
     assert tags.get("title") == "Signs", streams[0]
+    check_styled_fallback(runner, workspace)
     _, exact = export(runner, workspace, closed, "exact-note.mp4", seconds(1.2), seconds(2.4))
     assert exact["ok"] and exact["note"] == "", exact
     _, fallback = export(runner, workspace, workspace / "mixed.mkv", "fallback.mkv", 0, 2,

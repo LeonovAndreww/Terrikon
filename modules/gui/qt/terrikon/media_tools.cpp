@@ -383,6 +383,92 @@ static bool writeSrt(const QString &path, const QVector<SubtitleCue> &cues)
     return file.write(out.toUtf8()) >= 0 && file.flush();
 }
 
+static QString assStamp(qint64 centiseconds)
+{
+    return QStringLiteral("%1:%2:%3.%4")
+        .arg(centiseconds / 360000)
+        .arg(centiseconds / 6000 % 60, 2, 10, QLatin1Char('0'))
+        .arg(centiseconds / 100 % 60, 2, 10, QLatin1Char('0'))
+        .arg(centiseconds % 100, 2, 10, QLatin1Char('0'));
+}
+
+enum class AssClip { Empty, Written, Error };
+
+/* Keep Script Info, styles, event fields and override tags. The only
+ * fields that change are the start and end of each kept dialogue. */
+static AssClip clipAss(const QString &input, const QString &output, double start, double end,
+                      bool &timedCueAtStart)
+{
+    QFile in(input);
+    if (!in.open(QIODevice::ReadOnly))
+        return AssClip::Error;
+
+    QStringList lines;
+    bool events = false;
+    int keep = 0;
+    qsizetype startCol = -1, endCol = -1;
+    const QRegularExpression timedTag(QStringLiteral(R"(\\(?:k[of]?\d|kt\d|t\(|move\(|fad(?:e)?\())"),
+                                      QRegularExpression::CaseInsensitiveOption);
+    const auto script = QString::fromUtf8(in.readAll()).split(QLatin1Char('\n'));
+    for (QString line : script)
+    {
+        if (line.endsWith(QLatin1Char('\r')))
+            line.chop(1);
+        if (line.startsWith(QLatin1Char('[')))
+            events = line.trimmed().compare(QLatin1String("[Events]"), Qt::CaseInsensitive) == 0;
+        if (events && line.startsWith(QLatin1String("Format:"), Qt::CaseInsensitive))
+        {
+            const auto columns = line.mid(7).split(QLatin1Char(','));
+            startCol = endCol = -1;
+            for (qsizetype i = 0; i < columns.size(); ++i)
+            {
+                const QString name = columns.at(i).trimmed();
+                if (name.compare(QLatin1String("Start"), Qt::CaseInsensitive) == 0)
+                    startCol = i;
+                if (name.compare(QLatin1String("End"), Qt::CaseInsensitive) == 0)
+                    endCol = i;
+            }
+        }
+        if (!events || !line.startsWith(QLatin1String("Dialogue:"), Qt::CaseInsensitive))
+        {
+            lines.append(line);
+            continue;
+        }
+
+        auto fields = line.mid(9).split(QLatin1Char(','));
+        if (startCol < 0 || endCol < 0 || fields.size() <= std::max(startCol, endCol))
+            return AssClip::Error;
+        const double cueStart = srtTime(QStringView(fields.at(startCol)));
+        const double cueEnd = srtTime(QStringView(fields.at(endCol)));
+        if (cueStart < 0. || cueEnd < cueStart)
+            return AssClip::Error;
+        const double from = std::max(start, cueStart) - start;
+        const double to = std::min(end, cueEnd) - start;
+        if (to <= from)
+            continue;
+        // ASS uses centiseconds. Round toward the kept interval, so the
+        // last cue cannot run past the end of the clip.
+        const qint64 fromCs = std::ceil(from * 100. - 1e-7);
+        const qint64 toCs = std::floor(to * 100. + 1e-7);
+        if (toCs <= fromCs)
+            continue;
+        if (cueStart < start && line.contains(timedTag))
+            timedCueAtStart = true;
+        fields[startCol] = assStamp(fromCs);
+        fields[endCol] = assStamp(toCs);
+        lines.append(QStringLiteral("Dialogue:") + fields.join(QLatin1Char(',')));
+        ++keep;
+    }
+    if (!keep)
+        return AssClip::Empty;
+    QFile out(output);
+    const QByteArray data = lines.join(QLatin1Char('\n')).toUtf8();
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)
+     || out.write(data) != data.size() || !out.flush())
+        return AssClip::Error;
+    return AssClip::Written;
+}
+
 struct ClipSubtitles
 {
     QStringList inputs;   /* -i of each clipped track */
@@ -390,7 +476,7 @@ struct ClipSubtitles
     QString note;         /* what could not be kept */
 };
 
-/* The text subtitles of the range as SRT files of their own, cut by
+/* The text subtitles of the range as separate ASS or SRT inputs, cut by
  * Terrikon: ffmpeg's own seeking drops a cue begun before the start and
  * lets the last one lengthen the clip. Picture subtitles cannot be cut
  * this way and are left out. Reads the file up to the end of the range. */
@@ -424,14 +510,30 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
     if (text.isEmpty())
         return result;
 
+    const auto isAss = [&tracks](int track) {
+        const QString &codec = tracks->at(track).codec;
+        return codec == QLatin1String("ass") || codec == QLatin1String("ssa");
+    };
+    const auto keepAss = [mp4, &isAss](int track) { return !mp4 && isAss(track); };
+    const auto trackFile = [&stage, &keepAss](int track, bool clipped) {
+        return stage.filePath(QStringLiteral("subtitles-%1%2.%3").arg(track)
+            .arg(clipped ? QStringLiteral("-clip") : QString(),
+                 keepAss(track) ? QStringLiteral("ass") : QStringLiteral("srt")));
+    };
+    const auto appendNote = [&result](const QString &note) {
+        if (!result.note.isEmpty())
+            result.note += QLatin1Char(' ');
+        result.note += note;
+    };
+
     QStringList args = { QStringLiteral("-hide_banner"), QStringLiteral("-nostdin"), QStringLiteral("-y"),
                          QStringLiteral("-loglevel"), QStringLiteral("error"), QStringLiteral("-i"), input };
     for (const int track : text)
         args << QStringLiteral("-map") << QStringLiteral("0:s:%1").arg(track)
-             << QStringLiteral("-c:s") << QStringLiteral("srt")
+             << QStringLiteral("-c:s") << (keepAss(track) ? QStringLiteral("copy") : QStringLiteral("srt"))
              << QStringLiteral("-to") << QString::number(end, 'f', 3)
-             << QStringLiteral("-f") << QStringLiteral("srt")
-             << stage.filePath(QStringLiteral("subtitles-%1.srt").arg(track));
+             << QStringLiteral("-f") << (keepAss(track) ? QStringLiteral("ass") : QStringLiteral("srt"))
+             << trackFile(track, false);
     if (isCancelled())
         return result;
     QProcess process;
@@ -455,20 +557,39 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
     }
     if (isCancelled())
         return result;
+    bool keptAss = false, flattenedAss = false, timedCueAtStart = false, unreadableAss = false;
     for (const int track : text)
     {
-        /* A track with nothing said in the range is left out: ffmpeg
-         * refuses an empty SRT file, and the whole clip with it */
-        const auto cues = clipCues(readSrt(stage.filePath(QStringLiteral("subtitles-%1.srt").arg(track))),
-                                   start, end);
-        const QString clipped = stage.filePath(QStringLiteral("subtitles-%1-clip.srt").arg(track));
-        if (cues.isEmpty() || !writeSrt(clipped, cues))
-            continue;
+        if (isCancelled())
+            return {};
+        const QString clipped = trackFile(track, true);
+        if (keepAss(track))
+        {
+            bool timed = false;
+            const auto state = clipAss(trackFile(track, false), clipped, start, end, timed);
+            if (state != AssClip::Written)
+            {
+                unreadableAss |= state == AssClip::Error;
+                continue;
+            }
+            keptAss = true;
+            timedCueAtStart |= timed;
+        }
+        else
+        {
+            /* A track with nothing said in the range is left out: ffmpeg
+             * refuses an empty SRT file, and the whole clip with it. */
+            const auto cues = clipCues(readSrt(trackFile(track, false)), start, end);
+            if (cues.isEmpty() || !writeSrt(clipped, cues))
+                continue;
+            flattenedAss |= isAss(track);
+        }
         const qsizetype kept = result.inputs.size() / 2;
         const SubtitleTrack &source = tracks->at(track);
         result.maps << QStringLiteral("-map") << QStringLiteral("%1:s:0").arg(firstInput + kept)
                     << QStringLiteral("-c:s:%1").arg(kept)
-                    << (mp4 ? QStringLiteral("mov_text") : QStringLiteral("srt"))
+                    << (mp4 ? QStringLiteral("mov_text") : keepAss(track) ? QStringLiteral("copy")
+                                                                          : QStringLiteral("srt"))
                     /* The new input has none of the track's own tags */
                     << QStringLiteral("-metadata:s:s:%1").arg(kept)
                     << QStringLiteral("language=%1").arg(source.language.isEmpty() ? QStringLiteral("und")
@@ -488,6 +609,15 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
                     << (disposition.isEmpty() ? QStringLiteral("0") : disposition.join(QLatin1Char('+')));
         result.inputs << QStringLiteral("-i") << clipped;
     }
+    if (keptAss)
+        result.maps << QStringLiteral("-map") << QStringLiteral("0:t?")
+                    << QStringLiteral("-c:t") << QStringLiteral("copy");
+    if (unreadableAss)
+        appendNote(qtr("Some styled subtitles could not be read and were left out."));
+    if (flattenedAss)
+        appendNote(qtr("MP4 does not keep ASS subtitle styling. Use MKV to keep it."));
+    if (timedCueAtStart)
+        appendNote(qtr("Subtitle animations that began before the cut may restart in the clip."));
     return result;
 }
 
