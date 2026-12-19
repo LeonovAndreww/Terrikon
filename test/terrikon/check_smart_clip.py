@@ -7,6 +7,8 @@ import hashlib
 import json
 import re
 import math
+import os
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -16,8 +18,8 @@ WIDTH, HEIGHT = 160, 96
 FRAME_BYTES = WIDTH * HEIGHT * 3 // 2
 
 
-def command(*args):
-    return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+def command(*args, env=None):
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env).stdout
 
 
 def ffmpeg(*args):
@@ -75,16 +77,19 @@ def decode(path):
 
 
 def export(runner, workspace, source, name, start, end, *,
-           preset="copy", cancel=False, tracks=None, merge=False, reencode_inexact=False):
+           preset="copy", cancel=False, tracks=None, merge=False, reencode_inexact=False,
+           cancel_probe=None, env=None):
     output = workspace / name
     request = {"input": str(source), "output": str(output), "preset": preset,
                "start": float(start), "end": float(end), "cancel": cancel, "merge": merge,
                "reencodeInexact": reencode_inexact}
     if tracks is not None:
         request["tracks"] = tracks
+    if cancel_probe is not None:
+        request["cancelProbe"] = str(cancel_probe)
     cfg = workspace / "request.json"
     cfg.write_text(json.dumps(request), encoding="utf-8")
-    result = json.loads(command(str(runner), str(cfg)))
+    result = json.loads(command(str(runner), str(cfg), env=env))
     assert result["progressValid"], result
     if result["ok"]:
         assert output.is_file() and Path(result["output"]) == output and result["progress"] == 1, result
@@ -278,6 +283,41 @@ Dialogue: 0,0:00:02.10,0:00:02.40,Sign,,0,0,0,,Discard after
     print("ASS fallback: styling, tags, attachments and cue bounds kept in MKV; MP4 reports conversion")
 
 
+def check_probe_cancellation(runner, workspace, source):
+    tools = workspace / "slow-probe-tools"
+    tools.mkdir(exist_ok=True)
+    tool = tools / "ffprobe"
+    tool.write_text(f"#!{sys.executable}\n"
+                    "from pathlib import Path\n"
+                    "import os, time\n"
+                    "marker = Path(os.environ['CLIP_PROBE_PID'])\n"
+                    "temporary = marker.with_suffix('.tmp')\n"
+                    "temporary.write_text(str(os.getpid()))\n"
+                    "temporary.replace(marker)\n"
+                    "time.sleep(20)\n", encoding="utf-8")
+    tool.chmod(0o700)
+    for extension in ("mp4", "mkv"):
+        marker = workspace / f"probe-{extension}.pid"
+        marker.unlink(missing_ok=True)
+        env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
+                   CLIP_PROBE_PID=str(marker))
+        started = time.monotonic()
+        _, reply = export(runner, workspace, source, f"cancel-probe.{extension}", 1, 2,
+                          preset="quality", cancel_probe=marker, env=env)
+        assert not reply["ok"] and reply["cancelledWhileWorking"], reply
+        assert reply["error"] == "Cancelled." and time.monotonic() - started < 3, reply
+        try:
+            os.kill(int(marker.read_text()), 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise AssertionError("cancelled ffprobe was not reaped")
+    _, reply = export(runner, workspace, source, "after-probe-cancel.mkv", 1, 2,
+                      preset="quality")
+    assert reply["ok"], reply
+    print("MP4 capability and MKV subtitle probes cancel promptly; the next export succeeds")
+
+
 def main(runner, workspace):
     closed = workspace / "closed.mp4"
     generate(closed, gop=50)
@@ -389,6 +429,7 @@ def main(runner, workspace):
     tags = {k.lower(): v for k, v in streams[0].get("tags", {}).items()}
     assert tags.get("title") == "Signs", streams[0]
     check_styled_fallback(runner, workspace)
+    check_probe_cancellation(runner, workspace, with_cues)
     _, exact = export(runner, workspace, closed, "exact-note.mp4", seconds(1.2), seconds(2.4))
     assert exact["ok"] and exact["note"] == "", exact
     _, fallback = export(runner, workspace, workspace / "mixed.mkv", "fallback.mkv", 0, 2,

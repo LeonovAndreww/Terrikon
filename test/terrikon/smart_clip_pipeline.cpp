@@ -25,10 +25,18 @@ int main(int argc, char **argv)
     bool progressValid = true;
     bool cancelledWhileWorking = false;
     const bool cancel = params.value(QStringLiteral("cancel")).toBool();
+    const QString cancelProbe = params.value(QStringLiteral("cancelProbe")).toString();
     double progress = 0.;
     int heartbeats = 0;
     QTimer heartbeat;
-    QObject::connect(&heartbeat, &QTimer::timeout, &app, [&] { ++heartbeats; });
+    QObject::connect(&heartbeat, &QTimer::timeout, &app, [&] {
+        ++heartbeats;
+        if (!cancelProbe.isEmpty() && !cancelledWhileWorking && QFileInfo::exists(cancelProbe))
+        {
+            cancelledWhileWorking = true;
+            exporter.cancel();
+        }
+    });
     heartbeat.start(10);
     QObject::connect(&exporter, &terrikon::ClipExporter::progressChanged, &app, [&] {
         const double updated = exporter.progress();
@@ -53,7 +61,12 @@ int main(int argc, char **argv)
         };
         const QByteArray json = QJsonDocument(reply).toJson(QJsonDocument::Compact);
         std::puts(json.constData());
-        app.quit();
+        if (!cancelProbe.isEmpty())
+            // The application stays open after Cancel; let the worker reap
+            // the probe before this short-lived integration runner exits.
+            QTimer::singleShot(1000, &app, &QCoreApplication::quit);
+        else
+            app.quit();
     });
     exporter.start(params);
     if (complete)

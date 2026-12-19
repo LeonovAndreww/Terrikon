@@ -156,25 +156,48 @@ static QProcess *watched(QProcess *process)
     return process;
 }
 
-/* Only copied streams constrain the output container. Probe failures
- * cannot certify a copy for MP4; it is still safe to use Matroska. */
-static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, bool audioCopied,
-                         bool allAudio, const QList<int> &audioTracks)
+static std::optional<QByteArray> runClipProbe(const QStringList &args,
+                                                const std::atomic_bool *cancelled)
 {
-    const QString ffprobe = findTool(QStringLiteral("ffprobe"));
-    if (ffprobe.isEmpty())
+    const auto isCancelled = [cancelled] { return cancelled && *cancelled; };
+    if (isCancelled())
         return std::nullopt;
+    const QString ffprobe = findTool(QStringLiteral("ffprobe"));
+    if (ffprobe.isEmpty() || isCancelled())
+        return std::nullopt;
+
     QProcess process;
-    process.start(ffprobe, { QStringLiteral("-v"), QStringLiteral("error"),
-                             QStringLiteral("-show_entries"), QStringLiteral("stream=codec_type,codec_name:stream_disposition=attached_pic"),
-                             QStringLiteral("-of"), QStringLiteral("csv=p=0"), input });
-    if (!process.waitForFinished(4000))
+    process.start(ffprobe, args);
+    const QDeadlineTimer deadline(4000);
+    bool done = false;
+    while (!isCancelled() && !deadline.hasExpired())
+    {
+        done = process.waitForFinished(std::min<qint64>(100, deadline.remainingTime()));
+        if (done || process.state() == QProcess::NotRunning)
+            break;
+    }
+    if (process.state() != QProcess::NotRunning)
     {
         process.kill();
         process.waitForFinished(1000);
-        return std::nullopt;
     }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+    if (isCancelled() || !done || process.exitStatus() != QProcess::NormalExit
+     || process.exitCode() != 0)
+        return std::nullopt;
+    return process.readAllStandardOutput();
+}
+
+/* Only copied streams constrain the output container. Probe failures
+ * cannot certify a copy for MP4; it is still safe to use Matroska. */
+static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, bool audioCopied,
+                                        bool allAudio, const QList<int> &audioTracks,
+                                        const std::atomic_bool *cancelled)
+{
+    const auto output = runClipProbe(
+        { QStringLiteral("-v"), QStringLiteral("error"),
+          QStringLiteral("-show_entries"), QStringLiteral("stream=codec_type,codec_name:stream_disposition=attached_pic"),
+          QStringLiteral("-of"), QStringLiteral("csv=p=0"), input }, cancelled);
+    if (!output)
         return std::nullopt;
     static const QStringList videoOk = { QStringLiteral("h264"), QStringLiteral("hevc"), QStringLiteral("av1"),
                                          QStringLiteral("mpeg4"), QStringLiteral("vp9") };
@@ -183,7 +206,7 @@ static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, 
                                          QStringLiteral("alac") };
     bool videoSeen = false, found = false;
     int audioIndex = 0;
-    for (const QString &line : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
+    for (const QString &line : QString::fromUtf8(*output).split(QLatin1Char('\n')))
     {
         const QStringList f = line.trimmed().split(QLatin1Char(','));
         if (f.size() < 2)
@@ -208,7 +231,7 @@ static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, 
 }
 
 static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
-                    bool allAudio, const QList<int> &audioTracks)
+                    bool allAudio, const QList<int> &audioTracks, const std::atomic_bool *cancelled)
 {
     if (!videoCopied && !audioCopied)
         return true;
@@ -226,7 +249,7 @@ static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
         if (const auto it = known.constFind(key); it != known.constEnd())
             return it.value();
     }
-    const auto fits = probeFitsMp4(input, videoCopied, audioCopied, allAudio, audioTracks);
+    const auto fits = probeFitsMp4(input, videoCopied, audioCopied, allAudio, audioTracks, cancelled);
     if (fits.has_value())
     {
         // A transient ffprobe failure or a missing component must not stick.
@@ -249,27 +272,18 @@ struct SubtitleTrack
 
 /* Each subtitle track, in order; nullopt when ffprobe cannot tell (not
  * the same as a file without subtitles) */
-static std::optional<QVector<SubtitleTrack>> subtitleTracks(const QString &input)
+static std::optional<QVector<SubtitleTrack>> subtitleTracks(const QString &input,
+                                                            const std::atomic_bool *cancelled)
 {
-    const QString ffprobe = findTool(QStringLiteral("ffprobe"));
-    if (ffprobe.isEmpty())
+    const auto output = runClipProbe(
+        { QStringLiteral("-v"), QStringLiteral("error"),
+          QStringLiteral("-select_streams"), QStringLiteral("s"),
+          QStringLiteral("-show_entries"), QStringLiteral("stream=codec_name:stream_tags=language,title,handler_name"
+                                                         ":stream_disposition=forced,default"),
+          QStringLiteral("-of"), QStringLiteral("json"), input }, cancelled);
+    if (!output)
         return std::nullopt;
-    QProcess process;
-    process.start(ffprobe, { QStringLiteral("-v"), QStringLiteral("error"),
-                             QStringLiteral("-select_streams"), QStringLiteral("s"),
-                             QStringLiteral("-show_entries"),
-                             QStringLiteral("stream=codec_name:stream_tags=language,title,handler_name"
-                                            ":stream_disposition=forced,default"),
-                             QStringLiteral("-of"), QStringLiteral("json"), input });
-    if (!process.waitForFinished(4000))
-    {
-        process.kill();
-        process.waitForFinished(1000);
-        return std::nullopt;
-    }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-        return std::nullopt;
-    const QJsonDocument doc = QJsonDocument::fromJson(process.readAllStandardOutput());
+    const QJsonDocument doc = QJsonDocument::fromJson(*output);
     if (!doc.isObject())
         return std::nullopt;
     QVector<SubtitleTrack> tracks;
@@ -488,7 +502,7 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
     const auto isCancelled = [cancelled] { return cancelled && *cancelled; };
     if (isCancelled())
         return result;
-    const auto tracks = subtitleTracks(input);
+    const auto tracks = subtitleTracks(input, cancelled);
     if (isCancelled())
         return result;
     if (!tracks)
@@ -885,7 +899,12 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     QString extension = QFileInfo(output).suffix().toLower();
     const bool mp4Capable = extension != QLatin1String("mkv")
         && (extension == QLatin1String("mp4") || outputTracks <= 1)
-        && fitsMp4(input, copyVideo && !smart, audioCopied, allAudio, selectedAudio);
+        && fitsMp4(input, copyVideo && !smart, audioCopied, allAudio, selectedAudio, cancelled.get());
+    if (cancelled && *cancelled)
+    {
+        p.error = QStringLiteral("Cancelled.");
+        return p;
+    }
     if (extension.isEmpty())
     {
         extension = mp4Capable ? QStringLiteral("mp4") : QStringLiteral("mkv");
@@ -1126,6 +1145,11 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     {
         subtitles = prepareClipSubtitles(input, start, end, extension == QLatin1String("mp4"),
                                          QDir(p.staging->path()), 1, cancelled.get());
+        if (cancelled && *cancelled)
+        {
+            p.error = QStringLiteral("Cancelled.");
+            return p;
+        }
         p.note = subtitles.note;
     }
 
