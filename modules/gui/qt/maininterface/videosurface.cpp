@@ -105,13 +105,25 @@ void VideoSurfaceProvider::onKeyPressed(int key, Qt::KeyboardModifiers modifiers
         vlc_window_ReportKeyPress(m_voutWindow, vlckey);
 }
 
+void VideoSurfaceProvider::setVideoSurface(QPointer<VideoSurface> videoSurface)
+{
+    m_videoSurface = videoSurface;
+    emit videoSurfaceChanged();
+}
+
+void VideoSurfaceProvider::reportWindowSize(const QSizeF &size)
+{
+    if (m_voutWindow && !size.isEmpty())
+        vlc_window_ReportSize(m_voutWindow, std::ceil(size.width()), std::ceil(size.height()));
+}
+
 void VideoSurfaceProvider::onSurfacePropertiesChanged(const std::optional<QSizeF>& size,
                                                       const std::optional<QPointF>& position,
                                                       const std::optional<qreal>& scale)
 {
     emit surfacePropertiesChanged(size, position, scale);
-    if (m_voutWindow && size)
-        vlc_window_ReportSize(m_voutWindow, std::ceil(size->width()), std::ceil(size->height()));
+    if (m_sceneSizeReporting && size)
+        reportWindowSize(*size);
 }
 
 

@@ -43,9 +43,12 @@ bool desktopCompositionEnabled()
 int CompositorWin7::windowEnable(const vlc_window_cfg_t *)
 {
     m_videoEnabled = true;
+    m_reportedSize = {};
     commonWindowEnable();
     updateComposition();
-    updateVideoVisibility();
+    // The vout thread is waiting for this enable callback. Do the first
+    // resize after it can finish opening the display.
+    QMetaObject::invokeMethod(this, &CompositorWin7::updateVideoVisibility, Qt::QueuedConnection);
     return VLC_SUCCESS;
 }
 
@@ -96,6 +99,8 @@ bool CompositorWin7::makeMainInterface(MainCtx* mainCtx, std::function<void (QQu
     m_stable->setFlags(Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
     m_stable->installEventFilter(this);
     m_stableHWND = reinterpret_cast<HWND>(m_stable->winId());
+    SetWindowLongPtrW(m_stableHWND, GWL_STYLE,
+                      GetWindowLongPtrW(m_stableHWND, GWL_STYLE) | WS_CLIPCHILDREN);
 
     BOOL excluseFromPeek = TRUE;
     DwmSetWindowAttribute(m_videoWindowHWND, DWMWA_EXCLUDED_FROM_PEEK, &excluseFromPeek, sizeof(excluseFromPeek));
@@ -125,6 +130,11 @@ bool CompositorWin7::makeMainInterface(MainCtx* mainCtx, std::function<void (QQu
 
     if (ret)
     {
+        connect(m_videoSurfaceProvider.get(), &VideoSurfaceProvider::videoSurfaceChanged,
+                this, [this] {
+            if (m_nativeChild)
+                updateVideoVisibility();
+        }, Qt::QueuedConnection);
         updateComposition();
         if (aboutToShowQuickWindowCallback)
             aboutToShowQuickWindowCallback(m_qmlView.get());
@@ -233,6 +243,8 @@ bool CompositorWin7::eventFilter(QObject *watched, QEvent *ev)
             m_videoWidget->setGeometry(m_qmlView->geometry());
             resetVideoZOrder();
         }
+        else
+            QMetaObject::invokeMethod(this, &CompositorWin7::updateVideoVisibility, Qt::QueuedConnection);
         break;
     case QEvent::WindowStateChange:
     case QEvent::Show:
@@ -288,7 +300,8 @@ void CompositorWin7::updateComposition()
 
     m_nativeChild = native;
     msg_Dbg(m_intf, "Win7 video embedding: %s", native ? "native child" : "DWM");
-    m_nativeRect = {};
+    m_reportedSize = {};
+    m_videoSurfaceProvider->setSceneSizeReportingEnabled(!native);
     m_qmlView->setColor(native ? QColor(Qt::black) : QColor(Qt::transparent));
     const LONG_PTR style = GetWindowLongPtrW(m_qmlWindowHWND, GWL_STYLE);
     if (native && !(style & WS_CLIPCHILDREN))
@@ -343,29 +356,42 @@ void CompositorWin7::updateVideoVisibility()
         return;
     }
 
-    // QML coordinates are logical; the HWND uses physical parent-client
-    // pixels. Mapping both edges together keeps resize/DPI changes atomic.
-    const QRectF rect = surface->mapRectToScene({0, 0, surface->width(), surface->height()});
-    const qreal dpr = m_qmlView->effectiveDevicePixelRatio();
-    const int left = qRound(rect.left() * dpr);
-    const int top = qRound(rect.top() * dpr);
-    const QRect pixels(left, top, qRound(rect.right() * dpr) - left,
-                                 qRound(rect.bottom() * dpr) - top);
-    if (pixels.isEmpty())
+    // Let Qt apply the logical child geometry before showing the HWND.
+    // Moving a hidden HWND directly leaves QWindow's stored geometry stale,
+    // and the platform can put it back at that size on show.
+    const QRectF rect = surface->mapRectToScene({0, 0, surface->width(), surface->height()})
+                               .intersected(QRectF(QPointF(), m_qmlView->size()));
+    const int left = qRound(rect.left());
+    const int top = qRound(rect.top());
+    const QRect geometry(left, top, qRound(rect.right()) - left, qRound(rect.bottom()) - top);
+    if (geometry.isEmpty())
     {
         m_stable->hide();
         return;
     }
 
-    if (pixels != m_nativeRect)
-    {
-        if (!SetWindowPos(m_stableHWND, HWND_TOP, pixels.x(), pixels.y(),
-                          pixels.width(), pixels.height(), SWP_NOACTIVATE))
-            return;
-        m_nativeRect = pixels;
-    }
+    if (m_stable->geometry() != geometry)
+        m_stable->setGeometry(geometry);
     if (!m_stable->isVisible())
+    {
         m_stable->show();
+        m_stable->raise();
+    }
+
+    // wingdi and glwin32 size their inner HWND against this client area.
+    // Report its physical size after moving the host, not a render-node
+    // estimate that can precede the native resize.
+    RECT client;
+    if (GetClientRect(m_stableHWND, &client))
+    {
+        const QSize size(client.right - client.left, client.bottom - client.top);
+        if (!size.isEmpty() && size != m_reportedSize)
+        {
+            m_reportedSize = size;
+            msg_Dbg(m_intf, "Win7 video client: %dx%d", size.width(), size.height());
+            m_videoSurfaceProvider->reportWindowSize(size);
+        }
+    }
 }
 
 bool CompositorWin7::forwardVideoMouseEvent(QEvent *event)

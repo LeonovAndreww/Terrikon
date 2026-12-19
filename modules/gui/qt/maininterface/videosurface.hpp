@@ -55,12 +55,15 @@ public:
     bool hasVideoEmbed() const;
 
     QPointer<VideoSurface> videoSurface() { return m_videoSurface; }
-    void setVideoSurface(QPointer<VideoSurface> videoSurface) { m_videoSurface = videoSurface; }
+    void setVideoSurface(QPointer<VideoSurface> videoSurface);
+    void setSceneSizeReportingEnabled(bool enabled) { m_sceneSizeReporting = enabled; }
+    void reportWindowSize(const QSizeF &size);
 
     bool supportsThreadedSurfaceUpdates() const { return m_threadedSurfaceUpdates; };
 
 signals:
     void ctxChanged(MainCtx*);
+    void videoSurfaceChanged();
     bool videoEnabledChanged(bool);
     bool hasVideoEmbedChanged(bool);
     void surfacePropertiesChanged(const std::optional<QSizeF>& size,
@@ -83,6 +86,7 @@ protected:
     vlc_window_t* m_voutWindow = nullptr;
     bool m_videoEmbed = false;
     bool m_threadedSurfaceUpdates = false;
+    bool m_sceneSizeReporting = true;
 };
 
 

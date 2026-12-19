@@ -2083,9 +2083,11 @@ FocusScope {
 
         // NOTE: With pinned controls, the top controls are hidden when switching to
         //       fullScreen. Except when resume is visible
-        visible: topBarFade.fadeVisible && (rootPlayer._nativeVideo || !MainCtx.pinVideoControls
-                  || MainCtx.intfMainWindow.visibility !== Window.FullScreen || resumeVisible)
-        opacity: topBarFade.fadeOpacity
+        // A native child cannot show QML over the video. Keep these
+        // bars visible in the reserved margins, including while switching modes.
+        visible: rootPlayer._nativeVideo || (topBarFade.fadeVisible && (!MainCtx.pinVideoControls
+                  || MainCtx.intfMainWindow.visibility !== Window.FullScreen || resumeVisible))
+        opacity: rootPlayer._nativeVideo ? 1 : topBarFade.fadeOpacity
 
         focus: true
         // Terrikon: with music the song's name is under the cover; the top
@@ -2886,8 +2888,8 @@ FocusScope {
     ControlBar {
         id: controlBar
 
-        visible: controlBarFade.fadeVisible
-        opacity: controlBarFade.fadeOpacity
+        visible: rootPlayer._nativeVideo || controlBarFade.fadeVisible
+        opacity: rootPlayer._nativeVideo ? 1 : controlBarFade.fadeOpacity
 
         anchors {
             bottom: parent.bottom

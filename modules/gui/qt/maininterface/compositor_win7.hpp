@@ -92,7 +92,7 @@ private:
     std::atomic_bool m_nativeChild {false}; // read by setupVoutWindow()
     bool m_videoEnabled = false;
     bool m_clipChildrenAdded = false;
-    QRect m_nativeRect;
+    QSize m_reportedSize;
     QRect m_behindRect;
     bool m_forwardingMouse = false;
     std::unique_ptr<QQuickView> m_qmlView;
