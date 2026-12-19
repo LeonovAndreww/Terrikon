@@ -22,6 +22,7 @@ import QtQuick.Window
 import QtQuick.Templates as T
 
 import VLC.MediaLibrary
+import VLC.Network
 
 import VLC.MainInterface
 import VLC.Widgets as Widgets

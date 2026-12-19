@@ -23,6 +23,7 @@ import QtQml.Models
 import VLC.Style
 import VLC.Widgets as Widgets
 import VLC.MediaLibrary
+import VLC.Network
 
 import VLC.MainInterface
 import VLC.Dialogs
