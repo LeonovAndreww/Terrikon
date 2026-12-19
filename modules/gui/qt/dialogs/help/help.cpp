@@ -479,8 +479,20 @@ UpdateModel* UpdateModel::create(QQmlEngine*, QJSEngine*)
 void UpdateModel::checkUpdate(bool explicitCheck)
 {
     Q_D(UpdateModel);
-    if (d->m_status == Checking || d->m_status == Downloading || d->m_status == Installing)
+    if (d->m_status == Downloading || d->m_status == Installing)
         return;
+
+    if (d->m_status == Checking)
+    {
+        // The user can ask for the result of the request already in
+        // progress, without cancelling it or starting a second fetch.
+        if (explicitCheck && !d->m_explicitCheck)
+        {
+            d->m_explicitCheck = true;
+            emit explicitCheckChanged();
+        }
+        return;
+    }
 
     if (d->m_explicitCheck != explicitCheck)
     {
@@ -503,6 +515,14 @@ void UpdateModel::checkUpdate(bool explicitCheck)
     const unsigned generation = ++d->m_generation;
     d->run([self, obj, url, generation](const std::shared_ptr<std::atomic<bool>> &) {
         collectOldInstallers();
+        // An update lookup must not prompt for a proxy login or allow an
+        // exception to certificate verification. The manual check reports
+        // its own error after the request returns.
+        const auto deleteObject = [](vlc_object_t *object) { vlc_object_delete(object); };
+        std::unique_ptr<vlc_object_t, decltype(deleteObject)>
+            request(vlc_object_create<vlc_object_t>(obj), deleteObject);
+        if (request)
+            request->no_interact = true;
         struct Found {
             bool ok = false;
             QString version, description, page, setupUrl, setupName;
@@ -511,7 +531,8 @@ void UpdateModel::checkUpdate(bool explicitCheck)
             int release = 0;
         } found;
 
-        const QByteArray json = fetchSmall(obj, url, 4 * 1024 * 1024);
+        const QByteArray json = request ? fetchSmall(request.get(), url, 4 * 1024 * 1024)
+                                        : QByteArray();
         const QJsonObject release = QJsonDocument::fromJson(json).object();
         const QString tag = release.value(QStringLiteral("tag_name")).toString();
         found.release = releaseOfTag(tag);
@@ -532,7 +553,7 @@ void UpdateModel::checkUpdate(bool explicitCheck)
                     found.setupName = assets.setupName;
                     found.setupUrl = assets.setupUrl;
                     found.size = assets.size;
-                    found.sum = sumOf(fetchSmall(obj, assets.checksumUrl, 64 * 1024), assets.setupName);
+                    found.sum = sumOf(fetchSmall(request.get(), assets.checksumUrl, 64 * 1024), assets.setupName);
                 }
             }
         }
@@ -545,7 +566,11 @@ void UpdateModel::checkUpdate(bool explicitCheck)
                 return;
             if (!found.ok)
             {
-                self->setStatus(CheckFailed, qtr("Could not reach GitHub."));
+                msg_Warn(d->m_intf, "Terrikon update check did not return usable release data");
+                if (d->m_explicitCheck)
+                    self->setStatus(CheckFailed, qtr("Could not reach GitHub."));
+                else
+                    self->setStatus(Unchecked);
                 return;
             }
             d->m_version = found.version;
@@ -898,7 +923,6 @@ bool UpdateDialog::event(QEvent* event)
         switch(event->type())
         {
         case QEvent::Hide:
-        case QEvent::Show:
         case QEvent::Close:
         case QEvent::Destroy:
             m_model->resetExplicitCheck();
@@ -919,8 +943,10 @@ void UpdateDialog::checkOrDownload()
     case UpdateModel::Unchecked:
     case UpdateModel::UpToDate:
     case UpdateModel::CheckFailed:
+    case UpdateModel::Checking:
     {
-        ui.stackedWidget->setCurrentWidget( ui.updateRequestPage );
+        if (m_model->updateStatus() != UpdateModel::Checking)
+            ui.stackedWidget->setCurrentWidget( ui.updateRequestPage );
         m_model->checkUpdate(true);
         break;
     }
@@ -929,7 +955,7 @@ void UpdateDialog::checkOrDownload()
         m_model->download();
         break;
     }
-    default: // Checking
+    default:
         break;
     }
 }
@@ -970,7 +996,7 @@ void UpdateDialog::updateUI( )
         break;
     }
     case UpdateModel::Unchecked:
-        // do nothing
+        ui.stackedWidget->setCurrentWidget( ui.updateRequestPage );
         break;
     case UpdateModel::Downloading:
     case UpdateModel::Installing:
