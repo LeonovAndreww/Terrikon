@@ -25,6 +25,7 @@
 
 #include "mainctx_win32.hpp"
 #include "mainui.hpp"
+#include "playlist/playlist_controller.hpp"
 
 #include <vlc_window.h>
 
@@ -55,6 +56,7 @@ int CompositorWin7::windowEnable(const vlc_window_cfg_t *)
 void CompositorWin7::windowDisable()
 {
     m_videoEnabled = false;
+    updateComposition();
     updateVideoVisibility();
     commonWindowDisable();
 }
@@ -149,6 +151,7 @@ void CompositorWin7::destroyMainInterface()
     commonIntfDestroy();
     m_stable.reset();
     m_stableHWND = nullptr;
+    m_detachedView.reset();
     m_deferredView.reset();
     if (m_videoWidget)
     {
@@ -177,11 +180,17 @@ void CompositorWin7::unloadGUI()
         m_stable->hide();
     }
     m_qmlView->hide();
+    if (m_detachedView)
+    {
+        m_detachedView->removeEventFilter(this);
+        m_detachedView->hide();
+    }
 
     // The vout HWND outlives the interface on shutdown. Park the child
     // before deleting its native parent. If that fails, keep the hidden
     // parent alive until destroyMainInterface() can destroy both windows.
-    const bool parked = !m_nativeChild || reparentVideo(m_videoWidget->windowHandle());
+    const bool parked = (!m_nativeChild && !m_detached) || reparentVideo(m_videoWidget->windowHandle());
+    m_detached = false;
     if (parked)
         m_qmlView.reset();
     else
@@ -233,12 +242,27 @@ bool CompositorWin7::eventFilter(QObject *watched, QEvent *ev)
     if (watched == m_stable.get())
         return m_nativeChild && forwardVideoMouseEvent(ev);
 
+    if (watched == m_detachedView.get())
+    {
+        if (m_detached && ev->type() == QEvent::Resize)
+            QMetaObject::invokeMethod(this, &CompositorWin7::updateVideoVisibility, Qt::QueuedConnection);
+        if (m_detached && ev->type() == QEvent::Close)
+        {
+            m_detachedClosed = true;
+            QMetaObject::invokeMethod(this, [this] {
+                if (m_mainCtx && m_detached && m_detachedClosed)
+                    m_intf->p_mainPlaylistController->stop();
+            }, Qt::QueuedConnection);
+        }
+        return false;
+    }
+
     switch (ev->type())
     {
     case QEvent::Move:
     case QEvent::Resize:
     case QEvent::ApplicationStateChange:
-        if (!m_nativeChild)
+        if (!m_nativeChild && !m_detached)
         {
             m_videoWidget->setGeometry(m_qmlView->geometry());
             resetVideoZOrder();
@@ -286,23 +310,50 @@ void CompositorWin7::updateComposition()
     if (!m_qmlView || !m_mainCtx || !m_stable)
         return;
 
-    const bool native = m_allowChildVideo && !desktopCompositionEnabled();
-    if (native == m_nativeChild)
+    const bool composition = desktopCompositionEnabled();
+    const bool native = m_allowChildVideo && !composition;
+    const bool detached = !m_allowChildVideo && !composition && m_videoEnabled;
+    if (native == m_nativeChild && detached == m_detached)
         return;
 
+    // An already open vout cannot change providers. If the native mode
+    // was disabled by the user, use a visible top-level host instead.
+    if (detached && !m_detachedView)
+    {
+        m_detachedView = std::make_unique<QWidget>();
+        m_detachedView->setWindowTitle(QStringLiteral("Terrikon"));
+        m_detachedView->setAttribute(Qt::WA_QuitOnClose, false);
+        m_detachedView->setAttribute(Qt::WA_ShowWithoutActivating);
+        m_detachedView->setPalette(m_videoWidget->palette());
+        m_detachedView->setAutoFillBackground(true);
+        m_detachedView->setGeometry(m_qmlView->geometry().translated(32, 32));
+        m_detachedView->installEventFilter(this);
+        m_detachedView->winId();
+    }
+
     m_stable->hide();
-    QWindow *parent = native ? m_qmlView.get() : m_videoWidget->windowHandle();
+    QWindow *parent = native ? m_qmlView.get()
+                    : detached ? m_detachedView->windowHandle()
+                    : m_videoWidget->windowHandle();
     if (!reparentVideo(parent))
     {
         updateVideoVisibility();
         return;
     }
 
+    const bool wasDetached = m_detached;
     m_nativeChild = native;
-    msg_Dbg(m_intf, "Win7 video embedding: %s", native ? "native child" : "DWM");
+    m_detached = detached;
+    m_detachedClosed = false;
+    if (wasDetached)
+        m_detachedView->hide();
+    msg_Dbg(m_intf, "Win7 video embedding: %s", native ? "native child"
+                       : detached ? "standalone window" : composition ? "DWM" : "none");
     m_reportedSize = {};
-    m_videoSurfaceProvider->setSceneSizeReportingEnabled(!native);
-    m_qmlView->setColor(native ? QColor(Qt::black) : QColor(Qt::transparent));
+    m_videoSurfaceProvider->setSceneSizeReportingEnabled(!native && !detached);
+    if (m_videoEnabled && wasDetached != detached)
+        m_videoSurfaceProvider->setVideoEmbed(!detached);
+    m_qmlView->setColor(native || detached ? QColor(Qt::black) : QColor(Qt::transparent));
     const LONG_PTR style = GetWindowLongPtrW(m_qmlWindowHWND, GWL_STYLE);
     if (native && !(style & WS_CLIPCHILDREN))
     {
@@ -322,7 +373,7 @@ void CompositorWin7::updateComposition()
      && surface && surface->isVisible())
         m_mainCtx->setPlayerView(true);
     m_mainCtx->setNativeVideoChild(native);
-    if (!native)
+    if (!native && !detached)
         commitSurface();
     updateVideoVisibility();
 }
@@ -331,6 +382,12 @@ void CompositorWin7::updateVideoVisibility()
 {
     if (!m_qmlView || !m_stable)
         return;
+
+    if (m_detached)
+    {
+        updateDetachedVideo();
+        return;
+    }
 
     const bool visible = m_qmlView->isVisible()
                       && !(m_qmlView->windowStates() & Qt::WindowMinimized);
@@ -378,6 +435,29 @@ void CompositorWin7::updateVideoVisibility()
         m_stable->raise();
     }
 
+    reportNativeSize();
+}
+
+void CompositorWin7::updateDetachedVideo()
+{
+    if (!m_detachedView || !m_stable || !m_videoEnabled || m_detachedClosed)
+        return;
+    m_videoWidget->hide();
+    m_stable->setGeometry(QRect(QPoint(), m_detachedView->size()));
+    if (!m_stable->isVisible())
+        m_stable->show();
+    if (!m_detachedView->isVisible())
+        m_detachedView->show();
+    QMetaObject::invokeMethod(this, [this] {
+        if (m_detached && m_videoEnabled && !m_detachedClosed)
+            reportNativeSize();
+    }, Qt::QueuedConnection);
+}
+
+void CompositorWin7::reportNativeSize()
+{
+    if (!m_videoSurfaceProvider || !m_stableHWND)
+        return;
     // wingdi and glwin32 size their inner HWND against this client area.
     // Report its physical size after moving the host, not a render-node
     // estimate that can precede the native resize.
@@ -439,7 +519,7 @@ void CompositorWin7::commitSurface()
 {
     if (!m_stable || !m_qmlView)
         return;
-    if (m_nativeChild)
+    if (m_nativeChild || m_detached)
     {
         updateVideoVisibility();
         return;
@@ -455,7 +535,7 @@ void CompositorWin7::commitSurface()
 
 void CompositorWin7::resetVideoZOrder()
 {
-    if (m_nativeChild || !m_qmlWindowHWND)
+    if (m_nativeChild || m_detached || !m_qmlWindowHWND)
         return;
     //Place the video wdiget right behind the interface
     HWND bottomHWND = m_qmlWindowHWND;

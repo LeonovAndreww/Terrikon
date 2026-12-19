@@ -85,19 +85,24 @@ private:
     void updateComposition();
     bool reparentVideo(QWindow *);
     void updateVideoVisibility();
+    void updateDetachedVideo();
+    void reportNativeSize();
     bool forwardVideoMouseEvent(QEvent *);
 
     QWidget* m_videoWidget = nullptr;
     bool m_allowChildVideo = true;
     std::atomic_bool m_nativeChild {false}; // read by setupVoutWindow()
     bool m_videoEnabled = false;
+    bool m_detached = false;
+    bool m_detachedClosed = false;
     bool m_clipChildrenAdded = false;
     QSize m_reportedSize;
     QRect m_behindRect;
     bool m_forwardingMouse = false;
     std::unique_ptr<QQuickView> m_qmlView;
     std::unique_ptr<QQuickView> m_deferredView;
-    // Destroy the video child before either of its possible QWindow parents.
+    std::unique_ptr<QWidget> m_detachedView;
+    // Destroy the video child before any of its possible QWindow parents.
     std::unique_ptr<QWindow> m_stable;
     std::unique_ptr<Win7NativeEventFilter> m_nativeEventFilter;
 
