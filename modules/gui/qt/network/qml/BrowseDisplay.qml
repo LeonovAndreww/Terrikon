@@ -53,10 +53,16 @@ Widgets.PageLoader {
         guard: function (prop) { return !!prop.tree }
     }]
 
-    Component.onCompleted: {
-        if (MainCtx.mediaLibraryAvailable)
+    property bool _discoveryReady: false
+    function _startNetworkDiscovery() {
+        if (_discoveryReady && visible && MainCtx.mediaLibraryAvailable)
             MainCtx.mediaLibrary.startNetworkDiscovery()
     }
+    Component.onCompleted: {
+        _discoveryReady = true
+        _startNetworkDiscovery()
+    }
+    onVisibleChanged: _startNetworkDiscovery()
 
     Accessible.role: Accessible.Client
     Accessible.name: qsTr("Browse view")

@@ -27,7 +27,8 @@
 #include <vlc_threads.h>
 #include <vlc_cxx_helpers.hpp>
 
-#include <vector>
+#include <string>
+#include <unordered_map>
 
 namespace vlc
 {
@@ -85,7 +86,7 @@ private:
         vlc_media_source_t* s;
         vlc_media_tree_listener_id* l;
     };
-    std::vector<MediaSource> m_mediaSources;
+    std::unordered_map<std::string, MediaSource> m_mediaSources;
 };
 
 }

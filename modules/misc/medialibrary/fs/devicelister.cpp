@@ -51,10 +51,12 @@ void DeviceLister::setDiscoveryDeferred( bool defer )
     vlc::threads::mutex_locker lock( m_mutex );
 
     // Deferral is only for startup, not for stopping an active scan.
-    if ( m_discoveryDeferred == defer || ( defer && m_cb != nullptr ) )
+    if ( defer && m_cb != nullptr )
         return;
 
     m_discoveryDeferred = defer;
+    // The Network view can be entered again after a failed start. The
+    // active sources keep their existing listeners on a retry.
     if ( !defer && m_cb != nullptr )
         startDiscovery();
 }
@@ -86,13 +88,15 @@ bool DeviceLister::startDiscovery()
     };
 
     if (providerList.get() == nullptr)
-        return false;
+        return !m_mediaSources.empty();
 
     auto nbProviders = vlc_media_source_meta_list_Count( providerList.get() );
 
     for ( auto i = 0u; i < nbProviders; ++i )
     {
         auto meta = vlc_media_source_meta_list_Get( providerList.get(), i );
+        if ( m_mediaSources.find( meta->name ) != m_mediaSources.end() )
+            continue;
         auto mediaSource = vlc_media_source_provider_GetMediaSource( provider,
                                                                      meta->name );
         if ( mediaSource == nullptr )
@@ -105,9 +109,10 @@ bool DeviceLister::startDiscovery()
         };
 
         s.l = vlc_media_tree_AddListener( s.s->tree, &cbs, this, true );
-        m_mediaSources.push_back( std::move( s ) );
+        if ( s.l != nullptr )
+            m_mediaSources.emplace( meta->name, std::move( s ) );
     }
-    return m_mediaSources.empty() == false;
+    return !m_mediaSources.empty();
 }
 
 void DeviceLister::stop()
