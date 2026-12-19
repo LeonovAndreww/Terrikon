@@ -281,7 +281,7 @@ T.Pane {
                          && foldersRepeater.count > 0
                          && root.height > VLCStyle.dp(380, VLCStyle.scale)
 
-                MLFolderModel {
+                MLFoldersModel {
                     id: sideFolders
                     ctx: MainCtx
                 }
