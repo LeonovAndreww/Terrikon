@@ -37,10 +37,12 @@
 #include <shellapi.h>
 
 #include <stdio.h>
+#include <stdint.h>
 #include <fcntl.h>
 #include <io.h>
 #include <shlobj.h>
 #include <knownfolders.h>
+#include <dbghelp.h>
 
 #include "../lib/libvlc_internal.h"
 
@@ -85,54 +87,219 @@ static void vlc_kill(void *data)
     ReleaseSemaphore(*semp, 1, NULL);
 }
 
-/* Terrikon: a crash leaves a minidump in %LOCALAPPDATA%\terrikon\crashes,
- * so it can be looked into (the stack of every thread at that moment). */
-typedef BOOL (WINAPI *MiniDumpWriteDumpFn)(HANDLE, DWORD, HANDLE, int, const void *,
-                                           const void *, const void *);
-typedef struct {
-    DWORD ThreadId;
-    EXCEPTION_POINTERS *ExceptionPointers;
-    BOOL ClientPointers;
-} TerrikonExceptionInfo;
+/* DbgHelp can fault or deadlock inside a crashed process. Only the
+ * short-lived helper loads it; the coordinator waits with a deadline. */
+typedef BOOL (WINAPI *MiniDumpWriteDumpFn)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE,
+    PMINIDUMP_EXCEPTION_INFORMATION, PMINIDUMP_USER_STREAM_INFORMATION,
+    PMINIDUMP_CALLBACK_INFORMATION);
 
-static LONG WINAPI terrikon_crash(EXCEPTION_POINTERS *ep)
+#define CRASH_WORKER L"--internal-terrikon-crash-dump"
+
+static const MINIDUMP_TYPE crash_types[] = {
+    MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo,
+    MiniDumpNormal,
+    MiniDumpWithThreadInfo,
+};
+
+static bool parse_dump_number(const wchar_t *str, uintptr_t *value)
 {
-    static volatile LONG once;
-    if (InterlockedExchange(&once, 1))
-        return EXCEPTION_CONTINUE_SEARCH;
+    if (!*str)
+        return false;
+    uintptr_t n = 0;
+    for (; *str; ++str)
+    {
+        if (*str < L'0' || *str > L'9')
+            return false;
+        unsigned digit = *str - L'0';
+        if (n > (UINTPTR_MAX - digit) / 10)
+            return false;
+        n = n * 10 + digit;
+    }
+    *value = n;
+    return true;
+}
+
+static int terrikon_dump_child(int argc, wchar_t **argv)
+{
+    uintptr_t process_value, file_value, thread_id, ep, attempt;
+    if (argc != 7
+     || !parse_dump_number(argv[2], &process_value)
+     || !parse_dump_number(argv[3], &file_value)
+     || !parse_dump_number(argv[4], &thread_id) || thread_id > MAXDWORD
+     || !parse_dump_number(argv[5], &ep)
+     || !parse_dump_number(argv[6], &attempt) || attempt >= ARRAY_SIZE(crash_types))
+        return 1;
+
+    /* Do not inherit the parent's exception UI or start VLC/Qt. */
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    HANDLE process = (HANDLE)process_value;
+    HANDLE file = (HANDLE)file_value;
+    DWORD pid = GetProcessId(process);
+    if (!pid || pid == GetCurrentProcessId() || GetFileType(file) != FILE_TYPE_DISK)
+        return 1;
 
     HMODULE dbghelp = LoadLibraryExW(L"dbghelp.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     MiniDumpWriteDumpFn write = dbghelp
         ? (MiniDumpWriteDumpFn)(void *)GetProcAddress(dbghelp, "MiniDumpWriteDump") : NULL;
-    PWSTR local;
-    if (write == NULL || FAILED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, NULL, &local)))
-        return EXCEPTION_CONTINUE_SEARCH;
+    if (!write)
+        return 1;
 
-    wchar_t path[MAX_PATH];
-    _snwprintf(path, MAX_PATH, L"%ls\\terrikon", local);
-    CreateDirectoryW(path, NULL);
-    _snwprintf(path, MAX_PATH, L"%ls\\terrikon\\crashes", local);
-    CreateDirectoryW(path, NULL);
-    SYSTEMTIME t;
-    GetLocalTime(&t);
-    _snwprintf(path, MAX_PATH, L"%ls\\terrikon\\crashes\\terrikon-%04u%02u%02u-%02u%02u%02u-%lu.dmp",
-               local, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
-               GetCurrentProcessId());
-    CoTaskMemFree(local);
+    /* Both the exception pointers and their pointees live in the target.
+     * The last attempt is a threads-only snapshot if reading them fails. */
+    MINIDUMP_EXCEPTION_INFORMATION info = {
+        (DWORD)thread_id, (EXCEPTION_POINTERS *)ep, TRUE
+    };
+    return !write(process, pid, file, crash_types[attempt],
+                  attempt < 2 && ep ? &info : NULL, NULL, NULL);
+}
 
-    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file != INVALID_HANDLE_VALUE)
+static HANDLE crash_request, crash_done, crash_thread;
+static EXCEPTION_POINTERS *crash_exception;
+static DWORD crash_thread_id;
+static wchar_t crash_executable[MAX_PATH];
+
+static bool terrikon_dump_attempt(HANDLE target, const wchar_t *temp, unsigned attempt)
+{
+    SECURITY_ATTRIBUTES inheritable = { sizeof(inheritable), NULL, TRUE };
+    HANDLE file = CreateFileW(temp, GENERIC_READ | GENERIC_WRITE, 0, &inheritable,
+                              CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+
+    bool ok = false;
+    SIZE_T bytes = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
+    LPPROC_THREAD_ATTRIBUTE_LIST attr = bytes ? malloc(bytes) : NULL;
+    if (attr && InitializeProcThreadAttributeList(attr, 1, 0, &bytes))
     {
-        TerrikonExceptionInfo info = { GetCurrentThreadId(), ep, FALSE };
-        /* MiniDumpWithDataSegs | MiniDumpWithIndirectlyReferencedMemory |
-         * MiniDumpWithThreadInfo: stacks and what they point to, not the
-         * whole memory */
-        write(GetCurrentProcess(), GetCurrentProcessId(), file,
-              0x1 | 0x40 | 0x1000, &info, NULL, NULL);
-        CloseHandle(file);
+        HANDLE handles[] = { target, file };
+        STARTUPINFOEXW startup = { .StartupInfo.cb = sizeof(startup), .lpAttributeList = attr };
+        PROCESS_INFORMATION child;
+        /* No paths coming from the crashing thread. The application is
+         * selected by its absolute path; only these two handles are inherited. */
+        wchar_t command[192];
+        int count = swprintf(command, ARRAY_SIZE(command),
+            L"crashdump " CRASH_WORKER L" %llu %llu %lu %llu %u",
+            (unsigned long long)(uintptr_t)target, (unsigned long long)(uintptr_t)file,
+            crash_thread_id, (unsigned long long)(uintptr_t)crash_exception, attempt);
+        if (count > 0 && count < (int)ARRAY_SIZE(command)
+         && UpdateProcThreadAttribute(attr, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                   handles, sizeof(handles), NULL, NULL)
+         && CreateProcessW(crash_executable, command, NULL, NULL, TRUE,
+                   CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                   NULL, NULL, &startup.StartupInfo, &child))
+        {
+            CloseHandle(child.hThread);
+            DWORD exit_code;
+            if (WaitForSingleObject(child.hProcess, 2500) != WAIT_OBJECT_0)
+            {
+                TerminateProcess(child.hProcess, 1);
+                WaitForSingleObject(child.hProcess, 500);
+            }
+            else if (GetExitCodeProcess(child.hProcess, &exit_code) && exit_code == 0)
+            {
+                LARGE_INTEGER zero = { .QuadPart = 0 }, size;
+                char signature[4];
+                DWORD read;
+                ok = GetFileSizeEx(file, &size) && size.QuadPart >= (LONGLONG)sizeof(MINIDUMP_HEADER)
+                  && SetFilePointerEx(file, zero, NULL, FILE_BEGIN)
+                  && ReadFile(file, signature, sizeof(signature), &read, NULL)
+                  && read == sizeof(signature) && !memcmp(signature, "MDMP", sizeof(signature));
+            }
+            CloseHandle(child.hProcess);
+        }
+        DeleteProcThreadAttributeList(attr);
+    }
+    free(attr);
+    CloseHandle(file);
+    if (!ok)
+        DeleteFileW(temp);
+    return ok;
+}
+
+static DWORD WINAPI terrikon_dump_thread(LPVOID unused)
+{
+    (void)unused;
+    if (WaitForSingleObject(crash_request, INFINITE) != WAIT_OBJECT_0)
+        return 1;
+    if (crash_thread_id != 0)
+    {
+        PWSTR local;
+        if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, NULL, &local)))
+        {
+            wchar_t directory[MAX_PATH], path[MAX_PATH], temp[MAX_PATH];
+            int len = _snwprintf(directory, ARRAY_SIZE(directory), L"%ls\\terrikon", local);
+            if (len > 0 && len < (int)ARRAY_SIZE(directory))
+                CreateDirectoryW(directory, NULL);
+            len = _snwprintf(directory, ARRAY_SIZE(directory), L"%ls\\terrikon\\crashes", local);
+            CoTaskMemFree(local);
+            if (len > 0 && len < (int)ARRAY_SIZE(directory))
+            {
+                CreateDirectoryW(directory, NULL);
+                SYSTEMTIME t;
+                GetLocalTime(&t);
+                len = _snwprintf(temp, ARRAY_SIZE(temp),
+                    L"%ls\\terrikon-%04u%02u%02u-%02u%02u%02u-%03u-%lu.tmp", directory,
+                    t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
+                    t.wMilliseconds, GetCurrentProcessId());
+                HANDLE target;
+                if (len > 0 && len < (int)ARRAY_SIZE(temp)
+                 && DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(),
+                         &target, PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, TRUE, 0))
+                {
+                    for (unsigned attempt = 0; attempt < ARRAY_SIZE(crash_types); ++attempt)
+                    {
+                        if (!terrikon_dump_attempt(target, temp, attempt))
+                            continue;
+                        len = _snwprintf(path, ARRAY_SIZE(path), L"%.*ls%ls",
+                            len - 4, temp, attempt < 2 ? L".dmp" : L"-threads.dmp");
+                        if (len <= 0 || len >= (int)ARRAY_SIZE(path)
+                         || !MoveFileExW(temp, path, MOVEFILE_WRITE_THROUGH))
+                            DeleteFileW(temp);
+                        break;
+                    }
+                    CloseHandle(target);
+                }
+            }
+        }
+    }
+    SetEvent(crash_done);
+    return 0;
+}
+
+static LONG WINAPI terrikon_crash(EXCEPTION_POINTERS *ep)
+{
+    static volatile LONG once;
+    if (!InterlockedExchange(&once, 1))
+    {
+        crash_thread_id = GetCurrentThreadId();
+        crash_exception = ep;
+        SetEvent(crash_request);
+        WaitForSingleObject(crash_done, 10000);
     }
     return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void terrikon_setup_dump_thread(void)
+{
+    const DWORD length = GetModuleFileNameW(NULL, crash_executable, ARRAY_SIZE(crash_executable));
+    if (length == 0 || length >= ARRAY_SIZE(crash_executable))
+        return;
+
+    crash_request = CreateEventW(NULL, FALSE, FALSE, NULL);
+    crash_done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (crash_request && crash_done)
+        crash_thread = CreateThread(NULL, 0, terrikon_dump_thread, NULL, 0, NULL);
+    if (crash_thread)
+        SetUnhandledExceptionFilter(terrikon_crash);
+    else
+    {
+        if (crash_request)
+            CloseHandle(crash_request);
+        if (crash_done)
+            CloseHandle(crash_done);
+        crash_request = crash_done = NULL;
+    }
 }
 
 int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
@@ -165,7 +332,6 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
 #endif
 
     HeapSetInformation(NULL, HeapEnableTerminationOnCorruption, NULL, 0);
-    SetUnhandledExceptionFilter(terrikon_crash);
 
     /* Enable DEP */
     SetProcessDEPPolicy(PROCESS_DEP_ENABLE);
@@ -187,6 +353,12 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
     wchar_t **wargv = CommandLineToArgvW (GetCommandLine (), &argc);
     if (wargv == NULL)
         return 1;
+    if (argc > 1 && !wcscmp(wargv[1], CRASH_WORKER))
+    {
+        const int result = terrikon_dump_child(argc, wargv);
+        LocalFree(wargv);
+        return result;
+    }
 
     char *argv[argc + 4];
     BOOL crash_handling = TRUE;
@@ -216,6 +388,8 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
     argc = j;
     argv[argc] = NULL;
     LocalFree (wargv);
+    if (crash_handling)
+        terrikon_setup_dump_thread();
 
 #ifdef HAVE_BREAKPAD
     void* eh = NULL;
@@ -239,8 +413,6 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
             CoTaskMemFree( copath );
         }
     }
-#else
-    (void)crash_handling;
 #endif
 
     _setmode( _fileno( stdin ), _O_BINARY ); /* Needed for pipes */
@@ -320,6 +492,15 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
 #ifdef HAVE_BREAKPAD
     ReleaseCrashHandler( eh );
 #endif
+    if (crash_thread)
+    {
+        SetUnhandledExceptionFilter(NULL);
+        SetEvent(crash_request);
+        WaitForSingleObject(crash_thread, INFINITE);
+        CloseHandle(crash_thread);
+        CloseHandle(crash_request);
+        CloseHandle(crash_done);
+    }
     for (int i = 0; i < argc; i++)
         free (argv[i]);
 
