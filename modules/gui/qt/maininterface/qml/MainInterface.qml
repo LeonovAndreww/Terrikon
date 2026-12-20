@@ -359,14 +359,17 @@ Item {
             onNoticeRequested: {
                 const notice = MainCtx.nextCompatibilityNotice()
                 if (notice.message)
-                    present(notice.id, notice.message)
+                    present(notice.id, notice.message, notice.token)
             }
-            onNoticeShown: (noticeId) => MainCtx.markCompatibilityNoticeShown(noticeId)
-            onNoticeDismissed: (noticeId) => MainCtx.logCompatibilityNoticeDismissed(noticeId)
+            onFrameRequested: (window, token) => MainCtx.waitForCompatibilityNoticeFrame(window, token)
+            onNoticeShown: (noticeId, token, duration) => MainCtx.markCompatibilityNoticeShown(noticeId, token, duration)
+            onNoticeDismissed: (noticeId, reason) => MainCtx.logCompatibilityNoticeDismissed(noticeId, reason)
 
             Connections {
                 target: MainCtx
                 function onCompatibilityChanged() { compatibilityNotice.schedule() }
+                function onCompatibilityNoticeFrame(token) { compatibilityNotice.confirmFrame(token) }
+                function onCompatibilityNoticeTimeout(token) { compatibilityNotice.expire(token) }
             }
         }
 

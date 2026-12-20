@@ -76,6 +76,9 @@
 #include <QQmlProperty>
 
 #include <QWindow>
+#include <QPointer>
+#include <QRunnable>
+#include <QQuickRenderControl>
 #include <QScreen>
 
 #include <QOperatingSystemVersion>
@@ -570,31 +573,63 @@ bool MainCtx::compatibilityActive(terrikon::CompatibilityId id) const
     return m_compatibility.active(id);
 }
 
-QVariantMap MainCtx::nextCompatibilityNotice() const
+QVariantMap MainCtx::nextCompatibilityNotice()
 {
     const auto id = m_compatibility.nextNotice(*getSettings());
     if (id == terrikon::CompatibilityId::Count)
         return {};
-    return {{QStringLiteral("id"), int(id)},
+    return {{QStringLiteral("token"), ++m_nextCompatibilityNoticeToken},
+            {QStringLiteral("id"), QString::fromLatin1(terrikon::compatibilityRules[size_t(id)].id)},
             {QStringLiteral("message"), qtr("%1 was chosen automatically. %2").arg(
                  compatibilityName(id), compatibilityReason(id))}};
 }
 
-void MainCtx::markCompatibilityNoticeShown(int noticeId)
+void MainCtx::waitForCompatibilityNoticeFrame(QQuickWindow *window, int token)
 {
-    if (noticeId < 0 || noticeId >= int(terrikon::CompatibilityId::Count))
+    if (!window)
         return;
-    auto *settings = getSettings();
-    terrikon::CompatibilityState::markNoticeShown(*settings, terrikon::CompatibilityId(noticeId));
-    settings->sync();
-    msg_Dbg(p_intf, "Compatibility notice shown: %s", terrikon::compatibilityRules[noticeId].id);
+
+    // Arm the acknowledgement only after the new item state has synced.
+    // An already queued frame from before the notice must not consume it.
+    const auto submitted = QQuickRenderControl::renderWindowFor(window)
+                         ? &QQuickWindow::afterFrameEnd : &QQuickWindow::frameSwapped;
+    const QPointer<MainCtx> ctx(this);
+    window->scheduleRenderJob(QRunnable::create([window, submitted, ctx, token] {
+        QObject::connect(window, submitted, window, [ctx, token] {
+            if (ctx)
+                emit ctx->compatibilityNoticeFrame(token);
+        }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+    }), QQuickWindow::AfterSynchronizingStage);
+    window->update();
 }
 
-void MainCtx::logCompatibilityNoticeDismissed(int noticeId)
+void MainCtx::markCompatibilityNoticeShown(const QString &noticeId, int token, int duration)
 {
-    if (noticeId < 0 || noticeId >= int(terrikon::CompatibilityId::Count))
+    for (size_t i = 0; i < terrikon::compatibilityRules.size(); ++i)
+    {
+        const auto &rule = terrikon::compatibilityRules[i];
+        if (noticeId != QLatin1String(rule.id))
+            continue;
+        auto *settings = getSettings();
+        terrikon::CompatibilityState::markNoticeShown(*settings, terrikon::CompatibilityId(i));
+        settings->sync();
+        msg_Dbg(p_intf, "Compatibility notice shown: %s", rule.id);
+        QTimer::singleShot(duration, Qt::PreciseTimer, this, [this, token] {
+            emit compatibilityNoticeTimeout(token);
+        });
         return;
-    msg_Dbg(p_intf, "Compatibility notice dismissed: %s", terrikon::compatibilityRules[noticeId].id);
+    }
+}
+
+void MainCtx::logCompatibilityNoticeDismissed(const QString &noticeId, const QString &reason)
+{
+    for (const auto &rule : terrikon::compatibilityRules)
+        if (noticeId == QLatin1String(rule.id))
+        {
+            msg_Dbg(p_intf, "Compatibility notice dismissed: %s (%s)",
+                    rule.id, qPrintable(reason));
+            return;
+        }
 }
 
 QString MainCtx::compatibilityName(terrikon::CompatibilityId id)
