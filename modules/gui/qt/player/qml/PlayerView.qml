@@ -101,7 +101,7 @@ FocusScope {
     // carried out by TerrikonActions. Escape closes an open clip panel,
     // except in full screen, where it keeps leaving full screen.
     Shortcut {
-        sequence: StandardKey.Cancel
+        sequences: [StandardKey.Cancel]
         enabled: ClipSelection.active && rootPlayer.visible && !CompactPlayer.active
                  && MainCtx.intfMainWindow.visibility !== Window.FullScreen
         onActivated: ClipSelection.close()
