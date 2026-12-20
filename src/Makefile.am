@@ -351,6 +351,7 @@ libvlccore_la_SOURCES = \
 	video_output/control.c \
 	video_output/control.h \
 	video_output/display.c \
+	video_output/win7_display_policy.h \
 	video_output/display.h \
 	video_output/inhibit.c \
 	video_output/inhibit.h \
@@ -463,7 +464,7 @@ if HAVE_WINSTORE
 libvlccore_la_SOURCES += posix/timer.c win32/dirs-uap.c
 else
 libvlccore_la_SOURCES += win32/timer.c win32/dirs.c win32/spawn.c
-libvlccore_la_LIBADD += -lwinmm -lole32 -luuid
+libvlccore_la_LIBADD += -lwinmm -lole32 -luuid -luser32 -ladvapi32
 endif
 libvlccore_la_LIBADD += -lbcrypt
 endif

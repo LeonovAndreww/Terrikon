@@ -43,6 +43,10 @@
 #include "display.h"
 #include "vout_internal.h"
 
+#ifdef _WIN32
+# include "win7_display_policy.h"
+#endif
+
 static int UpdateSourceSAR(vout_display_t *, const video_format_t *);
 
 /*****************************************************************************
@@ -870,6 +874,22 @@ vout_display_t *vout_display_New(vlc_object_t *parent,
     PlaceVideoInDisplay(osys);
     vd->place = &osys->src_place;
 
+    bool safe_win7_output = false;
+#ifdef _WIN32
+# if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+    if (vout_is_automatic(module) && cfg->window &&
+        cfg->window->type == VLC_WINDOW_TYPE_HWND &&
+        vout_win7_uses_vbox_gl(cfg->window->handle.hwnd))
+    {
+        // VBoxGL may fault in wglCreateContext on Win7. Use the verified
+        // GDI path; do not try GL (or the same driver's D3D path) on failure.
+        module = "wingdi,none";
+        safe_win7_output = true;
+        msg_Dbg(vd, "Win7 VBoxGL ICD: automatic video output restricted to GDI");
+    }
+# endif
+#endif
+
     if (module == NULL || module[0] == '\0')
         module = "any";
 
@@ -888,7 +908,7 @@ vout_display_t *vout_display_New(vlc_object_t *parent,
 
         /* Picture buffer does not have the concept of aspect ratio */
         video_format_Copy(&osys->display_fmt, vd->source);
-        vd->obj.force = i < (ssize_t)strict; /* TODO: pass to cb() instead? */
+        vd->obj.force = !safe_win7_output && i < (ssize_t)strict; /* TODO: pass to cb() instead? */
 
         int ret = cb(vd, &osys->display_fmt, vctx);
         if (ret == VLC_SUCCESS) {
