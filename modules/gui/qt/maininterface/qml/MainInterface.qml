@@ -80,7 +80,10 @@ Item {
 
         Window.onWindowChanged: {
             if (Window.window && !Qt.colorEqual(Window.window.color, "transparent")) {
-                Window.window.color = Qt.binding(function() { return theme.bg.primary })
+                Window.window.color = Qt.binding(function() {
+                    const bg = theme.bg.primary
+                    return MainCtx.nativeVideoChild ? Qt.rgba(bg.r, bg.g, bg.b, 1) : bg
+                })
             }
         }
 

@@ -99,6 +99,9 @@ bool CompositorWin7::makeMainInterface(MainCtx* mainCtx, std::function<void (QQu
 
     m_stable = std::make_unique<QWindow>(m_videoWidget->windowHandle());
     m_stable->setFlags(Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+    auto videoFormat = m_stable->format();
+    videoFormat.setAlphaBufferSize(0);
+    m_stable->setFormat(videoFormat);
     m_stable->installEventFilter(this);
     m_stableHWND = reinterpret_cast<HWND>(m_stable->winId());
     SetWindowLongPtrW(m_stableHWND, GWL_STYLE,
@@ -108,10 +111,21 @@ bool CompositorWin7::makeMainInterface(MainCtx* mainCtx, std::function<void (QQu
     DwmSetWindowAttribute(m_videoWindowHWND, DWMWA_EXCLUDED_FROM_PEEK, &excluseFromPeek, sizeof(excluseFromPeek));
     DwmSetWindowAttribute(m_videoWindowHWND, DWMWA_DISALLOW_PEEK, &excluseFromPeek, sizeof(excluseFromPeek));
 
+    m_opaqueVideoHost = m_allowChildVideo && !desktopCompositionEnabled();
     m_qmlView = std::make_unique<QQuickView>();
     m_qmlView->setResizeMode(QQuickView::SizeRootObjectToView);
-    m_qmlView->setColor(m_allowChildVideo && !desktopCompositionEnabled()
-                        ? QColor(Qt::black) : QColor(Qt::transparent));
+    if (m_opaqueVideoHost)
+    {
+        // The global default requests alpha for the compositors that paint
+        // video behind Qt. A frameless alpha HWND becomes a layered window
+        // in the Windows QPA, even with an opaque QML clear colour.
+        auto format = m_qmlView->format();
+        format.setAlphaBufferSize(0);
+        m_qmlView->setFormat(format);
+        m_qmlView->setColor(Qt::black);
+    }
+    else
+        m_qmlView->setColor(Qt::transparent);
 
     m_qmlView->installEventFilter(this);
     m_nativeEventFilter = std::make_unique<Win7NativeEventFilter>();
@@ -128,6 +142,10 @@ bool CompositorWin7::makeMainInterface(MainCtx* mainCtx, std::function<void (QQu
             updateVideoVisibility();
     });
 
+    // QML may bind the clear colour as soon as the root gets a window.
+    // Tell it that the native host needs opaque painting before attaching it.
+    if (m_opaqueVideoHost)
+        m_mainCtx->setNativeVideoChild(true);
     const bool ret = commonGUICreate(m_qmlView.get(), m_qmlView.get(), CompositorVideo::CAN_SHOW_PIP);
 
     if (ret)
@@ -138,10 +156,13 @@ bool CompositorWin7::makeMainInterface(MainCtx* mainCtx, std::function<void (QQu
                 updateVideoVisibility();
         }, Qt::QueuedConnection);
         updateComposition();
+        m_mainCtx->setNativeVideoChild(m_nativeChild);
         if (aboutToShowQuickWindowCallback)
             aboutToShowQuickWindowCallback(m_qmlView.get());
         m_qmlView->setVisible(true);
     }
+    else if (m_opaqueVideoHost)
+        m_mainCtx->setNativeVideoChild(false);
 
     return ret;
 }
@@ -311,7 +332,9 @@ void CompositorWin7::updateComposition()
         return;
 
     const bool composition = desktopCompositionEnabled();
-    const bool native = m_allowChildVideo && !composition;
+    // An opaque swapchain cannot show the DWM video window beneath it.
+    // Keep the child in this view if Aero is enabled after startup.
+    const bool native = m_allowChildVideo && (m_opaqueVideoHost || !composition);
     const bool detached = !m_allowChildVideo && !composition && m_videoEnabled;
     if (native == m_nativeChild && detached == m_detached)
         return;
@@ -353,6 +376,16 @@ void CompositorWin7::updateComposition()
     m_videoSurfaceProvider->setSceneSizeReportingEnabled(!native && !detached);
     if (m_videoEnabled && wasDetached != detached)
         m_videoSurfaceProvider->setVideoEmbed(!detached);
+    if (native && !m_compositedOpacity)
+    {
+        m_compositedOpacity = m_qmlView->opacity();
+        m_qmlView->setOpacity(1);
+    }
+    else if (!native && m_compositedOpacity)
+    {
+        m_qmlView->setOpacity(*m_compositedOpacity);
+        m_compositedOpacity.reset();
+    }
     m_qmlView->setColor(native || detached ? QColor(Qt::black) : QColor(Qt::transparent));
     const LONG_PTR style = GetWindowLongPtrW(m_qmlWindowHWND, GWL_STYLE);
     if (native && !(style & WS_CLIPCHILDREN))
@@ -456,7 +489,7 @@ void CompositorWin7::updateDetachedVideo()
 
 void CompositorWin7::reportNativeSize()
 {
-    if (!m_videoSurfaceProvider || !m_stableHWND)
+    if (!m_videoSurfaceProvider || !m_stableHWND || !m_qmlView)
         return;
     // wingdi and glwin32 size their inner HWND against this client area.
     // Report its physical size after moving the host, not a render-node
@@ -468,7 +501,12 @@ void CompositorWin7::reportNativeSize()
         if (!size.isEmpty() && size != m_reportedSize)
         {
             m_reportedSize = size;
-            msg_Dbg(m_intf, "Win7 video client: %dx%d", size.width(), size.height());
+            msg_Dbg(m_intf, "Win7 video client: %dx%d; Qt backend=%d, alpha=%d, UI layered=%d, child HWND=%d, video layered=%d",
+                    size.width(), size.height(), int(m_qmlView->rendererInterface()->graphicsApi()),
+                    m_qmlView->format().alphaBufferSize(),
+                    !!(GetWindowLongPtrW(m_qmlWindowHWND, GWL_EXSTYLE) & WS_EX_LAYERED),
+                    !!(GetWindowLongPtrW(m_stableHWND, GWL_STYLE) & WS_CHILD),
+                    !!(GetWindowLongPtrW(m_stableHWND, GWL_EXSTYLE) & WS_EX_LAYERED));
             m_videoSurfaceProvider->reportWindowSize(size);
         }
     }

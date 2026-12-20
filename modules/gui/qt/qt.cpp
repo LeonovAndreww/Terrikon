@@ -75,6 +75,7 @@ extern "C" char **environ;
 #include <QOperatingSystemVersion>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <dwmapi.h>
 #endif
 
 #include "qt.hpp"
@@ -974,6 +975,10 @@ static void *Thread( void *obj )
 
     auto compositor = var_InheritString(p_intf, "qt-compositor");
     vlc::CompositorFactory compositorFactory(p_intf, compositor);
+#ifdef _WIN32
+    const bool selectsWin7Compositor = compositor &&
+        (!strcmp(compositor, "auto") || !strcmp(compositor, "win7"));
+#endif
     free(compositor);
 
     // at the moment, the vout is created in another thread than the rendering thread
@@ -1065,6 +1070,26 @@ static void *Thread( void *obj )
             QSettings::UserScope, "terrikon", "vlc-qt-interface" );
 
     // It is guaranteed that the returned format is supported, if a format is returned.
+    bool useWin7SoftwareSceneGraph = false;
+#ifdef _WIN32
+    // A GPU swapchain can present over child HWNDs without DWM. Raster
+    // painting respects the native child clip; this does not select the vout.
+    BOOL composition = FALSE;
+    const auto winVersion = QOperatingSystemVersion::current();
+    if (!p_intf->b_isDialogProvider && selectsWin7Compositor
+        && winVersion.majorVersion() == 6 && winVersion.minorVersion() == 1
+        && var_InheritBool(p_intf, "qt-win7-child-video")
+        && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")
+        && qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND")
+        && !qEnvironmentVariableIntValue("QSG_RHI_PREFER_SOFTWARE_RENDERER")
+        && SUCCEEDED(DwmIsCompositionEnabled(&composition)) && !composition)
+    {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        useWin7SoftwareSceneGraph = true;
+        msg_Dbg(p_intf, "Win7 without DWM: using Qt Quick software scene graph");
+    }
+#endif
+
     static const auto createCompatibleOpenGLFormat = []() -> std::optional<QSurfaceFormat> {
         QOpenGLContext defaultCtx;
 
@@ -1237,7 +1262,10 @@ static void *Thread( void *obj )
     // NOTE: `QSettings` accepts `QAnyStringView` starting from Qt 6.4, use `QLatin1String(View)`:
     static constexpr QLatin1String graphicsApiKey {"graphics-api"};
     static constexpr QLatin1String graphicsApiRhiSoftwareKey {"graphics-api-rhi-software"};
-    if (qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND") &&
+    if (useWin7SoftwareSceneGraph)
+        app.setProperty(asyncRhiProbeCompletedProperty, true); // No cached RHI was used.
+    if (!useWin7SoftwareSceneGraph &&
+        qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND") &&
         qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND") &&
         !uint(qEnvironmentVariableIntValue("QSG_RHI_PREFER_SOFTWARE_RENDERER")))
     {
@@ -1342,7 +1370,8 @@ static void *Thread( void *obj )
         }
     }
 #else
-    if (qEnvironmentVariable("QT_QUICK_BACKEND", QStringLiteral("rhi")) == QLatin1String("rhi"))
+    if (!useWin7SoftwareSceneGraph &&
+        qEnvironmentVariable("QT_QUICK_BACKEND", QStringLiteral("rhi")) == QLatin1String("rhi"))
     {
         if (QQuickWindow::graphicsApi() == QSGRendererInterface::OpenGL)
         {

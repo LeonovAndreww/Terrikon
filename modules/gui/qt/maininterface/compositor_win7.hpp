@@ -91,6 +91,8 @@ private:
 
     QWidget* m_videoWidget = nullptr;
     bool m_allowChildVideo = true;
+    bool m_opaqueVideoHost = false;
+    std::optional<qreal> m_compositedOpacity;
     std::atomic_bool m_nativeChild {false}; // read by setupVoutWindow()
     bool m_videoEnabled = false;
     bool m_detached = false;
