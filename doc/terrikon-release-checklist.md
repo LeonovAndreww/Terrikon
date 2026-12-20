@@ -80,6 +80,54 @@ No crash alone is not a pass: a null guard can leak the adopted thread.
 Use `-DPROBE_STATIC_MINGW_RUNTIME=OFF` only when comparing with a package
 that links the compiler and winpthreads runtimes dynamically.
 
+### Win7 VirtualBox 3D: isolate WGL from video output
+
+If WER reports `VBoxGL.dll` 7.1.8.18469, `0xc0000005` at `0x2b1f0`,
+do not use an OpenGL context to identify the driver. In an x64 guest,
+record the active adapter's display driver and registered ICD without
+loading it. Use 64-bit PowerShell:
+
+```powershell
+Get-WmiObject Win32_VideoController |
+    Format-Table Name, DriverVersion, Status -AutoSize
+Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*' |
+    Select-Object DriverDesc, MatchingDeviceId, OpenGLDriverName,
+        OpenGLDriverNameWow, UserModeDriverName
+Get-Item "$env:windir\System32\VBoxGL.dll" -ErrorAction SilentlyContinue |
+    ForEach-Object { $_.VersionInfo.FileVersion }
+```
+
+Read-only metadata is not evidence that a listed ICD was actually used.
+On the failing VM snapshot, compare a **single launch** with CPU Qt Quick
+and strict GDI video output against the original launch. Use a clean test
+profile and close other player instances first. In a disposable CMD window:
+
+```bat
+set "QT_QUICK_BACKEND=software"
+set "QSG_RHI_BACKEND="
+set "QSG_RHI_PREFER_SOFTWARE_RENDERER="
+terrikon.exe --intf=qt --no-one-instance --no-qt-updates-notif --qt-verbose --qt-compositor=win7 --no-hw-dec --vout=wingdi,none -vvv --file-logging "--logfile=%TEMP%\terrikon-win7-gdi.log" "C:\test\sample.mp4"
+```
+
+This bypasses Terrikon's Qt RHI probe/cache, not just the selected vout.
+`none` ends VLC's display-module search after `wingdi`: failure to load
+GDI must not silently select OpenGL. Check for `wingdi`, a first picture,
+visible panels, a clean exit, and no new Application Error 1000. With the
+native child, the Qt backend log should be `1` (Software). Absence of a WGL
+log alone is not proof that the ICD never loaded.
+
+On a separate debugger run of each case, use `sxe ld:VBoxGL.dll`, then
+`g`. If it breaks on load, collect `kb` and `lmvm VBoxGL`. The first load
+stack should distinguish the Qt Windows OpenGL path from VLC's `wgl`
+module or another caller. If the safe run fails to show video, record
+the failure instead of removing `,none`. Record the 3D-off and 3D-on
+results independently. Share only relevant log lines and module/function
+names; redact user paths and do not post raw dumps.
+
+Do not persist a graphics override from an ordinary abnormal exit. That
+would also catch forced shutdown and unrelated faults, and survive a
+driver update without evidence that this particular ICD is still in use.
+
 ## Linux package preparation
 
 Pin one source commit and use each distribution's isolated native build root.
