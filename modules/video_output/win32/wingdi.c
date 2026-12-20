@@ -118,6 +118,10 @@ static bool ChangePlace(vout_display_t *vd, HDC hdc)
         sys->pic_buf.i_lines = sys->pic_buf.i_visible_lines =
             fmt_rot.i_visible_height;
     }
+    const vout_display_place_t *place = vd->place;
+    msg_Dbg(vd, "GDI picture destination (client pixels): %d,%d %ux%u; display %ux%u",
+            place->x, place->y, place->width, place->height,
+            vd->cfg->display.width, vd->cfg->display.height);
     return false;
 }
 
@@ -141,10 +145,6 @@ static void Prepare(vout_display_t *vd, picture_t *picture,
         if (unlikely(err))
             return;
 
-        const vout_display_place_t *place = vd->place;
-        msg_Dbg(vd, "GDI picture destination (client pixels): %d,%d %ux%u; display %ux%u",
-                place->x, place->y, place->width, place->height,
-                vd->cfg->display.width, vd->cfg->display.height);
         sys->place_changed = false;
     }
 

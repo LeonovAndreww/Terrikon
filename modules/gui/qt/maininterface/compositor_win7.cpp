@@ -514,11 +514,12 @@ void CompositorWin7::reportNativeSize()
                 MONITORINFO monitorInfo{};
                 monitorInfo.cbSize = sizeof(monitorInfo);
                 const auto monitor = MonitorFromWindow(m_qmlWindowHWND, MONITOR_DEFAULTTONULL);
-                if (GetWindowRect(m_qmlWindowHWND, &frame) &&
-                    GetClientRect(m_qmlWindowHWND, &interfaceClient) &&
-                    ClientToScreen(m_qmlWindowHWND, &clientOrigin) &&
-                    GetWindowRect(m_stableHWND, &childRect) && monitor &&
-                    GetMonitorInfoW(monitor, &monitorInfo))
+                const bool hasFrame = GetWindowRect(m_qmlWindowHWND, &frame);
+                const bool hasClient = GetClientRect(m_qmlWindowHWND, &interfaceClient);
+                const bool hasOrigin = ClientToScreen(m_qmlWindowHWND, &clientOrigin);
+                const bool hasChild = GetWindowRect(m_stableHWND, &childRect);
+                const bool hasWork = monitor && GetMonitorInfoW(monitor, &monitorInfo);
+                if (hasFrame && hasClient && hasOrigin && hasChild && hasWork)
                 {
                     const auto &work = monitorInfo.rcWork;
                     msg_Dbg(m_intf, "Win7 HWND screen coordinates: work %ld,%ld %ldx%ld; outer frame %ld,%ld %ldx%ld; "
@@ -529,6 +530,9 @@ void CompositorWin7::reportNativeSize()
                             interfaceClient.bottom - interfaceClient.top, childRect.left, childRect.top,
                             childRect.right - childRect.left, childRect.bottom - childRect.top);
                 }
+                else
+                    msg_Dbg(m_intf, "Win7 HWND screen coordinates unavailable: frame=%d client=%d origin=%d child=%d work=%d",
+                            hasFrame, hasClient, hasOrigin, hasChild, hasWork);
                 const QRect logical = m_stable->geometry();
                 msg_Dbg(m_intf, "Win7 video child Qt client coordinates: %d,%d %dx%d; interface DPR %.2f; "
                         "child DPR %.2f; Qt CSD=%d; native minimize box=%d",
