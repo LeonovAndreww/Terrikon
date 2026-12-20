@@ -292,6 +292,13 @@ void PrefsDialog::setSimple()
     setWindowTitle( qtr( "Simple Preferences" ) );
 }
 
+void PrefsDialog::showCompatibility()
+{
+    setSimple();
+    simple_tree->switchPanel(SPrefsInterface);
+    simple_panels[SPrefsInterface]->revealCompatibility();
+}
+
 /* Switching from on simple panel to another */
 void PrefsDialog::changeSimplePanel( int number )
 {

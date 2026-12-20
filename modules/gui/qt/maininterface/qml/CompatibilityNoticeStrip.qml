@@ -2,6 +2,7 @@
 
 import QtQuick
 import QtQuick.Controls.Basic as Controls
+import QtQuick.Layouts
 import QtQuick.Window
 
 Rectangle {
@@ -13,24 +14,27 @@ Rectangle {
     property int padding: 8
     property int fontPixelSize: 14
     property int displayDuration: 8500
+    property bool presentationEnabled: true
 
     signal noticeRequested()
     signal frameRequested(QtObject window, int token)
-    signal noticeShown(string noticeId, int token, int duration)
-    signal noticeDismissed(string noticeId, string reason)
+    signal noticeShown(var noticeIds, int token, int duration)
+    signal noticeDismissed(var noticeIds, string reason)
+    signal detailsRequested()
 
     property var _notice: null
     property bool _shown: false
     property Item _previousFocus: null
     readonly property QtObject _window: Window.window
-    readonly property bool _canPresent: width > closeButton.implicitWidth + 3 * padding
+    readonly property bool _canPresent: presentationEnabled
+                                      && width > buttons.implicitWidth + 3 * padding
                                       && Window.window && Window.window.visible
                                       && Window.window.visibility !== Window.Hidden
                                       && Window.window.visibility !== Window.Minimized
 
     // A regular scene item outside the video, including native child video.
     visible: _notice !== null
-    height: visible ? Math.max(label.implicitHeight, closeButton.implicitHeight) + 2 * padding : 0
+    height: visible ? Math.max(label.implicitHeight, buttons.implicitHeight) + 2 * padding : 0
     color: Qt.rgba(backgroundColor.r, backgroundColor.g, backgroundColor.b, 1)
 
     Rectangle {
@@ -45,7 +49,7 @@ Rectangle {
         id: label
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
-        anchors.right: closeButton.left
+        anchors.right: buttons.left
         anchors.margins: root.padding
         text: root._notice === null ? "" : root._notice.message
         textFormat: Text.PlainText
@@ -56,15 +60,32 @@ Rectangle {
         Accessible.name: text
     }
 
-    Controls.Button {
-        id: closeButton
+    RowLayout {
+        id: buttons
         anchors.right: parent.right
         anchors.rightMargin: root.padding
         anchors.verticalCenter: parent.verticalCenter
-        text: qsTr("Close")
-        enabled: root._shown
-        focusPolicy: Qt.TabFocus
-        onClicked: root._dismiss("close")
+
+        Controls.Button {
+            id: detailsButton
+            text: qsTr("Details")
+            Layout.preferredWidth: Math.max(68, implicitContentWidth + leftPadding + rightPadding)
+            enabled: root._shown
+            focusPolicy: Qt.TabFocus
+            onClicked: {
+                root._dismiss("details")
+                root.detailsRequested()
+            }
+        }
+
+        Controls.Button {
+            id: closeButton
+            text: qsTr("Close")
+            Layout.preferredWidth: Math.max(68, implicitContentWidth + leftPadding + rightPadding)
+            enabled: root._shown
+            focusPolicy: Qt.TabFocus
+            onClicked: root._dismiss("close")
+        }
     }
 
     Connections {
@@ -72,27 +93,40 @@ Rectangle {
 
         function onActiveFocusItemChanged() {
             const item = root.Window.window.activeFocusItem
-            if (item && item !== closeButton)
+            if (item && item !== closeButton && item !== detailsButton)
                 root._previousFocus = item
         }
     }
 
+    // Collect close-together decisions before reserving the strip. A rule
+    // applied after a batch is shown stays pending for the next batch.
+    Timer {
+        id: collect
+        interval: 300
+        onTriggered: {
+            if (root._canPresent && root._notice === null)
+                root.noticeRequested()
+        }
+    }
+
     function schedule() {
-        Qt.callLater(root._refresh)
+        if (root._canPresent && root._notice === null && !collect.running)
+            collect.start()
     }
 
-    function _refresh() {
-        if (!root._canPresent)
-            root._dismiss("hidden")
-        else if (root._notice === null)
-            root.noticeRequested()
+    function rulesChanged() {
+        if (root._notice !== null && !root._shown)
+            root._dismiss("changed")
+        root.schedule()
     }
 
-    function present(noticeId: string, message: string, token: int) {
-        if (!root._canPresent || root._notice !== null || !noticeId.length || !message.length)
+    function present(noticeIds, message: string, token: int) {
+        if (!root._canPresent || root._notice !== null || !noticeIds.length || !message.length)
             return
         root._previousFocus = root.Window.window.activeFocusItem
-        root._notice = Object.freeze({ id: noticeId, message: message, token: token })
+        root._notice = Object.freeze({
+            ids: Object.freeze(Array.from(noticeIds)), message: message, token: token
+        })
         root.frameRequested(root._window, token)
     }
 
@@ -101,7 +135,7 @@ Rectangle {
         if (!root._canPresent || notice === null || notice.token !== token || root._shown)
             return
         root._shown = true
-        root.noticeShown(notice.id, notice.token, root.displayDuration)
+        root.noticeShown(notice.ids, notice.token, root.displayDuration)
     }
 
     function expire(token: int) {
@@ -114,7 +148,7 @@ Rectangle {
         if (notice === null)
             return
         const shown = root._shown
-        const restoreFocus = closeButton.activeFocus && root._canPresent
+        const restoreFocus = (closeButton.activeFocus || detailsButton.activeFocus) && root._canPresent
         const previousFocus = root._previousFocus
         root._notice = null
         root._shown = false
@@ -123,17 +157,19 @@ Rectangle {
                 && previousFocus.Window.window === root._window)
             previousFocus.forceActiveFocus(Qt.BacktabFocusReason)
         if (shown)
-            root.noticeDismissed(notice.id, reason)
+            root.noticeDismissed(notice.ids, reason)
         root.schedule()
     }
 
     on_CanPresentChanged: {
         // Invalidate the old frame token immediately on hide, even if the
         // window becomes visible again before the next event-loop turn.
-        if (!_canPresent)
+        if (!_canPresent) {
+            collect.stop()
             _dismiss("hidden")
-        else
+        } else {
             schedule()
+        }
     }
     Component.onCompleted: schedule()
 }

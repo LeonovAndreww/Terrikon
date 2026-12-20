@@ -99,9 +99,9 @@ host with `--run-only /shared/test-dir` and Qt's libraries on
 ## Compatibility notice
 
 Run `python3 test/terrikon/check_compatibility_notice.py` with PySide6 installed.
-The test draws the production QML strip with Qt Quick Software, checks
-label pixels, frame acknowledgement, ID and text pairing, both timeouts
-and closing with mouse or keyboard. It also checks focus, stale callbacks
-and hide/restore. The native layout uses a stand-in for the video HWND;
-verify that peer window separately on Windows 7 without composition.
+The test draws the production QML strip with Qt Quick Software. It checks
+batching, settings-only rules, frame acknowledgement, the timeout, Close
+and Details, and a late rule while Preferences is open. It also checks
+focus, stale callbacks, and hide/restore. The native layout uses a stand-in
+for the video HWND; verify it separately on Windows 7 without composition.
 Pass a PNG filename to save the rendered notice.

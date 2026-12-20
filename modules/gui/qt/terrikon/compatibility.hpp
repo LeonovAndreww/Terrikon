@@ -4,6 +4,7 @@
 #include <vlc_terrikon_compat.h>
 
 #include <QSettings>
+#include <QStringList>
 #include <array>
 
 namespace terrikon
@@ -15,14 +16,15 @@ struct CompatibilityRule
     const char *id;
     const char *option;
     bool restart;
+    bool notify;
 };
 
 inline constexpr std::array<CompatibilityRule, size_t(CompatibilityId::Count)> compatibilityRules = {{
-    {TERRIKON_COMPAT_VBOX_ID, TERRIKON_COMPAT_VBOX_OPT, false},
-    {TERRIKON_COMPAT_RASTER_ID, TERRIKON_COMPAT_RASTER_OPT, true},
-    {TERRIKON_COMPAT_JIT_ID, TERRIKON_COMPAT_JIT_OPT, true},
-    {TERRIKON_COMPAT_EGL_ID, TERRIKON_COMPAT_EGL_OPT, true},
-    {TERRIKON_COMPAT_WINE_DUMP_ID, TERRIKON_COMPAT_WINE_DUMP_OPT, true},
+    {TERRIKON_COMPAT_VBOX_ID, TERRIKON_COMPAT_VBOX_OPT, false, true},
+    {TERRIKON_COMPAT_RASTER_ID, TERRIKON_COMPAT_RASTER_OPT, true, true},
+    {TERRIKON_COMPAT_JIT_ID, TERRIKON_COMPAT_JIT_OPT, true, false},
+    {TERRIKON_COMPAT_EGL_ID, TERRIKON_COMPAT_EGL_OPT, true, true},
+    {TERRIKON_COMPAT_WINE_DUMP_ID, TERRIKON_COMPAT_WINE_DUMP_OPT, true, false},
 }};
 
 class CompatibilityState
@@ -39,16 +41,17 @@ public:
         return true;
     }
 
-    CompatibilityId nextNotice(const QSettings &settings) const
+    QStringList pendingNotices(const QSettings &settings) const
     {
+        QStringList notices;
         for (size_t i = 0; i < m_active.size(); ++i)
         {
-            if (!m_active[i])
-                continue;
-            if (!settings.value(noticeKey(CompatibilityId(i)), false).toBool())
-                return CompatibilityId(i);
+            const auto &rule = compatibilityRules[i];
+            if (m_active[i] && rule.notify
+                && !settings.value(noticeKey(CompatibilityId(i)), false).toBool())
+                notices.append(QString::fromLatin1(rule.id));
         }
-        return CompatibilityId::Count;
+        return notices;
     }
     static void markNoticeShown(QSettings &settings, CompatibilityId id)
     {
@@ -56,6 +59,8 @@ public:
             settings.setValue(noticeKey(id), true);
     }
 private:
+    // Retain these keys across app upgrades. A materially different
+    // workaround should use a new stable ID, not the app version.
     static QString noticeKey(CompatibilityId id)
     {
         return QStringLiteral("terrikon-compatibility/notified/") +

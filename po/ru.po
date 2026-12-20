@@ -44976,8 +44976,8 @@ msgstr "Для изменения нужен перезапуск."
 msgid "Changes apply when video output reopens."
 msgstr "Изменения вступят в силу при повторном открытии видеовывода."
 
-msgid "%1 was chosen automatically. %2"
-msgstr "Автоматически выбрано: %1. %2"
+msgid "Compatibility adjustments applied: %1"
+msgstr "Применены меры совместимости: %1"
 
 msgid "GDI video output"
 msgstr "Видеовывод GDI"

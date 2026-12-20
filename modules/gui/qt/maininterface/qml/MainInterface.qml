@@ -356,18 +356,20 @@ Item {
             padding: VLCStyle.margin_small
             fontPixelSize: VLCStyle.fontSize_normal
 
+            presentationEnabled: !DialogsProvider.prefsDialogVisible
             onNoticeRequested: {
                 const notice = MainCtx.nextCompatibilityNotice()
                 if (notice.message)
-                    present(notice.id, notice.message, notice.token)
+                    present(notice.ids, notice.message, notice.token)
             }
             onFrameRequested: (window, token) => MainCtx.waitForCompatibilityNoticeFrame(window, token)
-            onNoticeShown: (noticeId, token, duration) => MainCtx.markCompatibilityNoticeShown(noticeId, token, duration)
-            onNoticeDismissed: (noticeId, reason) => MainCtx.logCompatibilityNoticeDismissed(noticeId, reason)
+            onNoticeShown: (noticeIds, token, duration) => MainCtx.markCompatibilityNoticeShown(noticeIds, token, duration)
+            onNoticeDismissed: (noticeIds, reason) => MainCtx.logCompatibilityNoticeDismissed(noticeIds, reason)
+            onDetailsRequested: DialogsProvider.compatibilityPreferences()
 
             Connections {
                 target: MainCtx
-                function onCompatibilityChanged() { compatibilityNotice.schedule() }
+                function onCompatibilityChanged() { compatibilityNotice.rulesChanged() }
                 function onCompatibilityNoticeFrame(token) { compatibilityNotice.confirmFrame(token) }
                 function onCompatibilityNoticeTimeout(token) { compatibilityNotice.expire(token) }
             }

@@ -191,6 +191,7 @@ private:
     bool b_isDying;
 
     void openDialog( OpenDialog::OpenTab );
+    void openPreferences();
 
     template<typename T>
     inline void ensureDialog(std::unique_ptr<T>& dialog);
@@ -212,6 +213,7 @@ public slots:
                                               const QMessageBox::StandardButton defaultButton = QMessageBox::NoButton,
                                               const QMessageBox::Icon icon = QMessageBox::NoIcon);
     void prefsDialog();
+    void compatibilityPreferences();
     void firstRunDialog();
     void extendedDialog();
     void synchroDialog();

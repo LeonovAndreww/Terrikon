@@ -20,12 +20,7 @@ JIT = "mingw-qt-regexp-no-jit"
 GDI = "win7-vboxgl-gdi"
 RASTER = "win7-no-dwm-qt-raster"
 WINE = "wine-no-hang-dump"
-MESSAGES = {
-    JIT: "Regular expressions without JIT. Qt can crash when a worker thread exits.",
-    GDI: "GDI video output was chosen automatically. The VirtualBox OpenGL driver can crash on Windows 7.",
-    RASTER: "Software interface rendering. Desktop composition is unavailable.",
-    WINE: "Automatic hang dumps disabled under Wine.",
-}
+X11 = "x11-qt-egl-overlay"
 
 FIXTURE = """
 import QtQuick
@@ -36,13 +31,14 @@ Item {
     width: 520
     height: 300
     required property bool nativeVideoChild
-    required property var messages
     property var activeKeys: []
     property var seen: []
     property int clicks: 0
     property int keyPresses: 0
+    property int detailsOpens: 0
+    property bool preferencesVisible: false
 
-    onActiveKeysChanged: strip.schedule()
+    onActiveKeysChanged: strip.rulesChanged()
 
     Rectangle {
         objectName: "loadedView"
@@ -67,20 +63,24 @@ Item {
         anchors.bottom: parent.bottom
         fontPixelSize: 18
 
+        presentationEnabled: !root.preferencesVisible
         onNoticeRequested: {
-            for (const key of root.activeKeys) {
-                if (!root.seen.includes(key)) {
-                    present(key, root.messages[key], frameClock.allocateToken())
-                    break
-                }
-            }
+            const ids = root.activeKeys.filter(key => !root.seen.includes(key)
+                && key !== "mingw-qt-regexp-no-jit" && key !== "wine-no-hang-dump")
+            if (ids.length)
+                present(ids, "Compatibility adjustments applied: " + ids.length,
+                        frameClock.allocateToken())
         }
         onFrameRequested: (window, token) => frameClock.request(window, token)
-        onNoticeShown: (noticeId, token, duration) => {
-            root.seen = [...root.seen, noticeId]
-            frameClock.recordShown(noticeId, token, duration)
+        onNoticeShown: (noticeIds, token, duration) => {
+            root.seen = [...root.seen, ...noticeIds]
+            frameClock.recordShown(noticeIds.join("|"), token, duration)
         }
-        onNoticeDismissed: (noticeId, reason) => frameClock.recordDismissed(noticeId, reason)
+        onNoticeDismissed: (noticeIds, reason) => frameClock.recordDismissed(noticeIds.join("|"), reason)
+        onDetailsRequested: {
+            root.preferencesVisible = true
+            root.detailsOpens++
+        }
         Connections {
             target: frameClock
             function onFrameReady(token) { strip.confirmFrame(token) }
@@ -137,7 +137,7 @@ class FrameClock(QObject):
 
     @Slot(str, int, int)
     def recordShown(self, key, token, duration):
-        self.shown.append((key, token, monotonic()))
+        self.shown.append((tuple(key.split("|")), token, monotonic()))
         timer = QTimer(self)
         timer.setTimerType(Qt.TimerType.PreciseTimer)
         timer.setSingleShot(True)
@@ -151,7 +151,7 @@ class FrameClock(QObject):
 
     @Slot(str, str)
     def recordDismissed(self, key, reason):
-        self.dismissed.append((key, reason, monotonic()))
+        self.dismissed.append((tuple(key.split("|")), reason, monotonic()))
 
 
 def wait_for(predicate, timeout_ms=2500):
@@ -161,8 +161,9 @@ def wait_for(predicate, timeout_ms=2500):
         QTest.qWait(15)
 
 
-def check_message(strip, key):
-    assert any(item.property("text") == MESSAGES[key] for item in strip.childItems())
+def check_message(strip, count):
+    assert any(item.property("text") == f"Compatibility adjustments applied: {count}"
+               for item in strip.childItems())
     assert strip.isVisible() and strip.height() > 0
 
 
@@ -187,7 +188,7 @@ def open_view(fixture, native):
     view = QQuickView()
     clock = FrameClock()
     view.rootContext().setContextProperty("frameClock", clock)
-    view.setInitialProperties({"nativeVideoChild": native, "messages": MESSAGES})
+    view.setInitialProperties({"nativeVideoChild": native})
     view.setSource(QUrl.fromLocalFile(str(fixture)))
     assert view.status() == QQuickView.Status.Ready, view.errors()
     root = view.rootObject()
@@ -205,95 +206,109 @@ def assert_elapsed(clock, index, key, duration):
     assert duration / 1000 - 0.04 <= elapsed <= duration / 1000 + 1.5, elapsed
 
 
+def find_button(item, text):
+    if item.property("text") == text:
+        return item
+    for child in item.childItems():
+        if button := find_button(child, text):
+            return button
+    return None
+
+
+def click(view, button):
+    p = button.mapToScene(button.boundingRect().center()).toPoint()
+    QTest.mouseClick(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p)
+
+
 def run_native(fixture, output=None):
     view, clock, root, strip, player = open_view(fixture, True)
-    root.setProperty("activeKeys", [JIT])
-    QTest.qWait(50)
-    assert not (clock.frames or clock.shown), "Hidden window consumed a notice"
+    root.setProperty("activeKeys", [JIT, WINE])
     view.show()
     view.requestActivate()
+    QTest.qWait(420)
+    assert not (clock.frames or clock.shown), "Settings-only rules created a strip"
+
+    root.setProperty("activeKeys", [GDI, JIT])
+    QTest.qWait(70)
+    root.setProperty("activeKeys", [GDI, JIT, RASTER])
     wait_for(lambda: len(clock.frames) == 1 and player.hasActiveFocus())
     assert not clock.shown
-    check_message(strip, JIT)
+    check_message(strip, 2)
     check_pixels(view, strip)
 
     clock.hold = False
     clock.frameReady.emit(clock.frames[0])
-    wait_for(lambda: len(clock.shown) == 1)
     first = clock.frames[0]
-    # Reordering/removing an active rule never changes the current snapshot.
-    root.setProperty("activeKeys", [GDI, RASTER, WINE])
-    QTest.qWait(50)
-    check_message(strip, JIT)
+    QTest.qWait(40)
+    check_pixels(view, strip, output)
+    assert clock.shown[0][:2] == ((GDI, RASTER), first)
+    # A late rule neither edits the visible snapshot nor consumes a new ID.
+    root.setProperty("activeKeys", [RASTER, X11, WINE])
+    QTest.qWait(70)
+    check_message(strip, 2)
     assert player.height() == strip.y() and player.hasActiveFocus()
     QTest.keyClick(view, Qt.Key.Key_Space)
     QTest.mouseClick(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(40, 72))
     assert root.property("keyPresses") == 1 and root.property("clicks") == 1
 
     wait_for(lambda: len(clock.shown) == 2, 10200)
-    assert_elapsed(clock, 0, JIT, 8500)
-    check_message(strip, GDI)
-    check_pixels(view, strip, output)
+    assert_elapsed(clock, 0, (GDI, RASTER), 8500)
+    assert clock.shown[1][0] == (X11,)
+    check_message(strip, 1)
     clock.expired.emit(first)
     clock.frameReady.emit(first)
     assert len(clock.dismissed) == 1 and len(clock.shown) == 2
-    wait_for(lambda: len(clock.shown) == 3, 10200)
-    assert_elapsed(clock, 1, GDI, 8500)
-    check_message(strip, RASTER)
-
-    button = next(item for item in strip.childItems() if item.property("text") == "Close")
-    p = button.mapToScene(button.boundingRect().center()).toPoint()
-    QTest.mouseClick(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p)
-    wait_for(lambda: len(clock.shown) == 4)
-    assert clock.dismissed[2][:2] == (RASTER, "close") and player.hasActiveFocus()
-    check_message(strip, WINE)
-
-    button.forceActiveFocus(Qt.FocusReason.TabFocusReason)
-    QTest.keyClick(view, Qt.Key.Key_Space)
-    wait_for(lambda: len(clock.dismissed) == 4)
-    assert clock.dismissed[3][:2] == (WINE, "close") and player.hasActiveFocus()
+    click(view, find_button(strip, "Details"))
+    assert clock.dismissed[1][:2] == ((X11,), "details")
+    assert root.property("detailsOpens") == 1
     assert not strip.isVisible() and player.height() == root.height()
+    root.setProperty("preferencesVisible", False)
+    QTest.qWait(400)
+    assert len(clock.shown) == 2, "Seen rule was shown again"
     view.hide()
-    print("Qt Quick Software: exact ID/text pairs, two 8.5 s timers and mouse/keyboard close PASS")
+    print("Qt Quick Software: grouped notice, timer, late rule, and Details PASS")
 
 
 def run_regular(fixture):
     view, clock, root, strip, player = open_view(fixture, False)
-    strip.setProperty("displayDuration", 350)
-    root.setProperty("activeKeys", [JIT, GDI])
+    root.setProperty("activeKeys", [GDI])
+    QTest.qWait(420)
+    assert not clock.frames
     view.show()
     view.requestActivate()
     wait_for(lambda: len(clock.frames) == 1)
     first = clock.frames[0]
-    view.hide()
+    root.setProperty("activeKeys", [GDI, RASTER])
     clock.frameReady.emit(first)
-    assert not (clock.shown or clock.dismissed), "Hidden pre-ack frame consumed the notice"
-    view.show()
-    view.requestActivate()
+    assert not clock.shown, "An obsolete frame consumed a changed batch"
     wait_for(lambda: len(clock.frames) == 2)
-    clock.frameReady.emit(first)
-    assert not clock.shown, "A stale frame consumed a new presentation"
-    clock.hold = False
-    clock.frameReady.emit(clock.frames[1])
-    wait_for(lambda: len(clock.shown) == 2, 2100)
-    assert_elapsed(clock, 0, JIT, 350)
-    check_message(strip, GDI)
-    check_pixels(view, strip)
     view.hide()
-    wait_for(lambda: len(clock.dismissed) == 2)
-    assert clock.dismissed[1][:2] == (GDI, "hidden")
-
-    root.setProperty("activeKeys", [JIT, GDI, RASTER])
+    clock.frameReady.emit(clock.frames[1])
+    assert not (clock.shown or clock.dismissed), "Hidden pre-ack frame consumed a batch"
     view.show()
     view.requestActivate()
-    wait_for(lambda: len(clock.shown) == 3 and player.hasActiveFocus())
-    check_message(strip, RASTER)
-    wait_for(lambda: len(clock.dismissed) == 3)
-    assert_elapsed(clock, 2, RASTER, 350)
-    assert not strip.isVisible() and player.height() == root.height()
-    assert [event[0] for event in clock.shown] == [JIT, GDI, RASTER], clock.shown
+    wait_for(lambda: len(clock.frames) == 3 and player.hasActiveFocus())
+    clock.frameReady.emit(clock.frames[1])
+    assert not clock.shown
+    clock.hold = False
+    clock.frameReady.emit(clock.frames[2])
+    assert clock.shown[0][0] == (GDI, RASTER)
+    check_message(strip, 2)
+
+    find_button(strip, "Close").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    QTest.keyClick(view, Qt.Key.Key_Space)
+    assert clock.dismissed[0][:2] == ((GDI, RASTER), "close")
+    assert player.hasActiveFocus() and not strip.isVisible()
+    root.setProperty("activeKeys", [RASTER, X11])
+    root.setProperty("preferencesVisible", True)
+    QTest.qWait(420)
+    assert len(clock.shown) == 1, "Preferences consumed a pending batch"
+    root.setProperty("preferencesVisible", False)
+    wait_for(lambda: len(clock.shown) == 2)
+    assert clock.shown[1][0] == (X11,)
     view.hide()
-    print("Qt Quick Software: first frame, stale token, hide/restore and no duplicate PASS")
+    assert clock.dismissed[1][:2] == ((X11,), "hidden")
+    print("Qt Quick Software: stale frames, hidden window, focus and preferences pause PASS")
 
 
 def main():

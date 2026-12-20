@@ -399,8 +399,8 @@ public:
     bool compatibilityActive(terrikon::CompatibilityId id) const;
     Q_INVOKABLE QVariantMap nextCompatibilityNotice();
     Q_INVOKABLE void waitForCompatibilityNoticeFrame(QQuickWindow *window, int token);
-    Q_INVOKABLE void markCompatibilityNoticeShown(const QString &noticeId, int token, int duration);
-    Q_INVOKABLE void logCompatibilityNoticeDismissed(const QString &noticeId, const QString &reason);
+    Q_INVOKABLE void markCompatibilityNoticeShown(const QStringList &noticeIds, int token, int duration);
+    Q_INVOKABLE void logCompatibilityNoticeDismissed(const QStringList &noticeIds, const QString &reason);
     static QString compatibilityName(terrikon::CompatibilityId id);
     static QString compatibilityReason(terrikon::CompatibilityId id);
     static bool compatibilitySupportedHere(terrikon::CompatibilityId id);

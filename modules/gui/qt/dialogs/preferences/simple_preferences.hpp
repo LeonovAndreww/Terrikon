@@ -48,6 +48,9 @@ class QLineEdit;
 class QLabel;
 class QPushButton;
 class QAbstractButton;
+class QGroupBox;
+class QScrollArea;
+class QSignalMapper;
 
 enum {
     SPrefsInterface = 0,
@@ -85,6 +88,7 @@ public:
     virtual ~SPrefsCatList() {}
 private:
     qt_intf_t *p_intf;
+    QSignalMapper *m_mapper = nullptr;
 signals:
     void currentItemChanged( int );
 public slots:
@@ -99,6 +103,7 @@ public:
     virtual ~SPrefsPanel();
     void apply();
     void resetAppearanceControls();
+    void revealCompatibility();
 
 #ifdef _WIN32
     void cleanLang();
@@ -165,6 +170,8 @@ private:
     QColor m_customAccent{QStringLiteral("#4c8ff0")};
     std::vector<std::unique_ptr<class PropertyResetter>> m_resetters;
 
+    QScrollArea *m_scroller = nullptr;
+    QGroupBox *m_compatibilityGroup = nullptr;
     QList<std::pair<const char *, QComboBox *>> m_compatibilityOptions;
     Ui::SPrefsInterface m_interfaceUI;
     Ui::SPrefsVideo m_videoUI;

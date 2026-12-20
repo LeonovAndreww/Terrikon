@@ -575,13 +575,12 @@ bool MainCtx::compatibilityActive(terrikon::CompatibilityId id) const
 
 QVariantMap MainCtx::nextCompatibilityNotice()
 {
-    const auto id = m_compatibility.nextNotice(*getSettings());
-    if (id == terrikon::CompatibilityId::Count)
+    const auto ids = m_compatibility.pendingNotices(*getSettings());
+    if (ids.isEmpty())
         return {};
     return {{QStringLiteral("token"), ++m_nextCompatibilityNoticeToken},
-            {QStringLiteral("id"), QString::fromLatin1(terrikon::compatibilityRules[size_t(id)].id)},
-            {QStringLiteral("message"), qtr("%1 was chosen automatically. %2").arg(
-                 compatibilityName(id), compatibilityReason(id))}};
+            {QStringLiteral("ids"), ids},
+            {QStringLiteral("message"), qtr("Compatibility adjustments applied: %1").arg(ids.size())}};
 }
 
 void MainCtx::waitForCompatibilityNoticeFrame(QQuickWindow *window, int token)
@@ -603,33 +602,29 @@ void MainCtx::waitForCompatibilityNoticeFrame(QQuickWindow *window, int token)
     window->update();
 }
 
-void MainCtx::markCompatibilityNoticeShown(const QString &noticeId, int token, int duration)
+void MainCtx::markCompatibilityNoticeShown(const QStringList &noticeIds, int token, int duration)
 {
+    auto *settings = getSettings();
     for (size_t i = 0; i < terrikon::compatibilityRules.size(); ++i)
     {
         const auto &rule = terrikon::compatibilityRules[i];
-        if (noticeId != QLatin1String(rule.id))
+        if (!rule.notify || !noticeIds.contains(QLatin1String(rule.id)))
             continue;
-        auto *settings = getSettings();
         terrikon::CompatibilityState::markNoticeShown(*settings, terrikon::CompatibilityId(i));
-        settings->sync();
         msg_Dbg(p_intf, "Compatibility notice shown: %s", rule.id);
-        QTimer::singleShot(duration, Qt::PreciseTimer, this, [this, token] {
-            emit compatibilityNoticeTimeout(token);
-        });
-        return;
     }
+    settings->sync();
+    QTimer::singleShot(duration, Qt::PreciseTimer, this, [this, token] {
+        emit compatibilityNoticeTimeout(token);
+    });
 }
 
-void MainCtx::logCompatibilityNoticeDismissed(const QString &noticeId, const QString &reason)
+void MainCtx::logCompatibilityNoticeDismissed(const QStringList &noticeIds, const QString &reason)
 {
     for (const auto &rule : terrikon::compatibilityRules)
-        if (noticeId == QLatin1String(rule.id))
-        {
+        if (rule.notify && noticeIds.contains(QLatin1String(rule.id)))
             msg_Dbg(p_intf, "Compatibility notice dismissed: %s (%s)",
                     rule.id, qPrintable(reason));
-            return;
-        }
 }
 
 QString MainCtx::compatibilityName(terrikon::CompatibilityId id)

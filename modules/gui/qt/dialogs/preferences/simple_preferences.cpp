@@ -53,6 +53,8 @@
 #include <QSignalMapper>
 #include <QVBoxLayout>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QTimer>
 
 #include <QStyleFactory>
 #include <QScreen>
@@ -241,7 +243,7 @@ SPrefsCatList::SPrefsCatList( qt_intf_t *_p_intf, QWidget *_parent ) :
     /* Use autoExclusive buttons and a mapper as QButtonGroup can't
        set focus (keys) when it manages the buttons's exclusivity.
        See QT bugs 131 & 816 and QAbstractButton's source code. */
-    QSignalMapper *mapper = new QSignalMapper( layout );
+    auto *mapper = m_mapper = new QSignalMapper(layout);
     connect( mapper, &QSignalMapper::mappedInt, this, &SPrefsCatList::switchPanel );
     qreal dpr = devicePixelRatioF();
 
@@ -285,9 +287,13 @@ SPrefsCatList::SPrefsCatList( qt_intf_t *_p_intf, QWidget *_parent ) :
     setLayout( layout );
 }
 
-void SPrefsCatList::switchPanel( int i )
+void SPrefsCatList::switchPanel(int i)
 {
-    emit currentItemChanged( i );
+    if (auto *button = qobject_cast<QToolButton *>(m_mapper->mapping(i)))
+    {
+        button->setChecked(true);
+        emit currentItemChanged(i);
+    }
 }
 
 /*********************************************************************
@@ -759,10 +765,14 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 }
                 if (m_compatibilityOptions.isEmpty())
                     delete group;
-                else if (auto *panelLayout = qobject_cast<QBoxLayout *>(panel->layout()))
-                    panelLayout->insertWidget(panelLayout->count() - 1, group);
                 else
-                    panel->layout()->addWidget(group);
+                {
+                    m_compatibilityGroup = group;
+                    if (auto *panelLayout = qobject_cast<QBoxLayout *>(panel->layout()))
+                        panelLayout->insertWidget(panelLayout->count() - 1, group);
+                    else
+                        panel->layout()->addWidget(group);
+                }
             }
 
             /* Terrikon: the outside tools (ffmpeg, yt-dlp): what is there,
@@ -1294,13 +1304,24 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
     panel_layout->addWidget( panel_label );
     panel_layout->addWidget( title_line );
 
-    QScrollArea *scroller= new QScrollArea;
-    scroller->setWidget( panel );
-    scroller->setWidgetResizable( true );
-    scroller->setFrameStyle( QFrame::NoFrame );
-    panel_layout->addWidget( scroller );
+    m_scroller = new QScrollArea;
+    m_scroller->setWidget(panel);
+    m_scroller->setWidgetResizable(true);
+    m_scroller->setFrameStyle(QFrame::NoFrame);
+    panel_layout->addWidget(m_scroller);
 
-    setLayout( panel_layout );
+    setLayout(panel_layout);
+}
+
+void SPrefsPanel::revealCompatibility()
+{
+    if (!m_compatibilityGroup)
+        return;
+    // Wait for the selected panel to be laid out before scrolling to it.
+    QTimer::singleShot(0, this, [this] {
+        const int top = m_compatibilityGroup->mapTo(m_scroller->widget(), QPoint()).y();
+        m_scroller->verticalScrollBar()->setValue(top);
+    });
 }
 
 

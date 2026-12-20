@@ -287,19 +287,31 @@ bool DialogsProvider::eventFilter(QObject *watched, QEvent *event) {
 const QEvent::Type DialogEvent::DialogEvent_Type =
         (QEvent::Type)QEvent::registerEventType();
 
+void DialogsProvider::openPreferences()
+{
+    if (!m_prefsDialog)
+    {
+        m_prefsDialog = new PrefsDialog(nullptr, p_intf);
+        m_prefsDialog->installEventFilter(this);
+    }
+    if (!m_prefsDialog->isVisible())
+        m_prefsDialog->open();
+}
+
 void DialogsProvider::prefsDialog()
 {
-    if (Q_LIKELY(!m_prefsDialog))
-    {
-        m_prefsDialog = new PrefsDialog( nullptr, p_intf );
-        m_prefsDialog->setAttribute(Qt::WA_DeleteOnClose);
-        m_prefsDialog->installEventFilter(this);
-        m_prefsDialog->open();
-    }
-    else
-    {
+    if (m_prefsDialog)
         m_prefsDialog->reject();
-    }
+    else
+        openPreferences();
+}
+
+void DialogsProvider::compatibilityPreferences()
+{
+    openPreferences();
+    m_prefsDialog->showCompatibility();
+    m_prefsDialog->raise();
+    m_prefsDialog->activateWindow();
 }
 
 void DialogsProvider::firstRunDialog()
