@@ -112,6 +112,20 @@ static bool g_qmlTypesClearPending = false;
 
 using  namespace vlc::playlist;
 
+// One GUI session owns these services. A QML engine only borrows them:
+// qmlRegisterSingletonInstance() rejects a second engine even on this thread.
+template<class T>
+static void registerGuiSingleton(const char *uri, int major, int minor, const char *name, T *service)
+{
+    QJSEngine::setObjectOwnership(service, QJSEngine::CppOwnership);
+    qmlRegisterSingletonType<T>(uri, major, minor, name,
+        [instance = QPointer<T>(service)](QQmlEngine *, QJSEngine *engine) -> QObject * {
+            if (!instance || instance->thread() != engine->thread())
+                return nullptr;
+            return instance.data();
+        });
+}
+
 MainUI::MainUI(qt_intf_t *p_intf, MainCtx *mainCtx, QWindow* interfaceWindow,  QObject *parent)
     : QObject(parent)
     , m_intf(p_intf)
@@ -490,27 +504,27 @@ void MainUI::registerQMLTypes()
         qmlRegisterType<terrikon::VideoPreview>(uri, versionMajor, versionMinor, "VideoPreview");
         qmlRegisterType<terrikon::WaveformView>(uri, versionMajor, versionMinor, "WaveformView");
         qmlRegisterType<terrikon::AudioVisualizer>(uri, versionMajor, versionMinor, "AudioVisualizer");
-        qmlRegisterSingletonInstance<terrikon::Visualizer>(uri, versionMajor, versionMinor, "Visualizer",
-                                                           new terrikon::Visualizer(m_mainCtx->getIntf(), this));
-        qmlRegisterSingletonInstance<terrikon::Components>(uri, versionMajor, versionMinor, "Components",
-                                                           new terrikon::Components(m_mainCtx->getIntf(), this));
-        qmlRegisterSingletonInstance<terrikon::Autoplay>(uri, versionMajor, versionMinor, "Autoplay",
-                                                         new terrikon::Autoplay(m_mainCtx->getIntf(), this));
+        registerGuiSingleton(uri, versionMajor, versionMinor, "Visualizer",
+                             new terrikon::Visualizer(m_mainCtx->getIntf(), this));
+        registerGuiSingleton(uri, versionMajor, versionMinor, "Components",
+                             new terrikon::Components(m_mainCtx->getIntf(), this));
+        registerGuiSingleton(uri, versionMajor, versionMinor, "Autoplay",
+                             new terrikon::Autoplay(m_mainCtx->getIntf(), this));
         auto *clipSelection = new terrikon::ClipSelection(this);
         auto *momentMarks = new terrikon::MomentMarks(this);
         auto *compactPlayer = new terrikon::CompactPlayer(m_mainCtx, this);
         auto *actions = new terrikon::TerrikonActions(m_mainCtx->getIntf(), clipSelection,
                                                       momentMarks, compactPlayer, this);
-        qmlRegisterSingletonInstance<terrikon::ClipSelection>(uri, versionMajor, versionMinor, "ClipSelection", clipSelection);
-        qmlRegisterSingletonInstance<terrikon::MomentMarks>(uri, versionMajor, versionMinor, "MomentMarks", momentMarks);
-        qmlRegisterSingletonInstance<terrikon::CompactPlayer>(uri, versionMajor, versionMinor, "CompactPlayer", compactPlayer);
-        qmlRegisterSingletonInstance<terrikon::TerrikonActions>(uri, versionMajor, versionMinor, "TerrikonActions", actions);
-        qmlRegisterSingletonInstance<terrikon::LyricsFinder>(uri, versionMajor, versionMinor, "LyricsFinder",
-                                                             new terrikon::LyricsFinder(m_mainCtx->getIntf(), this));
-        qmlRegisterSingletonInstance<terrikon::MediaFolders>(uri, versionMajor, versionMinor, "MediaFolders",
-                                                             new terrikon::MediaFolders(this));
-        qmlRegisterSingletonInstance<terrikon::SubtitleStyle>(uri, versionMajor, versionMinor, "SubtitleStyle",
-                                                              new terrikon::SubtitleStyle(m_mainCtx->getIntf(), this));
+        registerGuiSingleton(uri, versionMajor, versionMinor, "ClipSelection", clipSelection);
+        registerGuiSingleton(uri, versionMajor, versionMinor, "MomentMarks", momentMarks);
+        registerGuiSingleton(uri, versionMajor, versionMinor, "CompactPlayer", compactPlayer);
+        registerGuiSingleton(uri, versionMajor, versionMinor, "TerrikonActions", actions);
+        registerGuiSingleton(uri, versionMajor, versionMinor, "LyricsFinder",
+                             new terrikon::LyricsFinder(m_mainCtx->getIntf(), this));
+        registerGuiSingleton(uri, versionMajor, versionMinor, "MediaFolders",
+                             new terrikon::MediaFolders(this));
+        registerGuiSingleton(uri, versionMajor, versionMinor, "SubtitleStyle",
+                             new terrikon::SubtitleStyle(m_mainCtx->getIntf(), this));
 
         qmlRegisterModule(uri, versionMajor, versionMinor);
         qmlProtectModule(uri, versionMajor);

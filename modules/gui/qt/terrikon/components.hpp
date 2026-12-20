@@ -42,6 +42,7 @@ class Components : public QObject
     Q_OBJECT
 public:
     explicit Components(qt_intf_t *intf, QObject *parent = nullptr);
+    ~Components() override;
     static Components *instance();
 
     /* "ffmpeg" or "yt-dlp" */

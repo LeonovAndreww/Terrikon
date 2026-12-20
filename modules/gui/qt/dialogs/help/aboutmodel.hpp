@@ -34,18 +34,12 @@ class AboutModel : public QObject
     Q_PROPERTY(QString version  READ getVersion  CONSTANT FINAL)
 
     QML_ELEMENT
-    QML_UNCREATABLE("AboutModel is meant to be a singleton.")
     QML_SINGLETON
 
 public:
     explicit AboutModel(QObject *parent = nullptr)
         : QObject(parent)
     { }
-
-    static AboutModel *create(class QQmlEngine *, class QJSEngine *)
-    {
-        return new AboutModel;
-    }
 
     static QString getLicense()
     {

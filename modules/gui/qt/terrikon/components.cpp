@@ -253,6 +253,12 @@ void Components::installAskedByInstaller()
 #endif
 }
 
+Components::~Components()
+{
+    if (s_instance == this)
+        s_instance = nullptr;
+}
+
 Components *Components::instance()
 {
     return s_instance;
