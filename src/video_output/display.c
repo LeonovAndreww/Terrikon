@@ -27,6 +27,7 @@
 # include "config.h"
 #endif
 #include <assert.h>
+#include <stddef.h>
 #include <stdatomic.h>
 
 #include <vlc_common.h>
@@ -246,8 +247,9 @@ struct pooled_filter_chain {
 };
 
 typedef struct {
-    bool compat_vbox_gdi;
+    // vlc_custom_create() initializes display.obj at the allocation base.
     vout_display_t  display;
+    bool compat_vbox_gdi;
 
     /* */
     vout_display_cfg_t cfg;
@@ -264,6 +266,9 @@ typedef struct {
     // filters to convert the vout source to fmt, NULL means no conversion is needed
     struct pooled_filter_chain *converter;
 } vout_display_priv_t;
+
+_Static_assert(offsetof(vout_display_priv_t, display) == 0,
+               "the video display object must start at the allocation base");
 
 static bool PlaceVideoInDisplay(vout_display_priv_t *osys)
 {
