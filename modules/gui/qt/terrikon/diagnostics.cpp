@@ -46,6 +46,8 @@
 #include <QTimer>
 #include <QWidget>
 
+#include "maininterface/mainctx.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -122,12 +124,6 @@ static void messageHandler(QtMsgType type, const QMessageLogContext &context, co
  * interface thread is stuck */
 static QString writeDump(const QString &reason)
 {
-    /* Wine's dbghelp reads the DWARF of every module for this: minutes and
-     * over a GB, holding the loader lock (no module loads meanwhile, a
-     * download never starts), and it crashed once. Only the log line there. */
-    static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
-    if (wine)
-        return {};
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
                       + QStringLiteral("/terrikon/crashes");
     QDir().mkpath(dir);
@@ -309,7 +305,21 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
         d->heartbeat = now;
         d->write(QStringLiteral("interface ready after %1 s").arg((now - installed) / 1000., 0, 'f', 1));
     });
-    d->watchdog = std::thread([d] {
+#ifdef _WIN32
+    // Wine's DbgHelp has blocked the loader and crashed while inspecting
+    // native modules. The watchdog log works without generating a dump.
+    const bool wine = MainCtx::compatibilitySupportedHere(CompatibilityId::WineDump);
+    const bool skipHangDump = wine && var_InheritBool(intf, TERRIKON_COMPAT_WINE_DUMP_OPT);
+    if (intf->p_mi)
+        intf->p_mi->setCompatibilityActive(CompatibilityId::WineDump, skipHangDump);
+    if (wine && !skipHangDump)
+        msg_Warn(intf, "Automatic hang dumps may block or crash under Wine");
+#endif
+    d->watchdog = std::thread([d
+#ifdef _WIN32
+                              , skipHangDump
+#endif
+    ] {
         bool frozen = false;
 #ifdef _WIN32
         bool dumped = false;
@@ -333,7 +343,7 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
                 QString dump;
 #ifdef _WIN32
                 /* one dump a run is enough to see where it sticks */
-                if (!dumped)
+                if (!dumped && !skipHangDump)
                 {
                     dumped = true;
                     dump = writeDump(QStringLiteral("hang"));

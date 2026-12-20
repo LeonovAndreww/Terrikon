@@ -38,6 +38,7 @@ pluginsinclude_HEADERS.h = \
 	../include/vlc_charset.h \
 	../include/vlc_codec.h \
 	../include/vlc_common.h \
+	../include/vlc_terrikon_compat.h \
 	../include/vlc_config.h \
 	../include/vlc_config_cat.h \
 	../include/vlc_configuration.h \

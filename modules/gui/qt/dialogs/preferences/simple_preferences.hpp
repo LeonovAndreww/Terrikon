@@ -165,6 +165,7 @@ private:
     QColor m_customAccent{QStringLiteral("#4c8ff0")};
     std::vector<std::unique_ptr<class PropertyResetter>> m_resetters;
 
+    QList<std::pair<const char *, QComboBox *>> m_compatibilityOptions;
     Ui::SPrefsInterface m_interfaceUI;
     Ui::SPrefsVideo m_videoUI;
     Ui::SPrefsAudio m_audioUI;

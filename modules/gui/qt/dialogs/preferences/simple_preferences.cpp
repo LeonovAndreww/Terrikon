@@ -713,6 +713,58 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             ui.setupUi( panel );
             panel_label->setText( qtr("Interface Settings") );
 
+            if (MainCtx *ctx = p_intf->p_mi)
+            {
+                auto *group = new QGroupBox(qtr("Compatibility"), panel);
+                auto *layout = new QVBoxLayout(group);
+                const QString help = qtr("Automatic applies these workarounds only when needed. Turning one off does not make an unsupported driver work. Explicit startup or output options take precedence.");
+                auto *intro = new QLabel(help, group);
+                intro->setWordWrap(true);
+                layout->addWidget(intro);
+                for (size_t i = 0; i < terrikon::compatibilityRules.size(); ++i)
+                {
+                    const auto id = terrikon::CompatibilityId(i);
+                    if (!MainCtx::compatibilitySupportedHere(id))
+                        continue;
+                    const auto &rule = terrikon::compatibilityRules[i];
+                    auto *row = new QHBoxLayout;
+                    auto *text = new QLabel(group);
+                    text->setWordWrap(true);
+                    auto *choice = new QComboBox(group);
+                    choice->setAccessibleName(MainCtx::compatibilityName(id));
+                    choice->addItem(qtr("Automatic"), 1);
+                    choice->addItem(qtr("Do not apply workaround"), 0);
+                    choice->setCurrentIndex(config_GetInt(rule.option) ? 0 : 1);
+                    const auto updateStatus = [ctx, id, text, choice, restart = rule.restart] {
+                        QString status = ctx->compatibilityActive(id)
+                            ? qtr("Chosen automatically for this session.")
+                            : qtr("Not applied right now.");
+                        status += QLatin1Char(' ') + (restart ? qtr("Changes require restart.")
+                                                             : qtr("Changes apply when video output reopens."));
+                        if (!choice->currentData().toBool() &&
+                            (id == terrikon::CompatibilityId::VBoxGL ||
+                             id == terrikon::CompatibilityId::RegexpJit ||
+                             id == terrikon::CompatibilityId::WineDump))
+                            status += QLatin1Char(' ') + qtr("Override selected. This may crash the player.");
+                        text->setText(MainCtx::compatibilityName(id) + QLatin1Char('\n') +
+                                      MainCtx::compatibilityReason(id) + QLatin1Char('\n') + status);
+                    };
+                    updateStatus();
+                    connect(ctx, &MainCtx::compatibilityChanged, text, updateStatus);
+                    connect(choice, &QComboBox::currentIndexChanged, text, updateStatus);
+                    row->addWidget(text, 1);
+                    row->addWidget(choice, 0, Qt::AlignTop);
+                    layout->addLayout(row);
+                    m_compatibilityOptions.append({rule.option, choice});
+                }
+                if (m_compatibilityOptions.isEmpty())
+                    delete group;
+                else if (auto *panelLayout = qobject_cast<QBoxLayout *>(panel->layout()))
+                    panelLayout->insertWidget(panelLayout->count() - 1, group);
+                else
+                    panel->layout()->addWidget(group);
+            }
+
             /* Terrikon: the outside tools (ffmpeg, yt-dlp): what is there,
              * and the window to download, update or remove them */
             if( terrikon::Components *components = terrikon::Components::instance() )
@@ -1533,6 +1585,9 @@ void SPrefsPanel::updatePlayerStyleControls()
 
 void SPrefsPanel::resetAppearanceControls()
 {
+    for (const auto &[option, control] : m_compatibilityOptions)
+        control->setCurrentIndex(config_GetInt(option) ? 0 : 1);
+
     if (number != SPrefsInterface || !p_intf->p_mi)
         return;
     auto &ui = m_interfaceUI;
@@ -1670,6 +1725,8 @@ void SPrefsPanel::apply()
     /* Interfaces */
     case SPrefsInterface:
     {
+        for (const auto &[option, control] : m_compatibilityOptions)
+            config_PutInt(option, control->currentData().toInt());
         getSettings()->setValue("MainWindow/color-scheme-index", m_interfaceUI.colorSchemeComboBox->currentIndex());
         if (const QString style = selectedPlayerStyle(); !style.isEmpty())
             config_PutPsz("qt-player-surface-preset", qtu(style));

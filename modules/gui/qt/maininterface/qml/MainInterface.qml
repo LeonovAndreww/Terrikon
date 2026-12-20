@@ -435,6 +435,78 @@ Item {
         }
     }
 
+    Window {
+        id: compatibilityNotice
+
+        // A native child HWND would cover an in-scene banner on Windows 7.
+        // A tooltip window stays above it without taking focus or input.
+        transientParent: root.Window.window
+        flags: Qt.ToolTip | Qt.FramelessWindowHint |
+               Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+        modality: Qt.NonModal
+        visible: false
+        width: Math.min(root.width, 460)
+        height: compatibilityMessage.implicitHeight + 2 * VLCStyle.margin_small
+        color: compatibilityColors.bg.primary
+
+        ColorContext {
+            id: compatibilityColors
+            colorSet: ColorContext.Window
+        }
+
+        Text {
+            id: compatibilityMessage
+            anchors.fill: parent
+            anchors.margins: VLCStyle.margin_small
+            color: compatibilityColors.fg.primary
+            wrapMode: Text.WordWrap
+        }
+
+        function next() {
+            const window = transientParent
+            if (!window || !window.visible || window.visibility === Window.Minimized) {
+                hide()
+                return
+            }
+            if (visible)
+                return
+            const message = MainCtx.nextCompatibilityNotice()
+            if (message.length === 0)
+                return
+            compatibilityMessage.text = message
+            const point = root.mapToGlobal((root.width - width) / 2, VLCStyle.margin_small)
+            x = point.x
+            y = point.y
+            show()
+        }
+
+        Timer {
+            id: compatibilityTimeout
+            interval: 8500
+            onTriggered: compatibilityNotice.hide()
+        }
+
+        Connections {
+            target: MainCtx
+            function onCompatibilityChanged() { Qt.callLater(compatibilityNotice.next) }
+        }
+
+        Connections {
+            target: compatibilityNotice.transientParent
+            function onVisibilityChanged() { Qt.callLater(compatibilityNotice.next) }
+        }
+
+        Component.onCompleted: Qt.callLater(next)
+        onVisibleChanged: {
+            if (visible) {
+                MainCtx.markCompatibilityNoticeShown()
+                compatibilityTimeout.restart()
+            } else {
+                Qt.callLater(next)
+            }
+        }
+    }
+
     //draw the window drop shadow ourselve when the windowing system doesn't
     //provide them but support extended frame
     Widgets.RoundedRectangleShadow {

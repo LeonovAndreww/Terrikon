@@ -26,6 +26,7 @@
 
 #include "util/singleton.hpp"
 #include "qt.hpp"
+#include "terrikon/compatibility.hpp"
 
 #include <QtQuick/QQuickView>
 #include <QApplication>
@@ -394,6 +395,18 @@ public:
     inline float safeArea() const { return m_safeArea; }
 
     inline OsType getOSName() const {return m_osName;}
+    void setCompatibilityActive(terrikon::CompatibilityId id, bool active);
+    bool compatibilityActive(terrikon::CompatibilityId id) const;
+    Q_INVOKABLE QString nextCompatibilityNotice();
+    Q_INVOKABLE void markCompatibilityNoticeShown();
+    static QString compatibilityName(terrikon::CompatibilityId id);
+    static QString compatibilityReason(terrikon::CompatibilityId id);
+    static bool compatibilitySupportedHere(terrikon::CompatibilityId id);
+
+Q_SIGNALS:
+    void compatibilityChanged();
+
+public:
     inline int getOSVersion() const {return m_osVersion;}
 
     inline bool isbgCone() const {return m_bgCone; }
@@ -560,6 +573,12 @@ protected:
     bool m_showContinueWatching = true;
 
     /* */
+    static int compatibilityVoutChanged(vlc_object_t *, const char *, vlc_value_t, vlc_value_t, void *);
+    void refreshCompatibilityVout();
+    terrikon::CompatibilityState m_compatibility;
+    terrikon::CompatibilityId m_pendingCompatibilityNotice = terrikon::CompatibilityId::Count;
+    bool m_compatibilityVoutObserved = false;
+
     QSettings           *settings = nullptr;
 
     std::unique_ptr<VLCSystray> m_systray;

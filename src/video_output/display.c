@@ -30,6 +30,7 @@
 #include <stdatomic.h>
 
 #include <vlc_common.h>
+#include <vlc_terrikon_compat.h>
 #include <vlc_vout_display.h>
 #include <vlc_vout.h>
 #include <vlc_block.h>
@@ -245,6 +246,7 @@ struct pooled_filter_chain {
 };
 
 typedef struct {
+    bool compat_vbox_gdi;
     vout_display_t  display;
 
     /* */
@@ -841,6 +843,7 @@ vout_display_t *vout_display_New(vlc_object_t *parent,
     if (unlikely(osys == NULL))
         return NULL;
 
+    osys->compat_vbox_gdi = false;
     osys->cfg = *cfg;
 
     if (cfg->display.width == 0 || cfg->display.height == 0) {
@@ -879,14 +882,21 @@ vout_display_t *vout_display_New(vlc_object_t *parent,
 # if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
     const int window_type = cfg->window ? (int)cfg->window->type : -1;
     HWND hwnd = window_type == VLC_WINDOW_TYPE_HWND ? cfg->window->handle.hwnd : NULL;
-    const bool automatic = vout_is_automatic(module);
+    const bool automatic = terrikon_implicit_vout(module);
+    const bool requests_gl = vout_requests_gl(module);
+    const bool enabled = var_InheritBool(vd, TERRIKON_COMPAT_VBOX_OPT);
     msg_Dbg(vd, "Win7 ICD selection: requested=%s automatic=%d window type=%d HWND=%p",
             module && *module ? module : "(default)", automatic, window_type, (void *)hwnd);
-    if (automatic && hwnd)
+    if ((automatic || requests_gl) && hwnd)
     {
         switch (vout_win7_icd(VLC_OBJECT(vd), hwnd))
         {
             case VOUT_ICD_VBOXGL:
+                if (!terrikon_compat_choose(true, enabled, !automatic))
+                {
+                    msg_Warn(vd, "The selected video policy may use VBoxGL, which can crash on Windows 7");
+                    break;
+                }
                 // The verified GDI path must not fall through to OpenGL.
                 module = "wingdi,none";
                 safe_win7_output = true;
@@ -929,6 +939,16 @@ vout_display_t *vout_display_New(vlc_object_t *parent,
             if (VoutConverterCreate(vd) == VLC_SUCCESS) {
                 msg_Dbg(vd, "using %s module \"%s\"", "vout display",
                         module_get_object(mods[i]));
+                if (safe_win7_output)
+                {
+                    libvlc_int_t *root = vlc_object_instance(vd);
+                    if (var_Create(root, TERRIKON_COMPAT_VBOX_ACTIVE,
+                                   VLC_VAR_INTEGER) == VLC_SUCCESS)
+                    {
+                        var_IncInteger(root, TERRIKON_COMPAT_VBOX_ACTIVE);
+                        osys->compat_vbox_gdi = true;
+                    }
+                }
                 free(mods);
                 return vd;
             }
@@ -957,6 +977,13 @@ void vout_display_Delete(vout_display_t *vd)
     {
         vlc_video_context_Release( osys->src_vctx );
         osys->src_vctx = NULL;
+    }
+
+    if (osys->compat_vbox_gdi)
+    {
+        libvlc_int_t *root = vlc_object_instance(vd);
+        var_DecInteger(root, TERRIKON_COMPAT_VBOX_ACTIVE);
+        var_Destroy(root, TERRIKON_COMPAT_VBOX_ACTIVE);
     }
 
     if (osys->converter != NULL)

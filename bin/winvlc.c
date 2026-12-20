@@ -315,11 +315,6 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
      * on Windows 2000/XP/2003 an hard-coded language ID list is used. This
      * putenv() call may become redundant with later versions of gettext. */
     putenv("GETTEXT_MUI=1");
-    /* Terrikon: Qt keeps a PCRE2 JIT stack per thread in a thread_local whose
-     * destructor, run when a thread ends, crashes with MinGW's emulated TLS
-     * (a pool thread expiring after 30 s idle was enough). Regular
-     * expressions without JIT are plenty fast here and need no such stack. */
-    putenv("QT_ENABLE_REGEXP_JIT=0");
 #ifdef TOP_BUILDDIR
     putenv("VLC_PLUGIN_PATH=Z:"TOP_BUILDDIR"/modules");
     putenv("VLC_DATA_PATH=Z:"TOP_SRCDIR"/share");

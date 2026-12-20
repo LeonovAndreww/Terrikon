@@ -67,8 +67,6 @@ vout_display_t *vout_OpenWrapper(vout_thread_t *vout,
 
     if (splitter_name == NULL) {
         modlist = modlistbuf = var_InheritString(vout, "vout");
-        if (unlikely(modlist == NULL))
-            return NULL;
     } else
         modlist = "splitter,none";
 

@@ -454,6 +454,20 @@ vlc_module_begin ()
               QT_DISABLE_VOLUME_KEYS_LONGTEXT      /* longtext */)
 #endif
 
+#ifdef _WIN32
+    add_bool(TERRIKON_COMPAT_RASTER_OPT, true,
+             N_("Use software interface rendering on Windows 7 without desktop composition"), NULL)
+    add_bool(TERRIKON_COMPAT_WINE_DUMP_OPT, true,
+             N_("Do not write automatic hang dumps under Wine"), NULL)
+# ifdef __MINGW32__
+    add_bool(TERRIKON_COMPAT_JIT_OPT, true,
+             N_("Avoid the Qt regular-expression JIT thread shutdown crash"), NULL)
+# endif
+#elif !defined(__APPLE__)
+    add_bool(TERRIKON_COMPAT_EGL_OPT, true,
+             N_("Use EGL to avoid opaque video overlays on X11"), NULL)
+#endif
+
     add_bool( "qt-titlebar",
 #ifdef _WIN32
               false                              /* use CSD by default on windows */,
@@ -985,12 +999,23 @@ static void *Thread( void *obj )
     QApplication::setAttribute( Qt::AA_DontCheckOpenGLContextThreadAffinity );
     QQuickWindow::setDefaultAlphaBuffer(true);
 
-#if !defined(_WIN32) && !defined(__APPLE__)
-    /* Terrikon: with Qt's default GLX integration, the X11 compositor's
-     * interface surface comes out opaque (Mesa, Linux Mint 22): the video
-     * under it stays black. EGL keeps its alpha. Only read on X11. */
-    if (qEnvironmentVariableIsEmpty("QT_XCB_GL_INTEGRATION"))
-        qputenv("QT_XCB_GL_INTEGRATION", QByteArrayLiteral("xcb_egl"));
+    bool compatRegexpJit = false;
+    bool compatEgl = false;
+#if defined(_WIN32) && defined(__MINGW32__)
+    // Do this before QApplication and before Qt compiles any regex. An
+    // explicit environment setting always wins.
+    if (terrikon_compat_choose(true, var_InheritBool(p_intf, TERRIKON_COMPAT_JIT_OPT),
+                               qEnvironmentVariableIsSet("QT_ENABLE_REGEXP_JIT")))
+        compatRegexpJit = qputenv("QT_ENABLE_REGEXP_JIT", QByteArrayLiteral("0"));
+    else if (!qEnvironmentVariableIsSet("QT_ENABLE_REGEXP_JIT") ||
+             qEnvironmentVariableIntValue("QT_ENABLE_REGEXP_JIT"))
+        msg_Warn(p_intf, "Qt regular-expression JIT may crash on MinGW when a worker thread exits");
+#elif !defined(_WIN32) && !defined(__APPLE__)
+    // Qt reads this only on XCB, before creating the GUI. Report it
+    // later only if the actual scene graph uses an EGL OpenGL context.
+    if (terrikon_compat_choose(true, var_InheritBool(p_intf, TERRIKON_COMPAT_EGL_OPT),
+                               qEnvironmentVariableIsSet("QT_XCB_GL_INTEGRATION")))
+        compatEgl = qputenv("QT_XCB_GL_INTEGRATION", QByteArrayLiteral("xcb_egl"));
 #endif
 
     /* Start the QApplication here */
@@ -1076,18 +1101,22 @@ static void *Thread( void *obj )
     // painting respects the native child clip; this does not select the vout.
     BOOL composition = FALSE;
     const auto winVersion = QOperatingSystemVersion::current();
-    if (!p_intf->b_isDialogProvider && selectsWin7Compositor
+    const bool rasterCandidate = !p_intf->b_isDialogProvider && selectsWin7Compositor
         && winVersion.majorVersion() == 6 && winVersion.minorVersion() == 1
         && var_InheritBool(p_intf, "qt-win7-child-video")
-        && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")
-        && qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND")
-        && !qEnvironmentVariableIntValue("QSG_RHI_PREFER_SOFTWARE_RENDERER")
-        && SUCCEEDED(DwmIsCompositionEnabled(&composition)) && !composition)
+        && SUCCEEDED(DwmIsCompositionEnabled(&composition)) && !composition;
+    const bool explicitSceneGraph = !qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")
+        || !qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND")
+        || qEnvironmentVariableIsSet("QSG_RHI_PREFER_SOFTWARE_RENDERER");
+    if (terrikon_compat_choose(rasterCandidate,
+            var_InheritBool(p_intf, TERRIKON_COMPAT_RASTER_OPT), explicitSceneGraph))
     {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         useWin7SoftwareSceneGraph = true;
         msg_Dbg(p_intf, "Win7 without DWM: using Qt Quick software scene graph");
     }
+    else if (rasterCandidate && qgetenv("QT_QUICK_BACKEND") != "software")
+        msg_Warn(p_intf, "Without desktop composition, the selected Qt renderer may hide video or controls on Windows 7");
 #endif
 
     static const auto createCompatibleOpenGLFormat = []() -> std::optional<QSurfaceFormat> {
@@ -1267,7 +1296,7 @@ static void *Thread( void *obj )
     if (!useWin7SoftwareSceneGraph &&
         qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND") &&
         qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND") &&
-        !uint(qEnvironmentVariableIntValue("QSG_RHI_PREFER_SOFTWARE_RENDERER")))
+        !qEnvironmentVariableIsSet("QSG_RHI_PREFER_SOFTWARE_RENDERER"))
     {
         const auto enableRhiSoftwareRenderer = []() {
             // We could use `QQuickGraphicsConfiguration::setPreferSoftwareDevice()`, but this
@@ -1416,6 +1445,9 @@ static void *Thread( void *obj )
     p_intf->p_mi = MainCtx::createInstance(p_intf);
 #endif
 
+    p_intf->p_mi->setCompatibilityActive(terrikon::CompatibilityId::RegexpJit,
+                                           compatRegexpJit);
+
     if( !p_intf->b_isDialogProvider )
     {
         class TouchObserver : public QObject
@@ -1464,18 +1496,48 @@ static void *Thread( void *obj )
 
         new TouchObserver(p_intf->p_mi);
 
-        static const auto gracefulExitHandler = [&app, mainCtx = QPointer(p_intf->p_mi), settings = QPointer(p_intf->mainSettings)](QQuickWindow *window) {
+        const auto gracefulExitHandler = [&app, mainCtx = QPointer(p_intf->p_mi),
+                                          settings = QPointer(p_intf->mainSettings),
+                                          useWin7SoftwareSceneGraph, compatEgl](QQuickWindow *window) {
             // Graceful exit on error, as if this signal is not connected
             // Qt uses `qFatal()`. With `MainCtx::askToQuit()`, the event loop
             // would be cleared first:
             assert(window);
+            if (useWin7SoftwareSceneGraph || compatEgl)
+            {
+                const bool expectEgl = compatEgl && app.platformName() == QLatin1String("xcb");
+                QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window,
+                    [window, mainCtx, useWin7SoftwareSceneGraph, expectEgl] {
+                        const auto api = window->rendererInterface()->graphicsApi();
+                        const bool raster = useWin7SoftwareSceneGraph &&
+                                             api == QSGRendererInterface::Software;
+                        bool egl = false;
+#if !defined(_WIN32) && !defined(__APPLE__) && QT_CONFIG(egl)
+                        if (expectEgl && api == QSGRendererInterface::OpenGL)
+                        {
+                            const auto context = static_cast<QOpenGLContext *>(window->rendererInterface()
+                                ->getResource(window, QSGRendererInterface::OpenGLContextResource));
+                            egl = context && context->nativeInterface<QNativeInterface::QEGLContext>();
+                        }
+#else
+                        Q_UNUSED(expectEgl);
+#endif
+                        QMetaObject::invokeMethod(window, [mainCtx, raster, egl] {
+                            if (mainCtx)
+                            {
+                                mainCtx->setCompatibilityActive(terrikon::CompatibilityId::Win7Raster, raster);
+                                mainCtx->setCompatibilityActive(terrikon::CompatibilityId::X11Egl, egl);
+                            }
+                        }, Qt::QueuedConnection);
+                    }, Qt::DirectConnection);
+            }
             QObject::connect(window,
                              &QQuickWindow::sceneGraphError,
                              &app,
                              [&app, mainCtx, settings](QQuickWindow::SceneGraphError error, const QString &message) {
                                  qCritical() << "Compositor: Scene Graph Error: " << error << ", Message: " << message;
                                  assert(mainCtx);
-#ifdef _WIN32
+#if defined(_WIN32) && defined(RHI_HEADER_AVAILABLE)
                                 // This is not really important, as with graceful exit the events in the queue should
                                 // be cleared first. This means that in the worst case the application should wait
                                 // until asynchronous probing is completed before exiting.

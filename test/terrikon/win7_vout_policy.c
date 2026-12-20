@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <vlc_common.h>
 #include <vlc_modules.h>
+#include <vlc_terrikon_compat.h>
 
 #include "modules/modules.h"
 #include "video_output/win7_display_policy.h"
@@ -22,6 +23,19 @@ size_t module_list_cap(module_t *const **restrict entries, const char *capabilit
 
 int main(void)
 {
+    for (int applicable = 0; applicable <= 1; ++applicable)
+        for (int enabled = 0; enabled <= 1; ++enabled)
+            for (int explicit = 0; explicit <= 1; ++explicit)
+                assert(terrikon_compat_choose(applicable, enabled, explicit) ==
+                       (applicable && enabled && !explicit));
+    assert(vout_requests_gl("D3D9,ANY"));
+    assert(vout_requests_gl("glwin32,none"));
+    assert(!vout_requests_gl("wingdi,none"));
+    assert(!vout_requests_gl(NULL));
+    assert(terrikon_implicit_vout(NULL));
+    assert(terrikon_implicit_vout(""));
+    assert(!terrikon_implicit_vout("any"));
+    assert(!terrikon_implicit_vout("glwin32"));
     assert(vout_is_automatic(NULL));
     assert(vout_is_automatic(""));
     assert(vout_is_automatic("any"));

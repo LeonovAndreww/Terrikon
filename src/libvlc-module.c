@@ -33,6 +33,7 @@
 #include <limits.h>
 
 #include <vlc_common.h>
+#include <vlc_terrikon_compat.h>
 #include <vlc_plugin.h>
 #include <vlc_cpu.h>
 #include <vlc_vout_display.h>
@@ -1827,8 +1828,13 @@ vlc_module_begin ()
         change_safe()
 
     set_subcategory( SUBCAT_VIDEO_VOUT )
-    add_module("vout", "vout display", "any", VOUT_TEXT, VOUT_LONGTEXT)
+    add_module("vout", "vout display", "", VOUT_TEXT, VOUT_LONGTEXT)
         change_short('V')
+#ifdef _WIN32
+    add_bool(TERRIKON_COMPAT_VBOX_OPT, true,
+             N_("Avoid the VirtualBox OpenGL driver on Windows 7"),
+             N_("Automatically use Windows GDI when VBoxGL is registered for the video window. Disabling this may crash the player."))
+#endif
 
     set_subcategory( SUBCAT_VIDEO_VFILTER )
     add_module_list("video-filter", "video filter", NULL,

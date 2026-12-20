@@ -79,6 +79,9 @@
 #include <QScreen>
 
 #include <QOperatingSystemVersion>
+#ifdef _WIN32
+# include <windows.h>
+#endif
 
 #include <QStyleHints>
 #include <QDir>
@@ -140,6 +143,15 @@ MainCtx::MainCtx(qt_intf_t *_p_intf)
     : p_intf(_p_intf)
     , m_csdButtonModel {std::make_unique<CSDButtonModel>(this, this)}
 {
+#ifdef _WIN32
+    auto *root = vlc_object_instance(p_intf);
+    if (var_Create(root, TERRIKON_COMPAT_VBOX_ACTIVE, VLC_VAR_INTEGER) == VLC_SUCCESS)
+    {
+        var_AddCallback(root, TERRIKON_COMPAT_VBOX_ACTIVE, compatibilityVoutChanged, this);
+        m_compatibilityVoutObserved = true;
+        refreshCompatibilityVout();
+    }
+#endif
     // If `playlist-autostart` is set, and there are initial files
     // we don't bother loading main display just to unload it
     // immediately after. Instead, we directly load the player
@@ -508,6 +520,14 @@ MainCtx::~MainCtx()
     else
         getSettings()->remove( "filedialog-path" );
 
+#ifdef _WIN32
+    if (m_compatibilityVoutObserved)
+    {
+        auto *root = vlc_object_instance(p_intf);
+        var_DelCallback(root, TERRIKON_COMPAT_VBOX_ACTIVE, compatibilityVoutChanged, this);
+        var_Destroy(root, TERRIKON_COMPAT_VBOX_ACTIVE);
+    }
+#endif
     /* Unregister callbacks */
     libvlc_int_t* libvlc = vlc_object_instance(p_intf);
     var_DelCallback( libvlc, "intf-boss", IntfBossCB, p_intf );
@@ -522,6 +542,107 @@ MainCtx::~MainCtx()
         vlc_preparser_Delete(m_network_preparser);
 
     p_intf->p_mi = NULL;
+}
+
+int MainCtx::compatibilityVoutChanged(vlc_object_t *, const char *, vlc_value_t,
+                                        vlc_value_t, void *opaque)
+{
+    auto *ctx = static_cast<MainCtx *>(opaque);
+    QMetaObject::invokeMethod(ctx, &MainCtx::refreshCompatibilityVout,
+                              Qt::QueuedConnection);
+    return VLC_SUCCESS;
+}
+
+void MainCtx::refreshCompatibilityVout()
+{
+    setCompatibilityActive(terrikon::CompatibilityId::VBoxGL,
+        var_GetInteger(vlc_object_instance(p_intf), TERRIKON_COMPAT_VBOX_ACTIVE) > 0);
+}
+
+void MainCtx::setCompatibilityActive(terrikon::CompatibilityId id, bool active)
+{
+    if (m_compatibility.setActive(id, active))
+        emit compatibilityChanged();
+}
+
+bool MainCtx::compatibilityActive(terrikon::CompatibilityId id) const
+{
+    return m_compatibility.active(id);
+}
+
+QString MainCtx::nextCompatibilityNotice()
+{
+    m_pendingCompatibilityNotice = m_compatibility.nextNotice(*getSettings());
+    if (m_pendingCompatibilityNotice == terrikon::CompatibilityId::Count)
+        return {};
+    return qtr("%1 was chosen automatically. %2").arg(
+        compatibilityName(m_pendingCompatibilityNotice),
+        compatibilityReason(m_pendingCompatibilityNotice));
+}
+
+void MainCtx::markCompatibilityNoticeShown()
+{
+    terrikon::CompatibilityState::markNoticeShown(*getSettings(), m_pendingCompatibilityNotice);
+    m_pendingCompatibilityNotice = terrikon::CompatibilityId::Count;
+    getSettings()->sync();
+}
+
+QString MainCtx::compatibilityName(terrikon::CompatibilityId id)
+{
+    using Id = terrikon::CompatibilityId;
+    switch (id)
+    {
+        case Id::VBoxGL: return qtr("GDI video output");
+        case Id::Win7Raster: return qtr("Software interface rendering");
+        case Id::RegexpJit: return qtr("Regular expressions without JIT");
+        case Id::X11Egl: return qtr("EGL interface rendering on X11");
+        case Id::WineDump: return qtr("Automatic hang dumps disabled under Wine");
+        case Id::Count: return {};
+    }
+    return {};
+}
+
+QString MainCtx::compatibilityReason(terrikon::CompatibilityId id)
+{
+    using Id = terrikon::CompatibilityId;
+    switch (id)
+    {
+        case Id::VBoxGL:
+            return qtr("The VirtualBox OpenGL driver can crash on Windows 7.");
+        case Id::Win7Raster:
+            return qtr("On Windows 7 with desktop composition off, a GPU-rendered interface can hide video or controls.");
+        case Id::RegexpJit:
+            return qtr("Qt's MinGW regular-expression JIT can crash when a worker thread exits.");
+        case Id::X11Egl:
+            return qtr("The X11 GLX interface can become opaque and hide video.");
+        case Id::WineDump:
+            return qtr("Wine can block or crash while writing a hang dump. The watchdog still writes to the log.");
+        case Id::Count: return {};
+    }
+    return {};
+}
+
+bool MainCtx::compatibilitySupportedHere(terrikon::CompatibilityId id)
+{
+    using Id = terrikon::CompatibilityId;
+    switch (id)
+    {
+#ifdef _WIN32
+        case Id::WineDump:
+            return GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+        case Id::VBoxGL:
+        case Id::Win7Raster: {
+            auto os = QOperatingSystemVersion::current();
+            return os.majorVersion() == 6 && os.minorVersion() == 1;
+        }
+# ifdef __MINGW32__
+        case Id::RegexpJit: return true;
+# endif
+#elif !defined(__APPLE__)
+        case Id::X11Egl: return QGuiApplication::platformName() == QLatin1String("xcb");
+#endif
+        default: return false;
+    }
 }
 
 bool MainCtx::hasVLM() const {

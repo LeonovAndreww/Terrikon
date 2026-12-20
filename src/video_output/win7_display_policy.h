@@ -10,6 +10,8 @@
 #define VLC_WIN7_DISPLAY_POLICY_H
 
 #include <stdbool.h>
+#include <string.h>
+#include <strings.h>
 #include <wchar.h>
 
 static inline bool vout_is_automatic(const char *module)
@@ -18,6 +20,23 @@ static inline bool vout_is_automatic(const char *module)
         ((module[0] == 'a' || module[0] == 'A') &&
          (module[1] == 'n' || module[1] == 'N') &&
          (module[2] == 'y' || module[2] == 'Y') && !module[3]);
+}
+
+static inline bool vout_requests_gl(const char *list)
+{
+    while (list && *list)
+    {
+        const size_t size = strcspn(list, ",");
+        if ((size == 3 && !strncasecmp(list, "any", 3)) ||
+            (size == 2 && !strncasecmp(list, "gl", 2)) ||
+            (size == 7 && !strncasecmp(list, "glwin32", 7)) ||
+            (size == 6 && !strncasecmp(list, "opengl", 6)))
+            return true;
+        list += size;
+        if (*list)
+            ++list;
+    }
+    return false;
 }
 
 enum vout_icd_status { VOUT_ICD_UNKNOWN, VOUT_ICD_OTHER, VOUT_ICD_VBOXGL };

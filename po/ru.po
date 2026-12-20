@@ -44954,3 +44954,60 @@ msgstr "Цвет системы"
 #: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
 msgid "Choose accent color"
 msgstr "Выбрать цвет акцента"
+
+msgid "Compatibility"
+msgstr "Совместимость"
+
+msgid "Do not apply workaround"
+msgstr "Не применять обходное решение"
+
+msgid "Automatic applies these workarounds only when needed. Turning one off does not make an unsupported driver work. Explicit startup or output options take precedence."
+msgstr "Автоматический режим применяет обходные решения только при необходимости. Их отключение не сделает неподдерживаемый драйвер рабочим. Явно заданные параметры запуска или вывода имеют приоритет."
+
+msgid "Chosen automatically for this session."
+msgstr "Выбрано автоматически для этого сеанса."
+
+msgid "Not applied right now."
+msgstr "Сейчас не применяется."
+
+msgid "Changes require restart."
+msgstr "Для изменения нужен перезапуск."
+
+msgid "Changes apply when video output reopens."
+msgstr "Изменения вступят в силу при повторном открытии видеовывода."
+
+msgid "%1 was chosen automatically. %2"
+msgstr "Автоматически выбрано: %1. %2"
+
+msgid "GDI video output"
+msgstr "Видеовывод GDI"
+
+msgid "Software interface rendering"
+msgstr "Программная отрисовка интерфейса"
+
+msgid "Regular expressions without JIT"
+msgstr "Регулярные выражения без JIT"
+
+msgid "EGL interface rendering on X11"
+msgstr "Отрисовка интерфейса через EGL в X11"
+
+msgid "Automatic hang dumps disabled under Wine"
+msgstr "Отключено автоматическое создание дампов зависаний в Wine"
+
+msgid "The VirtualBox OpenGL driver can crash on Windows 7."
+msgstr "Драйвер OpenGL VirtualBox может вызвать сбой в Windows 7."
+
+msgid "On Windows 7 with desktop composition off, a GPU-rendered interface can hide video or controls."
+msgstr "В Windows 7 без композиции рабочего стола аппаратная отрисовка интерфейса может скрыть видео или элементы управления."
+
+msgid "Qt's MinGW regular-expression JIT can crash when a worker thread exits."
+msgstr "JIT для регулярных выражений в Qt с MinGW может вызвать сбой при завершении рабочего потока."
+
+msgid "The X11 GLX interface can become opaque and hide video."
+msgstr "При использовании GLX в X11 интерфейс может стать непрозрачным и скрыть видео."
+
+msgid "Wine can block or crash while writing a hang dump. The watchdog still writes to the log."
+msgstr "Wine может зависнуть или завершиться с ошибкой при записи дампа зависания. Сведения о зависании по-прежнему записываются в журнал."
+
+msgid "Override selected. This may crash the player."
+msgstr "Выбран ручной режим. Это может привести к сбою плеера."
