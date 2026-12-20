@@ -507,6 +507,36 @@ void CompositorWin7::reportNativeSize()
                     !!(GetWindowLongPtrW(m_qmlWindowHWND, GWL_EXSTYLE) & WS_EX_LAYERED),
                     !!(GetWindowLongPtrW(m_stableHWND, GWL_STYLE) & WS_CHILD),
                     !!(GetWindowLongPtrW(m_stableHWND, GWL_EXSTYLE) & WS_EX_LAYERED));
+            if (m_nativeChild)
+            {
+                RECT frame, interfaceClient, childRect;
+                POINT clientOrigin{};
+                MONITORINFO monitorInfo{};
+                monitorInfo.cbSize = sizeof(monitorInfo);
+                const auto monitor = MonitorFromWindow(m_qmlWindowHWND, MONITOR_DEFAULTTONULL);
+                if (GetWindowRect(m_qmlWindowHWND, &frame) &&
+                    GetClientRect(m_qmlWindowHWND, &interfaceClient) &&
+                    ClientToScreen(m_qmlWindowHWND, &clientOrigin) &&
+                    GetWindowRect(m_stableHWND, &childRect) && monitor &&
+                    GetMonitorInfoW(monitor, &monitorInfo))
+                {
+                    const auto &work = monitorInfo.rcWork;
+                    msg_Dbg(m_intf, "Win7 HWND screen coordinates: work %ld,%ld %ldx%ld; outer frame %ld,%ld %ldx%ld; "
+                            "interface client %ld,%ld %ldx%ld; video child %ld,%ld %ldx%ld",
+                            work.left, work.top, work.right - work.left, work.bottom - work.top,
+                            frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
+                            clientOrigin.x, clientOrigin.y, interfaceClient.right - interfaceClient.left,
+                            interfaceClient.bottom - interfaceClient.top, childRect.left, childRect.top,
+                            childRect.right - childRect.left, childRect.bottom - childRect.top);
+                }
+                const QRect logical = m_stable->geometry();
+                msg_Dbg(m_intf, "Win7 video child Qt client coordinates: %d,%d %dx%d; interface DPR %.2f; "
+                        "child DPR %.2f; Qt CSD=%d; native minimize box=%d",
+                        logical.x(), logical.y(), logical.width(), logical.height(),
+                        m_qmlView->devicePixelRatio(), m_stable->devicePixelRatio(),
+                        m_mainCtx->useClientSideDecoration(),
+                        !!(GetWindowLongPtrW(m_qmlWindowHWND, GWL_STYLE) & WS_MINIMIZEBOX));
+            }
             m_videoSurfaceProvider->reportWindowSize(size);
         }
     }

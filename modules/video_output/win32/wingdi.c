@@ -141,6 +141,10 @@ static void Prepare(vout_display_t *vd, picture_t *picture,
         if (unlikely(err))
             return;
 
+        const vout_display_place_t *place = vd->place;
+        msg_Dbg(vd, "GDI picture destination (client pixels): %d,%d %ux%u; display %ux%u",
+                place->x, place->y, place->width, place->height,
+                vd->cfg->display.width, vd->cfg->display.height);
         sys->place_changed = false;
     }
 
