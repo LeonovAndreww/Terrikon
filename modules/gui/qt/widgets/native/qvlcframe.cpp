@@ -28,6 +28,7 @@
 
 #include "qvlcframe.hpp"
 #include "maininterface/compositor.hpp"
+#include "maininterface/window_geometry.hpp"
 
 void QVLCTools::saveWidgetPosition(QSettings *settings, QWidget *widget)
 {
@@ -36,6 +37,9 @@ void QVLCTools::saveWidgetPosition(QSettings *settings, QWidget *widget)
 
 void QVLCTools::saveWindowPosition(QSettings *settings, QWindow *window)
 {
+    if (!window->screen())
+        return;
+
     //no standard way to do it, mimic what qt is doing internally
     QByteArray array;
     QDataStream serialized(&array, QIODevice::WriteOnly);
@@ -56,7 +60,35 @@ void QVLCTools::saveWindowPosition(QSettings *settings, QWindow *window)
     settings->setValue("geometry", array);
 }
 
-static bool restoreWindowPositionImpl(QSettings *settings, QWindow *window)
+static void placeWindow(QWindow *window, QSize size, std::optional<QPoint> origin)
+{
+    auto *screen = window->screen();
+    const auto work = screen ? screen->availableGeometry() : QRect();
+    if (work.isValid())
+    {
+#ifdef _WIN32
+        if (!window->handle())
+        {
+            // Put the not-yet-created HWND on the target monitor before
+            // asking Windows for its native frame margins at that DPI.
+            window->setGeometry(WindowGeometry::fit(work, {}, size, window->minimumSize(),
+                                                    window->maximumSize(), origin));
+            window->create();
+        }
+#endif
+        const auto fitted = WindowGeometry::fit(work, window->frameMargins(), size,
+                                                window->minimumSize(), window->maximumSize(), origin);
+        if (QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
+            window->resize(fitted.size());
+        else
+            window->setGeometry(fitted);
+    }
+    else
+        window->resize(size);
+}
+
+static bool restoreWindowPositionImpl(QSettings *settings, QWindow *window,
+                                      QSize defSize, QPoint defPos)
 {
     //no standard way to do it, mimic what qt is doing internally
     auto raw = settings->value("geometry").toByteArray();
@@ -66,9 +98,9 @@ static bool restoreWindowPositionImpl(QSettings *settings, QWindow *window)
 
     QDataStream serialized(raw);
     serialized.setVersion(QDataStream::Qt_4_0);
-    quint32 magicNumber;
-    quint8 versionMajor;
-    quint8 versionMinor;
+    quint32 magicNumber = 0;
+    quint8 versionMajor = 0;
+    quint8 versionMinor = 0;
 
     serialized
         >> magicNumber
@@ -96,33 +128,34 @@ static bool restoreWindowPositionImpl(QSettings *settings, QWindow *window)
         >> maximized
         >> fullscreen;
 
-    if (screenName.isNull() || screenGeometry.isNull())
+    if (serialized.status() != QDataStream::Ok || screenName.isNull()
+        || !screenGeometry.isValid() || !geometry.isValid())
         return false;
 
-    if (geometry.isNull())
-        return false;
-
-    bool screenFound = false;
-    for (auto screen: QGuiApplication::screens())
+    Q_UNUSED(screenDRP); // The old file format records DPI; geometry is already logical.
+    Q_UNUSED(position);  // Client geometry also stores the position.
+    QScreen *target = nullptr;
+    for (auto *screen : QGuiApplication::screens())
     {
-        if (screen->name() == screenName)
+        if (screen->name() == screenName && screen->geometry() == screenGeometry)
         {
-            if (screen->geometry() != screenGeometry
-                || screen->devicePixelRatio() != screenDRP)
-            {
-                //same screen but its property has changed, don't restore the position
-                break;
-            }
-            window->setScreen(screen);
-            screenFound = true;
+            target = screen; // Also disambiguates duplicate or empty screen names.
             break;
         }
+        if (!target && !screenName.isEmpty() && screen->name() == screenName)
+            target = screen;
     }
-    if (!screenFound)
-        return false;
+    auto origin = defPos.isNull() ? std::optional<QPoint>() : std::optional(defPos);
+    QSize size = defSize;
+    if (target)
+    {
+        // Keep the saved position relative to this monitor if its origin moved.
+        origin = target->geometry().topLeft() + (geometry.topLeft() - screenGeometry.topLeft());
+        size = geometry.size();
+        window->setScreen(target);
+    }
 
-    window->setPosition(position);
-    window->setGeometry(geometry);
+    placeWindow(window, size, origin);
 
     if (maximized || fullscreen)
     {
@@ -143,19 +176,8 @@ static bool restoreWindowPositionImpl(QSettings *settings, QWindow *window)
 
 void QVLCTools::restoreWindowPosition(QSettings *settings, QWindow *window, QSize defSize, QPoint defPos)
 {
-    bool ret = restoreWindowPositionImpl(settings, window);
-    if (ret)
-        return;
-
-    window->resize(defSize);
-    if (defPos.isNull())
-    {
-        window->setGeometry(QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, window->size(), QGuiApplication::primaryScreen()->availableGeometry()));
-    }
-    else
-    {
-        window->setPosition(defPos);
-    }
+    if (!restoreWindowPositionImpl(settings, window, defSize, defPos))
+        placeWindow(window, defSize, defPos.isNull() ? std::optional<QPoint>() : std::optional(defPos));
 }
 
 

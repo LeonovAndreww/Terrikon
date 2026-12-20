@@ -17,6 +17,7 @@
  *****************************************************************************/
 #include "video_window_handler.hpp"
 #include "mainctx.hpp"
+#include "window_geometry.hpp"
 
 #include <QApplication>
 #include <QScreen>
@@ -121,95 +122,42 @@ void VideoWindowHandler::setVideoSize(unsigned int w, unsigned int h, Qt::Window
         return;
     }
 
-    if ((states & (Qt::WindowFullScreen | Qt::WindowMaximized)) == 0)
+    if (!m_autoresize || states != Qt::WindowNoState || !w || !h)
+        return;
+
+    auto *screen = m_window->screen();
+    if (!screen || !screen->availableGeometry().isValid())
+        return;
+    const QRect work = screen->availableGeometry();
+    const auto frame = m_window->frameMargins();
+
+    // The pinned controls live outside the video area. Use the loader since
+    // the video surface itself may not exist yet. Ignore stale layout sizes.
+    assert(m_intf->p_compositor);
+    const auto quickWindow = m_intf->p_compositor->quickWindow();
+    if (!quickWindow)
+        return;
+    QSize controls(0, 0);
+    if (const auto loader = quickWindow->contentItem()->findChild<QQuickItem*>(QStringLiteral("playerSpecializationLoader")))
     {
-        /* Resize video widget to video size, or keep it at the same
-         * size. Call setSize() either way so that vlc_window_ReportSize
-         * will always get called.
-         * If the video size is too large for the screen, resize it
-         * to the screen size.
-         */
-        if (m_autoresize)
-        {
-            QRect screen = m_window->screen()->availableGeometry();
-            qreal factor = m_window->devicePixelRatio();
-            if( (float)h / factor > screen.height() )
-            {
-                w = screen.width();
-                h = screen.height();
-            }
-            else
-            {
-                {
-                    // Convert the size in logical pixels
-                    w = qRound( (float)w / factor );
-                    h = qRound( (float)h / factor );
-                    msg_Dbg( m_intf, "Logical video size: %ux%u", w, h );
-                }
-
-                {
-                    // Video window is anchored to the interface window, this is
-                    // expected because video window is "embedded". It is not the
-                    // other way around, where the window would adjust its size
-                    // depending on the size of the video window. However here,
-                    // with auto resize, the size is solely for the video window.
-                    // So, with the current approach, we need to compensate non-
-                    // video area for setting the window size to make the video
-                    // window have the expected size. If in the future we change
-                    // the approach, we can get rid of this workaround and rather
-                    // set the size of video surface item in the Qt Quick scene.
-                    // Currently this is mostly a case with pinned controls in
-                    // the player page, where the controls do not overlay the
-                    // video window/surface.
-
-                    assert(m_intf);
-                    assert(m_intf->p_compositor); // this slot should not be executed otherwise
-                    const auto quickWindow = m_intf->p_compositor->quickWindow();
-                    if (!quickWindow) // no QML view (GUI being unloaded)
-                        return;
-                    const auto contentItem = quickWindow->contentItem();
-                    assert(contentItem);
-
-                    // I initially wanted to probe the QML video surface item, but
-                    // we can not do that because it is not available when this slot
-                    // is executed. In fact, due to late `MainCtx.hasEmbededVideo`
-                    // adjustment, it still remains "false" with a video input and
-                    // player state is in playing state. Worse, `hasVideoOutput`
-                    // is also "false" in the same situation (player reports playing
-                    // state). Relying on a delay there would be fragile, but we can
-                    // simply probe the loader instead, where the video surface item
-                    // is expected to fill it (so has the same size).
-                    if (const auto playerSpecializationLoader = contentItem->findChild<QQuickItem*>(QStringLiteral("playerSpecializationLoader")))
-                    {
-                        // Capture the current sizes to calculate the compensation, we
-                        // can do this because the compensation is not expected to change
-                        // with the change in the window size:
-                        const auto pslSize = playerSpecializationLoader->size().toSize(); // QML items have logical size too
-                        const auto windowSize = m_window->size();
-
-                        const auto dW = (windowSize.width() - pslSize.width());
-                        const auto dH = (windowSize.height() - pslSize.height());
-                        // Terrikon: psl should not be bigger than the window, but
-                        // it is for a while when the window has just been resized
-                        // and the scene not laid out yet: no compensation then
-                        if (dW >= 0 && dH >= 0)
-                        {
-                            msg_Dbg( m_intf, "Autoresize interface window size compensation: %ix%i", dW, dH );
-
-                            w += dW;
-                            h += dH;
-                        }
-                        else
-                            msg_Dbg( m_intf, "Autoresize: the scene (%dx%d) is bigger than the window (%dx%d), no compensation",
-                                     pslSize.width(), pslSize.height(), windowSize.width(), windowSize.height() );
-                    }
-                }
-            }
-
-            m_window->resize(std::clamp<int>(w, m_window->minimumWidth(), m_window->maximumWidth()),
-                             std::clamp<int>(h, m_window->minimumHeight(), m_window->maximumHeight()));
-        }
+        const auto extra = m_window->size() - loader->size().toSize();
+        if (extra.width() >= 0 && extra.height() >= 0)
+            controls = extra;
     }
+
+    const auto limit = WindowGeometry::clientLimit(work, frame).boundedTo(m_window->maximumSize());
+    const auto size = WindowGeometry::videoClientSize(w, h, m_window->devicePixelRatio(), controls, limit);
+    const auto wanted = WindowGeometry::fit(work, frame, size, m_window->minimumSize(),
+                                            m_window->maximumSize(), m_window->geometry().topLeft());
+    if (m_hasWayland)
+        m_window->resize(wanted.size()); // The compositor decides where to place top-level windows.
+    else
+        m_window->setGeometry(wanted);
+
+    const QRect actual = m_window->frameGeometry();
+    msg_Dbg(m_intf, "Video autoresize: frame %d,%d %dx%d; work area %d,%d %dx%d; DPR %.2f",
+            actual.x(), actual.y(), actual.width(), actual.height(),
+            work.x(), work.y(), work.width(), work.height(), m_window->devicePixelRatio());
 }
 
 void VideoWindowHandler::setVideoFullScreen( bool fs )

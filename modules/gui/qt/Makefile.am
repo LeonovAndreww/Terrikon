@@ -224,6 +224,7 @@ libqt_plugin_la_SOURCES = \
 	maininterface/videosurface.hpp \
 	maininterface/video_window_handler.cpp \
 	maininterface/video_window_handler.hpp \
+	maininterface/window_geometry.hpp \
 	maininterface/windoweffects_module.hpp \
 	medialibrary/medialib.cpp \
 	medialibrary/medialib.hpp \

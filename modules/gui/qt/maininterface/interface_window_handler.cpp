@@ -17,6 +17,7 @@
  *****************************************************************************/
 #include "interface_window_handler.hpp"
 #include "mainctx.hpp"
+#include "window_geometry.hpp"
 #include "compositor.hpp"
 #include <player/player_controller.hpp>
 #include <playlist/playlist_controller.hpp>
@@ -96,22 +97,16 @@ InterfaceWindowHandler::InterfaceWindowHandler(qt_intf_t *_p_intf, MainCtx* main
 
     const auto updateMinimumSize = [this]()
     {
-        if (m_mainCtx->isMinimalView())
-        {
-            m_window->setMinimumSize({128, 16});
-            return;
-        }
-
-        int margin = m_mainCtx->windowExtendedMargin() * 2;
-        int width = 320 + margin;
-        int height = 360 + margin;
-
-        double intfScaleFactor = m_mainCtx->getIntfScaleFactor();
-        int scaledWidth = std::ceil( intfScaleFactor * width );
-        int scaledHeight = std::ceil( intfScaleFactor * height );
-
-        m_window->setMinimumSize( QSize(scaledWidth, scaledHeight) );
+        const int margin = m_mainCtx->windowExtendedMargin() * 2;
+        const double scale = m_mainCtx->getIntfScaleFactor();
+        QSize minimum = m_mainCtx->isMinimalView()
+            ? QSize(128, 16)
+            : QSize(std::ceil(scale * (320 + margin)), std::ceil(scale * (360 + margin)));
+        if (const auto screen = m_window->screen(); screen && screen->availableGeometry().isValid())
+            minimum = minimum.boundedTo(WindowGeometry::clientLimit(screen->availableGeometry(), m_window->frameMargins()));
+        m_window->setMinimumSize(minimum);
     };
+    connect( m_window, &QWindow::screenChanged, this, updateMinimumSize );
     connect( m_mainCtx, &MainCtx::intfScaleFactorChanged, this, updateMinimumSize );
     connect( m_mainCtx, &MainCtx::windowExtendedMarginChanged, this, updateMinimumSize );
     connect( m_mainCtx, &MainCtx::mainInterfaceModesChanged, this, updateMinimumSize );
@@ -203,6 +198,37 @@ bool InterfaceWindowHandler::eventFilter(QObject*, QEvent* event)
 {
     switch ( event->type() )
     {
+    case QEvent::Expose:
+    {
+        if (!m_firstExpose || !m_window->isExposed())
+            break;
+        m_firstExpose = false;
+        const auto screen = m_window->screen();
+        if (!screen || !screen->availableGeometry().isValid())
+            break;
+        const QRect work = screen->availableGeometry();
+        // Some window managers only report native decoration margins once
+        // the window is mapped. Clamp once, not on later user moves/resizes.
+        if (m_window->windowStates() == Qt::WindowNoState)
+        {
+            const QRect current = m_window->geometry();
+            const auto fitted = WindowGeometry::fit(work, m_window->frameMargins(), current.size(),
+                                                     m_window->minimumSize(), m_window->maximumSize(),
+                                                     current.topLeft());
+            if (QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
+            {
+                if (fitted.size() != current.size())
+                    m_window->resize(fitted.size());
+            }
+            else if (fitted != current)
+                m_window->setGeometry(fitted);
+        }
+        const auto actual = m_window->frameGeometry();
+        msg_Dbg(p_intf, "Startup: frame %d,%d %dx%d; work area %d,%d %dx%d; DPR %.2f",
+                actual.x(), actual.y(), actual.width(), actual.height(),
+                work.x(), work.y(), work.width(), work.height(), m_window->devicePixelRatio());
+        break;
+    }
     case QEvent::WindowStateChange:
     {
         QWindowStateChangeEvent *windowStateChangeEvent = static_cast<QWindowStateChangeEvent*>(event);
@@ -361,9 +387,8 @@ bool InterfaceWindowHandler::eventFilter(QObject*, QEvent* event)
         return true;
     }
     case QEvent::DevicePixelRatioChange:
-    {
         m_mainCtx->intfDevicePixelRatioChanged();
-    }
+        break;
 
     default:
         break;

@@ -75,6 +75,7 @@ protected:
 
     MainCtx* m_mainCtx = nullptr;
 
+    bool m_firstExpose = true;
     bool m_hasPausedWhenMinimized = false;
 
     bool m_isWindowTiled = false;
