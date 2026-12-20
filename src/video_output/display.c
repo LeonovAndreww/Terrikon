@@ -877,15 +877,28 @@ vout_display_t *vout_display_New(vlc_object_t *parent,
     bool safe_win7_output = false;
 #ifdef _WIN32
 # if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
-    if (vout_is_automatic(module) && cfg->window &&
-        cfg->window->type == VLC_WINDOW_TYPE_HWND &&
-        vout_win7_uses_vbox_gl(cfg->window->handle.hwnd))
+    const int window_type = cfg->window ? (int)cfg->window->type : -1;
+    HWND hwnd = window_type == VLC_WINDOW_TYPE_HWND ? cfg->window->handle.hwnd : NULL;
+    const bool automatic = vout_is_automatic(module);
+    msg_Dbg(vd, "Win7 ICD selection: requested=%s automatic=%d window type=%d HWND=%p",
+            module && *module ? module : "(default)", automatic, window_type, (void *)hwnd);
+    if (automatic && hwnd)
     {
-        // VBoxGL may fault in wglCreateContext on Win7. Use the verified
-        // GDI path; do not try GL (or the same driver's D3D path) on failure.
-        module = "wingdi,none";
-        safe_win7_output = true;
-        msg_Dbg(vd, "Win7 VBoxGL ICD: automatic video output restricted to GDI");
+        switch (vout_win7_icd(VLC_OBJECT(vd), hwnd))
+        {
+            case VOUT_ICD_VBOXGL:
+                // The verified GDI path must not fall through to OpenGL.
+                module = "wingdi,none";
+                safe_win7_output = true;
+                msg_Dbg(vd, "Win7 VBoxGL ICD: automatic video output restricted to GDI");
+                break;
+            case VOUT_ICD_OTHER:
+                msg_Dbg(vd, "Win7 ICD selection: other ICD, using normal automatic output");
+                break;
+            case VOUT_ICD_UNKNOWN:
+                msg_Dbg(vd, "Win7 ICD selection: unknown ICD, using normal automatic output");
+                break;
+        }
     }
 # endif
 #endif

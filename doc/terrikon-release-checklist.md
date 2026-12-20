@@ -124,6 +124,13 @@ the failure instead of removing `,none`. Record the 3D-off and 3D-on
 results independently. Share only relevant log lines and module/function
 names; redact user paths and do not post raw dumps.
 
+To check the registry reader independently, cross-build and run
+`test/terrikon/win7_vout_registry.c` using the MinGW command in its header.
+It creates and removes a temporary, volatile HKCU key with the same
+16-byte `REG_MULTI_SZ` as the reported adapter. On Win7 record the
+old and fixed `RegGetValueW` status and whether the hidden HWND tests
+pass. This test neither changes the machine adapter nor loads its ICD.
+
 Do not persist a graphics override from an ordinary abnormal exit. That
 would also catch forced shutdown and unrelated faults, and survive a
 driver update without evidence that this particular ICD is still in use.

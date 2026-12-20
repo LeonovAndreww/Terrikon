@@ -32,20 +32,25 @@ int main(void)
     assert(!vout_is_automatic("wingdi,none"));
     assert(!vout_is_automatic("none"));
 
-    assert(vout_is_vbox_gl(L"VBoxGL"));
-    assert(vout_is_vbox_gl(L"C:\\Windows\\System32\\VBOXGL.DLL"));
-    assert(vout_is_vbox_gl(L"system32/vBoxGL.dLl"));
-    assert(!vout_is_vbox_gl(L""));
-    assert(!vout_is_vbox_gl(L"opengl32.dll"));
-    assert(!vout_is_vbox_gl(L"C:\\VBoxGL\\opengl32.dll"));
-    assert(!vout_is_vbox_gl(L"VBoxGL.dll.bak"));
-    assert(!vout_is_vbox_gl(L"OtherVBoxGL.dll"));
-    assert(!vout_is_vbox_gl(L"VBoxDX.dll"));
-    assert(vout_registered_icd_is_vbox(L"VBoxGL", 7, false));
-    assert(vout_registered_icd_is_vbox(L"VBoxGL\0", 8, true));
-    assert(!vout_registered_icd_is_vbox(L"VBoxGL\0Unknown", 15, true));
-    assert(!vout_registered_icd_is_vbox(L"VBoxGL", 7, true));
-    assert(!vout_registered_icd_is_vbox(L"VBoxGL", 6, false));
+    assert(vout_is_vbox_gl(L"VBoxGL", false));
+    assert(vout_is_vbox_gl(L"C:\\Windows\\System32\\VBOXGL.DLL", false));
+    assert(vout_is_vbox_gl(L"system32/vBoxGL.dLl", false));
+    assert(!vout_is_vbox_gl(L"", false));
+    assert(!vout_is_vbox_gl(L"opengl32.dll", false));
+    assert(!vout_is_vbox_gl(L"C:\\VBoxGL\\opengl32.dll", false));
+    assert(!vout_is_vbox_gl(L"VBoxGL.dll.bak", false));
+    assert(!vout_is_vbox_gl(L"OtherVBoxGL.dll", false));
+    assert(!vout_is_vbox_gl(L"VBoxDX.dll", false));
+    assert(vout_classify_registered_icd(L"VBoxGL", 7, false, false) == VOUT_ICD_VBOXGL);
+    assert(vout_classify_registered_icd(L"VBoxGL\0", 8, true, false) == VOUT_ICD_VBOXGL);
+    assert(vout_classify_registered_icd(L"VBoxGL\0Unknown", 15, true, false) == VOUT_ICD_UNKNOWN);
+    assert(vout_classify_registered_icd(L"VBoxGL", 7, true, false) == VOUT_ICD_UNKNOWN);
+    assert(vout_classify_registered_icd(L"VBoxGL", 6, false, false) == VOUT_ICD_UNKNOWN);
+
+    assert(vout_classify_registered_icd(L"MicrosoftICD", 13, false, false) == VOUT_ICD_OTHER);
+    assert(vout_is_vbox_gl(L"VBoxGL-x86.dll", true));
+    assert(!vout_is_vbox_gl(L"VBoxGL-x86.dll", false));
+    assert(!vout_is_vbox_gl(L"VBoxGL-x86.dll.old", true));
 
     module_t **matches;
     size_t strict;
