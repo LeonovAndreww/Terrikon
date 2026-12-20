@@ -61,6 +61,10 @@ typedef struct vout_display_sys_t
 {
     struct event_thread_t    *video_wnd;
     bool                     place_changed;
+    bool                     blit_logged;
+    BOOL                     blit_client_valid;
+    RECT                     blit_client;
+    vout_display_place_t     blit_place;
 
     /* Our offscreen bitmap and its framebuffer */
     HDC        off_dc;
@@ -227,33 +231,49 @@ static void Display(vout_display_t *vd, picture_t *picture)
     vout_display_sys_t *sys = vd->sys;
     VLC_UNUSED(picture);
 
-    HDC hdc = GetDC(CommonVideoHWND(sys->video_wnd));
+    const HWND hwnd = CommonVideoHWND(sys->video_wnd);
+    HDC hdc = GetDC(hwnd);
+    RECT client = { 0 };
+    const BOOL client_valid = GetClientRect(hwnd, &client);
 
     SelectObject(sys->off_dc, sys->off_bitmap);
 
     video_format_t fmt_rot;
     video_format_ApplyRotation(&fmt_rot, vd->source);
 
-    if (vd->place->width  != fmt_rot.i_visible_width ||
-        vd->place->height != fmt_rot.i_visible_height) {
+    const vout_display_place_t *place = vd->place;
+    const bool stretched = place->width != fmt_rot.i_visible_width ||
+                           place->height != fmt_rot.i_visible_height;
+    BOOL ok;
+    if (stretched) {
         SetStretchBltMode(hdc, COLORONCOLOR);
 
-        StretchBlt(hdc, vd->place->x, vd->place->y,
-                   vd->place->width, vd->place->height,
-                   sys->off_dc,
-                   fmt_rot.i_x_offset, fmt_rot.i_y_offset,
-                   fmt_rot.i_x_offset + fmt_rot.i_visible_width,
-                   fmt_rot.i_y_offset + fmt_rot.i_visible_height,
-                   SRCCOPY);
+        ok = StretchBlt(hdc, place->x, place->y, place->width, place->height,
+                        sys->off_dc, fmt_rot.i_x_offset, fmt_rot.i_y_offset,
+                        fmt_rot.i_x_offset + fmt_rot.i_visible_width,
+                        fmt_rot.i_y_offset + fmt_rot.i_visible_height, SRCCOPY);
     } else {
-        BitBlt(hdc, vd->place->x, vd->place->y,
-               vd->place->width, vd->place->height,
-               sys->off_dc,
-               fmt_rot.i_x_offset, fmt_rot.i_y_offset,
-               SRCCOPY);
+        ok = BitBlt(hdc, place->x, place->y, place->width, place->height,
+                    sys->off_dc, fmt_rot.i_x_offset, fmt_rot.i_y_offset, SRCCOPY);
     }
 
-    ReleaseDC(CommonVideoHWND(sys->video_wnd), hdc);
+    ReleaseDC(hwnd, hdc);
+
+    const vout_display_place_t *last = &sys->blit_place;
+    if (!sys->blit_logged || client_valid != sys->blit_client_valid ||
+        (client_valid && !EqualRect(&client, &sys->blit_client)) ||
+        last->x != place->x || last->y != place->y ||
+        last->width != place->width || last->height != place->height)
+    {
+        msg_Dbg(vd, "GDI blit %s: destination %d,%d %ux%u; HWND client %ldx%ld (valid=%d); result=%d",
+                stretched ? "StretchBlt" : "BitBlt", place->x, place->y, place->width,
+                place->height, client.right - client.left, client.bottom - client.top,
+                !!client_valid, !!ok);
+        sys->blit_logged = true;
+        sys->blit_client_valid = client_valid;
+        sys->blit_client = client;
+        sys->blit_place = *place;
+    }
 }
 
 static int Init(vout_display_t *vd, video_format_t *fmt)
