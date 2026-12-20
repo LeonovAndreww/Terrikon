@@ -50,6 +50,16 @@ typedef struct
                     "-- logger module started --\n"
 #define TEXT_FOOTER "-- logger module stopped --\n"
 
+static void FinishRecord(FILE *stream)
+{
+#ifdef _WIN32
+    // The Windows CRT treats _IOLBF as full buffering. Make each
+    // complete record visible to live readers while holding the lock.
+    fflush(stream);
+#endif
+    funlockfile(stream);
+}
+
 static void LogText(void *opaque, int type, const vlc_log_t *meta,
                     const char *format, va_list ap)
 {
@@ -63,7 +73,7 @@ static void LogText(void *opaque, int type, const vlc_log_t *meta,
     fprintf(stream, "%s%s: ", meta->psz_module, msg_type[type]);
     vfprintf(stream, format, ap);
     putc_unlocked('\n', stream);
-    funlockfile(stream);
+    FinishRecord(stream);
 }
 
 static void Close(void *opaque)
@@ -118,7 +128,7 @@ static void LogHtml(void *opaque, int type, const vlc_log_t *meta,
     /* FIXME: encode special ASCII characters */
     vfprintf(stream, format, ap);
     fputs("</span>\n", stream);
-    funlockfile(stream);
+    FinishRecord(stream);
 }
 
 static const struct vlc_logger_operations html_ops =
@@ -183,7 +193,7 @@ static const struct vlc_logger_operations *Open(vlc_object_t *obj,
     if (path != NULL)
         filename = path;
 
-    /* Open the log file and remove any buffering for the stream */
+    /* Request line buffering where the CRT supports it. */
     msg_Dbg(obj, "opening logfile `%s'", filename);
     sys->stream = vlc_fopen(filename, "at");
     if (sys->stream == NULL)
