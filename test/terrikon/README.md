@@ -95,3 +95,12 @@ For a container build where FFmpeg runs on the host, pass
 `--compile-only /shared/test-dir` in the container. Run the same script on the
 host with `--run-only /shared/test-dir` and Qt's libraries on
 `LD_LIBRARY_PATH`. Use a fresh test directory for each run.
+
+## Compatibility notice
+
+Run `python3 test/terrikon/check_compatibility_notice.py` with PySide6 installed.
+The test draws the production QML strip with Qt Quick Software, checks its
+label pixels, timeout, queue and focus, and verifies it stays outside the
+loaded view. The native layout uses a stand-in for the video HWND; verify
+that peer window separately on Windows 7 with desktop composition off.
+Pass a directory to save the rendered screenshots.

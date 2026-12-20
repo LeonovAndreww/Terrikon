@@ -757,6 +757,7 @@ qml_modules += {
     'sources': files(
         'maininterface/qml/LocalTopbar.qml',
         'maininterface/qml/MenuTopbar.qml',
+        'maininterface/qml/CompatibilityNoticeStrip.qml',
         'maininterface/qml/MainInterface.qml',
         'maininterface/qml/MainViewLoader.qml',
         'maininterface/qml/MainDisplay.qml',

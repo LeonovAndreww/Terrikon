@@ -397,8 +397,9 @@ public:
     inline OsType getOSName() const {return m_osName;}
     void setCompatibilityActive(terrikon::CompatibilityId id, bool active);
     bool compatibilityActive(terrikon::CompatibilityId id) const;
-    Q_INVOKABLE QString nextCompatibilityNotice();
-    Q_INVOKABLE void markCompatibilityNoticeShown();
+    Q_INVOKABLE QVariantMap nextCompatibilityNotice() const;
+    Q_INVOKABLE void markCompatibilityNoticeShown(int noticeId);
+    Q_INVOKABLE void logCompatibilityNoticeDismissed(int noticeId);
     static QString compatibilityName(terrikon::CompatibilityId id);
     static QString compatibilityReason(terrikon::CompatibilityId id);
     static bool compatibilitySupportedHere(terrikon::CompatibilityId id);
@@ -576,7 +577,6 @@ protected:
     static int compatibilityVoutChanged(vlc_object_t *, const char *, vlc_value_t, vlc_value_t, void *);
     void refreshCompatibilityVout();
     terrikon::CompatibilityState m_compatibility;
-    terrikon::CompatibilityId m_pendingCompatibilityNotice = terrikon::CompatibilityId::Count;
     bool m_compatibilityVoutObserved = false;
 
     QSettings           *settings = nullptr;

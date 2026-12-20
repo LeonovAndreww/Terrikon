@@ -570,21 +570,31 @@ bool MainCtx::compatibilityActive(terrikon::CompatibilityId id) const
     return m_compatibility.active(id);
 }
 
-QString MainCtx::nextCompatibilityNotice()
+QVariantMap MainCtx::nextCompatibilityNotice() const
 {
-    m_pendingCompatibilityNotice = m_compatibility.nextNotice(*getSettings());
-    if (m_pendingCompatibilityNotice == terrikon::CompatibilityId::Count)
+    const auto id = m_compatibility.nextNotice(*getSettings());
+    if (id == terrikon::CompatibilityId::Count)
         return {};
-    return qtr("%1 was chosen automatically. %2").arg(
-        compatibilityName(m_pendingCompatibilityNotice),
-        compatibilityReason(m_pendingCompatibilityNotice));
+    return {{QStringLiteral("id"), int(id)},
+            {QStringLiteral("message"), qtr("%1 was chosen automatically. %2").arg(
+                 compatibilityName(id), compatibilityReason(id))}};
 }
 
-void MainCtx::markCompatibilityNoticeShown()
+void MainCtx::markCompatibilityNoticeShown(int noticeId)
 {
-    terrikon::CompatibilityState::markNoticeShown(*getSettings(), m_pendingCompatibilityNotice);
-    m_pendingCompatibilityNotice = terrikon::CompatibilityId::Count;
-    getSettings()->sync();
+    if (noticeId < 0 || noticeId >= int(terrikon::CompatibilityId::Count))
+        return;
+    auto *settings = getSettings();
+    terrikon::CompatibilityState::markNoticeShown(*settings, terrikon::CompatibilityId(noticeId));
+    settings->sync();
+    msg_Dbg(p_intf, "Compatibility notice shown: %s", terrikon::compatibilityRules[noticeId].id);
+}
+
+void MainCtx::logCompatibilityNoticeDismissed(int noticeId)
+{
+    if (noticeId < 0 || noticeId >= int(terrikon::CompatibilityId::Count))
+        return;
+    msg_Dbg(p_intf, "Compatibility notice dismissed: %s", terrikon::compatibilityRules[noticeId].id);
 }
 
 QString MainCtx::compatibilityName(terrikon::CompatibilityId id)
