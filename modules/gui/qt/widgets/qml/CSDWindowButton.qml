@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
  *****************************************************************************/
 import QtQuick
+import QtQuick.Window
 import QtQuick.Templates as T
 import QtQuick.Layouts
 
@@ -33,6 +34,7 @@ T.Button {
     property bool showHovered: false
     property bool isThemeDark: false
     property bool externalPressed: false
+    property bool solidMinimizeStroke: false
 
     readonly property bool _paintHovered: control.hovered || showHovered
 
@@ -62,9 +64,20 @@ T.Button {
     }
 
     contentItem: Item {
+        Rectangle {
+            visible: control.solidMinimizeStroke
+            readonly property real dpr: control.Screen.devicePixelRatio
+            color: control.color
+            width: Math.max(1, Math.round(VLCStyle.icon_CSD * 0.625 * dpr)) / dpr
+            height: Math.max(1, Math.ceil(VLCStyle.icon_CSD * dpr / 16)) / dpr
+            x: Math.round((parent.width - width) * dpr / 2) / dpr
+            y: Math.round((parent.height - height) * dpr / 2) / dpr
+        }
+
         Widgets.IconLabel {
             id: icon
             anchors.centerIn: parent
+            visible: !control.solidMinimizeStroke
             text: control.iconTxt
 
             font.family:{

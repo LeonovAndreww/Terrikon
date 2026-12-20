@@ -75,6 +75,11 @@ Row {
 
             isThemeDark: theme.palette.isDark
 
+            // The font's thin minimize stroke can disappear in Qt Quick's
+            // software renderer. Keep the same control and hit target.
+            solidMinimizeStroke: MainCtx.osName === MainCtx.Windows && !MainCtx.platformHandlesResizeWithCSD()
+                                 && MainCtx.nativeVideoChild && modelData.type === CSDButton.Minimize
+
             iconTxt:{
                 switch (modelData.type) {
                 case CSDButton.Minimize:
