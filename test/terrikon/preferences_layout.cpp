@@ -6,7 +6,6 @@
 #include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFormLayout>
 #include <QScreen>
 #include <QRadioButton>
 #include <QStackedWidget>
@@ -169,17 +168,62 @@ void exerciseForm(const QString &assets, const QSize &size, bool translated)
 
     auto *group = new QGroupBox(translated ? QStringLiteral("Совместимость")
                                           : QStringLiteral("Compatibility"), panel);
-    auto *rows = new QFormLayout(group);
-    rows->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    rows->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
-    auto *label = new QLabel(translated
-        ? QStringLiteral("Выбран программный видеовыход. Драйвер VirtualBox может приводить к сбою в Windows 7.")
-        : QStringLiteral("GDI video output was chosen automatically. The VirtualBox OpenGL driver can crash on Windows 7."));
-    label->setWordWrap(true);
-    auto *combo = new QComboBox;
-    combo->addItems(translated ? QStringList{QStringLiteral("Автоматически"), QStringLiteral("Не применять обходной путь")}
-                               : QStringList{QStringLiteral("Automatic"), QStringLiteral("Do not apply workaround")});
-    rows->addRow(label, combo);
+    auto *groupLayout = new QVBoxLayout(group);
+    auto *intro = new QLabel(translated
+        ? QStringLiteral("Автоматический режим применяет обходные решения только при необходимости. Их отключение не сделает неподдерживаемый драйвер рабочим. Явно заданные параметры запуска или вывода имеют приоритет.")
+        : QStringLiteral("Automatic applies these workarounds only when needed. Turning one off does not make an unsupported driver work. Explicit startup or output options take precedence."));
+    intro->setWordWrap(true);
+    groupLayout->addWidget(intro);
+    // Match compatibilityName/Reason in MainCtx and the translations in ru.po.
+    const QStringList names = translated
+        ? QStringList{QStringLiteral("Видеовывод GDI"),
+                      QStringLiteral("Программная отрисовка интерфейса"),
+                      QStringLiteral("Регулярные выражения без JIT")}
+        : QStringList{QStringLiteral("GDI video output"),
+                      QStringLiteral("Software interface rendering"),
+                      QStringLiteral("Regular expressions without JIT")};
+    const QStringList reasons = translated
+        ? QStringList{QStringLiteral("Драйвер OpenGL VirtualBox может вызвать сбой в Windows 7."),
+                      QStringLiteral("В Windows 7 без композиции рабочего стола аппаратная отрисовка интерфейса может скрыть видео или элементы управления."),
+                      QStringLiteral("JIT для регулярных выражений в Qt с MinGW может вызвать сбой при завершении рабочего потока.")}
+        : QStringList{QStringLiteral("The VirtualBox OpenGL driver can crash on Windows 7."),
+                      QStringLiteral("On Windows 7 with desktop composition off, a GPU-rendered interface can hide video or controls."),
+                      QStringLiteral("Qt's MinGW regular-expression JIT can crash when a worker thread exits.")};
+    const QString activeStatus = translated ? QStringLiteral("Выбрано автоматически для этого сеанса.")
+                                            : QStringLiteral("Chosen automatically for this session.");
+    const QString inactiveStatus = translated ? QStringLiteral("Сейчас не применяется.")
+                                              : QStringLiteral("Not applied right now.");
+    const QString reopen = translated ? QStringLiteral("Изменения вступят в силу при повторном открытии видеовывода.")
+                                      : QStringLiteral("Changes apply when video output reopens.");
+    const QString restart = translated ? QStringLiteral("Для изменения нужен перезапуск.")
+                                       : QStringLiteral("Changes require restart.");
+    const QString warning = translated ? QStringLiteral("Выбран ручной режим. Это может привести к сбою плеера.")
+                                       : QStringLiteral("Override selected. This may crash the player.");
+    QList<QLabel *> descriptions;
+    QList<QComboBox *> choices;
+    for (qsizetype i = 0; i < names.size(); ++i)
+    {
+        auto *label = new QLabel(group);
+        auto *combo = new QComboBox(group);
+        combo->setAccessibleName(names[i]);
+        combo->addItem(translated ? QStringLiteral("автоматически") : QStringLiteral("Automatic"), true);
+        combo->addItem(translated ? QStringLiteral("Не применять обходное решение")
+                                  : QStringLiteral("Do not apply workaround"), false);
+        prefs::addCompatibilityRow(*groupLayout, *label, *combo);
+        descriptions.append(label);
+        choices.append(combo);
+    }
+    const auto refreshStatus = [&](bool active) {
+        for (qsizetype i = 0; i < names.size(); ++i)
+        {
+            QString status = (active ? activeStatus : inactiveStatus) +
+                             QLatin1Char(' ') + (i == 0 ? reopen : restart);
+            if (i != 1 && !choices[i]->currentData().toBool())
+                status += QLatin1Char(' ') + warning;
+            descriptions[i]->setText(names[i] + QLatin1Char('\n') + reasons[i] + QLatin1Char('\n') + status);
+        }
+    };
+    refreshStatus(false);
     ui.verticalLayout->insertWidget(ui.verticalLayout->count() - 1, group);
 
     if (translated)
@@ -244,13 +288,49 @@ void exerciseForm(const QString &assets, const QSize &size, bool translated)
         assert(ui.modernChoice->y() == ui.skinChoice->y());
     }
 
+    const auto checkDescriptions = [&] {
+        for (int i = 0; i < 3; ++i)
+            process(); // resize of the scroll viewport can post another layout request
+        assert(scroller->horizontalScrollBar()->maximum() == 0);
+        assert(scroller->verticalScrollBar()->maximum() > 0);
+        for (qsizetype i = 0; i < descriptions.size(); ++i)
+        {
+            const auto *label = descriptions[i];
+            const auto *choice = choices[i];
+            const int needed = label->heightForWidth(label->width());
+            const int right = label->geometry().right() + groupLayout->spacing() + 1;
+            if (label->height() < needed)
+                qFatal("Compatibility at %dpx: %s is %d×%d, needs %dpx height",
+                       dialog.width(), qPrintable(names[i]), label->width(), label->height(), needed);
+            assert(label->geometry().left() == groupLayout->contentsRect().left());
+            assert(right == choice->geometry().left());
+            assert(choice->geometry().right() == groupLayout->contentsRect().right());
+            assert(group->rect().contains(label->geometry()));
+        }
+    };
+    checkDescriptions();
+    for (const int width : {850, 660, 960, size.width()})
+    {
+        dialog.resize(width, size.height());
+        refreshStatus(true);
+        checkDescriptions();
+        choices.front()->setCurrentIndex(1);
+        choices.back()->setCurrentIndex(1);
+        refreshStatus(true);
+        checkDescriptions();
+        choices.front()->setCurrentIndex(0);
+        choices.back()->setCurrentIndex(0);
+    }
+    refreshStatus(true);
+    checkDescriptions();
+
     const QList<QWidget *> controls{ui.modernImage, ui.classicImage, ui.skinImage,
                             ui.playerStyleDuplicate, ui.playerStyleEdit, ui.playerStyleImport,
                             ui.playerStyleExport, ui.playerStyleDelete, ui.oneInstanceFromFile,
-                            ui.assoButton, combo};
+                            ui.assoButton, choices.front(), choices[1], choices.back()};
     for (QWidget *widget : controls)
     {
-        scroller->ensureWidgetVisible(widget, 0, 0);
+        scroller->verticalScrollBar()->setValue(widget->mapTo(panel, QPoint()).y());
         process();
         const QRect mapped(widget->mapTo(scroller->viewport(), QPoint()), widget->size());
         assert(scroller->viewport()->rect().contains(mapped));
@@ -299,5 +379,5 @@ int main(int argc, char **argv)
         exerciseForm(app.arguments()[1], QSize(1024, 690), false);
         exerciseForm(app.arguments()[1], QSize(660, 510), true);
     }
-    qInfo("Preferences: frame, restored/secondary geometry, narrow translated form and Details passed");
+    qInfo("Preferences: frame, restored/secondary geometry, category gap, Compatibility rows and Details passed");
 }

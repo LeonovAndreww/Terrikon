@@ -155,6 +155,21 @@ inline void fitStyleCards(QListView &list)
     list.setMinimumWidth(list.gridSize().width() + 2 * list.frameWidth() + scrollbar + 8);
 }
 
+inline void addCompatibilityRow(QVBoxLayout &layout, QLabel &description, QWidget &choice)
+{
+    description.setWordWrap(true);
+    description.setAlignment(Qt::AlignLeading | Qt::AlignTop);
+    description.setBuddy(&choice);
+
+    // Keep the switch at its natural width and give the description the
+    // rest. QFormLayout can give each label a different, much narrower
+    // width based on its text, even when there is room.
+    auto *row = new QHBoxLayout;
+    row->addWidget(&description, 1);
+    row->addWidget(&choice, 0, Qt::AlignTop);
+    layout.addLayout(row);
+}
+
 inline void revealGroup(QScrollArea &area, const QWidget &group)
 {
     const int top = group.mapTo(area.widget(), QPoint()).y();

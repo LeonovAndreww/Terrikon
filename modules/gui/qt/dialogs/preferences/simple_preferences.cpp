@@ -69,7 +69,6 @@
 #include <QGridLayout>
 #include <QWidget>
 #include <QHBoxLayout>
-#include <QFormLayout>
 #include "dialogs/preferences/preferences_layout.hpp"
 #include <QDialog>
 #include <QIcon>
@@ -729,10 +728,6 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 auto *intro = new QLabel(help, group);
                 intro->setWordWrap(true);
                 layout->addWidget(intro);
-                auto *rows = new QFormLayout;
-                rows->setRowWrapPolicy(QFormLayout::WrapLongRows);
-                rows->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
-                layout->addLayout(rows);
                 for (size_t i = 0; i < terrikon::compatibilityRules.size(); ++i)
                 {
                     const auto id = terrikon::CompatibilityId(i);
@@ -740,7 +735,6 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                         continue;
                     const auto &rule = terrikon::compatibilityRules[i];
                     auto *text = new QLabel(group);
-                    text->setWordWrap(true);
                     auto *choice = new QComboBox(group);
                     choice->setAccessibleName(MainCtx::compatibilityName(id));
                     choice->addItem(qtr("Automatic"), 1);
@@ -763,8 +757,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                     updateStatus();
                     connect(ctx, &MainCtx::compatibilityChanged, text, updateStatus);
                     connect(choice, &QComboBox::currentIndexChanged, text, updateStatus);
-                    text->setBuddy(choice);
-                    rows->addRow(text, choice);
+                    prefs::addCompatibilityRow(*layout, *text, *choice);
                     m_compatibilityOptions.append({rule.option, choice});
                 }
                 if (m_compatibilityOptions.isEmpty())
