@@ -421,6 +421,17 @@ else:
     print("Retry cancellation, preserved destination, next export and no-reencode policy: passed")
 
 
+def check_one_picture_quality(runner, workspace):
+    source = workspace / "noisy-avc.mp4"
+    ffmpeg("-f", "lavfi", "-i",
+           "testsrc2=s=160x96:r=25:d=1,noise=alls=22:allf=t+u:all_seed=17",
+           "-c:v", "libx264", "-threads:v", "1", "-pix_fmt", "yuv420p",
+           "-preset", "veryfast", "-crf", "19", "-profile:v", "high", "-level:v", "3.1",
+           "-g", "25", "-color_range", "tv", "-colorspace", "bt709", str(source))
+    verify_case(runner, workspace, source, "noisy-one-picture.mp4",
+                seconds(.32), seconds(.36))
+
+
 def main(runner, workspace):
     closed = workspace / "closed.mp4"
     generate(closed, gop=50)
@@ -541,6 +552,10 @@ def main(runner, workspace):
 
 if __name__ == "__main__":
     runner, workspace = map(Path, sys.argv[1:3])
-    check_retry_policy(runner, workspace)
-    if sys.argv[3:] != ["--retry-only"]:
-        main(runner, workspace)
+    if sys.argv[3:] == ["--one-picture-only"]:
+        check_one_picture_quality(runner, workspace)
+    else:
+        check_retry_policy(runner, workspace)
+        if sys.argv[3:] != ["--retry-only"]:
+            check_one_picture_quality(runner, workspace)
+            main(runner, workspace)

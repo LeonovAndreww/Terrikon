@@ -508,7 +508,12 @@ Edge encodeEdge(const SmartClip &clip, Input &input, const Cut &cut,
     if (profile == u"high444")
         args << u"-qp"_s << u"0"_s;
     else
-        args << u"-crf"_s << u"12"_s;
+    {
+        // A one-picture edge is all intra and can show more quantization
+        // error than a predicted edge at the same CRF. Spend the extra
+        // bits on that picture without changing the copied GOPs.
+        args << u"-crf"_s << (after - first == 1 ? u"10"_s : u"12"_s);
+    }
     const auto color = [&](const QString &option, const char *name) {
         if (name && QByteArrayView(name) != "unknown")
             args << option << QString::fromLatin1(name);
