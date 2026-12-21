@@ -97,6 +97,23 @@ int main(int argc, char **argv)
         return snapshot(secondPath);
     });
     assert(builds == 2 && fresh->value(7) == secondPath);
+    // A scan can invalidate both builds. Return the second result to the
+    // caller without publishing it, then let a later stable read cache.
+    first.invalidate();
+    int duringScan = 0;
+    const auto uncached = first.get([&] {
+        assert(++duringScan <= 2);
+        first.invalidate();
+        return snapshot(duringScan == 1 ? firstPath : secondPath);
+    });
+    assert(duringScan == 2 && uncached->value(7) == secondPath);
+    const auto afterScan = first.get([&] {
+        ++duringScan;
+        return snapshot(firstPath);
+    });
+    assert(duringScan == 3 && afterScan != uncached && afterScan->value(7) == firstPath);
+    assert(first.get([&] { return snapshot(secondPath); }) == afterScan);
+
     assert(original->value(7) == firstPath);
     assert(second.get([&] { return snapshot(firstPath); })->value(7) == secondPath);
 }

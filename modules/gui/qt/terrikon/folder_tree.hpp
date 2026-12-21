@@ -107,7 +107,8 @@ public:
     template <class Build>
     std::shared_ptr<const Snapshot> get(const Build &build)
     {
-        for (;;)
+        std::shared_ptr<const Snapshot> next;
+        for (int attempt = 0; attempt < 2; ++attempt)
         {
             uint64_t generation;
             {
@@ -116,13 +117,16 @@ public:
                     return m_snapshot;
                 generation = m_generation;
             }
-            std::shared_ptr<const Snapshot> next(build());
+            next = build();
             std::lock_guard<std::mutex> lock(m_lock);
             if (m_snapshot)
                 return m_snapshot;
             if (generation == m_generation)
                 return m_snapshot = std::move(next);
         }
+        // Scans can invalidate faster than we can build. Give this query
+        // the last result, but let a subsequent query rebuild the cache.
+        return next;
     }
 
     void invalidate()
