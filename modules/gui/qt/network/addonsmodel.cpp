@@ -30,6 +30,7 @@
 #include "terrikon/media_tools.hpp"
 #include <QPixmap>
 #include <QQmlFile>
+#include <QMutex>
 
 #include <vlc_media_source.h>
 #include <vlc_addons.h>
@@ -142,7 +143,9 @@ bool ListCache<AddonItemPtr>::compareItems(const AddonItemPtr& a, const AddonIte
  * long, so it is let go of away from the interface thread */
 struct AddonsLink
 {
-    class AddonsModelPrivate *d = nullptr; /* the interface thread's only */
+    QMutex lock;
+    QObject *receiver = nullptr; // guarded by lock when posting from a worker
+    class AddonsModelPrivate *d = nullptr; // read and written on the interface thread
 };
 
 class AddonsModelPrivate
@@ -169,7 +172,11 @@ public: //ctor/dtor
     {
         if ( !m_manager )
             return;
-        (*m_link)->d = nullptr;
+        {
+            QMutexLocker lock(&(*m_link)->lock);
+            (*m_link)->receiver = nullptr;
+            (*m_link)->d = nullptr;
+        }
         terrikon::keepPluginLoaded();
         std::thread( [manager = m_manager, link = m_link] {
             addons_manager_Delete( manager );
@@ -196,9 +203,12 @@ public:
         Q_Q(AddonsModel);
         if (!m_manager)
             return false;
-        m_loading = true;
-        emit q->loadingChanged();
-        addons_manager_Gather( m_manager, uri);
+        if (m_pendingFinds++ == 0)
+        {
+            m_loading = true;
+            emit q->loadingChanged();
+        }
+        addons_manager_Gather( m_manager, uri );
         return true;
     }
 
@@ -252,6 +262,7 @@ public: //LocalListCacheLoader implementation
 public: // data
     MainCtx* m_ctx = nullptr;
     addons_manager_t* m_manager = nullptr;
+    unsigned m_pendingFinds = 0;
     AddonItemList m_items;
     AddonsModel::Type m_typeFilter = AddonsModel::Type::TYPE_NONE;
     AddonsModel::State m_stateFilter = AddonsModel::State::STATE_NONE;
@@ -604,34 +615,35 @@ int AddonsModel::getMaxScore()
     return ADDON_MAX_SCORE;
 }
 
-static void addonFoundCallback( addons_manager_t *manager, addon_entry_t *entry )
+template <typename Apply>
+static void postAddonResult(addons_manager_t *manager, Apply apply)
 {
-    auto link = *static_cast<std::shared_ptr<AddonsLink> *>( manager->owner.sys );
-    QMetaObject::invokeMethod( qApp, [link, entryPtr = AddonPtr(entry)]() mutable
-        {
-            if ( AddonsModelPrivate *d = link->d )
-                d->addonFound( std::move( entryPtr ) );
+    auto link = *static_cast<std::shared_ptr<AddonsLink> *>(manager->owner.sys);
+    QMutexLocker lock(&link->lock);
+    if (link->receiver)
+        QMetaObject::invokeMethod(link->receiver, [link, apply = std::move(apply)]() mutable {
+            if (auto *d = link->d)
+                apply(*d);
         }, Qt::QueuedConnection);
 }
 
-static void addonsDiscoveryEndedCallback( addons_manager_t *manager )
+static void addonFoundCallback(addons_manager_t *manager, addon_entry_t *entry)
 {
-    auto link = *static_cast<std::shared_ptr<AddonsLink> *>( manager->owner.sys );
-    QMetaObject::invokeMethod( qApp, [link]()
-        {
-            if ( AddonsModelPrivate *d = link->d )
-                d->discoveryEnded();
-        }, Qt::QueuedConnection);
+    postAddonResult(manager, [entry = AddonPtr(entry)](AddonsModelPrivate &model) mutable {
+        model.addonFound(std::move(entry));
+    });
 }
 
-static void addonChangedCallback( addons_manager_t *manager, addon_entry_t *entry )
+static void addonsDiscoveryEndedCallback(addons_manager_t *manager)
 {
-    auto link = *static_cast<std::shared_ptr<AddonsLink> *>( manager->owner.sys );
-    QMetaObject::invokeMethod( qApp, [link, entryPtr = AddonPtr(entry)]() mutable
-        {
-            if ( AddonsModelPrivate *d = link->d )
-                d->addonChanged( std::move( entryPtr ) );
-        }, Qt::QueuedConnection);
+    postAddonResult(manager, [](AddonsModelPrivate &model) { model.discoveryEnded(); });
+}
+
+static void addonChangedCallback(addons_manager_t *manager, addon_entry_t *entry)
+{
+    postAddonResult(manager, [entry = AddonPtr(entry)](AddonsModelPrivate &model) mutable {
+        model.addonChanged(std::move(entry));
+    });
 }
 
 bool AddonsModelPrivate::initializeModel()
@@ -641,10 +653,14 @@ bool AddonsModelPrivate::initializeModel()
         return false;
 
     dropManager();
+    m_pendingFinds = 0;
+    m_loading = false;
+    m_items.clear();
 
     /* a new link for each manager: the old one's late answers are dropped */
     m_link = new std::shared_ptr<AddonsLink>( std::make_shared<AddonsLink>() );
     (*m_link)->d = this;
+    (*m_link)->receiver = qApp;
 
     struct addons_manager_owner owner =
     {
@@ -655,7 +671,14 @@ bool AddonsModelPrivate::initializeModel()
     };
 
     m_manager = addons_manager_New( VLC_OBJECT( m_ctx->getIntf() ), &owner );
-    assert( m_manager );
+    if ( !m_manager )
+    {
+        delete m_link;
+        m_link = nullptr;
+        ++m_revision;
+        emit q->loadingChanged();
+        return false;
+    }
 
     emit q->loadingChanged();
     addons_manager_LoadCatalog( m_manager );
@@ -684,9 +707,12 @@ void AddonsModelPrivate::addonChanged( AddonPtr addon )
 void AddonsModelPrivate::discoveryEnded()
 {
     Q_Q(AddonsModel);
-    assert( m_loading );
-    m_loading = false;
-    emit q->loadingChanged();
+    assert( m_pendingFinds > 0 );
+    if (m_pendingFinds > 0 && --m_pendingFinds == 0)
+    {
+        m_loading = false;
+        emit q->loadingChanged();
+    }
     m_revision++;
     invalidateCache();
 }
