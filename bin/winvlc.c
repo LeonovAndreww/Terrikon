@@ -449,12 +449,13 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
     {
         HANDLE sem = CreateSemaphore(NULL, 0, 1, NULL);
 
-        libvlc_SetExitHandler(vlc->p_libvlc_int, vlc_kill, &sem);
+        if (sem != NULL)
+            libvlc_SetExitHandler(vlc->p_libvlc_int, vlc_kill, &sem);
         libvlc_set_app_id (vlc, "org.VideoLAN.VLC", PACKAGE_VERSION,
                            PACKAGE_NAME);
         libvlc_set_user_agent (vlc, "VLC media player", "VLC/"PACKAGE_VERSION);
         /* without an interface nothing would ever ask to leave */
-        if (libvlc_InternalAddIntf (vlc->p_libvlc_int, NULL) == 0 && sem != NULL)
+        if (sem != NULL && libvlc_InternalAddIntf (vlc->p_libvlc_int, NULL) == 0)
         {
             libvlc_InternalPlay (vlc->p_libvlc_int);
             WaitForSingleObject(sem, INFINITE);
@@ -463,7 +464,11 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
             MessageBox(NULL, TEXT("The interface could not be started."),
                        TEXT("Terrikon"), MB_OK|MB_ICONERROR);
         if (sem != NULL)
+        {
+            // This waits for any exit callback already using the handle.
+            libvlc_SetExitHandler(vlc->p_libvlc_int, NULL, NULL);
             CloseHandle(sem);
+        }
 
         libvlc_release (vlc);
 
