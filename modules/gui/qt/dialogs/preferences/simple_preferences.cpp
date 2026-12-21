@@ -69,6 +69,8 @@
 #include <QGridLayout>
 #include <QWidget>
 #include <QHBoxLayout>
+#include <QFormLayout>
+#include "dialogs/preferences/preferences_layout.hpp"
 #include <QDialog>
 #include <QIcon>
 #include <QFileDialog>
@@ -238,7 +240,7 @@ private:
 SPrefsCatList::SPrefsCatList( qt_intf_t *_p_intf, QWidget *_parent ) :
                                   QWidget( _parent ), p_intf( _p_intf )
 {
-    QHBoxLayout *layout = new QHBoxLayout();
+    auto *layout = new prefs::FlowLayout;
 
     /* Use autoExclusive buttons and a mapper as QButtonGroup can't
        set focus (keys) when it manages the buttons's exclusivity.
@@ -282,8 +284,7 @@ SPrefsCatList::SPrefsCatList( qt_intf_t *_p_intf, QWidget *_parent ) :
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing( 1 );
 
-    setSizePolicy(QSizePolicy::MinimumExpanding,QSizePolicy::Preferred);
-    setMinimumWidth( ICON_HEIGHT * 6 + 10 );
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     setLayout( layout );
 }
 
@@ -718,6 +719,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             auto& ui = m_interfaceUI;
             ui.setupUi( panel );
             panel_label->setText( qtr("Interface Settings") );
+            prefs::reflowInterface(ui, *panel);
 
             if (MainCtx *ctx = p_intf->p_mi)
             {
@@ -727,13 +729,16 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 auto *intro = new QLabel(help, group);
                 intro->setWordWrap(true);
                 layout->addWidget(intro);
+                auto *rows = new QFormLayout;
+                rows->setRowWrapPolicy(QFormLayout::WrapLongRows);
+                rows->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+                layout->addLayout(rows);
                 for (size_t i = 0; i < terrikon::compatibilityRules.size(); ++i)
                 {
                     const auto id = terrikon::CompatibilityId(i);
                     if (!MainCtx::compatibilitySupportedHere(id))
                         continue;
                     const auto &rule = terrikon::compatibilityRules[i];
-                    auto *row = new QHBoxLayout;
                     auto *text = new QLabel(group);
                     text->setWordWrap(true);
                     auto *choice = new QComboBox(group);
@@ -758,9 +763,8 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                     updateStatus();
                     connect(ctx, &MainCtx::compatibilityChanged, text, updateStatus);
                     connect(choice, &QComboBox::currentIndexChanged, text, updateStatus);
-                    row->addWidget(text, 1);
-                    row->addWidget(choice, 0, Qt::AlignTop);
-                    layout->addLayout(row);
+                    text->setBuddy(choice);
+                    rows->addRow(text, choice);
                     m_compatibilityOptions.append({rule.option, choice});
                 }
                 if (m_compatibilityOptions.isEmpty())
@@ -810,7 +814,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             {
                 for( int music = 0; music < 2; ++music )
                 {
-                    auto *pip = new QCheckBox( music ? qtr( "Minimizing during music shows the mini window" )
+                    auto *pip = new PrefsWrapCheckBox( music ? qtr( "Minimizing during music shows the mini window" )
                                                      : qtr( "Minimizing during a video goes to picture in picture" ), panel );
                     pip->setChecked( music ? mainCtx->pipOnMinimizeMusic() : mainCtx->pipOnMinimizeVideo() );
                     connect( pip, &QCheckBox::toggled, mainCtx, music ? &MainCtx::setPipOnMinimizeMusic
@@ -820,7 +824,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                     else if( panel->layout() )
                         panel->layout()->addWidget( pip );
                 }
-                auto *hand = new QCheckBox( qtr( "Change the cursor over interactive elements" ), panel );
+                auto *hand = new PrefsWrapCheckBox( qtr( "Change the cursor over interactive elements" ), panel );
                 hand->setChecked( mainCtx->isPointingCursor() );
                 connect( hand, &QCheckBox::toggled, mainCtx, &MainCtx::setPointingCursor );
                 if( auto *panelLayout = qobject_cast<QBoxLayout *>( panel->layout() ) )
@@ -866,8 +870,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
 
             if( !module_exists( "skins2" ) )
             {
-                ui.skins->hide();
-                ui.skinImage->hide();
+                ui.skinChoice->hide();
             }
             else
             {
@@ -1051,6 +1054,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 auto addSlider = [&]( const QString &text, const QString &tip, int max, const QString &suffix,
                                       int value, std::function<void(int)> apply ) {
                     auto *label = new QLabel( text );
+                    label->setWordWrap(true);
                     auto *slider = new QSlider( Qt::Horizontal );
                     auto *spin = new QSpinBox;
                     slider->setRange( 0, max );
@@ -1080,6 +1084,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                            [mi]( int v ) { mi->setWindowContentTransparency( v / 100. ); } );
 
                 auto *typeLabel = new QLabel( qtr( "Kind of the transparency:" ) );
+                typeLabel->setWordWrap(true);
                 auto *type = new QComboBox;
                 type->addItem( qtr( "Acrylic: blurred, richer colors" ) );
                 type->addItem( qtr( "Frosted glass: blurred" ) );
@@ -1102,7 +1107,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 blurShown();
                 QObject::connect( type, QOverload<int>::of( &QComboBox::currentIndexChanged ), blur.first, blurShown );
 
-                auto *unfocused = new QCheckBox( qtr( "Keep it when the window is not focused" ) );
+                auto *unfocused = new PrefsWrapCheckBox( qtr( "Keep it when the window is not focused" ) );
                 unfocused->setChecked( mi->windowTransparentUnfocused() );
                 grid->addWidget( unfocused, nextRow, col, 1, -1 );
                 QObject::connect( unfocused, &QCheckBox::toggled, mi, &MainCtx::setWindowTransparentUnfocused );
@@ -1319,8 +1324,7 @@ void SPrefsPanel::revealCompatibility()
         return;
     // Wait for the selected panel to be laid out before scrolling to it.
     QTimer::singleShot(0, this, [this] {
-        const int top = m_compatibilityGroup->mapTo(m_scroller->widget(), QPoint()).y();
-        m_scroller->verticalScrollBar()->setValue(top);
+        prefs::revealGroup(*m_scroller, *m_compatibilityGroup);
     });
 }
 
@@ -1457,7 +1461,7 @@ void SPrefsPanel::setupPlayerStyles()
     list->setSpacing(4);
     // Two rows show the built-in styles without scrolling.
     list->setMinimumHeight(2 * list->gridSize().height() + 2 * list->frameWidth() + 8);
-    list->setMinimumWidth(4 * list->gridSize().width() + 2 * list->frameWidth() + 24);
+    prefs::fitStyleCards(*list);
 
     connect(registry, &SurfaceStyleRegistry::changed, this, [this] {
         populatePlayerStyles(selectedPlayerStyle());

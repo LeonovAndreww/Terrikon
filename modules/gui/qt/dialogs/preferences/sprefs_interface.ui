@@ -54,7 +54,7 @@
       </property>
       <item>
        <widget class="QWidget" name="LooknfeelSelection" native="true">
-        <layout class="QGridLayout" name="LooknfeelSelection_l">
+        <layout class="QHBoxLayout" name="LooknfeelSelection_l">
          <property name="leftMargin">
           <number>0</number>
          </property>
@@ -67,133 +67,144 @@
          <property name="bottomMargin">
           <number>0</number>
          </property>
-         <item row="0" column="3">
-          <layout class="QVBoxLayout" name="verticalLayout_2">
-           <item>
-            <widget class="QPushButton" name="skinImage">
-             <property name="toolTip">
-              <string>VLC will use custom skin.</string>
-             </property>
-             <property name="text">
-              <string/>
-             </property>
-             <property name="icon">
-              <iconset>
-               <normaloff>:/prefsmenu/sample_skins.png</normaloff>:/prefsmenu/sample_skins.png</iconset>
-             </property>
-             <property name="iconSize">
-              <size>
-               <width>244</width>
-               <height>145</height>
-              </size>
-             </property>
-             <property name="flat">
-              <bool>true</bool>
-             </property>
-            </widget>
-           </item>
-           <item alignment="Qt::AlignHCenter">
-            <widget class="QRadioButton" name="skins">
-             <property name="toolTip">
-              <string>VLC will use custom skin.</string>
-             </property>
-             <property name="text">
-              <string>Use custom skin</string>
-             </property>
-            </widget>
-           </item>
-          </layout>
-         </item>
-         <item row="0" column="1">
-          <layout class="QVBoxLayout" name="verticalLayout_8">
-           <item>
-            <widget class="QPushButton" name="modernImage">
-             <property name="toolTip">
-              <string>VLC will use a modern layout with
+         <item>
+          <widget class="QWidget" name="modernChoice">
+           <layout class="QVBoxLayout" name="verticalLayout_8">
+            <property name="leftMargin"><number>0</number></property>
+            <property name="topMargin"><number>0</number></property>
+            <property name="rightMargin"><number>0</number></property>
+            <property name="bottomMargin"><number>0</number></property>
+            <item>
+             <widget class="QPushButton" name="modernImage">
+              <property name="toolTip">
+               <string>VLC will use a modern layout with
 no menubar or pinned controls but
 with client-side decoration.</string>
-             </property>
-             <property name="text">
-              <string/>
-             </property>
-             <property name="icon">
-              <iconset>
-               <normaloff>:/prefsmenu/sample_minimal.png</normaloff>:/prefsmenu/sample_minimal.png</iconset>
-             </property>
-             <property name="iconSize">
-              <size>
-               <width>244</width>
-               <height>145</height>
-              </size>
-             </property>
-             <property name="flat">
-              <bool>true</bool>
-             </property>
-            </widget>
-           </item>
-           <item alignment="Qt::AlignHCenter">
-            <widget class="QRadioButton" name="modernButton">
-             <property name="toolTip">
-              <string>VLC will use a modern layout with
+              </property>
+              <property name="text">
+               <string/>
+              </property>
+              <property name="icon">
+               <iconset>
+                <normaloff>:/prefsmenu/sample_minimal.png</normaloff>:/prefsmenu/sample_minimal.png</iconset>
+              </property>
+              <property name="iconSize">
+               <size>
+                <width>244</width>
+                <height>145</height>
+               </size>
+              </property>
+              <property name="flat">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+            <item alignment="Qt::AlignHCenter">
+             <widget class="QRadioButton" name="modernButton">
+              <property name="toolTip">
+               <string>VLC will use a modern layout with
 no menubar or pinned controls but
 with client-side decoration.</string>
-             </property>
-             <property name="text">
-              <string>Modern</string>
-             </property>
-             <property name="checked">
-              <bool>true</bool>
-             </property>
-            </widget>
-           </item>
-          </layout>
+              </property>
+              <property name="text">
+               <string>Modern</string>
+              </property>
+              <property name="checked">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
          </item>
-         <item row="0" column="2">
-          <layout class="QVBoxLayout" name="verticalLayout_7">
-           <item>
-            <widget class="QPushButton" name="classicImage">
-             <property name="toolTip">
-              <string>VLC will use a classic layout with
+         <item>
+          <widget class="QWidget" name="classicChoice">
+           <layout class="QVBoxLayout" name="verticalLayout_7">
+            <property name="leftMargin"><number>0</number></property>
+            <property name="topMargin"><number>0</number></property>
+            <property name="rightMargin"><number>0</number></property>
+            <property name="bottomMargin"><number>0</number></property>
+            <item>
+             <widget class="QPushButton" name="classicImage">
+              <property name="toolTip">
+               <string>VLC will use a classic layout with
 a menubar and pinned controls but
 with no client-side decoration.</string>
-             </property>
-             <property name="text">
-              <string/>
-             </property>
-             <property name="icon">
-              <iconset>
-               <normaloff>:/prefsmenu/sample_complete.png</normaloff>:/prefsmenu/sample_complete.png</iconset>
-             </property>
-             <property name="iconSize">
-              <size>
-               <width>244</width>
-               <height>145</height>
-              </size>
-             </property>
-             <property name="flat">
-              <bool>true</bool>
-             </property>
-            </widget>
-           </item>
-           <item alignment="Qt::AlignHCenter">
-            <widget class="QRadioButton" name="classicButton">
-             <property name="toolTip">
-              <string>VLC will use a classic layout with
+              </property>
+              <property name="text">
+               <string/>
+              </property>
+              <property name="icon">
+               <iconset>
+                <normaloff>:/prefsmenu/sample_complete.png</normaloff>:/prefsmenu/sample_complete.png</iconset>
+              </property>
+              <property name="iconSize">
+               <size>
+                <width>244</width>
+                <height>145</height>
+               </size>
+              </property>
+              <property name="flat">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+            <item alignment="Qt::AlignHCenter">
+             <widget class="QRadioButton" name="classicButton">
+              <property name="toolTip">
+               <string>VLC will use a classic layout with
 a menubar and pinned controls but
 with no client-side decoration.</string>
-             </property>
-             <property name="text">
-              <string>Classic</string>
-             </property>
-            </widget>
-           </item>
-          </layout>
+              </property>
+              <property name="text">
+               <string>Classic</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
          </item>
-         <item row="1" column="1" colspan="2">
-          <widget class="Line" name="line">
-           <property name="orientation">
-            <enum>Qt::Horizontal</enum>
-           </property>
+         <item>
+          <widget class="QWidget" name="skinChoice">
+           <layout class="QVBoxLayout" name="verticalLayout_2">
+            <property name="leftMargin"><number>0</number></property>
+            <property name="topMargin"><number>0</number></property>
+            <property name="rightMargin"><number>0</number></property>
+            <property name="bottomMargin"><number>0</number></property>
+            <item>
+             <widget class="QPushButton" name="skinImage">
+              <property name="toolTip">
+               <string>VLC will use custom skin.</string>
+              </property>
+              <property name="text">
+               <string/>
+              </property>
+              <property name="icon">
+               <iconset>
+                <normaloff>:/prefsmenu/sample_skins.png</normaloff>:/prefsmenu/sample_skins.png</iconset>
+              </property>
+              <property name="iconSize">
+               <size>
+                <width>244</width>
+                <height>145</height>
+               </size>
+              </property>
+              <property name="flat">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+            <item alignment="Qt::AlignHCenter">
+             <widget class="QRadioButton" name="skins">
+              <property name="toolTip">
+               <string>VLC will use custom skin.</string>
+              </property>
+              <property name="text">
+               <string>Use custom skin</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
           </widget>
          </item>
         </layout>
@@ -238,7 +249,7 @@ with no client-side decoration.</string>
               <number>0</number>
              </property>
              <item row="1" column="2" colspan="2">
-              <widget class="QCheckBox" name="resizingBox">
+              <widget class="PrefsWrapCheckBox" name="resizingBox">
                <property name="text">
                 <string>Resize interface to video size</string>
                </property>
@@ -274,14 +285,14 @@ with no client-side decoration.</string>
               </spacer>
              </item>
              <item row="5" column="2">
-              <widget class="QCheckBox" name="titleBarCheckBox">
+              <widget class="PrefsWrapCheckBox" name="titleBarCheckBox">
                <property name="text">
                 <string>Enable window titlebar</string>
                </property>
               </widget>
              </item>
              <item row="1" column="0">
-              <widget class="QCheckBox" name="embedVideo">
+              <widget class="PrefsWrapCheckBox" name="embedVideo">
                <property name="text">
                 <string>Integrate video in interface</string>
                </property>
@@ -301,7 +312,7 @@ with no client-side decoration.</string>
               </widget>
              </item>
              <item row="4" column="0" colspan="2">
-              <widget class="QCheckBox" name="systrayBox">
+              <widget class="PrefsWrapCheckBox" name="systrayBox">
                <property name="text">
                 <string>Show systray icon</string>
                </property>
@@ -334,7 +345,7 @@ with no client-side decoration.</string>
               </widget>
              </item>
              <item row="3" column="0">
-              <widget class="QCheckBox" name="minimalviewBox">
+              <widget class="PrefsWrapCheckBox" name="minimalviewBox">
                <property name="text">
                 <string>Start in minimal view mode</string>
                </property>
@@ -364,7 +375,7 @@ with no client-side decoration.</string>
               </widget>
              </item>
              <item row="3" column="2" colspan="2">
-              <widget class="QCheckBox" name="pauseMinimizedBox">
+              <widget class="PrefsWrapCheckBox" name="pauseMinimizedBox">
                <property name="text">
                 <string>Pause playback when minimized</string>
                </property>
@@ -381,21 +392,21 @@ with no client-side decoration.</string>
               </widget>
              </item>
              <item row="4" column="2">
-              <widget class="QCheckBox" name="menuBarCheck">
+              <widget class="PrefsWrapCheckBox" name="menuBarCheck">
                <property name="text">
                 <string>Show the menu bar</string>
                </property>
               </widget>
              </item>
              <item row="0" column="0" colspan="5">
-              <widget class="QCheckBox" name="fsController">
+              <widget class="PrefsWrapCheckBox" name="fsController">
                <property name="text">
                 <string>Show controls in full screen mode</string>
                </property>
               </widget>
              </item>
              <item row="5" column="0" colspan="2">
-              <widget class="QCheckBox" name="pinVideoControlsCheckbox">
+              <widget class="PrefsWrapCheckBox" name="pinVideoControlsCheckbox">
                <property name="toolTip">
                 <string>Disables autohiding of controls when playing videos</string>
                </property>
@@ -552,39 +563,36 @@ with no client-side decoration.</string>
        </widget>
       </item>
       <item row="3" column="0" colspan="2">
-       <layout class="QHBoxLayout" name="playerStyleButtons">
-        <item>
-         <widget class="QPushButton" name="playerStyleDuplicate">
-          <property name="text"><string>Create from selected…</string></property>
-          <property name="toolTip"><string>Make your own style starting from the selected one</string></property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QPushButton" name="playerStyleEdit">
-          <property name="text"><string>Edit…</string></property>
-         </widget>
-        </item>
-        <item>
-         <spacer name="playerStyleButtonsSpacer">
-          <property name="orientation"><enum>Qt::Horizontal</enum></property>
-         </spacer>
-        </item>
-        <item>
-         <widget class="QPushButton" name="playerStyleImport">
-          <property name="text"><string>Import…</string></property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QPushButton" name="playerStyleExport">
-          <property name="text"><string>Export…</string></property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QPushButton" name="playerStyleDelete">
-          <property name="text"><string>Delete</string></property>
-         </widget>
-        </item>
-       </layout>
+       <widget class="QWidget" name="playerStyleActions">
+        <layout class="QHBoxLayout" name="playerStyleButtons">
+         <item>
+          <widget class="QPushButton" name="playerStyleDuplicate">
+           <property name="text"><string>Create from selected…</string></property>
+           <property name="toolTip"><string>Make your own style starting from the selected one</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="playerStyleEdit">
+           <property name="text"><string>Edit…</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="playerStyleImport">
+           <property name="text"><string>Import…</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="playerStyleExport">
+           <property name="text"><string>Export…</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="playerStyleDelete">
+           <property name="text"><string>Delete</string></property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
       </item>
       <item row="4" column="0" colspan="2">
        <widget class="QLabel" name="playerStyleStatus">
@@ -606,12 +614,12 @@ with no client-side decoration.</string>
        </widget>
       </item>
       <item row="6" column="0" colspan="2">
-       <widget class="QCheckBox" name="playerBlurCheck">
+       <widget class="PrefsWrapCheckBox" name="playerBlurCheck">
         <property name="text"><string>Blur player materials</string></property>
        </widget>
       </item>
       <item row="7" column="0" colspan="2">
-       <widget class="QCheckBox" name="playerReduceTransparencyCheck">
+       <widget class="PrefsWrapCheckBox" name="playerReduceTransparencyCheck">
         <property name="text"><string>Reduce player transparency</string></property>
        </widget>
       </item>
@@ -650,35 +658,35 @@ with no client-side decoration.</string>
        </widget>
       </item>
       <item row="2" column="0">
-       <widget class="QCheckBox" name="treePlaylist">
+       <widget class="PrefsWrapCheckBox" name="treePlaylist">
         <property name="text">
          <string>Display play queue tree</string>
         </property>
        </widget>
       </item>
       <item row="0" column="0">
-       <widget class="QCheckBox" name="OneInterfaceMode">
+       <widget class="PrefsWrapCheckBox" name="OneInterfaceMode">
         <property name="text">
          <string>Allow only one instance</string>
         </property>
        </widget>
       </item>
       <item row="1" column="0" colspan="2">
-       <widget class="QCheckBox" name="oneInstanceFromFile">
+       <widget class="PrefsWrapCheckBox" name="oneInstanceFromFile">
         <property name="text">
          <string>Use only one instance when started from file manager</string>
         </property>
        </widget>
       </item>
       <item row="0" column="1">
-       <widget class="QCheckBox" name="EnqueueOneInterfaceMode">
+       <widget class="PrefsWrapCheckBox" name="EnqueueOneInterfaceMode">
         <property name="text">
          <string>Enqueue items into play queue in one instance mode</string>
         </property>
        </widget>
       </item>
       <item row="2" column="1">
-       <widget class="QCheckBox" name="playPauseBox">
+       <widget class="PrefsWrapCheckBox" name="playPauseBox">
         <property name="text">
          <string>Pause on the last frame of a video</string>
         </property>
@@ -717,7 +725,7 @@ with no client-side decoration.</string>
        </widget>
       </item>
       <item row="1" column="0">
-       <widget class="QCheckBox" name="saveRecentlyPlayed">
+       <widget class="PrefsWrapCheckBox" name="saveRecentlyPlayed">
         <property name="text">
          <string>Save recently played items</string>
         </property>
@@ -731,14 +739,14 @@ with no client-side decoration.</string>
        </widget>
       </item>
       <item row="2" column="0" colspan="3">
-       <widget class="QCheckBox" name="showContinueWatching">
+       <widget class="PrefsWrapCheckBox" name="showContinueWatching">
         <property name="text">
          <string>Show Continue Watching on Home</string>
         </property>
        </widget>
       </item>
       <item row="3" column="0">
-       <widget class="QCheckBox" name="MetadataNetworkAccessMode">
+       <widget class="PrefsWrapCheckBox" name="MetadataNetworkAccessMode">
         <property name="text">
          <string>Allow metadata network access</string>
         </property>
@@ -758,7 +766,7 @@ with no client-side decoration.</string>
        </spacer>
       </item>
       <item row="0" column="0">
-       <widget class="QCheckBox" name="updatesBox">
+       <widget class="PrefsWrapCheckBox" name="updatesBox">
         <property name="text">
          <string>Activate updates notifier</string>
         </property>
@@ -772,67 +780,29 @@ with no client-side decoration.</string>
      <property name="title">
       <string>Operating System Integration</string>
      </property>
-     <layout class="QGridLayout" name="gridLayout_4">
-      <item row="2" column="0">
+     <layout class="QFormLayout" name="associationLayout">
+      <property name="fieldGrowthPolicy">
+       <enum>QFormLayout::FieldsStayAtSizeHint</enum>
+      </property>
+      <property name="rowWrapPolicy">
+       <enum>QFormLayout::WrapLongRows</enum>
+      </property>
+      <item row="0" column="0">
        <widget class="QLabel" name="assocLabel">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Maximum" vsizetype="Preferred">
-          <horstretch>0</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
-        </property>
         <property name="text">
          <string>File extensions association</string>
         </property>
+        <property name="buddy">
+         <cstring>assoButton</cstring>
+        </property>
        </widget>
       </item>
-      <item row="2" column="1">
-       <spacer name="horizontalSpacer_6">
-        <property name="orientation">
-         <enum>Qt::Horizontal</enum>
-        </property>
-        <property name="sizeHint" stdset="0">
-         <size>
-          <width>40</width>
-          <height>20</height>
-         </size>
-        </property>
-       </spacer>
-      </item>
-      <item row="2" column="2">
+      <item row="0" column="1">
        <widget class="QPushButton" name="assoButton">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
-          <horstretch>0</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
-        </property>
-        <property name="minimumSize">
-         <size>
-          <width>220</width>
-          <height>0</height>
-         </size>
-        </property>
         <property name="text">
          <string>Set up associations...</string>
         </property>
        </widget>
-      </item>
-      <item row="2" column="3">
-       <spacer name="horizontalSpacer_8">
-        <property name="orientation">
-         <enum>Qt::Horizontal</enum>
-        </property>
-        <property name="sizeType">
-         <enum>QSizePolicy::Minimum</enum>
-        </property>
-        <property name="sizeHint" stdset="0">
-         <size>
-          <width>135</width>
-          <height>20</height>
-         </size>
-        </property>
-       </spacer>
       </item>
      </layout>
     </widget>
@@ -896,6 +866,13 @@ with no client-side decoration.</string>
   <tabstop>MetadataNetworkAccessMode</tabstop>
   <tabstop>assoButton</tabstop>
  </tabstops>
+ <customwidgets>
+  <customwidget>
+   <class>PrefsWrapCheckBox</class>
+   <extends>QCheckBox</extends>
+   <header>dialogs/preferences/preferences_layout.hpp</header>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections/>
 </ui>

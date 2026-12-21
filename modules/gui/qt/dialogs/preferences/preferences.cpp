@@ -29,6 +29,7 @@
 
 #include "expert_view.hpp"
 #include "preferences_geometry.hpp"
+#include "preferences_layout.hpp"
 #include "dialogs/preferences/complete_preferences.hpp"
 #include "dialogs/preferences/simple_preferences.hpp"
 #include "dialogs/dialogs/dialogmodel.hpp"
@@ -75,7 +76,7 @@ PrefsDialog::PrefsDialog( QWindow *parent, qt_intf_t *_p_intf )
     /* View (panel) selection */
     types = new QGroupBox( qtr("Show settings") );
     types->setAlignment( Qt::AlignHCenter );
-    QHBoxLayout *types_l = new QHBoxLayout;
+    auto *types_l = new prefs::FlowLayout;
     types_l->setSpacing( 3 );
     types_l->setContentsMargins(3, 3, 3, 3);
     /* Terrikon: names that say what each view is */
@@ -170,8 +171,9 @@ PrefsDialog::PrefsDialog( QWindow *parent, qt_intf_t *_p_intf )
 
     /* Layout  */
     main_layout->addWidget( stack, 0, 0, 3, 3 );
-    main_layout->addWidget( types, 3, 0, 2, 1 );
-    main_layout->addWidget( buttonsBox, 4, 2, 1 ,1 );
+    auto *footer = new QWidget;
+    prefs::layoutFooter(*footer, *types, *buttonsBox);
+    main_layout->addWidget( footer, 3, 0, 1, 3 );
     main_layout->setRowStretch( 2, 4 );
     main_layout->setContentsMargins(9, 9, 9, 9);
 
@@ -322,7 +324,7 @@ void PrefsDialog::setSimple()
         connect( simple_tree, &SPrefsCatList::currentItemChanged,
                  this, &PrefsDialog::changeSimplePanel );
         simple_tree_panel->layout()->addWidget( simple_tree );
-        simple_tree_panel->setSizePolicy( QSizePolicy::Fixed, QSizePolicy::Preferred );
+        simple_tree_panel->setSizePolicy( QSizePolicy::Preferred, QSizePolicy::Preferred );
     }
 
     if( ! simple_panels[SPrefsDefaultCat] )
