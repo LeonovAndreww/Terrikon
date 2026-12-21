@@ -28,6 +28,7 @@
 #include "dialogs/preferences/preferences.hpp"
 
 #include "expert_view.hpp"
+#include "preferences_geometry.hpp"
 #include "dialogs/preferences/complete_preferences.hpp"
 #include "dialogs/preferences/simple_preferences.hpp"
 #include "dialogs/dialogs/dialogmodel.hpp"
@@ -46,6 +47,11 @@
 #include <QStackedWidget>
 #include <QSplitter>
 #include <QShortcut>
+#include <QScreen>
+#include <QPointer>
+#include <QShowEvent>
+#include <QTimer>
+#include <QWindow>
 
 #include <vlc_configuration.h>
 #include <vlc_modules.h>
@@ -184,7 +190,41 @@ PrefsDialog::PrefsDialog( QWindow *parent, qt_intf_t *_p_intf )
     BUTTONACT( all, &PrefsDialog::setAdvanced );
     BUTTONACT( expert, &PrefsDialog::setExpert );
 
-    QVLCTools::restoreWidgetPosition( p_intf, "Preferences", this, QSize( 850, 700 ) );
+    m_defaultGeometry = QVLCTools::restoreWidgetPosition(
+        p_intf, "Preferences", this, QSize(850, 700));
+}
+
+void PrefsDialog::showEvent(QShowEvent *event)
+{
+    QVLCDialog::showEvent(event);
+    if (event->spontaneous() || m_fitScheduled)
+        return;
+    m_fitScheduled = true;
+
+    // Qt restores window coordinates in logical pixels. On first use choose
+    // the player's monitor, not the primary monitor used by the generic
+    // restore helper. A valid saved position stays on its own monitor.
+    QScreen *target = screen();
+    if (const auto *handle = windowHandle())
+    {
+        if (m_defaultGeometry && handle->transientParent())
+            target = handle->transientParent()->screen();
+        else if (!m_defaultGeometry)
+        {
+            if (auto *saved = QGuiApplication::screenAt(frameGeometry().center()))
+                target = saved;
+        }
+    }
+
+    const auto fit = [this, target = QPointer<QScreen>(target)] {
+        const auto *current = target ? target.data() : screen();
+        if (current)
+            prefs::fitWindow(*this, current->availableGeometry(), !m_defaultGeometry);
+    };
+    fit();
+    // Some window systems report their decoration insets only after mapping.
+    // Never constrain later moves, user resizes, or changes of settings view.
+    QTimer::singleShot(0, this, fit);
 }
 
 PrefsDialog::~PrefsDialog()

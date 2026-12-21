@@ -181,6 +181,7 @@ libqt_plugin_la_SOURCES = \
 	dialogs/preferences/expert_view.hpp \
 	dialogs/preferences/preferences.cpp \
 	dialogs/preferences/preferences.hpp \
+	dialogs/preferences/preferences_geometry.hpp \
 	dialogs/preferences/preferences_widgets.cpp \
 	dialogs/preferences/preferences_widgets.hpp \
 	dialogs/preferences/simple_preferences.cpp \

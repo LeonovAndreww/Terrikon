@@ -49,7 +49,12 @@ public:
     void showCompatibility();
     terrikon::SettingsPreviewModel *settingsPreviewModel();
 
+protected:
+    void showEvent(QShowEvent *) override;
+
 private:
+    bool m_defaultGeometry = false;
+    bool m_fitScheduled = false;
     terrikon::SettingsPreviewModel *m_settingsPreview = nullptr;
     size_t count;
     module_t **p_list;
