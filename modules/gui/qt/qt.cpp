@@ -53,7 +53,6 @@ extern "C" char **environ;
 
 #include <QApplication>
 #include <QColor>
-#include <QPalette>
 #include <QDate>
 #include <QMutex>
 #include <QtQuickControls2/QQuickStyle>
@@ -1628,6 +1627,7 @@ static void *Thread( void *obj )
         {
             // Windows 11 style is broken on Windows < 10:
             getSettings()->remove( QTSTYLE_KEY );
+            s_style.clear();
         }
         else
 #endif
@@ -1638,39 +1638,18 @@ static void *Thread( void *obj )
             // available, we clear the setting so that we don't unnecessarily
             // try the style at every start:
             getSettings()->remove( QTSTYLE_KEY );
+            s_style.clear();
         }
     }
 #undef QTSTYLE_KEY
 
     /* Terrikon: dialogs dark or light like the player */
-    terrikon::WindowTheme::install( p_intf, app, s_style.isEmpty() );
+    terrikon::WindowTheme::install( app, s_style.isEmpty() );
     terrikon::AutoScroll::install( app );
     terrikon::Automation::install( p_intf, app );
     terrikon::installQtStrings( app );
     /* Terrikon: a journal of the run and a watchdog of the interface */
     terrikon::Diagnostics::install( p_intf, app );
-
-    /* Terrikon: the native menus (right click, the "more" button) look
-     * like the rest of the player, dark and roomy, rather than like the
-     * system's old menus. The palette is set too: menu icons are tinted
-     * from it. */
-    {
-        QPalette menuPalette = app.palette();
-        for (QPalette::ColorRole role : { QPalette::WindowText, QPalette::Text, QPalette::ButtonText })
-            menuPalette.setColor(role, QColor(0xee, 0xee, 0xee));
-        menuPalette.setColor(QPalette::Window, QColor(0x1f, 0x1f, 0x1f));
-        menuPalette.setColor(QPalette::Base, QColor(0x1f, 0x1f, 0x1f));
-        QApplication::setPalette(menuPalette, "QMenu");
-        app.setStyleSheet(QStringLiteral(
-            "QMenu { background-color: #1f1f1f; color: #eeeeee; border: 1px solid #3a3a3a;"
-            " padding: 6px 0px; }"
-            "QMenu::item { padding: 7px 32px 7px 30px; background: transparent; }"
-            "QMenu::item:selected { background-color: #343434; }"
-            "QMenu::item:disabled { color: #6f6f6f; }"
-            "QMenu::separator { height: 1px; background: #353535; margin: 5px 12px; }"
-            "QMenu::icon { padding-left: 10px; }"
-            "QMenu::indicator { width: 14px; height: 14px; left: 9px; }"));
-    }
 
     /* Launch */
     app.exec();

@@ -18,34 +18,15 @@
 #ifndef TERRIKON_WINDOW_THEME_HPP
 #define TERRIKON_WINDOW_THEME_HPP
 
-#include <QObject>
-
 class QApplication;
-struct qt_intf_t;
 
 namespace terrikon {
 
-/* The widget windows (preferences, about, media information...) dark or
- * light like the player: their title bar, drawn by Windows, and, with the
- * Fusion style, the windows themselves. */
-class WindowTheme : public QObject
+/* App-owned widget styling. Explicit Qt styles keep their own layout;
+ * palette and window decorations are always left to Qt and the system. */
+struct WindowTheme
 {
-public:
-    WindowTheme(qt_intf_t *intf, QObject *parent);
-
-    /* Whether the player is dark: its colour scheme, or the system's
-     * when it follows the system */
-    static bool isDark(qt_intf_t *intf);
-
-    /* Fusion with a dark palette when the player is dark (unless the user
-     * picked another style), and a dark title bar on every window */
-    static void install(qt_intf_t *intf, QApplication &app, bool changeStyle);
-
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
-
-private:
-    qt_intf_t *m_intf;
+    static void install(QApplication &app, bool automaticStyle);
 };
 
 }
