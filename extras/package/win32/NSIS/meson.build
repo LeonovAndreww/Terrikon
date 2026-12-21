@@ -5,6 +5,7 @@ makensis = find_program('makensis', required: nsis_required)
 
 nsi_conf = configuration_data()
 nsi_conf.merge_from(cdata)
+nsi_conf.set('TERRIKON_PACKAGE_VARIANT', get_option('terrikon-package-variant'))
 nsi_conf.set('BUILD_LUA_TRUE', lua_dep.found() and get_option('lua').allowed() ? '' : ';')
 nsi_conf.set('BUILD_SKINS_TRUE', skins2_feasible ? '' : ';')
 nsi_conf.set('HAVE_WIN64_TRUE',  have_win64 ? '' : ';')
@@ -96,7 +97,8 @@ if makensis.found()
     vlc_nsis = custom_target(
         command: [makensis, nsi_script_dir / 'vlc.win32.nsi'],
         input: vlc_nsi,
-        output: 'vlc-' + vlc_version + '-' + winstaller_suffix + '.exe', # real name but root build folder
+        output: 'Terrikon-' + vlc_version + '-' + (have_win64 ? winstaller_suffix : 'win32')
+            + '-' + get_option('terrikon-package-variant') + '-setup.exe',
         build_by_default: false,
         console: true,
         depends: nsProcess)

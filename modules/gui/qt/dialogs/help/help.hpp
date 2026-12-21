@@ -105,9 +105,9 @@ public:
     Q_PROPERTY(QString url READ getUrl NOTIFY updateStatusChanged FINAL)
     /* Why the last check or download failed, for the user */
     Q_PROPERTY(QString error READ getError NOTIFY updateStatusChanged FINAL)
-    /* Whether download() installs the update (an installed copy on
-     * Windows) or only opens the release page (a portable copy) */
+    /* A verified installer matching the current installed Windows package. */
     Q_PROPERTY(bool canInstall READ canInstall NOTIFY updateStatusChanged FINAL)
+    Q_PROPERTY(bool canDownload READ canDownload NOTIFY updateStatusChanged FINAL)
     Q_PROPERTY(double progress READ getProgress NOTIFY progressChanged FINAL)
     Q_PROPERTY(bool explicitCheck READ explicitCheck WRITE _setExplicitCheck RESET resetExplicitCheck NOTIFY explicitCheckChanged FINAL)
 
@@ -126,7 +126,7 @@ public:
 
     Q_INVOKABLE void checkUpdate(bool explicitCheck = false);
 
-    /* Installs the update found, or opens its page when it can not */
+    /* Installs an exact verified update, or opens release notes on non-Windows. */
     Q_INVOKABLE bool download();
     Q_INVOKABLE void cancelDownload();
 
@@ -139,6 +139,7 @@ public:
     QString getUrl() const;
     QString getError() const;
     bool canInstall() const;
+    bool canDownload() const;
     double getProgress() const;
     bool explicitCheck() const;
     void resetExplicitCheck();

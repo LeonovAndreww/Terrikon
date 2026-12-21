@@ -11,6 +11,13 @@
 !define VERSION @VERSION@
 !endif
 !define PRODUCT_VERSION ${VERSION}
+; Set by the same configure option as the binary, not by the output filename.
+!define PACKAGE_VARIANT @TERRIKON_PACKAGE_VARIANT@
+!if "${PACKAGE_VARIANT}" != "normal"
+  !if "${PACKAGE_VARIANT}" != "legacy"
+    !error "Terrikon desktop setup requires a normal or legacy build variant"
+  !endif
+!endif
 !define PRODUCT_GROUP "Terrikon"
 !define PRODUCT_PUBLISHER "Terrikon"
 !define PRODUCT_WEB_SITE "https://github.com/LeonovAndreww/Terrikon"
@@ -46,9 +53,9 @@ Var 32bitPath
 ;;;;;;;;;;;;;;;;;;;;;;;;;
 
 Name "${PRODUCT_NAME}"
-@HAVE_WIN64_FALSE@                   OutFile ..\terrikon-${VERSION}-win32.exe
-@HAVE_WIN64_TRUE@ @HAVE_ARM64_FALSE@ OutFile ..\terrikon-${VERSION}-win64.exe
-@HAVE_WIN64_TRUE@ @HAVE_ARM64_TRUE@  OutFile ..\terrikon-${VERSION}-winarm64.exe
+@HAVE_WIN64_FALSE@                   OutFile ..\Terrikon-${VERSION}-win32-${PACKAGE_VARIANT}-setup.exe
+@HAVE_WIN64_TRUE@ @HAVE_ARM64_FALSE@ OutFile ..\Terrikon-${VERSION}-win64-${PACKAGE_VARIANT}-setup.exe
+@HAVE_WIN64_TRUE@ @HAVE_ARM64_TRUE@  OutFile ..\Terrikon-${VERSION}-winarm64-${PACKAGE_VARIANT}-setup.exe
 
 @HAVE_WIN64_FALSE@                   CPU "x86"
 @HAVE_WIN64_TRUE@ @HAVE_ARM64_FALSE@ CPU "amd64"
@@ -481,6 +488,13 @@ ${IfNot} ${AtLeastWin7}
     Goto WinTooOld
 ${Endif}
 
+!if "${PACKAGE_VARIANT}" == "normal"
+  ${IfNot} ${AtLeastWin10}
+    MessageBox MB_OK|MB_ICONSTOP "$(MessageBox_NormalWindows)" /SD IDOK
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+!endif
 ReadRegStr "$INSTDIR" HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
 StrCmp "$INSTDIR" "" 0 WinOk
 StrCpy "$INSTDIR" "$@PROGRAMFILES@\${PRODUCT_PUBLISHER}"
@@ -523,6 +537,12 @@ WinOk:
       SetErrorLevel 2
       Abort
     ${EndIf}
+    ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" "PackageVariant"
+    StrCmpS $0 "${PACKAGE_VARIANT}" UpdateVariantOK
+    MessageBox MB_OK|MB_ICONSTOP "$(MessageBox_UpdateVariantMismatch)" /SD IDOK
+    SetErrorLevel 2
+    Abort
+  UpdateVariantOK:
     StrCpy $INSTDIR "$PreviousInstallDir"
     StrCpy $ReinstallType 1
   ${EndIf}
@@ -691,6 +711,7 @@ Section -Post
   !insertmacro RequireUpdateWrite
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "Version" "${VERSION}"
+  WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "PackageVariant" "${PACKAGE_VARIANT}"
   !insertmacro RequireUpdateWrite
   ; Setup may run as another account. Publish the option with the
   ; installation; each unelevated player profile handles its own tools.

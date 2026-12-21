@@ -46,6 +46,17 @@ between test and release if the source or bundled dependencies changed.
   omits rav1e (AV1 encoding), Vulkan and libplacebo, even with a prebuilt SDK.
   AV1 playback via dav1d remains a release test. The normal profile keeps
   these optional modules.
+- For normal packages omit `-7`; for legacy packages pass `-7`.
+  Custom builds set `--with-terrikon-package-variant=normal|legacy`
+  (Autotools) or `-Dterrikon-package-variant=normal|legacy` (Meson).
+  Use separate build/staging directories. Keep the profile in the
+  generated setup; do not relabel a finished package.
+- Publish x64 setup assets as `Terrikon-<version>-win64-normal-setup.exe`
+  and `Terrikon-<version>-win64-legacy-setup.exe`. List exact names in
+  `SHA256SUMS.txt` and sign the installers as usual. Do not publish the
+  old unsuffixed setup name: old updaters cannot distinguish profiles.
+  Migrate an unmarked install by opening its matching setup manually.
+  Verify silent updates of either installed profile reject the other.
 - Inspect the import tables of **every EXE and DLL in the finished package**
   with the target `objdump -p`. Compare them with a clean Win7 SP1 snapshot,
   accounting for API-set aliases, forwarded exports and bundled runtime DLLs.

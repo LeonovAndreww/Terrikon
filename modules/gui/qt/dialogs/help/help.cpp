@@ -46,6 +46,7 @@
 # include <QJsonArray>
 # include <QJsonDocument>
 # include <QJsonObject>
+# include <QOperatingSystemVersion>
 # include <QPointer>
 # include <QRegularExpression>
 # include <QTemporaryDir>
@@ -249,7 +250,7 @@ void collectOldInstallers()
 {
     const auto temp = QDir::temp();
     static const QRegularExpression directory(QStringLiteral("^Terrikon-update-[A-Za-z0-9]{6}$"));
-    static const QRegularExpression installer(QStringLiteral("^Terrikon-4\\.0\\.0-terrikon\\.[0-9]+-win64-setup\\.exe$"));
+    static const QRegularExpression installer(QStringLiteral("^Terrikon-4\\.0\\.0-terrikon\\.[0-9]+-win64(?:-normal|-legacy)?-setup\\.exe$"));
     const auto now = QDateTime::currentDateTimeUtc();
     for (const auto &candidate : temp.entryInfoList({QStringLiteral("Terrikon-update-*")},
                                                     QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot))
@@ -261,7 +262,7 @@ void collectOldInstallers()
         const QFileInfo receipt(marker);
         if (receipt.isSymLink() || !receipt.isFile() || receipt.lastModified().secsTo(now) < 7 * 86400)
             continue;
-        const auto files = staging.entryInfoList({QStringLiteral("Terrikon-*-win64-setup.exe")},
+        const auto files = staging.entryInfoList({QStringLiteral("Terrikon-*-win64*-setup.exe")},
                                                  QDir::Files | QDir::NoSymLinks);
         if (files.size() == 1 && installer.match(files.front().fileName()).hasMatch()
                 && QFile::remove(files.front().absoluteFilePath()))
@@ -270,6 +271,38 @@ void collectOldInstallers()
             QDir().rmdir(staging.absolutePath());
         }
     }
+}
+
+using terrikon::WindowsPackageVariant;
+
+WindowsPackageVariant installedUpdateVariant()
+{
+#if defined(_WIN64) && defined(Q_PROCESSOR_X86_64)
+    const QSettings registry(QStringLiteral("HKEY_LOCAL_MACHINE\\Software\\Terrikon"),
+                             QSettings::Registry64Format);
+    const QString install = registry.value(QStringLiteral("InstallDir")).toString();
+    if (install.isEmpty())
+        return WindowsPackageVariant::Unknown;
+    const QString registered = QDir(install).canonicalPath();
+    const QString running = QDir(QCoreApplication::applicationDirPath()).canonicalPath();
+    if (registered.isEmpty() || registered.compare(running, Qt::CaseInsensitive) != 0
+        || !QFile::exists(QDir(registered).filePath(QStringLiteral("uninstall.exe"))))
+        return WindowsPackageVariant::Unknown;
+
+    // A previous installation without an explicit stamp cannot be inferred
+    // from the OS: a legacy package can also be installed on newer Windows.
+    const auto installed = terrikon::windowsPackageVariant(
+        registry.value(QStringLiteral("PackageVariant")).toString());
+# ifdef TERRIKON_PACKAGE_VARIANT
+    const auto build = terrikon::windowsPackageVariant(QLatin1String(TERRIKON_PACKAGE_VARIANT));
+# else
+    const auto build = WindowsPackageVariant::Unknown;
+# endif
+    const auto os = QOperatingSystemVersion::current();
+    return terrikon::windowsUpdateVariant(build, installed, os.majorVersion(), os.minorVersion());
+#else
+    return WindowsPackageVariant::Unknown;
+#endif
 }
 
 /* What an address answers, up to limit bytes; empty if it does not */
@@ -407,6 +440,7 @@ public:
     QString m_setupName;
     QByteArray m_setupSum;
     qint64 m_setupSize = 0;
+    WindowsPackageVariant m_setupVariant = WindowsPackageVariant::Unknown;
     QString m_error;
     double m_progress = 0.;
 
@@ -507,13 +541,15 @@ void UpdateModel::checkUpdate(bool explicitCheck)
     d->m_setupName.clear();
     d->m_setupSum.clear();
     d->m_setupSize = 0;
+    d->m_setupVariant = WindowsPackageVariant::Unknown;
     setStatus(Checking);
 
     const QString url = QString::fromLatin1(latestRelease);
     vlc_object_t *obj = VLC_OBJECT(d->m_intf);
     QPointer<UpdateModel> self(this);
     const unsigned generation = ++d->m_generation;
-    d->run([self, obj, url, generation](const std::shared_ptr<std::atomic<bool>> &) {
+    const auto variant = installedUpdateVariant();
+    d->run([self, obj, url, generation, variant](const std::shared_ptr<std::atomic<bool>> &) {
         collectOldInstallers();
         // An update lookup must not prompt for a proxy login or allow an
         // exception to certificate verification. The manual check reports
@@ -547,7 +583,7 @@ void UpdateModel::checkUpdate(bool explicitCheck)
             found.page = QString::fromLatin1(terrikon::releaseRoot) + QStringLiteral("/tag/") + canonicalTag;
             if (found.ok && found.release > currentRelease())
             {
-                const auto assets = terrikon::windowsUpdateAssets(release, canonicalTag);
+                const auto assets = terrikon::windowsUpdateAssets(release, canonicalTag, variant);
                 if (assets.size > 0)
                 {
                     found.setupName = assets.setupName;
@@ -558,7 +594,7 @@ void UpdateModel::checkUpdate(bool explicitCheck)
             }
         }
 
-        QMetaObject::invokeMethod(qApp, [self, found, generation] {
+        QMetaObject::invokeMethod(qApp, [self, found, generation, variant] {
             if (!self)
                 return;
             UpdateModelPrivate *d = self->d_func();
@@ -587,8 +623,18 @@ void UpdateModel::checkUpdate(bool explicitCheck)
                 d->m_setupName = found.setupName;
                 d->m_setupSum = found.sum;
                 d->m_setupSize = found.size;
+                d->m_setupVariant = variant;
+                self->setStatus(NeedUpdate);
+                return;
             }
+#ifdef _WIN32
+            if (variant == WindowsPackageVariant::Unknown)
+                self->setStatus(NeedUpdate, qtr("This Terrikon package cannot update in place. Open a matching installer manually."));
+            else
+                self->setStatus(NeedUpdate, qtr("No verified update is available for your Windows package."));
+#else
             self->setStatus(NeedUpdate);
+#endif
         }, Qt::QueuedConnection);
     });
 }
@@ -596,21 +642,18 @@ void UpdateModel::checkUpdate(bool explicitCheck)
 bool UpdateModel::canInstall() const
 {
     Q_D(const UpdateModel);
-#ifdef _WIN64
-    if (d->m_setupSum.isEmpty())
-        return false;
-    const QSettings registry(QStringLiteral("HKEY_LOCAL_MACHINE\\Software\\Terrikon"),
-                             QSettings::Registry64Format);
-    const QString install = registry.value(QStringLiteral("InstallDir")).toString();
-    if (install.isEmpty())
-        return false;
-    const QString registered = QDir(install).canonicalPath();
-    const QString running = QDir(QCoreApplication::applicationDirPath()).canonicalPath();
-    return !registered.isEmpty() && registered.compare(running, Qt::CaseInsensitive) == 0
-        && QFile::exists(QDir(registered).filePath(QStringLiteral("uninstall.exe")));
+    return !d->m_setupSum.isEmpty()
+        && d->m_setupVariant != WindowsPackageVariant::Unknown
+        && installedUpdateVariant() == d->m_setupVariant;
+}
+
+bool UpdateModel::canDownload() const
+{
+#ifdef _WIN32
+    return canInstall();
 #else
-    Q_UNUSED(d);
-    return false;
+    Q_D(const UpdateModel);
+    return !d->m_pageUrl.isEmpty();
 #endif
 }
 
@@ -622,10 +665,12 @@ bool UpdateModel::download()
 
     if (!canInstall())
     {
-        if (d->m_pageUrl.isEmpty())
-            return false;
-        QDesktopServices::openUrl(QUrl(d->m_pageUrl));
-        return true;
+#ifdef _WIN32
+        setStatus(NeedUpdate, qtr("No verified update is available for your Windows package."));
+        return false;
+#else
+        return canDownload() && QDesktopServices::openUrl(QUrl(d->m_pageUrl));
+#endif
     }
 
     const unsigned generation = ++d->m_generation;
@@ -764,6 +809,11 @@ void UpdateModel::install(const QString &setup)
 {
 #ifdef _WIN32
     Q_D(UpdateModel);
+    if (!canInstall())
+    {
+        setStatus(NeedUpdate, qtr("No verified update is available for your Windows package."));
+        return;
+    }
     /* Pass only the fixed update switch directly to Windows. The installer
      * resolves its destination from its own registry entry and reopens the
      * updated player through Explorer only after success. */

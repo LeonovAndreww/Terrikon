@@ -80,3 +80,6 @@ ${LangFileString} Reinstall_OptionUninstall "Uninstall Terrikon"
 
 ${LangFileString} MessageBox_CloseBeforeSetup "Close any running Terrikon windows, then select Retry. Setup has not changed the program files."
 ${LangFileString} MessageBox_UpdateTargetUnavailable "No older registered Terrikon installation was found. Download the installer and open it manually."
+
+${LangFileString} MessageBox_NormalWindows "This installer requires Windows 10 or newer. Use the legacy installer for this version of Windows."
+${LangFileString} MessageBox_UpdateVariantMismatch "This update does not match your installed Terrikon package. Open the matching installer manually."

@@ -65,6 +65,9 @@ option('winstore_app',
     value : false,
     description : 'Build targeted for Windows Store apps')
 
+option('terrikon-package-variant', type: 'combo', choices: ['normal', 'legacy'],
+    value: 'normal', description: 'Terrikon Windows installer and update channel')
+
 option('update-check',
     type : 'feature',
     value : 'disabled',

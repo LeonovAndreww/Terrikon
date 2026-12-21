@@ -60,3 +60,6 @@ ${LangFileString} Reinstall_OptionUninstall "Удалить Terrikon"
 
 ${LangFileString} MessageBox_CloseBeforeSetup "Закройте все окна Terrikon и нажмите «Повторить». Файлы программы ещё не изменены."
 ${LangFileString} MessageBox_UpdateTargetUnavailable "Установленная более старая версия Terrikon не найдена. Скачайте установщик и запустите его вручную."
+
+${LangFileString} MessageBox_NormalWindows "Для этого установщика нужна Windows 10 или новее. Используйте установщик для старых версий Windows."
+${LangFileString} MessageBox_UpdateVariantMismatch "Обновление не соответствует установленному пакету Terrikon. Запустите подходящий установщик вручную."

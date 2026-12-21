@@ -564,6 +564,12 @@ MCONFIGFLAGS="-Dlua=enabled -Dflac=enabled -Dtheoradec=enabled -Dtheoraenc=enabl
     -Dsse=enabled -Dvpx=enabled -Dzvbi=enabled -Dtelx=disabled $MCONFIGFLAGS"
 
 MCONFIGFLAGS="$MCONFIGFLAGS --prefer-static"
+PACKAGE_VARIANT=normal
+if [ "$WIN7_PACKAGE" = "yes" ]; then
+    PACKAGE_VARIANT=legacy
+fi
+CONFIGFLAGS="$CONFIGFLAGS --with-terrikon-package-variant=$PACKAGE_VARIANT"
+MCONFIGFLAGS="$MCONFIGFLAGS -Dterrikon-package-variant=$PACKAGE_VARIANT"
 if [ "$WIN7_PACKAGE" = "yes" ]; then
     # Also gate the VLC modules: prebuilt contribs can still expose them.
     CONFIGFLAGS="$CONFIGFLAGS --disable-rav1e --disable-vulkan --disable-libplacebo"

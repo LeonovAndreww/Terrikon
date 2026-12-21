@@ -31,17 +31,47 @@ inline const char releaseRoot[] = "https://github.com/LeonovAndreww/Terrikon/rel
  * invalid size cannot start an unbounded executable download. */
 constexpr qint64 maxInstallerBytes = 256 * 1024 * 1024;
 
+enum class WindowsPackageVariant { Unknown, Normal, Legacy };
+
+inline WindowsPackageVariant windowsPackageVariant(const QString &name)
+{
+    if (name == QLatin1String("normal"))
+        return WindowsPackageVariant::Normal;
+    if (name == QLatin1String("legacy"))
+        return WindowsPackageVariant::Legacy;
+    return WindowsPackageVariant::Unknown;
+}
+
+inline WindowsPackageVariant windowsUpdateVariant(WindowsPackageVariant build,
+                                                  WindowsPackageVariant installed,
+                                                  int windowsMajor, int windowsMinor)
+{
+    if (installed != build)
+        return WindowsPackageVariant::Unknown;
+    if (windowsMajor >= 10)
+        return installed;
+    if (windowsMajor == 6 && windowsMinor >= 1 && windowsMinor <= 3
+        && installed == WindowsPackageVariant::Legacy)
+        return installed;
+    return WindowsPackageVariant::Unknown;
+}
+
 struct WindowsUpdateAssets
 {
     QString setupName, setupUrl, checksumUrl;
     qint64 size = 0;
 };
 
-inline WindowsUpdateAssets windowsUpdateAssets(const QJsonObject &release, const QString &tag)
+inline WindowsUpdateAssets windowsUpdateAssets(const QJsonObject &release, const QString &tag,
+                                               WindowsPackageVariant variant)
 {
+    if (variant == WindowsPackageVariant::Unknown)
+        return {};
+    const auto profile = variant == WindowsPackageVariant::Legacy
+                       ? QLatin1String("legacy") : QLatin1String("normal");
     const QString assetRoot = QString::fromLatin1(releaseRoot) + QStringLiteral("/download/") + tag
                             + QLatin1Char('/');
-    const QString setupName = QStringLiteral("Terrikon-%1-win64-setup.exe").arg(tag.mid(1));
+    const QString setupName = QStringLiteral("Terrikon-%1-win64-%2-setup.exe").arg(tag.mid(1), profile);
     const QString checksumName = QStringLiteral("SHA256SUMS.txt");
     int setups = 0, checksums = 0;
     qint64 size = 0;

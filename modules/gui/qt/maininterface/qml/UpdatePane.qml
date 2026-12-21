@@ -182,10 +182,9 @@ T.Pane {
             Widgets.ActionButtonPrimary {
                 id: downloadButton
 
-                visible: (UpdateModel.updateStatus === UpdateModel.NeedUpdate)
+                visible: UpdateModel.updateStatus === UpdateModel.NeedUpdate && UpdateModel.canDownload
 
                 iconTxt: VLCIcons.ic_fluent_arrow_download_24_regular
-                // A portable copy is updated by hand: the button opens the release page
                 text: UpdateModel.canInstall ? qsTr("Update") : qsTr("Download")
                 showText: !rowLayout.collapseText
 
@@ -198,8 +197,8 @@ T.Pane {
                 onClicked: {
                     UpdateModel.download()
 
-                    // The pane shows the download; the page opened for a
-                    // portable copy needs nothing more from it
+                    // The pane shows the download; a release page opened
+                    // outside Windows needs nothing more from it.
                     if (UpdateModel.updateStatus === UpdateModel.NeedUpdate &&
                             UpdateModel.error.length === 0)
                         root.dismissRequested()

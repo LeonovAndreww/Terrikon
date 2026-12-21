@@ -45017,3 +45017,9 @@ msgstr "Wine может зависнуть или завершиться с ош
 
 msgid "Override selected. This may crash the player."
 msgstr "Выбран ручной режим. Это может привести к сбою плеера."
+
+msgid "This Terrikon package cannot update in place. Open a matching installer manually."
+msgstr "Этот пакет Terrikon нельзя обновить автоматически. Запустите подходящий установщик вручную."
+
+msgid "No verified update is available for your Windows package."
+msgstr "Для вашего пакета Windows нет проверенного обновления."

@@ -368,6 +368,15 @@ int foo() { return my_array[0]; }
         PACKAGE_DIR=`pwd -P`"/vlc-${PACKAGE_VERSION}"
     ])
     AC_SUBST([PACKAGE_DIR])
+    AC_ARG_WITH([terrikon-package-variant],
+      [AS_HELP_STRING([--with-terrikon-package-variant=normal|legacy],
+        [select the Terrikon Windows installer and update channel @<:@normal@:>@])],
+      [TERRIKON_PACKAGE_VARIANT="$withval"], [TERRIKON_PACKAGE_VARIANT=normal])
+    AS_CASE([$TERRIKON_PACKAGE_VARIANT], [normal|legacy], [],
+      [AC_MSG_ERROR([invalid Terrikon Windows package variant: $TERRIKON_PACKAGE_VARIANT])])
+    AC_SUBST([TERRIKON_PACKAGE_VARIANT])
+    AC_DEFINE_UNQUOTED([TERRIKON_PACKAGE_VARIANT], ["$TERRIKON_PACKAGE_VARIANT"],
+      [Terrikon Windows installer and update channel.])
 
     case "${host_os}" in
       *mingw32*)

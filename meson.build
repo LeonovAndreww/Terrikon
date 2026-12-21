@@ -1010,6 +1010,7 @@ endif
 #
 
 cdata.set_quoted('VERSION',         vlc_version)
+cdata.set_quoted('TERRIKON_PACKAGE_VARIANT', get_option('terrikon-package-variant'))
 cdata.set_quoted('PACKAGE_VERSION', vlc_version)
 cdata.set_quoted('VERSION_MESSAGE', f'@vlc_version@ @vlc_version_codename@')
 
