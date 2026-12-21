@@ -349,6 +349,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/moment_marks.cpp terrikon/moment_marks.hpp \
 	terrikon/selftest.cpp terrikon/selftest.hpp \
 	terrikon/subtitle_style.cpp terrikon/subtitle_style.hpp \
+	terrikon/settings_preview.cpp terrikon/settings_preview.hpp \
 	terrikon/waveform_peaks.hpp \
 	terrikon/window_theme.cpp terrikon/window_theme.hpp \
 	terrikon/terrikon_actions.cpp terrikon/terrikon_actions.hpp \
@@ -586,6 +587,7 @@ nodist_libqt_plugin_la_SOURCES = \
 	terrikon/lyrics_finder.moc.cpp \
 	terrikon/moment_marks.moc.cpp \
 	terrikon/subtitle_style.moc.cpp \
+	terrikon/settings_preview.moc.cpp \
 	terrikon/terrikon_actions.moc.cpp \
 	terrikon/waveform_view.moc.cpp \
 	player/player_controller.moc.cpp \

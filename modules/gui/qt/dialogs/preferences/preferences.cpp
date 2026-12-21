@@ -35,6 +35,7 @@
 #include "widgets/native/searchlineedit.hpp"
 #include "widgets/native/qvlcframe.hpp"
 #include "maininterface/mainctx.hpp"
+#include "terrikon/settings_preview.hpp"
 
 #include <QHBoxLayout>
 #include <QGroupBox>
@@ -290,6 +291,14 @@ void PrefsDialog::setSimple()
     simple->setChecked( true );
     stack->setCurrentIndex( SIMPLE );
     setWindowTitle( qtr( "Simple Preferences" ) );
+}
+
+terrikon::SettingsPreviewModel *PrefsDialog::settingsPreviewModel()
+{
+    if (!m_settingsPreview)
+        m_settingsPreview = new terrikon::SettingsPreviewModel(
+            VLC_OBJECT(p_intf), var_InheritBool(p_intf, "qt-settings-preview"), this);
+    return m_settingsPreview;
 }
 
 void PrefsDialog::showCompatibility()

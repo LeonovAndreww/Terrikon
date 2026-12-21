@@ -38,6 +38,7 @@ class QCheckBox;
 class SearchLineEdit;
 class QStackedWidget;
 class QSplitter;
+namespace terrikon { class SettingsPreviewModel; }
 
 class PrefsDialog : public QVLCDialog
 {
@@ -46,8 +47,10 @@ public:
     PrefsDialog( QWindow *, qt_intf_t * );
     virtual ~PrefsDialog();
     void showCompatibility();
+    terrikon::SettingsPreviewModel *settingsPreviewModel();
 
 private:
+    terrikon::SettingsPreviewModel *m_settingsPreview = nullptr;
     size_t count;
     module_t **p_list;
 

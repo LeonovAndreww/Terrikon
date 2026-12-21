@@ -421,6 +421,9 @@ vlc_module_begin ()
                           nullptr )
         change_volatile()
 
+    add_bool("qt-settings-preview", true, N_("Visual previews in settings"),
+             N_("Render settings previews from a sample instead of using the playing media."))
+
     add_bool( "qt-video-autoresize", true, KEEPSIZE_TEXT,
               KEEPSIZE_LONGTEXT )
     add_bool( "qt-name-in-title", true, TITLE_TEXT,
