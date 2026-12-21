@@ -472,9 +472,6 @@ FunctionEnd
 ;;; Start function
 Function .onInit
   Call ParseCommandline
-  ${If} $PerformUpdate == 1
-    SetSilent silent
-  ${EndIf}
 
 @HAVE_WIN64_TRUE@ SetRegView 64
 
@@ -569,6 +566,9 @@ WinOk:
     SetErrorLevel 2
     Abort
   UpdateVariantOK:
+    ; The updater invokes /update without /S. Show any rejection first;
+    ; a valid update still runs without installer pages.
+    SetSilent silent
     StrCpy $INSTDIR "$PreviousInstallDir"
     StrCpy $ReinstallType 1
   ${EndIf}
