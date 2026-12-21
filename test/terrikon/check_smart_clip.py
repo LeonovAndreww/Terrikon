@@ -111,6 +111,7 @@ def verify_case(runner, workspace, source, name, start, end, *, copied_min=0,
                 lossless=False, first_copied=False, tracks=None):
     output, result = export(runner, workspace, source, name, start, end, tracks=tracks)
     assert result["ok"], (name, result)
+    assert not result["note"], (name, "unexpected fallback", result["note"])
     ffmpeg("-threads", "1", "-i", str(output), "-map", "0:v", "-map", "0:a?",
            "-f", "null", "-")
 

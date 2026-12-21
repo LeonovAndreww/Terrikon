@@ -102,7 +102,9 @@ struct CloseInput
 class Input
 {
 public:
-    Input(const QString &path, SmartClipStatus &status, bool allowEmpty = false) : m_status(status)
+    enum class Type { Normal, AllowEmpty, EncodedBoundary };
+
+    Input(const QString &path, SmartClipStatus &status, Type type = Type::Normal) : m_status(status)
     {
         AVFormatContext *format = avformat_alloc_context();
         if (!format)
@@ -115,11 +117,26 @@ public:
         // All inputs here are user-selected local files or private work files.
         // Use an explicit file URL so a colon in the path is never a protocol.
         const QByteArray local = "file:" + avPath(QFileInfo(path).absoluteFilePath());
-        const int result = avformat_open_input(&format, local.constData(), nullptr, nullptr);
+        AVDictionary *options = nullptr;
+        if (type == Type::EncodedBoundary)
+        {
+            // The private encoder MP4 can give its last sample zero
+            // duration. Apply its edit-list offset (needed for B pictures)
+            // but do not discard packets based on that interim duration.
+            const int option = av_dict_set(&options, "advanced_editlist", "0", 0);
+            if (option < 0)
+            {
+                avformat_free_context(format);
+                av_dict_free(&options);
+                check(option, u"Could not configure the boundary reader."_s);
+            }
+        }
+        const int result = avformat_open_input(&format, local.constData(), nullptr, &options);
+        av_dict_free(&options);
         m_format.reset(format);
         // FFmpeg may finish creating a subtitle or audio intermediate without
         // any samples in the interval. Matroska then has no cluster to open.
-        if (allowEmpty && result == AVERROR_EOF)
+        if (type == Type::AllowEmpty && result == AVERROR_EOF)
             return;
         check(result, u"Could not open the clip source or an intermediate file."_s);
         check(avformat_find_stream_info(format, nullptr), u"Could not read the media streams."_s);
@@ -526,7 +543,7 @@ Edge encodeEdge(const SmartClip &clip, Input &input, const Cut &cut,
     args << u"-avoid_negative_ts"_s << u"disabled"_s << path;
     runFfmpeg(clip, args, status, progress, (end - start) * av_q2d(base),
               u"Could not encode a clip boundary. Choose Re-encode if this input is unsupported."_s);
-    Input encoded(path, status);
+    Input encoded(path, status, Input::Type::EncodedBoundary);
     const auto *encodedStream = encoded.video();
     const auto *edge = encodedStream->codecpar;
     AvcConfiguration config;
@@ -793,7 +810,8 @@ public:
     {
         if (selection.indices.empty())
             return;
-        m_input = std::make_unique<Input>(selection.path, status, selection.intermediate);
+        m_input = std::make_unique<Input>(selection.path, status, selection.intermediate
+                ? Input::Type::AllowEmpty : Input::Type::Normal);
         auto *format = m_input->format();
         if (!format)
         {
@@ -1024,7 +1042,7 @@ void muxClip(const SmartClip &clip, Input &input, const Cut &cut, const AvcConfi
         status.progress = 0.65 + 0.33 * double(next - cut.start()) / (cut.end - cut.start());
     };
     const auto writeEdge = [&](const Edge &edge) {
-        Input encoded(edge.path, status);
+        Input encoded(edge.path, status, Input::Type::EncodedBoundary);
         const AVStream *stream = encoded.video();
         for (Tick pts : edge.decodeOrder)
         {
