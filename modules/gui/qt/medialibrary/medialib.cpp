@@ -40,6 +40,7 @@ MediaLib::MediaLib(qt_intf_t *_intf, vlc::playlist::PlaylistController* playlist
     , m_intf( _intf )
     , m_playlistController(playlistController)
     , m_ml( vlc_ml_instance_get( _intf ) )
+    , m_videoFolderCache(std::make_shared<terrikon::VideoFolderCache>())
     , m_event_cb( nullptr, [this](vlc_ml_event_callback_t* cb ) {
         vlc_ml_event_unregister_callback( m_ml, cb );
       })
@@ -229,12 +230,10 @@ void MediaLib::lookUpFolder(const QUrl &url)
         int64_t id = 0;
         QString title;
     };
-    /* compared decoded: the library and Qt encode differently (%27...) */
-    const auto norm = [](const char *mrl) { return QUrl::fromPercentEncoding(terrikon::folderKey(mrl).toUtf8()).toLower(); };
-    const QString key = norm(url.toString(QUrl::FullyEncoded).toUtf8().constData());
+    const QString key = terrikon::folderIdentity(url);
     runOnMLThread<Context>(this,
     //ML thread
-    [key, norm](vlc_medialibrary_t* ml, Context& ctx)
+    [key](vlc_medialibrary_t* ml, Context& ctx)
     {
         const auto look = [&](vlc_ml_folder_list_t *list) {
             ml_unique_ptr<vlc_ml_folder_list_t> owner(list);
@@ -243,7 +242,7 @@ void MediaLib::lookUpFolder(const QUrl &url)
             for (const vlc_ml_folder_t &f : ml_range_iterate<vlc_ml_folder_t>(owner))
             {
                 if (ctx.found || f.b_banned || !f.psz_mrl
-                    || norm(f.psz_mrl) != key)
+                    || key.isEmpty() || terrikon::folderIdentity(QUrl(qfu(f.psz_mrl))) != key)
                     continue;
                 ctx.found = true;
                 ctx.id = f.i_id;
@@ -543,6 +542,25 @@ void MediaLib::unregisterEventListener(vlc_ml_event_callback_t* cb)
 void MediaLib::onMediaLibraryEvent( void* data, const vlc_ml_event_t* event )
 {
     MediaLib* self = static_cast<MediaLib*>( data );
+    switch (event->i_type)
+    {
+        case VLC_ML_EVENT_MEDIA_ADDED:
+        case VLC_ML_EVENT_MEDIA_UPDATED:
+        case VLC_ML_EVENT_MEDIA_DELETED:
+        case VLC_ML_EVENT_FOLDER_ADDED:
+        case VLC_ML_EVENT_FOLDER_UPDATED:
+        case VLC_ML_EVENT_FOLDER_DELETED:
+        case VLC_ML_EVENT_ENTRY_POINT_ADDED:
+        case VLC_ML_EVENT_ENTRY_POINT_REMOVED:
+        case VLC_ML_EVENT_ENTRY_POINT_BANNED:
+        case VLC_ML_EVENT_ENTRY_POINT_UNBANNED:
+        case VLC_ML_EVENT_HISTORY_CHANGED:
+            self->m_videoFolderCache->invalidate();
+            break;
+        default:
+            break;
+    }
+
     switch ( event->i_type )
     {
         case VLC_ML_EVENT_PARSING_PROGRESS_UPDATED:

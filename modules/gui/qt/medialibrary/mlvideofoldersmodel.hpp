@@ -101,6 +101,7 @@ private:
                                                   const vlc_ml_query_params_t* queryParams) const override;
 
         std::unique_ptr<MLItem> loadItemById(vlc_medialibrary_t* ml, MLItemId itemId) const override;
+        const std::shared_ptr<terrikon::VideoFolderCache> m_tree;
     };
     QString m_lastExpanded;
 };

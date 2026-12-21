@@ -161,7 +161,7 @@ static QStringList obsFolders()
         for (const char *key : { "SimpleOutput/FilePath", "AdvOut/RecFilePath" })
         {
             const QString path = QDir::fromNativeSeparators(ini.value(QLatin1String(key)).toString());
-            if (!path.isEmpty() && !out.contains(path, Qt::CaseInsensitive))
+            if (!path.isEmpty() && !out.contains(path, localPathCaseSensitivity))
                 out << path;
         }
     }
@@ -213,18 +213,16 @@ static QVariantList collectSuggestions(const QStringList &have)
     QStringList seen;
     for (const QString &url : have)
     {
-        QString local = QUrl(url).toLocalFile();
+        const QString local = QUrl(url).toLocalFile();
         if (local.isEmpty())
-            local = QUrl::fromPercentEncoding(url.toUtf8()).remove(QStringLiteral("file:///"));
-        local = QDir::cleanPath(QDir::fromNativeSeparators(local));
+            continue;
         const QString canonical = QFileInfo(local).canonicalFilePath();
-        if (!local.isEmpty())
-            seen << (canonical.isEmpty() ? local : canonical);
+        seen << localPathIdentity(canonical.isEmpty() ? local : canonical);
     }
     const auto covered = [&seen](const QString &path) {
         for (const QString &folder : seen)
-            if (path.compare(folder, Qt::CaseInsensitive) == 0
-                || path.startsWith(folder + QLatin1Char('/'), Qt::CaseInsensitive))
+            if (path == folder
+                || path.startsWith(folder.endsWith(QLatin1Char('/')) ? folder : folder + QLatin1Char('/')))
                 return true;
         return false;
     };
@@ -235,9 +233,10 @@ static QVariantList collectSuggestions(const QStringList &have)
         if (path.isEmpty() || !info.isDir())
             continue;
         const QString canonical = info.canonicalFilePath();
-        if (covered(canonical) || offered.contains(canonical, Qt::CaseInsensitive))
+        const QString identity = localPathIdentity(canonical);
+        if (identity.isEmpty() || covered(identity) || offered.contains(identity))
             continue;
-        offered << canonical;
+        offered << identity;
         const int count = countIn(canonical, 2, path == music ? audioPatterns() : videoPatterns());
         if (count == 0)
             continue;

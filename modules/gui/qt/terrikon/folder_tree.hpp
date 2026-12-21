@@ -23,14 +23,123 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QDir>
+#include <QUrl>
 
+#include <cstdint>
 #include <functional>
+#include <memory>
+#include <mutex>
+#include <utility>
 
 #include <vlc_media_library.h>
 
 class QMenu;
 
 namespace terrikon {
+
+inline constexpr auto localPathCaseSensitivity =
+#ifdef _WIN32
+    Qt::CaseInsensitive;
+#else
+    Qt::CaseSensitive;
+#endif
+
+inline QString localPathIdentity(const QString &path)
+{
+    if (path.isEmpty())
+        return {};
+    auto clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    if (localPathCaseSensitivity == Qt::CaseInsensitive)
+        clean = clean.toLower();
+    return clean;
+}
+
+/* Compare local paths, not the spelling of their escapes. For network
+ * URLs keep the path case and encoded separators (e.g. smb A%2FB != A/B). */
+inline QUrl mediaPathIdentity(QUrl url)
+{
+    if (!url.isLocalFile())
+        return url.adjusted(QUrl::NormalizePathSegments);
+    if (url.host().isEmpty())
+        return QUrl::fromLocalFile(localPathIdentity(url.toLocalFile()));
+    url.setPath(localPathIdentity(url.path(QUrl::FullyDecoded)), QUrl::DecodedMode);
+    return url;
+}
+
+inline QString folderIdentity(const QUrl &mrl)
+{
+    auto url = mediaPathIdentity(mrl);
+    if (url.isEmpty() || !url.isValid())
+        return {};
+    auto path = url.path(QUrl::FullyEncoded);
+    if (!path.endsWith(QLatin1Char('/')))
+    {
+        path += QLatin1Char('/');
+        url.setPath(path, QUrl::StrictMode);
+    }
+    return url.toString(QUrl::FullyEncoded);
+}
+
+inline QString parentFolderIdentity(const QUrl &mrl)
+{
+    auto url = mediaPathIdentity(mrl);
+    auto path = url.path(QUrl::FullyEncoded);
+    if (path.endsWith(QLatin1Char('/')))
+        path.chop(1);
+    const auto slash = path.lastIndexOf(QLatin1Char('/'));
+    if (slash < 0)
+        return {};
+    if (url.isLocalFile() && slash == 0
+        && (!url.host().isEmpty() || (path.size() == 3 && path.endsWith(QLatin1Char(':')))))
+        return {}; // a Windows drive or UNC share has no parent
+    url.setPath(path.left(slash + 1), QUrl::StrictMode);
+    return url.toString(QUrl::FullyEncoded);
+}
+
+/* A MediaLib owns one cache; tasks may hold it past a model reset. Do not
+ * publish a build that crossed an invalidation. The library calls in the
+ * build must run outside the mutex (they can deliver more events). */
+template <class Snapshot>
+class FolderSnapshotCache
+{
+public:
+    template <class Build>
+    std::shared_ptr<const Snapshot> get(const Build &build)
+    {
+        for (;;)
+        {
+            uint64_t generation;
+            {
+                std::lock_guard<std::mutex> lock(m_lock);
+                if (m_snapshot)
+                    return m_snapshot;
+                generation = m_generation;
+            }
+            std::shared_ptr<const Snapshot> next(build());
+            std::lock_guard<std::mutex> lock(m_lock);
+            if (m_snapshot)
+                return m_snapshot;
+            if (generation == m_generation)
+                return m_snapshot = std::move(next);
+        }
+    }
+
+    void invalidate()
+    {
+        std::lock_guard<std::mutex> lock(m_lock);
+        ++m_generation;
+        m_snapshot.reset();
+    }
+
+private:
+    std::mutex m_lock;
+    uint64_t m_generation = 0;
+    std::shared_ptr<const Snapshot> m_snapshot;
+};
+
+struct VideoFolderTree;
+class VideoFolderCache : public FolderSnapshotCache<VideoFolderTree> {};
 
 /* Which folders of the media library are shown opened in Videos, in place
  * of the folder itself ("expanded"), by MRL. A folder added to the media

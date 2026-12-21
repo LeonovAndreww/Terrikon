@@ -30,6 +30,7 @@
 #include "player/player_controller.hpp"
 #include "media_folders.hpp"
 #include "explorer_order.hpp"
+#include "folder_tree.hpp"
 #include "media_tools.hpp"
 #include "maininterface/mainctx.hpp"
 
@@ -146,11 +147,6 @@ void TerrikonActions::onItemsReset(vlc_playlist_t *playlist, vlc_playlist_item_t
     onItemsAdded(playlist, 0, items, count, data);
 }
 
-static QString localKey(const QString &mrl)
-{
-    return QDir::cleanPath(QUrl(mrl).toLocalFile()).toLower();
-}
-
 void TerrikonActions::queueFolderOf(const QString &mrl)
 {
     struct Found { QStringList before, after; };
@@ -170,7 +166,7 @@ void TerrikonActions::queueFolderOf(const QString &mrl)
             return found;
         const auto indexOf = [](const QStringList &list, const QString &name) {
             for (int i = 0; i < list.size(); ++i)
-                if (list[i].compare(name, Qt::CaseInsensitive) == 0)
+                if (list[i].compare(name, terrikon::localPathCaseSensitivity) == 0)
                     return i;
             return -1;
         };
@@ -187,6 +183,10 @@ void TerrikonActions::queueFolderOf(const QString &mrl)
         QCollator collator;
         collator.setNumericMode(true);
         collator.setCaseSensitivity(Qt::CaseInsensitive);
+        const auto byName = [&collator](const QString &a, const QString &b) {
+            const int order = collator.compare(a, b);
+            return order < 0 || (order == 0 && a < b);
+        };
         if (indexOf(shown, file.fileName()) >= 0)
         {
             /* the files the window did not list (filtered out, or an answer
@@ -195,11 +195,11 @@ void TerrikonActions::queueFolderOf(const QString &mrl)
             for (const QString &name : names)
                 if (indexOf(shown, name) < 0)
                     rest << name;
-            std::sort(rest.begin(), rest.end(), collator);
+            std::sort(rest.begin(), rest.end(), byName);
             names = shown + rest;
         }
         else
-            std::sort(names.begin(), names.end(), collator);
+            std::sort(names.begin(), names.end(), byName);
         const int at = indexOf(names, file.fileName());
         if (at < 0)
             return found;
@@ -219,7 +219,8 @@ void TerrikonActions::queueFolderOf(const QString &mrl)
         /* still that file alone: nothing else was asked meanwhile */
         input_item_t *media = vlc_playlist_Count(playlist) == 1
             ? vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, 0)) : nullptr;
-        if (media && media->psz_uri && localKey(QString::fromUtf8(media->psz_uri)) == localKey(mrl))
+        if (media && media->psz_uri
+            && terrikon::mediaPathIdentity(QUrl(QString::fromUtf8(media->psz_uri))) == terrikon::mediaPathIdentity(QUrl(mrl)))
         {
             const auto insert = [playlist](size_t index, const QStringList &urls) {
                 std::vector<input_item_t *> items;

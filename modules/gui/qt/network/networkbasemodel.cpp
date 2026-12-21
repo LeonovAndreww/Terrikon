@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
  *****************************************************************************/
 #include "networkbasemodel.hpp"
+#include "terrikon/folder_tree.hpp"
 
 #include <QDir>
 #include <QStandardPaths>
@@ -63,7 +64,7 @@ QString NetworkBaseModel::placeIcon(const QUrl &url)
         return (url.path().isEmpty() || url.path() == QLatin1String("/")) ? icon("laptop") : QString();
     if (!url.isLocalFile())
         return {};
-    const QString path = QDir::cleanPath(url.toLocalFile());
+    const QString path = terrikon::localPathIdentity(url.toLocalFile());
     static const struct { QStandardPaths::StandardLocation where; const char *name; } folders[] = {
         { QStandardPaths::MoviesLocation, "video" },
         { QStandardPaths::DocumentsLocation, "document" },
@@ -72,7 +73,7 @@ QString NetworkBaseModel::placeIcon(const QUrl &url)
         { QStandardPaths::DesktopLocation, "desktop" },
     };
     for (const auto &f : folders)
-        if (path.compare(QDir::cleanPath(QStandardPaths::writableLocation(f.where)), Qt::CaseInsensitive) == 0)
+        if (path == terrikon::localPathIdentity(QStandardPaths::writableLocation(f.where)))
             return icon(f.name);
 #ifdef _WIN32
     /* a drive's root: "C:/" */

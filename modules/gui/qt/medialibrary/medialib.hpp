@@ -33,6 +33,8 @@ class Media;
 
 struct vlc_medialibrary_t;
 
+namespace terrikon { class VideoFolderCache; }
+
 class MediaLib : public QObject, public QMLSingleton<MediaLib>
 {
     Q_OBJECT
@@ -84,6 +86,8 @@ public:
     inline int discoveryPending() const { return m_discoveryPending; }
     inline QString discoveryEntryPoint() const { return m_discoveryEntryPoint; }
     inline int parsingProgress() const { return m_parsingProgress; }
+
+    const std::shared_ptr<terrikon::VideoFolderCache> &videoFolderCache() const { return m_videoFolderCache; }
 
     vlc_ml_event_callback_t* registerEventListener(void (*callback)(void*, const vlc_ml_event_t*), void* data);
     void unregisterEventListener(vlc_ml_event_callback_t*);
@@ -206,6 +210,7 @@ private:
 
     /* Medialibrary */
     vlc_medialibrary_t* m_ml;
+    const std::shared_ptr<terrikon::VideoFolderCache> m_videoFolderCache;
     std::unique_ptr<vlc_ml_event_callback_t, std::function<void(vlc_ml_event_callback_t*)>> m_event_cb;
     ThreadRunner* m_runner = nullptr;
 

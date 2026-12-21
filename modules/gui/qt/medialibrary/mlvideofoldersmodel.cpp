@@ -43,9 +43,7 @@
 #include <QUrl>
 
 #include <algorithm>
-#include <atomic>
 #include <memory>
-#include <mutex>
 
 // NOTE: We multiply by 3 to cover most dpi settings.
 static const int MLVIDEOFOLDERSMODEL_COVER_WIDTH  = 260 * 3; // 16 / 10 ratio
@@ -85,7 +83,11 @@ public:
     Place place;
 };
 
-struct Node
+}
+
+namespace terrikon {
+
+struct VideoFolderNode
 {
     int64_t id = 0;
     QString name, key;
@@ -99,23 +101,22 @@ struct Node
     time_t mtime = 0, lastPlayed = 0;
 };
 
-struct Tree
+struct VideoFolderTree
 {
-    std::vector<Node> nodes;
-    QHash<QString, int> byKey; // lower case
+    std::vector<VideoFolderNode> nodes;
+    QHash<QString, int> byKey; // normalized identity, not the persisted expansion key
     std::vector<int> roots;
     ml_unique_ptr<vlc_ml_media_list_t> media;
     std::vector<int64_t> mediaSize;
     std::vector<time_t> mediaMtime;
 };
 
-static QString parentKeyOf(const QString &key)
-{
-    const int slash = key.lastIndexOf(QLatin1Char('/'), key.size() - 2);
-    if (slash < 0 || key.mid(slash - 1, 2) == QLatin1String(":/") || key.mid(slash - 2, 3) == QLatin1String("://"))
-        return {};
-    return key.left(slash + 1);
 }
+
+namespace {
+
+using Node = terrikon::VideoFolderNode;
+using Tree = terrikon::VideoFolderTree;
 
 static void sumUp(Tree &tree, int i)
 {
@@ -152,7 +153,8 @@ static std::unique_ptr<Tree> buildTree(vlc_medialibrary_t *ml)
         if (f.b_banned || !f.psz_mrl)
             return;
         const QString key = terrikon::folderKey(f.psz_mrl);
-        if (tree->byKey.contains(key.toLower()))
+        const QString identity = terrikon::folderIdentity(QUrl(qfu(f.psz_mrl)));
+        if (identity.isEmpty() || tree->byKey.contains(identity))
             return;
         Node n;
         n.id = f.i_id;
@@ -160,7 +162,7 @@ static std::unique_ptr<Tree> buildTree(vlc_medialibrary_t *ml)
         n.name = qfu(f.psz_name);
         if (n.name.isEmpty())
             n.name = QUrl::fromPercentEncoding(key.section(QLatin1Char('/'), -2, -2).toUtf8());
-        tree->byKey.insert(key.toLower(), int(tree->nodes.size()));
+        tree->byKey.insert(identity, int(tree->nodes.size()));
         tree->nodes.push_back(std::move(n));
     };
     if (folders)
@@ -172,7 +174,7 @@ static std::unique_ptr<Tree> buildTree(vlc_medialibrary_t *ml)
             addFolder(f);
             if (f.psz_mrl)
             {
-                const int i = tree->byKey.value(terrikon::folderKey(f.psz_mrl).toLower(), -1);
+                const int i = tree->byKey.value(terrikon::folderIdentity(QUrl(qfu(f.psz_mrl))), -1);
                 if (i >= 0)
                     tree->nodes[i].entry = true;
             }
@@ -186,9 +188,10 @@ static std::unique_ptr<Tree> buildTree(vlc_medialibrary_t *ml)
             tree->roots.push_back(i);
             continue;
         }
-        for (QString up = parentKeyOf(n.key); !up.isEmpty(); up = parentKeyOf(up))
+        const auto parentOf = terrikon::parentFolderIdentity;
+        for (QString up = parentOf(QUrl(n.key)); !up.isEmpty(); up = parentOf(QUrl(up)))
         {
-            const int p = tree->byKey.value(up.toLower(), -1);
+            const int p = tree->byKey.value(up, -1);
             if (p >= 0)
             {
                 n.parent = p;
@@ -215,8 +218,8 @@ static std::unique_ptr<Tree> buildTree(vlc_medialibrary_t *ml)
             const vlc_ml_file_t &file = m.p_files->p_items[f];
             if (file.i_type != VLC_ML_FILE_TYPE_MAIN || !file.psz_mrl)
                 continue;
-            const QString mrl = qfu(file.psz_mrl);
-            const int node = tree->byKey.value(mrl.left(mrl.lastIndexOf(QLatin1Char('/')) + 1).toLower(), -1);
+            const QString parent = terrikon::parentFolderIdentity(QUrl(qfu(file.psz_mrl)));
+            const int node = tree->byKey.value(parent, -1);
             if (node >= 0)
                 tree->nodes[node].videos.push_back(int(v));
             tree->mediaSize[v] = file.i_size;
@@ -227,33 +230,6 @@ static std::unique_ptr<Tree> buildTree(vlc_medialibrary_t *ml)
 
     for (int r : tree->roots)
         sumUp(*tree, r);
-    return tree;
-}
-
-/* The tree is the same for every page, the count and the lookups, and for
- * every folder model: built once, again after a change in the library */
-static std::mutex s_treeLock;
-static std::shared_ptr<const Tree> s_tree;
-static std::atomic<unsigned> s_treeGeneration{ 0 };
-static unsigned s_treeBuiltFor = ~0u;
-
-static void invalidateTree()
-{
-    ++s_treeGeneration;
-}
-
-static std::shared_ptr<const Tree> cachedTree(vlc_medialibrary_t *ml)
-{
-    const unsigned generation = s_treeGeneration.load();
-    {
-        std::lock_guard<std::mutex> lock(s_treeLock);
-        if (s_tree && s_treeBuiltFor == generation)
-            return s_tree;
-    }
-    std::shared_ptr<const Tree> tree(buildTree(ml));
-    std::lock_guard<std::mutex> lock(s_treeLock);
-    s_tree = tree;
-    s_treeBuiltFor = generation;
     return tree;
 }
 
@@ -529,8 +505,6 @@ static QString dateText(time_t date)
 
 /* explicit */ MLVideoFoldersModel::MLVideoFoldersModel(QObject * parent) : MLVideoModel(parent)
 {
-    /* changes made while no folder model listened are not known */
-    invalidateTree();
     connect(terrikon::FolderExpansion::instance(), &terrikon::FolderExpansion::changed,
             this, &MLVideoFoldersModel::resetRequested);
 }
@@ -726,7 +700,6 @@ void MLVideoFoldersModel::collapseAllItem(const QModelIndex &index)
 
 void MLVideoFoldersModel::onVlcMlEvent(const MLEvent & event) /* override */
 {
-    invalidateTree();
     switch (event.i_type)
     {
         case VLC_ML_EVENT_FOLDER_ADDED:
@@ -735,6 +708,12 @@ void MLVideoFoldersModel::onVlcMlEvent(const MLEvent & event) /* override */
             emit resetRequested();
             return;
         case VLC_ML_EVENT_FOLDER_UPDATED:
+        case VLC_ML_EVENT_ENTRY_POINT_ADDED:
+        case VLC_ML_EVENT_ENTRY_POINT_REMOVED:
+        case VLC_ML_EVENT_ENTRY_POINT_BANNED:
+        case VLC_ML_EVENT_ENTRY_POINT_UNBANNED:
+        case VLC_ML_EVENT_HISTORY_CHANGED:
+            requestResetForAddedMedia();
             return;
         default:
             break;
@@ -747,12 +726,13 @@ void MLVideoFoldersModel::onVlcMlEvent(const MLEvent & event) /* override */
 
 MLVideoFoldersModel::Loader::Loader(const MLVideoFoldersModel &model)
     : MLOp(model)
+    , m_tree(model.ml()->videoFolderCache())
 {
 }
 
 size_t MLVideoFoldersModel::Loader::count(vlc_medialibrary_t * ml, const vlc_ml_query_params_t*) const /* override */
 {
-    const auto tree = cachedTree(ml);
+    const auto tree = m_tree->get([ml] { return buildTree(ml); });
     return shownItems(*tree, m_parent, terrikon::FolderExpansion::instance()->expanded(), QString::fromUtf8(m_searchPattern)).size();
 }
 
@@ -760,7 +740,7 @@ std::vector<std::unique_ptr<MLItem>>
 MLVideoFoldersModel::Loader::load(vlc_medialibrary_t * ml,
                                   const vlc_ml_query_params_t* queryParams) const /* override */
 {
-    const auto tree = cachedTree(ml);
+    const auto tree = m_tree->get([ml] { return buildTree(ml); });
     std::vector<Shown> items = shownItems(*tree, m_parent, terrikon::FolderExpansion::instance()->expanded(), QString::fromUtf8(m_searchPattern));
     sortShown(*tree, items, m_sort, m_sortDesc);
 
@@ -776,7 +756,7 @@ MLVideoFoldersModel::Loader::load(vlc_medialibrary_t * ml,
 std::unique_ptr<MLItem>
 MLVideoFoldersModel::Loader::loadItemById(vlc_medialibrary_t* ml, MLItemId itemId) const
 {
-    const auto tree = cachedTree(ml);
+    const auto tree = m_tree->get([ml] { return buildTree(ml); });
     for (const Shown &s : shownItems(*tree, m_parent, terrikon::FolderExpansion::instance()->expanded(), QString::fromUtf8(m_searchPattern)))
     {
         const int64_t id = s.video ? tree->media->p_items[s.index].i_id : tree->nodes[s.index].id;
