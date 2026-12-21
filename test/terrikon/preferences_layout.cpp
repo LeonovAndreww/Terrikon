@@ -9,7 +9,9 @@
 #include <QFormLayout>
 #include <QScreen>
 #include <QRadioButton>
+#include <QStackedWidget>
 #include <QStyleFactory>
+#include <QToolButton>
 #include <QTest>
 
 #include <cassert>
@@ -57,6 +59,85 @@ void fitDialog(QScreen *primary, QScreen *left)
     const auto maximum = dialog.geometry();
     prefs::fitWindow(dialog, work, true);
     assert(dialog.isMaximized() && dialog.geometry() == maximum);
+}
+
+void exerciseCategoryBar(const QString &assets, bool translated)
+{
+    QWidget simple;
+    auto *layout = new QVBoxLayout(&simple);
+    auto *categoryPanel = new QWidget;
+    auto *categoryLayout = new QVBoxLayout(categoryPanel);
+    categoryLayout->setContentsMargins(1, 1, 1, 1);
+    auto *bar = new QWidget;
+    auto *flow = new prefs::FlowLayout(bar);
+    flow->setSpacing(1);
+    categoryLayout->addWidget(bar);
+    const QStringList icons{QStringLiteral("interface"), QStringLiteral("audio"),
+                            QStringLiteral("video"), QStringLiteral("subtitles"),
+                            QStringLiteral("input"), QStringLiteral("hotkeys"),
+                            QStringLiteral("medialibrary")};
+    const QStringList names = translated
+        ? QStringList{QStringLiteral("Интерфейс"), QStringLiteral("Аудио"),
+                      QStringLiteral("Видео"), QStringLiteral("Субтитры и OSD"),
+                      QStringLiteral("Ввод и кодеки"), QStringLiteral("Горячие клавиши"),
+                      QStringLiteral("Медиатека")}
+        : QStringList{QStringLiteral("Interface"), QStringLiteral("Audio"),
+                      QStringLiteral("Video"), QStringLiteral("Subtitles / OSD"),
+                      QStringLiteral("Input / Codecs"), QStringLiteral("Hotkeys"),
+                      QStringLiteral("Media Library")};
+    QList<QToolButton *> buttons;
+    for (qsizetype i = 0; i < icons.size(); ++i)
+    {
+        auto *button = new QToolButton;
+        button->setText(names[i]);
+        button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        button->setIcon(QIcon(assets + QStringLiteral("/spref_") + icons[i] + QStringLiteral(".svg")));
+        assert(!button->icon().pixmap(QSize(48, 48)).isNull());
+        button->setIconSize(QSize(48, 48));
+        button->setMinimumWidth(40 + button->iconSize().width());
+        button->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Minimum);
+        flow->addWidget(button);
+        buttons.append(button);
+    }
+
+    auto *pages = new QStackedWidget;
+    pages->setContentsMargins(6, 0, 0, 3);
+    auto *page = new QWidget;
+    auto *pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(3, 3, 3, 3);
+    auto *title = new QLabel(translated ? QStringLiteral("Настройки интерфейса")
+                                      : QStringLiteral("Interface Settings"));
+    pageLayout->addWidget(title);
+    auto *divider = new QFrame;
+    divider->setFrameShape(QFrame::HLine);
+    pageLayout->addWidget(divider);
+    auto *view = new QScrollArea;
+    view->setWidgetResizable(true);
+    view->setWidget(new QLabel(QStringLiteral("Short settings page")));
+    pageLayout->addWidget(view, 1);
+    pages->addWidget(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    prefs::layoutSimplePanels(*layout, *categoryPanel, *pages);
+
+    simple.show();
+    for (const auto &size : {QSize(850, 700), QSize(460, 510), QSize(850, 620)})
+    {
+        simple.resize(size);
+        process();
+        int buttonsBottom = 0;
+        for (const auto *button : buttons)
+        {
+            assert(bar->rect().contains(button->geometry()));
+            buttonsBottom = std::max(buttonsBottom, button->mapTo(&simple, QPoint(0, button->height())).y());
+        }
+        const int titleGap = title->mapTo(&simple, QPoint()).y() - buttonsBottom;
+        const int expectedGap = categoryLayout->contentsMargins().bottom()
+                              + layout->spacing() + pages->contentsMargins().top()
+                              + pageLayout->contentsMargins().top();
+        qInfo() << "Category gap" << size << titleGap << "(margins and spacing:" << expectedGap << ')';
+        assert(titleGap == expectedGap);
+        assert((buttons.first()->y() != buttons.last()->y()) == (size.width() < 850));
+    }
 }
 
 void exerciseForm(const QString &assets, const QSize &size, bool translated)
@@ -213,6 +294,8 @@ int main(int argc, char **argv)
     {
         assert(QStyleFactory::keys().contains(style, Qt::CaseInsensitive));
         app.setStyle(style);
+        exerciseCategoryBar(app.arguments()[1], false);
+        exerciseCategoryBar(app.arguments()[1], true);
         exerciseForm(app.arguments()[1], QSize(1024, 690), false);
         exerciseForm(app.arguments()[1], QSize(660, 510), true);
     }

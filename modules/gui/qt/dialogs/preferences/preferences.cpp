@@ -108,7 +108,7 @@ PrefsDialog::PrefsDialog( QWindow *parent, qt_intf_t *_p_intf )
 
     /* Simple view (panel) */
     simple_split_widget = new QWidget();
-    simple_split_widget->setLayout( new QVBoxLayout );
+    auto *simple_layout = new QVBoxLayout( simple_split_widget );
 
     simple_tree_panel = new QWidget;
     simple_tree_panel->setLayout( new QVBoxLayout );
@@ -117,12 +117,11 @@ PrefsDialog::PrefsDialog( QWindow *parent, qt_intf_t *_p_intf )
     for( int i = 0; i < SPrefsMax ; i++ )
         simple_panels[i] = NULL;
 
-    simple_split_widget->layout()->addWidget( simple_tree_panel );
-    simple_split_widget->layout()->addWidget( simple_panels_stack );
+    prefs::layoutSimplePanels( *simple_layout, *simple_tree_panel, *simple_panels_stack );
 
     simple_tree_panel->layout()->setContentsMargins(1, 1, 1, 1);
     simple_panels_stack->setContentsMargins( 6, 0, 0, 3 );
-    simple_split_widget->layout()->setContentsMargins(0, 0, 0, 0);
+    simple_layout->setContentsMargins(0, 0, 0, 0);
 
     stack->insertWidget( SIMPLE, simple_split_widget );
 

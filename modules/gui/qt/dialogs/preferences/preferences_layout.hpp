@@ -110,6 +110,14 @@ private:
     bool m_alignLast = false;
 };
 
+inline void layoutSimplePanels(QVBoxLayout &layout, QWidget &categories, QWidget &pages)
+{
+    layout.addWidget(&categories);
+    // Only the page should grow vertically. The category flow still takes
+    // enough height for however many rows fit at the current width.
+    layout.addWidget(&pages, 1);
+}
+
 inline void layoutFooter(QWidget &footer, QWidget &types, QWidget &actions)
 {
     auto *layout = new FlowLayout(&footer);
