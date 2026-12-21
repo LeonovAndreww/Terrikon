@@ -9,7 +9,7 @@
 
 namespace terrikon
 {
-enum class CompatibilityId { VBoxGL, Win7Raster, RegexpJit, X11Egl, WineDump, Count };
+enum class CompatibilityId { VBoxGL, Win7Raster, Win7NativeChild, RegexpJit, X11Egl, WineDump, Count };
 
 struct CompatibilityRule
 {
@@ -22,6 +22,7 @@ struct CompatibilityRule
 inline constexpr std::array<CompatibilityRule, size_t(CompatibilityId::Count)> compatibilityRules = {{
     {TERRIKON_COMPAT_VBOX_ID, TERRIKON_COMPAT_VBOX_OPT, false, true},
     {TERRIKON_COMPAT_RASTER_ID, TERRIKON_COMPAT_RASTER_OPT, true, true},
+    {TERRIKON_COMPAT_CHILD_ID, TERRIKON_COMPAT_CHILD_OPT, true, true},
     {TERRIKON_COMPAT_JIT_ID, TERRIKON_COMPAT_JIT_OPT, true, false},
     {TERRIKON_COMPAT_EGL_ID, TERRIKON_COMPAT_EGL_OPT, true, true},
     {TERRIKON_COMPAT_WINE_DUMP_ID, TERRIKON_COMPAT_WINE_DUMP_OPT, true, false},

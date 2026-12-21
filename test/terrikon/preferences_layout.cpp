@@ -178,17 +178,21 @@ void exerciseForm(const QString &assets, const QSize &size, bool translated)
     const QStringList names = translated
         ? QStringList{QStringLiteral("Видеовывод GDI"),
                       QStringLiteral("Программная отрисовка интерфейса"),
-                      QStringLiteral("Регулярные выражения без JIT")}
+                      QStringLiteral("Регулярные выражения без JIT"),
+                      QStringLiteral("Встроенное видео без композиции рабочего стола")}
         : QStringList{QStringLiteral("GDI video output"),
                       QStringLiteral("Software interface rendering"),
-                      QStringLiteral("Regular expressions without JIT")};
+                      QStringLiteral("Regular expressions without JIT"),
+                      QStringLiteral("Embedded video without desktop composition")};
     const QStringList reasons = translated
         ? QStringList{QStringLiteral("Драйвер OpenGL VirtualBox может вызвать сбой в Windows 7."),
                       QStringLiteral("В Windows 7 без композиции рабочего стола аппаратная отрисовка интерфейса может скрыть видео или элементы управления."),
-                      QStringLiteral("JIT для регулярных выражений в Qt с MinGW может вызвать сбой при завершении рабочего потока.")}
+                      QStringLiteral("JIT для регулярных выражений в Qt с MinGW может вызвать сбой при завершении рабочего потока."),
+                      QStringLiteral("Без композиции рабочего стола видео в главном окне выводится на отдельную поверхность. «Картинка в картинке» внутри медиатеки и наложения поверх видео недоступны; кнопки управления остаются за пределами изображения. Компактное окно плеера доступно. Если отключить этот режим, видео может открыться в отдельном окне. После включения композиции перезапустите плеер, чтобы вернуть обычное встраивание.")}
         : QStringList{QStringLiteral("The VirtualBox OpenGL driver can crash on Windows 7."),
                       QStringLiteral("On Windows 7 with desktop composition off, a GPU-rendered interface can hide video or controls."),
-                      QStringLiteral("Qt's MinGW regular-expression JIT can crash when a worker thread exits.")};
+                      QStringLiteral("Qt's MinGW regular-expression JIT can crash when a worker thread exits."),
+                      QStringLiteral("With desktop composition off, the main window uses a native video surface. In-library picture-in-picture and overlays over the video are unavailable; playback controls stay outside the picture. The compact player window is still available. Turning this off may open video in a separate window. After enabling desktop composition, restart to restore normal embedding.")};
     const QString activeStatus = translated ? QStringLiteral("Выбрано автоматически для этого сеанса.")
                                             : QStringLiteral("Chosen automatically for this session.");
     const QString inactiveStatus = translated ? QStringLiteral("Сейчас не применяется.")
@@ -218,7 +222,7 @@ void exerciseForm(const QString &assets, const QSize &size, bool translated)
         {
             QString status = (active ? activeStatus : inactiveStatus) +
                              QLatin1Char(' ') + (i == 0 ? reopen : restart);
-            if (i != 1 && !choices[i]->currentData().toBool())
+            if ((i == 0 || i == 2) && !choices[i]->currentData().toBool())
                 status += QLatin1Char(' ') + warning;
             descriptions[i]->setText(names[i] + QLatin1Char('\n') + reasons[i] + QLatin1Char('\n') + status);
         }

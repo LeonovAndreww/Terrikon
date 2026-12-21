@@ -634,6 +634,7 @@ QString MainCtx::compatibilityName(terrikon::CompatibilityId id)
     {
         case Id::VBoxGL: return qtr("GDI video output");
         case Id::Win7Raster: return qtr("Software interface rendering");
+        case Id::Win7NativeChild: return qtr("Embedded video without desktop composition");
         case Id::RegexpJit: return qtr("Regular expressions without JIT");
         case Id::X11Egl: return qtr("EGL interface rendering on X11");
         case Id::WineDump: return qtr("Automatic hang dumps disabled under Wine");
@@ -651,6 +652,12 @@ QString MainCtx::compatibilityReason(terrikon::CompatibilityId id)
             return qtr("The VirtualBox OpenGL driver can crash on Windows 7.");
         case Id::Win7Raster:
             return qtr("On Windows 7 with desktop composition off, a GPU-rendered interface can hide video or controls.");
+        case Id::Win7NativeChild:
+            return qtr("With desktop composition off, the main window uses a native video surface. "
+                       "In-library picture-in-picture and overlays over the video are unavailable; "
+                       "playback controls stay outside the picture. The compact player window is "
+                       "still available. Turning this off may open video in a separate window. "
+                       "After enabling desktop composition, restart to restore normal embedding.");
         case Id::RegexpJit:
             return qtr("Qt's MinGW regular-expression JIT can crash when a worker thread exits.");
         case Id::X11Egl:
@@ -671,7 +678,8 @@ bool MainCtx::compatibilitySupportedHere(terrikon::CompatibilityId id)
         case Id::WineDump:
             return GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
         case Id::VBoxGL:
-        case Id::Win7Raster: {
+        case Id::Win7Raster:
+        case Id::Win7NativeChild: {
             auto os = QOperatingSystemVersion::current();
             return os.majorVersion() == 6 && os.minorVersion() == 1;
         }

@@ -79,7 +79,7 @@ bool CompositorWin7::init()
             return false;
     }
 
-    m_allowChildVideo = var_InheritBool(m_intf, "qt-win7-child-video");
+    m_allowChildVideo = var_InheritBool(m_intf, TERRIKON_COMPAT_CHILD_OPT);
     return true;
 }
 
@@ -201,6 +201,8 @@ void CompositorWin7::unloadGUI()
         m_stable->hide();
     }
     m_qmlView->hide();
+    if (m_mainCtx)
+        m_mainCtx->setCompatibilityActive(terrikon::CompatibilityId::Win7NativeChild, false);
     if (m_detachedView)
     {
         m_detachedView->removeEventFilter(this);
@@ -409,6 +411,7 @@ void CompositorWin7::updateComposition()
     if (!native && !detached)
         commitSurface();
     updateVideoVisibility();
+    m_mainCtx->setCompatibilityActive(terrikon::CompatibilityId::Win7NativeChild, native);
 }
 
 void CompositorWin7::updateVideoVisibility()

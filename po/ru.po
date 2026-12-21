@@ -45000,6 +45000,12 @@ msgstr "Отрисовка интерфейса через EGL в X11"
 msgid "Automatic hang dumps disabled under Wine"
 msgstr "Отключено автоматическое создание дампов зависаний в Wine"
 
+msgid "Embedded video without desktop composition"
+msgstr "Встроенное видео без композиции рабочего стола"
+
+msgid "With desktop composition off, the main window uses a native video surface. In-library picture-in-picture and overlays over the video are unavailable; playback controls stay outside the picture. The compact player window is still available. Turning this off may open video in a separate window. After enabling desktop composition, restart to restore normal embedding."
+msgstr "Без композиции рабочего стола видео в главном окне выводится на отдельную поверхность. «Картинка в картинке» внутри медиатеки и наложения поверх видео недоступны; кнопки управления остаются за пределами изображения. Компактное окно плеера доступно. Если отключить этот режим, видео может открыться в отдельном окне. После включения композиции перезапустите плеер, чтобы вернуть обычное встраивание."
+
 msgid "The VirtualBox OpenGL driver can crash on Windows 7."
 msgstr "Драйвер OpenGL VirtualBox может вызвать сбой в Windows 7."
 

@@ -19,6 +19,7 @@ from PySide6.QtTest import QTest
 JIT = "mingw-qt-regexp-no-jit"
 GDI = "win7-vboxgl-gdi"
 RASTER = "win7-no-dwm-qt-raster"
+CHILD = "win7-native-video-child"
 WINE = "wine-no-hang-dump"
 X11 = "x11-qt-egl-overlay"
 
@@ -230,10 +231,10 @@ def run_native(fixture, output=None):
 
     root.setProperty("activeKeys", [GDI, JIT])
     QTest.qWait(70)
-    root.setProperty("activeKeys", [GDI, JIT, RASTER])
+    root.setProperty("activeKeys", [GDI, JIT, RASTER, CHILD])
     wait_for(lambda: len(clock.frames) == 1 and player.hasActiveFocus())
     assert not clock.shown
-    check_message(strip, 2)
+    check_message(strip, 3)
     check_pixels(view, strip)
 
     clock.hold = False
@@ -241,18 +242,18 @@ def run_native(fixture, output=None):
     first = clock.frames[0]
     QTest.qWait(40)
     check_pixels(view, strip, output)
-    assert clock.shown[0][:2] == ((GDI, RASTER), first)
+    assert clock.shown[0][:2] == ((GDI, RASTER, CHILD), first)
     # A late rule neither edits the visible snapshot nor consumes a new ID.
     root.setProperty("activeKeys", [RASTER, X11, WINE])
     QTest.qWait(70)
-    check_message(strip, 2)
+    check_message(strip, 3)
     assert player.height() == strip.y() and player.hasActiveFocus()
     QTest.keyClick(view, Qt.Key.Key_Space)
     QTest.mouseClick(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(40, 72))
     assert root.property("keyPresses") == 1 and root.property("clicks") == 1
 
     wait_for(lambda: len(clock.shown) == 2, 10200)
-    assert_elapsed(clock, 0, (GDI, RASTER), 8500)
+    assert_elapsed(clock, 0, (GDI, RASTER, CHILD), 8500)
     assert clock.shown[1][0] == (X11,)
     check_message(strip, 1)
     clock.expired.emit(first)
