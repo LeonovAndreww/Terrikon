@@ -53,10 +53,19 @@ between test and release if the source or bundled dependencies changed.
   generated setup; do not relabel a finished package.
 - Publish x64 setup assets as `Terrikon-<version>-win64-normal-setup.exe`
   and `Terrikon-<version>-win64-legacy-setup.exe`. List exact names in
-  `SHA256SUMS.txt` and sign the installers as usual. Do not publish the
-  old unsuffixed setup name: old updaters cannot distinguish profiles.
-  Migrate an unmarked install by opening its matching setup manually.
-  Verify silent updates of either installed profile reject the other.
+  `SHA256SUMS.txt` and sign the installers as usual. Name the portable
+  ZIPs `Terrikon-<version>-win64-normal-portable.zip` and
+  `Terrikon-<version>-win64-legacy-portable.zip`.
+- For the first release with variants only, also publish the unsuffixed
+  `Terrikon-<version>-win64-setup.exe` as a byte-for-byte copy of the
+  **signed normal** setup and put the same digest under both exact names in
+  `SHA256SUMS.txt`. This lets the official unmarked .1–.7 x64 setups
+  migrate on Windows 10 or newer. Old clients on Windows 7/8/8.1 may
+  still offer this alias, but it rejects those systems before updating.
+  They must open the legacy setup manually. Do not keep publishing the
+  alias after the transition. An unmarked install that misses the
+  transition can use its matching setup manually. Always verify silent
+  updates of either stamped profile reject the other.
 - Inspect the import tables of **every EXE and DLL in the finished package**
   with the target `objdump -p`. Compare them with a clean Win7 SP1 snapshot,
   accounting for API-set aliases, forwarded exports and bundled runtime DLLs.

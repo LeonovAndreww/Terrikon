@@ -31,6 +31,7 @@
 !define MEMENTO_REGISTRY_KEY "${PRODUCT_UNINST_KEY}"
 
 @HAVE_WIN64_TRUE@ !define VLC_64BIT_INSTALLER
+@HAVE_WIN64_TRUE@ @HAVE_ARM64_FALSE@ !define TERRIKON_X64_INSTALLER
 
 ManifestDPIAware true
 Unicode true
@@ -537,8 +538,33 @@ WinOk:
       SetErrorLevel 2
       Abort
     ${EndIf}
+    ClearErrors
     ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" "PackageVariant"
-    StrCmpS $0 "${PACKAGE_VARIANT}" UpdateVariantOK
+    IfErrors UpdateVariantUnreadable
+    StrCmpS $0 "${PACKAGE_VARIANT}" UpdateVariantOK UpdateVariantMismatch
+
+  UpdateVariantUnreadable:
+!if "${PACKAGE_VARIANT}" == "normal"
+!ifdef TERRIKON_X64_INSTALLER
+    ; Released .1-.7 x64 setups were normal and did not stamp the variant.
+    ; The Windows 10 gate above has already run. Only an absent value is
+    ; eligible; a read error, empty stamp or wrong type is not.
+    IfFileExists "$PreviousInstallDir\terrikon.exe" 0 UpdateVariantMismatch
+    IfFileExists "$PreviousInstallDir\uninstall.exe" 0 UpdateVariantMismatch
+    ; 0x00010000 = RRF_SUBKEY_WOW6464KEY, matching SetRegView 64.
+    StrCpy $1 -1
+    System::Call 'advapi32::RegGetValueW(p 0x80000002, w "${PRODUCT_DIR_REGKEY}", w "PackageVariant", i 0x00010000, p 0, p 0, *i 0) i .r1'
+    StrCmp $1 "2" 0 UpdateVariantMismatch ; ERROR_FILE_NOT_FOUND
+    StrCmpS $PreviousVersion "4.0.0-terrikon.1" UpdateVariantOK
+    StrCmpS $PreviousVersion "4.0.0-terrikon.2" UpdateVariantOK
+    StrCmpS $PreviousVersion "4.0.0-terrikon.3" UpdateVariantOK
+    StrCmpS $PreviousVersion "4.0.0-terrikon.4" UpdateVariantOK
+    StrCmpS $PreviousVersion "4.0.0-terrikon.5" UpdateVariantOK
+    StrCmpS $PreviousVersion "4.0.0-terrikon.6" UpdateVariantOK
+    StrCmpS $PreviousVersion "4.0.0-terrikon.7" UpdateVariantOK
+!endif
+!endif
+  UpdateVariantMismatch:
     MessageBox MB_OK|MB_ICONSTOP "$(MessageBox_UpdateVariantMismatch)" /SD IDOK
     SetErrorLevel 2
     Abort

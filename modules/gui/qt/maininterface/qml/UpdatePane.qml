@@ -185,7 +185,7 @@ T.Pane {
                 visible: UpdateModel.updateStatus === UpdateModel.NeedUpdate && UpdateModel.canDownload
 
                 iconTxt: VLCIcons.ic_fluent_arrow_download_24_regular
-                text: UpdateModel.canInstall ? qsTr("Update") : qsTr("Download")
+                text: UpdateModel.canInstall ? qsTr("Update") : qsTr("Release page")
                 showText: !rowLayout.collapseText
 
                 Binding on focus {
@@ -195,12 +195,7 @@ T.Pane {
                 }
 
                 onClicked: {
-                    UpdateModel.download()
-
-                    // The pane shows the download; a release page opened
-                    // outside Windows needs nothing more from it.
-                    if (UpdateModel.updateStatus === UpdateModel.NeedUpdate &&
-                            UpdateModel.error.length === 0)
+                    if (UpdateModel.download() && UpdateModel.updateStatus === UpdateModel.NeedUpdate)
                         root.dismissRequested()
                 }
 
