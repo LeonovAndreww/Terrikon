@@ -415,6 +415,7 @@ qt_plugin_sources = files(
     'medialibrary/mlrecentmediamodel.cpp',
     'medialibrary/mlrecentmediamodel.hpp',
     'medialibrary/mlrecentvideomodel.cpp',
+    'medialibrary/recent_video_cache.hpp',
     'medialibrary/mlrecentvideomodel.hpp',
     'medialibrary/mlurlmodel.cpp',
     'medialibrary/mlurlmodel.hpp',

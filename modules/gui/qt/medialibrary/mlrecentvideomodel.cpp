@@ -19,7 +19,12 @@
 #include "mlrecentvideomodel.hpp"
 #include "mlhelper.hpp"
 
-#include <QUrl>
+#include "recent_video_cache.hpp"
+
+#ifdef _WIN32
+# include <windows.h>
+# include <shlobj.h>
+#endif
 
 // Ctor / dtor
 
@@ -52,46 +57,78 @@ void MLRecentVideoModel::onVlcMlEvent(const MLEvent & event) /* override */
 
 // Loader
 
-/* Terrikon: a video opened from a phone or from an archive is played from
- * a copy Windows makes in a temporary folder; going on with it later makes
- * no sense, and its folder is not one to show. Such copies stay out. */
-static bool isTemporaryCopy(const vlc_ml_media_t &media)
+/* Windows shell copies opened from a phone or archive cannot reliably be
+ * resumed later. Use actual Windows folders, not fragments of arbitrary URLs. */
+static const QStringList &temporaryCopyRoots()
 {
-    if (media.p_files == nullptr)
+    static const QStringList roots = [] {
+        QStringList result;
+#ifdef _WIN32
+        result << QDir::tempPath();
+        wchar_t path[MAX_PATH + 1];
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_INTERNET_CACHE | CSIDL_FLAG_DONT_VERIFY,
+                                      nullptr, SHGFP_TYPE_CURRENT, path)))
+            result << QString::fromWCharArray(path);
+        const UINT length = GetSystemWindowsDirectoryW(path, ARRAYSIZE(path));
+        if (length && length < ARRAYSIZE(path))
+            result << QDir(QString::fromWCharArray(path, length)).filePath(QStringLiteral("Temp"));
+#endif
+        return result;
+    }();
+    return roots;
+}
+
+static bool isTemporaryCopy(const vlc_ml_media_t &media, const QStringList &roots)
+{
+    if (roots.isEmpty() || media.p_files == nullptr)
         return false;
+    bool temporary = false;
     for (size_t i = 0; i < media.p_files->i_nb_items; ++i)
     {
         const vlc_ml_file_t &file = media.p_files->p_items[i];
         if (file.i_type != VLC_ML_FILE_TYPE_MAIN || file.psz_mrl == nullptr)
             continue;
-        const QString mrl = QUrl::fromPercentEncoding(QByteArray(file.psz_mrl)).toLower();
-        return mrl.contains(QLatin1String("/appdata/local/microsoft/windows/inetcache/"))
-            || mrl.contains(QLatin1String("/appdata/local/temp/"))
-            || mrl.contains(QLatin1String("/windows/temp/"));
+        if (!terrikon::isEphemeralVideo(QUrl::fromEncoded(file.psz_mrl), roots))
+            return false;
+        temporary = true;
     }
-    return false;
+    return temporary;
 }
 
-/* The history without the temporary copies; offset and count apply after */
+/* The history without temporary copies; offset and count apply after filtering. */
 static std::vector<std::unique_ptr<MLItem>>
 listKept(vlc_medialibrary_t *ml, const vlc_ml_query_params_t *queryParams, size_t *total)
 {
+    const auto &roots = temporaryCopyRoots();
+    if (total && roots.isEmpty())
+    {
+        *total = vlc_ml_count_video_history(ml, queryParams);
+        return {};
+    }
+
     vlc_ml_query_params_t all = queryParams ? *queryParams : vlc_ml_query_params_create();
-    all.i_offset = 0;
-    all.i_nbResults = 0;
+    if (!roots.isEmpty())
+    {
+        all.i_offset = 0;
+        all.i_nbResults = 0;
+    }
     ml_unique_ptr<vlc_ml_media_list_t> media_list { vlc_ml_list_video_history(ml, &all) };
 
     std::vector<std::unique_ptr<MLItem>> res;
     size_t kept = 0;
-    const size_t offset = queryParams ? queryParams->i_offset : 0;
+    const size_t offset = roots.isEmpty() || !queryParams ? 0 : queryParams->i_offset;
     const size_t limit = (queryParams && queryParams->i_nbResults) ? queryParams->i_nbResults : SIZE_MAX;
     if (media_list)
         for (const vlc_ml_media_t &media : ml_range_iterate<vlc_ml_media_t>(media_list))
         {
-            if (isTemporaryCopy(media))
+            if (isTemporaryCopy(media, roots))
                 continue;
-            if (kept >= offset && res.size() < limit && !total)
+            if (!total && kept >= offset)
+            {
                 res.emplace_back(std::make_unique<MLVideo>(&media));
+                if (res.size() == limit)
+                    break;
+            }
             kept++;
         }
     if (total)
@@ -117,7 +154,7 @@ MLRecentVideoModel::Loader::loadItemById(vlc_medialibrary_t* ml, MLItemId itemId
 {
     assert(itemId.type == VLC_ML_PARENT_UNKNOWN);
     ml_unique_ptr<vlc_ml_media_t> media(vlc_ml_get_media(ml, itemId.id));
-    if (!media)
+    if (!media || isTemporaryCopy(*media, temporaryCopyRoots()))
         return nullptr;
     return std::make_unique<MLVideo>(media.get());
 }
