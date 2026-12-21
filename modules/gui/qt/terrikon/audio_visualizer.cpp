@@ -23,6 +23,7 @@
 
 #include "audio_visualizer.hpp"
 #include "diagnostics.hpp"
+#include "audio_bars_geometry.hpp"
 #include <QGuiApplication>
 #include <QScreen>
 #include "player/player_controller.hpp"
@@ -1020,23 +1021,20 @@ QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     }
     case Visualizer::Bars:
     {
-        const qreal margin = 3; // to the edges, as the others
-        const qreal slot = (w - 2 * margin) / bands;
-        const qreal hw = std::max(.8, slot * .32);
-        const qreal top = m_fill ? h - 12 : h * .24;
-        const qreal base = h - 2;
+        const AudioBarsGeometry geometry(w, h, bands, m_fill);
+        const qreal hw = geometry.halfWidth();
         for (int b = 0; b < bands; b++)
         {
-            const qreal x = margin + (b + .5) * slot;
+            const qreal x = geometry.x(b);
             const float v = m_bands[b];
-            const qreal y = base - 2 - v * top;
+            const qreal y = geometry.tip(v);
             const qreal t = along(qreal(b) / (bands - 1), v);
             const QColor k1 = tint(t), k2 = paleTint(t);
-            mesh.bar(QPointF(x, base), QPointF(x, y), hw,
+            mesh.bar(QPointF(x, geometry.base()), QPointF(x, y), hw,
                      mix(k1, k1, 0, .4), mix(k1, k2, v, .75));
             if (!extras)
                 continue;
-            const qreal py = base - 6 - m_peaks[b] * top;
+            const qreal py = geometry.peak(m_peaks[b]);
             mesh.bar(QPointF(x, py), QPointF(x, py - 1.5), hw,
                      mix(k2, k2, 0, .8), mix(k2, k2, 0, .8));
         }

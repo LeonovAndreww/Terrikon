@@ -8,6 +8,7 @@
 #include <vlc_variables.h>
 
 #include "terrikon/settings_preview.hpp"
+#include "terrikon/audio_bars_geometry.hpp"
 
 #include <QElapsedTimer>
 #include <QGuiApplication>
@@ -109,12 +110,39 @@ static void verifyIllustrations()
     assert(model.result().after.pixelColor(0, 0) == QColor("#242424"));
     assert(QGuiApplication::palette() == appPalette);
 
+    // The same layout formula as the realtime Bars path, with no tap.
+    for (const bool fill : {false, true})
+    {
+        const AudioBarsGeometry bars(384, 216, 64, fill);
+        const qreal slot = (384 - 6.) / 64;
+        const qreal top = fill ? 216 - 12 : 216 * .24;
+        assert(bars.x(19) == 3 + (19 + .5) * slot);
+        assert(bars.halfWidth() == std::max(.8, slot * .32));
+        assert(bars.tip(.5f) == 214 - 2 - .5f * top);
+        assert(bars.peak(.7f) == 214 - 6 - .7f * top);
+    }
+    AudioBarsSettingsPreview audio;
+    audio.low = QColor("#25a9dc");
+    audio.high = QColor("#97dc25");
+    auto noBars = audio;
+    noBars.enabled = false;
+    model.request(noBars, audio);
+    ready(model);
+    const auto spectrum = model.result();
+    assert(spectrum.fidelity == SettingsPreviewResult::Fidelity::Illustrative);
+    assert(spectrum.before == caption.before && spectrum.after != spectrum.before);
+    auto noPeaks = audio;
+    noPeaks.showPeaks = false;
+    model.request(noPeaks, audio);
+    ready(model);
+    assert(model.result().before != spectrum.after && model.result().after == spectrum.after);
+
     // Terms such as subtitle style are not static aliases for filter output:
     // each illustration can be disabled and does not require a VLC instance.
     model.setEnabled(false);
     model.request(hidden, subtitle);
     assert(model.result().after.isNull() && !model.busy());
-    qInfo("Settings preview: standalone subtitle, OSD and theme/scale samples passed");
+    qInfo("Settings preview: standalone subtitle, OSD, theme/scale and Bars samples passed");
 }
 
 int main(int argc, char **argv)

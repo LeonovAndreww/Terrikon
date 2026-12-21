@@ -477,6 +477,7 @@ qt_plugin_sources = files(
     'player/input_models.cpp',
     'player/delay_estimator.cpp',
     'player/input_models.hpp',
+    'terrikon/audio_bars_geometry.hpp',
     'terrikon/audio_visualizer.cpp',
     'terrikon/cover_palette.hpp',
     'terrikon/audio_visualizer.hpp',

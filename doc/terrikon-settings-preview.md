@@ -55,6 +55,7 @@ from a player, and it neither previews nor applies a preference implicitly.
 | Plain-text subtitles | `spu`, `sub-text-scale`, `sub-margin`, `freetype-font`, `freetype-color`, `freetype-outline-thickness`, `freetype-outline-color`/`-opacity`, `freetype-background-color`/`-opacity`, `freetype-shadow-color`/`-opacity` | A single cue with approximate size, position, stroke, shadow and box. Treat subtitle pixel measurements as an example, not FreeType/ASS output. `freetype-rel-fontsize` is obsolete upstream, not another scale control. |
 | OSD media title | `osd`, `video-title-show`, `video-title-position`, zero vs positive `video-title-timeout` | A sample title at the requested anchor. Use `OsdSettingsPreview::alignmentFromVlc()` rather than casting the bit flags. Duration, transitions and other OSD widgets are not simulated. |
 | Interface colours and scale | `MainWindow/color-scheme-index`, `qt-accent-color`, saved `MainWindow/interface-scale` (or explicit startup `qt-interface-scale`) | A toolbar, a sample video and two controls at the draft scale. The caller supplies a resolved draft palette; no system theme changes, real widgets or OS/DPI predictions. |
+| Terrikon audio **Bars**, not audio output | Off/Bars in `Terrikon/visualizer-style` or `Terrikon/visualizer-style-video`; peak markers through `Visualizer/echoes`; explicit resolved colours | A still with the actual Bars layout on synthetic bands. No audio is opened; gradient, cover-derived colours and live motion are not simulated. |
 
 ## Not implemented here
 
@@ -72,10 +73,9 @@ from a player, and it neither previews nor applies a preference implicitly.
   thread. The current live draft path in Preferences is unchanged;
   selecting it is not the new isolated API.
 - Audio device, volume, equalizer and VLC `audio-visual` modules. A frame
-  cannot demonstrate sound. Terrikon's own `Terrikon/visualizer-style`
-  and `Terrikon/visualizer-style-video` use the live audio tap and scene-graph mesh. They stay unsupported
-  until a shared renderer can accept synthetic PCM/bands without opening
-  playback; there is no still image pretending to be a real visualizer.
+  cannot demonstrate sound. Terrikon's Ring, Wave, Hills, Mirror and Line
+  are not previewed; only Bars has shared sample geometry. The real Bars
+  scene-graph renderer still takes its bands from the existing audio tap.
 - Network, history, updates, shortcuts, launch/account/device availability,
   and other preferences without a useful visual effect on a sample frame.
 

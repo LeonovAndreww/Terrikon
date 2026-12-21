@@ -5,13 +5,17 @@
 #endif
 
 #include "settings_preview.hpp"
+#include "audio_bars_geometry.hpp"
 
 #include <vlc_common.h>
 #include <vlc_filter.h>
 #include <vlc_picture.h>
 
+#include "../../../audio_filter/terrikon_tap.h"
+
 #include <QByteArray>
 #include <QFontMetricsF>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRunnable>
@@ -343,6 +347,44 @@ QImage paintInterface(const QImage &sample, const InterfaceSettingsPreview &valu
     return image;
 }
 
+QImage paintBars(QImage image, const AudioBarsSettingsPreview &value)
+{
+    if (!value.enabled)
+        return image;
+
+    constexpr std::array<unsigned, 16> envelope {{
+        61, 82, 73, 51, 43, 68, 80, 44, 29, 57, 35, 25, 42, 30, 22, 12
+    }};
+    constexpr int bands = TERRIKON_TAP_BANDS;
+    const AudioBarsGeometry geometry(image.width(), image.height(), bands, value.fill);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const auto withOpacity = [](QColor color, float opacity) {
+        color.setAlphaF(color.alphaF() * opacity);
+        return color;
+    };
+    const qreal hw = geometry.halfWidth();
+    for (int band = 0; band < bands; ++band)
+    {
+        const float level = float(envelope[size_t(band) * envelope.size() / bands]) / 100.f;
+        const qreal x = geometry.x(band);
+        const qreal bottom = geometry.base();
+        const qreal tip = geometry.tip(level);
+        QLinearGradient fill(x, bottom, x, tip);
+        fill.setColorAt(0, withOpacity(value.low, .4f));
+        fill.setColorAt(1, withOpacity(value.high, .75f));
+        painter.fillRect(QRectF(x - hw, tip, 2 * hw, bottom - tip), fill);
+        if (value.showPeaks)
+        {
+            const auto peak = geometry.peak(std::min(1.f, level + .12f));
+            painter.fillRect(QRectF(x - hw * .8, peak - 1.5, 2 * hw * .8, 1.5),
+                             withOpacity(value.high, .8f));
+        }
+    }
+    painter.end();
+    return image;
+}
+
 }
 
 SettingsPreviewModel::SettingsPreviewModel(vlc_object_t *parentObject, bool enabled, QObject *parent)
@@ -417,6 +459,13 @@ void SettingsPreviewModel::request(const InterfaceSettingsPreview &before, const
 {
     enqueue([before, after](const std::atomic_bool &cancel) {
         return illustrate(before, after, cancel, paintInterface);
+    });
+}
+
+void SettingsPreviewModel::request(const AudioBarsSettingsPreview &before, const AudioBarsSettingsPreview &after)
+{
+    enqueue([before, after](const std::atomic_bool &cancel) {
+        return illustrate(before, after, cancel, paintBars);
     });
 }
 

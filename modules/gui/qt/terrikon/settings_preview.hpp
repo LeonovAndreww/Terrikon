@@ -60,6 +60,17 @@ struct InterfaceSettingsPreview
     QString label;
 };
 
+// Only Off and Bars are previewable. The envelope is synthetic and does
+// not model the live source, FFT, cover palette or gradient modes.
+struct AudioBarsSettingsPreview
+{
+    bool enabled = true;
+    bool showPeaks = true;
+    bool fill = true;
+    QColor low{Qt::white};
+    QColor high{Qt::white};
+};
+
 struct SettingsPreviewResult
 {
     enum class Fidelity { None, VlcCpuFilter, Illustrative };
@@ -92,6 +103,7 @@ public:
     void request(const SubtitleSettingsPreview &before, const SubtitleSettingsPreview &after);
     void request(const OsdSettingsPreview &before, const OsdSettingsPreview &after);
     void request(const InterfaceSettingsPreview &before, const InterfaceSettingsPreview &after);
+    void request(const AudioBarsSettingsPreview &before, const AudioBarsSettingsPreview &after);
     void cancel();
 
 signals:
