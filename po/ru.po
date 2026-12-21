@@ -44979,6 +44979,12 @@ msgstr "Изменения вступят в силу при повторном 
 msgid "Compatibility adjustments applied: %1"
 msgstr "Применены меры совместимости: %1"
 
+msgid "Visual previews in settings"
+msgstr "Визуальный предпросмотр в настройках"
+
+msgid "Render settings previews from a sample instead of using the playing media."
+msgstr "Готовить предпросмотр настроек на тестовом кадре, не используя воспроизводимое медиа."
+
 msgid "GDI video output"
 msgstr "Видеовывод GDI"
 

@@ -42,3 +42,43 @@ Run `test/terrikon/check_settings_preview.sh /path/to/meson-build` with Qt
 development tools and the listed filters. It checks
 the real filters, a software Qt Quick window, the missing-module case,
 disable/cancel and latest-request delivery without the full Qt VLC UI.
+
+## Illustrations using the same sample frame
+
+These pairs use Qt's image painter and are explicitly marked
+`Fidelity::Illustrative`. A caller supplies translated sample text and
+resolved draft values. The model does not read the live palette or fonts
+from a player, and it neither previews nor applies a preference implicitly.
+
+| Area | Preference inputs | What the sample shows |
+| --- | --- | --- |
+| Plain-text subtitles | `spu`, `sub-text-scale`, `sub-margin`, `freetype-font`, `freetype-color`, `freetype-outline-thickness`, `freetype-outline-color`/`-opacity`, `freetype-background-color`/`-opacity`, `freetype-shadow-color`/`-opacity` | A single cue with approximate size, position, stroke, shadow and box. Treat subtitle pixel measurements as an example, not FreeType/ASS output. `freetype-rel-fontsize` is obsolete upstream, not another scale control. |
+| OSD media title | `osd`, `video-title-show`, `video-title-position`, zero vs positive `video-title-timeout` | A sample title at the requested anchor. Use `OsdSettingsPreview::alignmentFromVlc()` rather than casting the bit flags. Duration, transitions and other OSD widgets are not simulated. |
+| Interface colours and scale | `MainWindow/color-scheme-index`, `qt-accent-color`, saved `MainWindow/interface-scale` (or explicit startup `qt-interface-scale`) | A toolbar, a sample video and two controls at the draft scale. The caller supplies a resolved draft palette; no system theme changes, real widgets or OS/DPI predictions. |
+
+## Not implemented here
+
+- Other video filters, whole-chain interactions, scaling/deinterlacing
+  over time, HDR, hardware acceleration, output/render drivers, fullscreen
+  or monitor geometry. A future stateless CPU filter can be allowlisted
+  with its actual capability; an arbitrary filter name is not a draft.
+- Subtitle language, decoding/encoding, track selection, bitmap overlays,
+  embedded ASS styling, secondary subtitles and cue timing. These need
+  source media or a real subtitle renderer that is not used by this model.
+- Surface preset, blur, window opacity and desktop composition as live
+  effects. Existing `SurfaceStylePreview::render()` already provides an
+  illustrative swatch for `qt-player-surface-preset`,
+  `qt-player-transparency` and `qt-player-reduce-transparency` on the GUI
+  thread. The current live draft path in Preferences is unchanged;
+  selecting it is not the new isolated API.
+- Audio device, volume, equalizer and VLC `audio-visual` modules. A frame
+  cannot demonstrate sound. Terrikon's own `Terrikon/visualizer-style`
+  and `Terrikon/visualizer-style-video` use the live audio tap and scene-graph mesh. They stay unsupported
+  until a shared renderer can accept synthetic PCM/bands without opening
+  playback; there is no still image pretending to be a real visualizer.
+- Network, history, updates, shortcuts, launch/account/device availability,
+  and other preferences without a useful visual effect on a sample frame.
+
+Save, Cancel and Reset should still use the owning preferences adapter.
+Closing a preview UI should call `cancel()` or destroy its private model.
+No change in this series chooses a dialog layout.

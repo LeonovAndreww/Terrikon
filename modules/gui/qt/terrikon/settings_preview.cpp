@@ -11,6 +11,9 @@
 #include <vlc_picture.h>
 
 #include <QByteArray>
+#include <QFontMetricsF>
+#include <QPainter>
+#include <QPainterPath>
 #include <QRunnable>
 #include <QThread>
 
@@ -199,6 +202,147 @@ QImage renderVideo(vlc_object_t *parent, const VideoFilterPreview &settings,
     return image;
 }
 
+template<class Draft, class Paint>
+SettingsPreviewResult illustrate(const Draft &before, const Draft &after,
+                                 const std::atomic_bool &cancel, Paint paint)
+{
+    SettingsPreviewResult result;
+    const Format input;
+    const auto picture = sampleFrame(input.es.video);
+    const auto sample = picture ? sampleToImage(*picture, cancel) : QImage{};
+    if (cancel.load())
+        return result;
+    if (sample.isNull())
+    {
+        result.error = Error::RenderFailed;
+        return result;
+    }
+    result.before = paint(sample, before);
+    if (cancel.load())
+        return result;
+    result.after = paint(sample, after);
+    if (result.before.isNull() || result.after.isNull())
+        result.error = Error::RenderFailed;
+    else
+        result.fidelity = SettingsPreviewResult::Fidelity::Illustrative;
+    return result;
+}
+
+QString elideSample(const QString &text, const QFont &font, qreal available)
+{
+    // The preview is a single cue/title, not a subtitle document.
+    const auto line = text.left(160).section(QLatin1Char('\n'), 0, 0);
+    return QFontMetricsF(font).elidedText(line, Qt::ElideRight, available);
+}
+
+QImage paintSubtitle(QImage image, const SubtitleSettingsPreview &value)
+{
+    if (!value.enabled || value.text.isEmpty())
+        return image;
+
+    QFont font = value.font;
+    font.setPixelSize(std::clamp(20 * std::clamp(value.textScale, 10, 500) / 100, 8, 65));
+    const auto text = elideSample(value.text, font, image.width() - 28);
+    QPainterPath glyphs;
+    glyphs.addText(QPointF(0, 0), font, text);
+    if (glyphs.isEmpty())
+        return image;
+    const auto bounds = glyphs.boundingRect();
+    const auto margin = std::clamp(value.bottomMargin, -24, image.height() / 2);
+    glyphs.translate(image.width() / 2.0 - bounds.center().x(),
+                     image.height() - 12 - margin - bounds.bottom());
+
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const auto box = glyphs.boundingRect().adjusted(-6, -4, 6, 4);
+    if (value.background.alpha() > 0)
+        painter.fillRect(box, value.background);
+    if (value.shadow.alpha() > 0)
+        painter.fillPath(glyphs.translated(2, 2), value.shadow);
+    if (value.outlineThickness > 0 && value.outline.alpha() > 0)
+    {
+        const auto thickness = std::clamp(value.outlineThickness, 0, 50) * font.pixelSize() / 100.0;
+        painter.strokePath(glyphs, QPen(value.outline, 2 * thickness, Qt::SolidLine,
+                                      Qt::RoundCap, Qt::RoundJoin));
+    }
+    painter.fillPath(glyphs, value.foreground);
+    painter.end();
+    return image;
+}
+
+QImage paintOsd(QImage image, const OsdSettingsPreview &value)
+{
+    if (!value.enabled || !value.showTitle || value.titleTimeoutMs <= 0 || value.title.isEmpty())
+        return image;
+
+    QFont font;
+    font.setPixelSize(14);
+    const auto text = elideSample(value.title, font, image.width() - 40);
+    const QFontMetricsF metrics(font);
+    const QSizeF size(metrics.horizontalAdvance(text) + 16, metrics.height() + 8);
+    const auto align = value.alignment;
+    const qreal x = align.testFlag(Qt::AlignLeft) ? 10 :
+                    align.testFlag(Qt::AlignRight) ? image.width() - size.width() - 10 :
+                    (image.width() - size.width()) / 2;
+    const qreal y = align.testFlag(Qt::AlignTop) ? 10 :
+                    align.testFlag(Qt::AlignBottom) ? image.height() - size.height() - 10 :
+                    (image.height() - size.height()) / 2;
+
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+    const QRectF badge({x, y}, size);
+    painter.fillRect(badge, QColor(0, 0, 0, 176));
+    painter.setPen(Qt::white);
+    painter.setFont(font);
+    painter.drawText(badge, Qt::AlignCenter, text);
+    painter.end();
+    return image;
+}
+
+QImage paintInterface(const QImage &sample, const InterfaceSettingsPreview &value)
+{
+    const qreal scale = std::isfinite(value.scale) ? std::clamp(value.scale, 0.3, 3.0) : 1;
+    const auto &palette = value.palette;
+    const int pad = std::max(3, qRound(8 * scale));
+    const int bar = std::max(12, qRound(24 * scale));
+    const int h = sample.height(), w = sample.width();
+    QImage image(sample.size(), QImage::Format_RGB32);
+    if (image.isNull())
+        return image;
+
+    image.fill(palette.color(QPalette::Window).rgb());
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QRect preview(pad, bar + pad, w - 2 * pad, h - 2 * bar - 2 * pad);
+    painter.fillRect(preview, palette.color(QPalette::Base));
+    const QSize fit = sample.size().scaled(preview.size(), Qt::KeepAspectRatio);
+    const QRect video(preview.center() - QPoint(fit.width() / 2, fit.height() / 2), fit);
+    painter.drawImage(video, sample);
+
+    QFont font;
+    font.setPixelSize(std::max(7, qRound(14 * scale)));
+    painter.setFont(font);
+    painter.setPen(palette.color(QPalette::WindowText));
+    painter.drawText(QRect(pad, 0, w - 2 * pad, bar), Qt::AlignVCenter | Qt::AlignLeft,
+                     elideSample(value.label.isEmpty() ? QStringLiteral("Aa") : value.label,
+                                 font, w - 2 * pad));
+
+    const int buttonWidth = std::clamp(qRound(50 * scale), 22, (w - 4 * pad) / 2);
+    const int buttonHeight = std::max(8, (bar * 2) / 3);
+    const int buttonTop = h - bar + (bar - buttonHeight) / 2;
+    const QRect selected(pad, buttonTop, buttonWidth, buttonHeight);
+    painter.fillRect(selected, palette.color(QPalette::Highlight));
+    painter.setPen(palette.color(QPalette::HighlightedText));
+    painter.drawText(selected, Qt::AlignCenter, QStringLiteral("Aa"));
+    const QRect button(pad * 2 + buttonWidth, buttonTop, buttonWidth, buttonHeight);
+    painter.fillRect(button, palette.color(QPalette::Button));
+    painter.setPen(palette.color(QPalette::ButtonText));
+    painter.drawText(button, Qt::AlignCenter, QStringLiteral("Aa"));
+    painter.end();
+    return image;
+}
+
 }
 
 SettingsPreviewModel::SettingsPreviewModel(vlc_object_t *parentObject, bool enabled, QObject *parent)
@@ -243,6 +387,36 @@ void SettingsPreviewModel::request(const VideoFilterPreview &before, const Video
         if (!result.after.isNull())
             result.fidelity = SettingsPreviewResult::Fidelity::VlcCpuFilter;
         return result;
+    });
+}
+
+Qt::Alignment OsdSettingsPreview::alignmentFromVlc(int position)
+{
+    Qt::Alignment align = (position & SUBPICTURE_ALIGN_LEFT) ? Qt::AlignLeft :
+                          (position & SUBPICTURE_ALIGN_RIGHT) ? Qt::AlignRight : Qt::AlignHCenter;
+    align |= (position & SUBPICTURE_ALIGN_TOP) ? Qt::AlignTop :
+             (position & SUBPICTURE_ALIGN_BOTTOM) ? Qt::AlignBottom : Qt::AlignVCenter;
+    return align;
+}
+
+void SettingsPreviewModel::request(const SubtitleSettingsPreview &before, const SubtitleSettingsPreview &after)
+{
+    enqueue([before, after](const std::atomic_bool &cancel) {
+        return illustrate(before, after, cancel, paintSubtitle);
+    });
+}
+
+void SettingsPreviewModel::request(const OsdSettingsPreview &before, const OsdSettingsPreview &after)
+{
+    enqueue([before, after](const std::atomic_bool &cancel) {
+        return illustrate(before, after, cancel, paintOsd);
+    });
+}
+
+void SettingsPreviewModel::request(const InterfaceSettingsPreview &before, const InterfaceSettingsPreview &after)
+{
+    enqueue([before, after](const std::atomic_bool &cancel) {
+        return illustrate(before, after, cancel, paintInterface);
     });
 }
 

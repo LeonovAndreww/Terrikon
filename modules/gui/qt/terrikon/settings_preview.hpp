@@ -2,7 +2,9 @@
 #ifndef TERRIKON_SETTINGS_PREVIEW_HPP
 #define TERRIKON_SETTINGS_PREVIEW_HPP
 
+#include <QFont>
 #include <QImage>
+#include <QPalette>
 #include <QObject>
 #include <QThreadPool>
 
@@ -22,6 +24,40 @@ struct VideoFilterPreview
     Effect effect = Effect::Off;
     double brightness = 1, contrast = 1, hue = 0, saturation = 1, gamma = 1;
     int sepiaIntensity = 120;
+};
+
+// Explicit sample text and resolved draft values, with no player reads.
+struct SubtitleSettingsPreview
+{
+    bool enabled = true;
+    QString text;
+    QFont font;
+    int textScale = 100;
+    int bottomMargin = 0;
+    int outlineThickness = 4;
+    QColor foreground{Qt::white};
+    QColor outline{Qt::black};
+    QColor background{0, 0, 0, 0};
+    QColor shadow{0, 0, 0, 128};
+};
+
+struct OsdSettingsPreview
+{
+    bool enabled = true;
+    bool showTitle = true;
+    int titleTimeoutMs = 5000;
+    QString title;
+    Qt::Alignment alignment = Qt::AlignHCenter | Qt::AlignBottom;
+
+    // VLC uses different bit values from Qt.
+    static Qt::Alignment alignmentFromVlc(int position);
+};
+
+struct InterfaceSettingsPreview
+{
+    QPalette palette; // caller resolves the draft theme and accent
+    qreal scale = 1;
+    QString label;
 };
 
 struct SettingsPreviewResult
@@ -53,6 +89,9 @@ public:
     SettingsPreviewResult result() const { return m_result; }
 
     void request(const VideoFilterPreview &before, const VideoFilterPreview &after);
+    void request(const SubtitleSettingsPreview &before, const SubtitleSettingsPreview &after);
+    void request(const OsdSettingsPreview &before, const OsdSettingsPreview &after);
+    void request(const InterfaceSettingsPreview &before, const InterfaceSettingsPreview &after);
     void cancel();
 
 signals:

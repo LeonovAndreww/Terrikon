@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif
+
 #include <vlc_common.h>
+#include <vlc_subpicture.h>
 #include <vlc_variables.h>
 
 #include "terrikon/settings_preview.hpp"
@@ -52,9 +57,70 @@ private:
     SettingsPreviewResult m_result;
 };
 
+static void verifyIllustrations()
+{
+    SettingsPreviewModel model(nullptr, true);
+    const auto appPalette = QGuiApplication::palette();
+
+    SubtitleSettingsPreview subtitle;
+    subtitle.text = QStringLiteral("A sample subtitle");
+    auto hidden = subtitle;
+    hidden.enabled = false;
+    subtitle.textScale = 150;
+    subtitle.background = QColor(0, 0, 0, 210);
+    subtitle.outline = Qt::blue;
+    model.request(hidden, subtitle);
+    ready(model);
+    const auto caption = model.result();
+    assert(caption.fidelity == SettingsPreviewResult::Fidelity::Illustrative);
+    assert(caption.before != caption.after && !caption.after.isNull());
+    assert(caption.before.copy(0, 0, 384, 100) == caption.after.copy(0, 0, 384, 100));
+
+    OsdSettingsPreview title;
+    title.title = QStringLiteral("Sample title");
+    title.alignment = OsdSettingsPreview::alignmentFromVlc(SUBPICTURE_ALIGN_TOP | SUBPICTURE_ALIGN_LEFT);
+    assert(title.alignment == (Qt::AlignTop | Qt::AlignLeft));
+    auto noTitle = title;
+    noTitle.titleTimeoutMs = 0;
+    model.request(noTitle, title);
+    ready(model);
+    const auto osd = model.result();
+    assert(osd.fidelity == SettingsPreviewResult::Fidelity::Illustrative);
+    assert(osd.before == caption.before && osd.before != osd.after);
+    assert(osd.before.pixel(11, 11) != osd.after.pixel(11, 11));
+    assert(osd.before.copy(0, 64, 384, 152) == osd.after.copy(0, 64, 384, 152));
+
+    InterfaceSettingsPreview small;
+    small.palette.setColor(QPalette::Window, QColor("#e8dfcd"));
+    small.palette.setColor(QPalette::Highlight, QColor("#4c8ff0"));
+    small.label = QStringLiteral("Sample");
+    auto large = small;
+    large.scale = 1.8;
+    model.request(small, large);
+    ready(model);
+    const auto scaled = model.result();
+    assert(scaled.fidelity == SettingsPreviewResult::Fidelity::Illustrative);
+    assert(scaled.before != scaled.after);
+    assert(scaled.before.pixelColor(0, 0) == QColor("#e8dfcd"));
+    assert(scaled.after.pixelColor(0, 0) == QColor("#e8dfcd"));
+    large.palette.setColor(QPalette::Window, QColor("#242424"));
+    model.request(small, large);
+    ready(model);
+    assert(model.result().after.pixelColor(0, 0) == QColor("#242424"));
+    assert(QGuiApplication::palette() == appPalette);
+
+    // Terms such as subtitle style are not static aliases for filter output:
+    // each illustration can be disabled and does not require a VLC instance.
+    model.setEnabled(false);
+    model.request(hidden, subtitle);
+    assert(model.result().after.isNull() && !model.busy());
+    qInfo("Settings preview: standalone subtitle, OSD and theme/scale samples passed");
+}
+
 int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
+    verifyIllustrations();
     auto *instance = libvlc_InternalCreate();
     const char *options[] = {"test", "--ignore-config", "--no-plugins-cache"};
     assert(instance && libvlc_InternalInit(instance, 3, options) == 0);
@@ -150,5 +216,8 @@ int main(int argc, char **argv)
     }
     libvlc_InternalCleanup(instance);
     libvlc_InternalDestroy(instance);
-    qInfo("Settings preview: real CPU filters, software composition and lifecycle passed");
+    if (app.arguments().contains("--missing-adjust"))
+        qInfo("Settings preview: missing named VLC filter is reported");
+    else
+        qInfo("Settings preview: real CPU filters, software composition and lifecycle passed");
 }
