@@ -66,20 +66,52 @@ between test and release if the source or bundled dependencies changed.
   alias after the transition. An unmarked install that misses the
   transition can use its matching setup manually. Always verify silent
   updates of either stamped profile reject the other.
-- Inspect the import tables of **every EXE and DLL in the finished package**
-  with the target `objdump -p`. Compare them with a clean Win7 SP1 snapshot,
-  accounting for API-set aliases, forwarded exports and bundled runtime DLLs.
-  Test startup without an installed Vulkan loader or D3DCompiler on that
-  snapshot; with a supported compiler installed, test D3D11 again.
-- Test the updater with system trust enabled on a clean Win7 profile
-  without the GitHub root cached. Check that an unknown issuer can be
-  validated through Windows system trust, not by accepting an untrusted,
-  expired or wrong-host certificate.
+- On the clean legacy VM test startup without an installed Vulkan loader
+  or D3DCompiler; with a supported compiler installed, test D3D11 again.
 - Before Windows 10 the installer does not offer the optional tools and
   the player does not download or update them. On newer Windows the
   combined installer option requires system curl and tar; within the app,
   curl alone is enough for the yt-dlp download. Verify that manually
   installed, compatible binaries remain discoverable.
+
+### Audit finished Windows artifacts
+
+Run the offline PE inventory against the unpacked contents of **each**
+portable ZIP and setup (use a clean test installation for the latter).
+Supply a local `System32` snapshot from the oldest supported version of
+that profile and the target architecture. For the NSIS launcher itself,
+add `--installer /path/to/setup.exe --wow64-dir /path/to/SysWOW64`.
+
+```sh
+python3 -m pip install pefile
+python3 extras/package/win32/audit-package.py ./unpacked-normal --profile normal \
+  --system-dir ./win10/System32 --json normal-pe.json
+python3 extras/package/win32/audit-package.py ./unpacked-legacy --profile legacy \
+  --system-dir ./win7/System32 --json legacy-pe.json
+```
+
+Missing regular imports and unexpected architectures fail the audit.
+Review delay imports, API-set mappings, ambiguous providers and entries
+without a target snapshot separately. The reports inventory PE thread-local
+storage, not HTTPS or destructor behavior. Runtime loads, the installer
+payload, system DLL search order and actual launch are not proven by
+the outer executable or a clean static report.
+
+On GL76 for normal, and on Win7 for legacy, use a compatible local
+Python 3.8+ and OpenSSL (1.1.1 or 3.x) to run against each finished package:
+
+```powershell
+python extras/package/win32/check-package-tls.py --exe C:\package\terrikon.exe --logs tls-logs
+```
+
+Only a temporary loopback CA is supplied to the test process; system
+trust is unchanged. A trusted certificate must get a media GET.
+An incorrect name, unknown issuer and expired certificate must fail
+before HTTP. This tests the packaged GnuTLS access module, not Qt
+Schannel, Windows root acquisition or the updater workflow. Also verify
+system trust on a clean legacy test profile, component downloads on
+supported Windows, and the adopted-thread probe below. Use separate log
+directories per package; do not include these reports with distributions.
 
 ### Qt 6.12.1 adopted-thread probe
 
