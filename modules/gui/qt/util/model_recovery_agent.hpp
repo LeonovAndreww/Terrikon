@@ -34,6 +34,8 @@
 
 #include "qt.hpp"
 
+#include "util/model_recovery_snapshot.hpp"
+
 #include "widgets/native/qvlcframe.hpp"
 
 class ModelRecoveryAgent
@@ -68,10 +70,11 @@ public:
                     if (!m_lockFile->tryLock()) // if the older instance is still alive, it would have the lock
                         throw std::exception(); // Older instance is managing the recovery, don't take over. We don't support recovering multiple models at the moment.
                 }
-                const QFileInfo fileInfo(m_recoveryFileName);
-                if (fileInfo.size() > 0)
+                const QString restore = recovery::snapshotToRestore(m_recoveryFileName);
+                if (!restore.isEmpty())
                 {
                     m_question = std::make_unique<QMessageBox>();
+                    const QFileInfo fileInfo(restore);
                     /* Terrikon: in words and a date of the interface's language */
                     const QString what = modelIdentifier == QLatin1String("Playlist")
                                        ? qtr("the play queue") : modelIdentifier.toLower();
@@ -83,10 +86,10 @@ public:
                     m_question->setDefaultButton(QMessageBox::Yes);
                     m_question->setWindowModality(Qt::ApplicationModal);
 
-                    QObject::connect(m_question.get(), &QDialog::finished, m_question.get(), [this, model]() {
+                    QObject::connect(m_question.get(), &QDialog::finished, m_question.get(), [this, model, restore]() {
                         if (m_question->standardButton(m_question->clickedButton()) == QMessageBox::Yes)
                         {
-                            model->append(m_recoveryFileName);
+                            model->append(restore);
                             m_conditionDismissInitialDirtiness = true;
                         }
                         m_question.release()->deleteLater();
@@ -134,7 +137,7 @@ public:
 
         if (!m_recoveryFileName.isEmpty())
         {
-            QFile::remove(m_recoveryFileName);
+            recovery::removeSnapshots(m_recoveryFileName);
         }
 
         assert(m_settings);
@@ -164,40 +167,29 @@ private:
 
             assert(!m_recoveryFileName.isEmpty());
 
-            // QString all the way: a folder of the user may have any letters in its name
-            const QString tmpFileName = m_recoveryFileName + QStringLiteral(".part");
-            const QString oldFileName = m_recoveryFileName + QStringLiteral(".old");
-
             if (model->isEmpty())
             {
-                QFile::remove(m_recoveryFileName);
+                recovery::removeSnapshots(m_recoveryFileName);
                 return;
             }
 
-            if (model->serialize(tmpFileName) != VLC_SUCCESS)
+            if (!recovery::saveSnapshot(m_recoveryFileName, [model](const QString &path) {
+                    return model->serialize(path) == VLC_SUCCESS;
+                }))
                 return;
 
-            // the last good copy is kept until the new one is in place
-            QFile::remove(oldFileName);
-            const bool hadOld = QFile::rename(m_recoveryFileName, oldFileName);
-            if (QFile::rename(tmpFileName, m_recoveryFileName))
+            assert(m_settings);
+            m_settings->sync();
+            if (!m_settings->contains(m_key))
             {
-                QFile::remove(oldFileName);
-                assert(m_settings);
+                m_settings->setValue(m_key, m_recoveryFileName);
                 m_settings->sync();
-                if (!m_settings->contains(m_key))
-                {
-                    m_settings->setValue(m_key, m_recoveryFileName);
-                    m_settings->sync();
-                }
-                else if (m_settings->value(m_key) != m_recoveryFileName)
-                {
-                    QObject::disconnect(model, nullptr, &m_timer, nullptr);
-                    m_timer.stop();
-                }
             }
-            else if (hadOld)
-                QFile::rename(oldFileName, m_recoveryFileName);
+            else if (m_settings->value(m_key) != m_recoveryFileName)
+            {
+                QObject::disconnect(model, nullptr, &m_timer, nullptr);
+                m_timer.stop();
+            }
         });
 
         QObject::connect(model, &T::itemsReset, &m_timer, QOverload<>::of(&QTimer::start));

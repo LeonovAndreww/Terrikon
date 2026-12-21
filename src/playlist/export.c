@@ -96,7 +96,12 @@ vlc_playlist_Export(struct vlc_playlist *playlist, const char *filename,
                 vlc_strerror_c(errno));
 
 close_file:
-    fclose(export->file);
+    if (fclose(export->file) != 0)
+    {
+        msg_Err(export, "Could not finish writing playlist file: %s",
+                vlc_strerror_c(errno));
+        ret = VLC_EGENERIC;
+    }
 out:
    free(export->base_url);
    vlc_object_delete(export);

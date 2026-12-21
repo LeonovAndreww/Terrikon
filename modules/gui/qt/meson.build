@@ -618,6 +618,7 @@ qt_plugin_sources = files(
     'util/list_selection_model.cpp',
     'util/list_selection_model.hpp',
     'util/model_recovery_agent.hpp',
+    'util/model_recovery_snapshot.hpp',
     'util/vlcqtmessagehandler.cpp',
     'util/vlcqtmessagehandler.hpp',
     'util/colorizedsvgicon.cpp',
