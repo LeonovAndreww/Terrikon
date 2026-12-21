@@ -44,7 +44,6 @@ class ModelRecoveryAgent
     const QString m_key;
     QString m_recoveryFileName;
     QTimer m_timer;
-    bool m_conditionDismissInitialDirtiness = false;
     std::unique_ptr<QLockFile> m_lockFile;
     std::unique_ptr<QMessageBox> m_question;
 
@@ -87,13 +86,14 @@ public:
                     m_question->setWindowModality(Qt::ApplicationModal);
 
                     QObject::connect(m_question.get(), &QDialog::finished, m_question.get(), [this, model, restore]() {
-                        if (m_question->standardButton(m_question->clickedButton()) == QMessageBox::Yes)
-                        {
-                            model->append(restore);
-                            m_conditionDismissInitialDirtiness = true;
-                        }
+                        const bool accepted =
+                            m_question->standardButton(m_question->clickedButton()) == QMessageBox::Yes;
                         m_question.release()->deleteLater();
+                        // Observe both sync and queued append events. The first
+                        // save may also contain user edits made after restoring.
                         startMonitoring(model);
+                        if (accepted)
+                            model->append(restore);
                     });
                 }
             }
@@ -159,12 +159,6 @@ private:
         m_timer.setSingleShot(true);
 
         QObject::connect(&m_timer, &QTimer::timeout, model, [this, model]() {
-            if (m_conditionDismissInitialDirtiness)
-            {
-                m_conditionDismissInitialDirtiness = false;
-                return;
-            }
-
             assert(!m_recoveryFileName.isEmpty());
 
             if (model->isEmpty())
