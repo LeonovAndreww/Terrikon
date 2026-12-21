@@ -100,11 +100,32 @@ QString findTool(const QString &name)
     return QStandardPaths::findExecutable(name);
 }
 
+static bool waitForClipHelper(QProcess &process, int timeout, const std::atomic_bool *cancelled)
+{
+    const QDeadlineTimer deadline(timeout);
+    bool done = false;
+    while ((!cancelled || !*cancelled) && !deadline.hasExpired())
+    {
+        done = process.waitForFinished(std::min<qint64>(100, deadline.remainingTime()));
+        if (done || process.state() == QProcess::NotRunning)
+            break;
+    }
+    if (process.state() != QProcess::NotRunning)
+    {
+        process.kill();
+        process.waitForFinished(1000);
+    }
+    return done && (!cancelled || !*cancelled)
+        && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+}
+
 /* Cache successful probes by executable identity. A missing component,
  * a timed-out launch or a subsequently installed build must not determine
  * encoder choices for the rest of the session. Called from workers. */
-static QStringList probeEncoders()
+static QStringList probeEncoders(const std::atomic_bool *cancelled = nullptr)
 {
+    if (cancelled && *cancelled)
+        return {};
     const QString ffmpeg = findTool(QStringLiteral("ffmpeg"));
     if (ffmpeg.isEmpty())
         return {};
@@ -121,13 +142,7 @@ static QStringList probeEncoders()
     QProcess process;
     process.setStandardErrorFile(QProcess::nullDevice());
     process.start(ffmpeg, { QStringLiteral("-hide_banner"), QStringLiteral("-encoders") });
-    if (!process.waitForFinished(5000))
-    {
-        process.kill();
-        process.waitForFinished(1000);
-        return {};
-    }
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+    if (!waitForClipHelper(process, 5000, cancelled))
         return {};
     QStringList encoders;
     static const QRegularExpression line(QStringLiteral("^\\s*V\\S*\\s+(\\S+)"));
@@ -168,21 +183,7 @@ static std::optional<QByteArray> runClipProbe(const QStringList &args,
 
     QProcess process;
     process.start(ffprobe, args);
-    const QDeadlineTimer deadline(4000);
-    bool done = false;
-    while (!isCancelled() && !deadline.hasExpired())
-    {
-        done = process.waitForFinished(std::min<qint64>(100, deadline.remainingTime()));
-        if (done || process.state() == QProcess::NotRunning)
-            break;
-    }
-    if (process.state() != QProcess::NotRunning)
-    {
-        process.kill();
-        process.waitForFinished(1000);
-    }
-    if (isCancelled() || !done || process.exitStatus() != QProcess::NormalExit
-     || process.exitCode() != 0)
+    if (!waitForClipHelper(process, 4000, cancelled))
         return std::nullopt;
     return process.readAllStandardOutput();
 }
@@ -781,7 +782,7 @@ ClipExporter::ClipExporter(QObject *parent)
 void ClipExporter::refreshEncoders()
 {
     const quint64 request = ++m_encoderRequest;
-    offThread(this, probeEncoders, [this, request](const QStringList &encoders) {
+    offThread(this, [] { return probeEncoders(); }, [this, request](const QStringList &encoders) {
         if (request != m_encoderRequest || m_encoders == encoders)
             return;
         m_encoders = encoders;
@@ -818,6 +819,11 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
                                        std::shared_ptr<std::atomic_bool> cancelled)
 {
     Plan p;
+    if (cancelled && *cancelled)
+    {
+        p.error = QStringLiteral("Cancelled.");
+        return p;
+    }
 
     QString input = params.value(QStringLiteral("input")).toString();
     /* The player hands out URLs; a plain Windows path is not one (its drive
@@ -978,7 +984,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         return p;
     }
 
-    const QString encoder = copyVideo ? QString() : videoEncoder(codec, probeEncoders());
+    const QString encoder = copyVideo ? QString() : videoEncoder(codec, probeEncoders(cancelled.get()));
     if (!copyVideo && encoder.isEmpty())
     {
         p.error = QStringLiteral("This ffmpeg has no encoder for this codec.");
@@ -1225,33 +1231,39 @@ bool ClipExporter::start(const QVariantMap &params)
     stopMeasuring();
     m_params = planned;
     m_retried = false;
-    m_starting = true;
+    m_cancelled = false;
+    m_note.clear();
+    m_overLimitBytes = 0;
+    m_progressLine.clear();
+    planInBackground(planned, [this](Plan p) { started(std::move(p)); });
     emit runningChanged();
     if (wasMeasuring)
         emit measuredChanged();
-    /* making the plan looks at the files and may run ffprobe: not on the
-     * interface thread */
-    const quint64 start = ++m_starts;
-    const QString prefix = m_tmp->filePath(QStringLiteral("x264"));
-    m_planCancelled = std::make_shared<std::atomic_bool>(false);
-    offThread(this, [planned, prefix, cancelled = m_planCancelled] { return plan(planned, prefix, cancelled); },
-              [this, start](const Plan &p) {
-        if (start != m_starts)
-            return;
-        m_starting = false;
-        started(p);
-    });
     return true;
 }
 
-void ClipExporter::started(const Plan &plan)
+void ClipExporter::planInBackground(const QVariantMap &params, std::function<void(Plan)> apply)
 {
-    m_plan = plan;
+    m_starting = true;
+    const quint64 start = ++m_starts;
+    const QString prefix = m_tmp->filePath(QStringLiteral("x264"));
+    const auto cancelled = m_planCancelled = std::make_shared<std::atomic_bool>(false);
+    offThread(this, [params, prefix, cancelled] { return plan(params, prefix, cancelled); },
+              [this, start, apply = std::move(apply), cancelled](Plan p) {
+        if (start != m_starts || *cancelled)
+            return;
+        m_planCancelled.reset();
+        m_starting = false;
+        apply(std::move(p));
+    });
+}
+
+void ClipExporter::started(Plan plan)
+{
+    m_plan = std::move(plan);
     if (!m_plan.error.isEmpty())
     {
-        m_tmp.reset();
-        emit runningChanged();
-        emit finished(false, {}, m_plan.error);
+        finish(false, m_plan.error);
         return;
     }
     const QVariantMap &params = m_params;
@@ -1264,13 +1276,16 @@ void ClipExporter::started(const Plan &plan)
     m_pass = 0;
     m_errors.clear();
     m_cancelled = false;
-    m_note = plan.note;
-    setProgress(0.);
+    m_note = m_plan.note;
     if (m_plan.smart)
         runSmartClip();
     else
         runPass();
-    emit runningChanged();
+    if (running())
+    {
+        setProgress(0.);
+        emit runningChanged();
+    }
 }
 
 void ClipExporter::runSmartClip()
@@ -1312,36 +1327,14 @@ void ClipExporter::startFallback()
     params.insert(QStringLiteral("preset"), reencode ? QStringLiteral("quality") : QStringLiteral("keyframe"));
     const QString reencoded = qtr("This video cannot be cut exactly: the clip was re-encoded.");
     const QString atKeyframe = qtr("This video cannot be cut exactly: the clip starts at the keyframe before the chosen start.");
-    m_starting = true;
-    const quint64 start = ++m_starts;
-    const QString prefix = m_tmp ? m_tmp->filePath(QStringLiteral("x264")) : QString();
-    m_planCancelled = std::make_shared<std::atomic_bool>(false);
-    offThread(this, [params, prefix, reencode, reencoded, atKeyframe, cancelled = m_planCancelled]() mutable {
-        Plan p = plan(params, prefix, cancelled);
-        const auto noted = [](const QString &what, const QString &more) {
-            return more.isEmpty() ? what : what + QLatin1Char(' ') + more;
-        };
-        p.note = noted(reencode ? reencoded : atKeyframe, p.note);
-        /* The name was chosen for an exact cut, whose video fits MP4; the
-         * original video may not (VP8 in an .mp4): re-encode it then */
-        if (!p.error.isEmpty() && !reencode && !*cancelled)
-        {
-            params.insert(QStringLiteral("preset"), QStringLiteral("quality"));
-            Plan again = plan(params, prefix, cancelled);
-            if (again.error.isEmpty())
-            {
-                p = again;
-                p.note = noted(reencoded, again.note);
-            }
-        }
-        p.params = params;
-        return p;
-    }, [this, start](Plan p) {
-        if (start != m_starts)
-            return;
-        m_starting = false;
-        m_params = p.params;
-        started(p);
+    // A chosen MP4 can be incompatible with the original video. Report
+    // that error instead of silently overriding an explicit copy choice.
+    planInBackground(params, [this, params, reencode, reencoded, atKeyframe](Plan p) {
+        if (p.error.isEmpty())
+            p.note = (reencode ? reencoded : atKeyframe)
+                   + (p.note.isEmpty() ? QString() : QLatin1Char(' ') + p.note);
+        m_params = params;
+        started(std::move(p));
     });
 }
 
@@ -1663,9 +1656,7 @@ void ClipExporter::cancel()
         if (m_planCancelled)
             *m_planCancelled = true;
         m_starting = false;
-        m_tmp.reset();
-        emit runningChanged();
-        emit finished(false, {}, QStringLiteral("Cancelled."));
+        finish(false, QStringLiteral("Cancelled."));
         return;
     }
     if (!m_process)
@@ -1774,16 +1765,31 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
         QVariantMap again = m_params;
         again.insert(QStringLiteral("bestBytes"), 1e18);
         again.insert(QStringLiteral("rateScale"), m_targetBytes / double(size) * 0.93);
-        const Plan retry = plan(again, m_tmp->filePath(QStringLiteral("x264")));
-        if (retry.error.isEmpty())
-        {
-            m_plan = retry;
+        // Replan off the interface thread, with the same destination and
+        // cancellation boundary. Keep the first good staged file until the
+        // new plan is ready; a cancelled retry never publishes either file.
+        again.insert(QStringLiteral("output"), m_plan.output);
+        planInBackground(again, [this, size](Plan retry) {
+            if (!retry.error.isEmpty())
+            {
+                completeExport(size);
+                return;
+            }
+            m_plan = std::move(retry);
             m_pass = 0;
-            setProgress(0.);
+            m_errors.clear();
+            m_progressLine.clear();
             runPass();
-            return;
-        }
+            if (running())
+                setProgress(0.);
+        });
+        return;
     }
+    completeExport(size);
+}
+
+void ClipExporter::completeExport(qint64 size)
+{
     if (m_targetBytes > 0. && size > m_targetBytes)
         m_overLimitBytes = size;
     else
@@ -1823,26 +1829,33 @@ QString ClipExporter::publish()
     return QStringLiteral("The clip could not be saved as %1.").arg(QDir::toNativeSeparators(m_plan.output));
 }
 
-void ClipExporter::finish(bool ok, const QString &error)
+void ClipExporter::finish(bool ok, QString error)
 {
-    m_plan.staging.reset();
+    const QString output = ok ? m_plan.output : QString();
+    const bool copy = ok && m_copyToClipboard;
+    const bool progressDone = ok && !qFuzzyCompare(m_progress, 1.);
+    if (ok)
+        m_progress = 1.;
+
+    m_plan = {};
+    m_planCancelled.reset();
+    m_tmp.reset();
     m_progressLine.clear();
     m_secondsLeft = -1.;
-    emit secondsLeftChanged();
-    if (ok)
+
+    // Slots may start another export. No old job state is read after
+    // publishing the completion or clipboard notification.
+    if (copy)
     {
-        setProgress(1.);
-        if (m_copyToClipboard)
-        {
-            /* As a file, so it can be pasted into a chat or a folder */
-            auto mime = new QMimeData;
-            mime->setUrls({ QUrl::fromLocalFile(m_plan.output) });
-            QGuiApplication::clipboard()->setMimeData(mime);
-        }
+        auto mime = new QMimeData;
+        mime->setUrls({QUrl::fromLocalFile(output)});
+        QGuiApplication::clipboard()->setMimeData(mime);
     }
-    m_tmp.reset();
+    emit secondsLeftChanged();
+    if (progressDone)
+        emit progressChanged();
     emit runningChanged();
-    emit finished(ok, ok ? m_plan.output : QString(), error);
+    emit finished(ok, output, error);
 }
 
 void ClipExporter::setProgress(double progress)

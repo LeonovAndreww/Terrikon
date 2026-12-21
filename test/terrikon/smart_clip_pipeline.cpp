@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QTimer>
 #include <cstdio>
+#include <utility>
 
 // Normally provided by the GUI plugin entry point.
 extern "C" const char vlc_module_name[] = "terrikon-smart-clip-test";
@@ -21,6 +22,7 @@ int main(int argc, char **argv)
         return 2;
     const auto params = QJsonDocument::fromJson(request.readAll()).object().toVariantMap();
     terrikon::ClipExporter exporter;
+    auto next = params.value(QStringLiteral("next")).toMap();
     bool complete = false;
     bool progressValid = true;
     bool cancelledWhileWorking = false;
@@ -61,6 +63,16 @@ int main(int argc, char **argv)
         };
         const QByteArray json = QJsonDocument(reply).toJson(QJsonDocument::Compact);
         std::puts(json.constData());
+        if (!next.isEmpty())
+        {
+            // Start another job on the same exporter before the cancelled
+            // worker's late result arrives.
+            progress = 0.;
+            progressValid = true;
+            const auto request = std::exchange(next, {});
+            QTimer::singleShot(0, &app, [&exporter, request] { exporter.start(request); });
+            return;
+        }
         if (!cancelProbe.isEmpty())
             // The application stays open after Cancel; let the worker reap
             // the probe before this short-lived integration runner exits.

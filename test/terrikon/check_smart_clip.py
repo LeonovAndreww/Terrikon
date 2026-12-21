@@ -318,6 +318,109 @@ def check_probe_cancellation(runner, workspace, source):
     print("MP4 capability and MKV subtitle probes cancel promptly; the next export succeeds")
 
 
+def check_retry_policy(runner, workspace):
+    area = workspace / "retry-policy"
+    area.mkdir()
+    source = area / "vp8.webm"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:d=4",
+           "-c:v", "libvpx", "-g", "25", str(source))
+    original = source.read_bytes()
+    sentinel = b"existing output must be kept"
+
+    # The chosen format is not compatible with the original stream.
+    old_mp4 = area / "existing.mp4"
+    old_mp4.write_bytes(sentinel)
+    blocked = {"input": str(source), "output": str(old_mp4), "preset": "copy",
+               "start": 1.05, "end": 3, "reencodeInexact": False}
+    req = area / "request-policy.json"
+    req.write_text(json.dumps(blocked))
+    rejected = json.loads(command(str(runner), str(req)))
+    assert not rejected["ok"] and "Use an MKV file" in rejected["error"], rejected
+    assert old_mp4.read_bytes() == sentinel and not list(area.glob("existing_*.mp4"))
+    encoded, allowed = export(runner, area, source, "allowed.mp4", 1.05, 3,
+                              reencode_inexact=True)
+    assert allowed["ok"] and "re-encoded" in allowed["note"], allowed
+    assert probe(encoded, "-select_streams", "v", "-show_streams")["streams"][0]["codec_name"] != "vp8"
+    copied, keyframe = export(runner, area, source, "keyframe.mkv", 1.05, 3)
+    assert keyframe["ok"] and "keyframe" in keyframe["note"], keyframe
+    assert probe(copied, "-select_streams", "v", "-show_streams")["streams"][0]["codec_name"] == "vp8"
+
+    # A synthetic encoder makes overshoot and slow retry planning deterministic.
+    # Only this test subprocess uses it; the stream-copy checks above used real FFmpeg.
+    fake = r"""#!/usr/bin/env python3
+import os
+from pathlib import Path
+import sys
+import time
+state = Path(os.environ["TEST_RETRY_STATE"])
+first = state / "first"
+mode = os.environ["TEST_RETRY_MODE"]
+if "-encoders" in sys.argv:
+    if first.exists() and mode == "cancel":
+        (state / "retry-pid").write_text(str(os.getpid()))
+        time.sleep(60)
+    print(" V..... libx264 test fixture")
+elif "-progress" in sys.argv:
+    output = Path(sys.argv[-1])
+    codec = sys.argv[sys.argv.index("-c:v") + 1]
+    if codec == "copy":
+        output.write_bytes(b"next export")
+    elif not first.exists():
+        output.write_bytes(b"x" * 1250000)
+        # The real encoder capability cache keys by executable mtime.
+        script = Path(__file__)
+        stat = script.stat()
+        os.utime(script, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2000000000))
+        first.touch()
+    elif mode == "error":
+        sys.exit(1)
+    else:
+        output.write_bytes(b"retry")
+else:
+    sys.exit(1)
+"""
+    for mode in ("cancel", "error", "success"):
+        work = area / mode
+        work.mkdir()
+        tools = work / "bin"
+        tools.mkdir()
+        executable = tools / "ffmpeg"
+        executable.write_text(fake)
+        executable.chmod(0o755)
+        env = {**os.environ, "TEST_RETRY_STATE": str(work), "TEST_RETRY_MODE": mode,
+               "XDG_DATA_HOME": str(work / "data"), "PATH": str(tools) + os.pathsep + os.environ["PATH"]}
+        output = work / "occupied.mkv"
+        output.write_bytes(sentinel)
+        request = {"input": str(source), "output": str(output), "preset": "size",
+                   "targetBytes": 1000000, "start": 0.25, "end": 2.0}
+        if mode == "cancel":
+            request["cancelProbe"] = str(work / "retry-pid")
+            request["next"] = {"input": str(source), "output": str(work / "next.mkv"),
+                               "preset": "keyframe", "start": 0.25, "end": 2.0}
+        cfg = work / "request.json"
+        cfg.write_text(json.dumps(request))
+        before = time.monotonic()
+        results = [json.loads(line) for line in command(str(runner), str(cfg), env=env).splitlines()]
+        assert output.read_bytes() == sentinel
+        assert source.read_bytes() == original
+        assert not list(work.glob(".terrikon-clip-*")), (mode, results)
+        siblings = list(work.glob("occupied_*.mkv"))
+        if mode == "cancel":
+            assert len(results) == 2, results
+            assert results[0]["error"] == "Cancelled." and results[0]["cancelledWhileWorking"], results
+            assert time.monotonic() - before < 4, results
+            pid = int((work / "retry-pid").read_text())
+            assert not Path(f"/proc/{pid}").exists(), "Cancelled retry probe survived"
+            assert results[1]["ok"] and (work / "next.mkv").read_bytes() == b"next export", results
+            assert not siblings
+        elif mode == "error":
+            assert len(results) == 1 and not results[0]["ok"] and not siblings, results
+        else:
+            assert len(results) == 1 and results[0]["ok"] and len(siblings) == 1, results
+            assert siblings[0].read_bytes() == b"retry"
+    print("Retry cancellation, preserved destination, next export and no-reencode policy: passed")
+
+
 def main(runner, workspace):
     closed = workspace / "closed.mp4"
     generate(closed, gop=50)
@@ -366,14 +469,6 @@ def main(runner, workspace):
                                 reencode_inexact=True)
     assert reencoded["ok"] and "re-encoded" in reencoded["note"], reencoded
     assert probe(encoded, "-select_streams", "v", "-show_streams")["streams"][0]["codec_name"] != "mpeg4"
-    # An MP4 name chosen for the exact cut, a video MP4 does not take: the
-    # keyframe cut cannot keep it, so it is re-encoded and says so
-    vp8 = workspace / "vp8.webm"
-    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25", "-t", "4",
-           "-c:v", "libvpx", "-g", "50", "-y", str(vp8))
-    encoded, vp8_mp4 = export(runner, workspace, vp8, "vp8.mp4", 1.05, 3)
-    assert vp8_mp4["ok"] and "re-encoded" in vp8_mp4["note"], vp8_mp4
-    assert probe(encoded, "-select_streams", "v", "-show_streams")["streams"][0]["codec_name"] != "vp8"
     # The fallbacks keep the subtitle tracks, cut to the clip: a cue begun
     # before the start keeps its tail, the last one does not lengthen the
     # file. As they are in MKV, as mov_text in MP4.
@@ -445,4 +540,7 @@ def main(runner, workspace):
 
 
 if __name__ == "__main__":
-    main(*map(Path, sys.argv[1:]))
+    runner, workspace = map(Path, sys.argv[1:3])
+    check_retry_policy(runner, workspace)
+    if sys.argv[3:] != ["--retry-only"]:
+        main(runner, workspace)

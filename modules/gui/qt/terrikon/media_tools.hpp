@@ -157,7 +157,6 @@ public:
         std::shared_ptr<QTemporaryDir> staging;
         std::optional<SmartClip> smart;
         QString note;   /* what was done instead of the exact cut */
-        QVariantMap params; /* what a fallback planned with */
         QString error;
     };
     /* "cancelled" stops reading the subtitles of a plan no longer wanted */
@@ -178,13 +177,15 @@ private:
     /* Size of a source file, 0 if it does not exist, -1 while it is being
      * looked up away from the interface thread (sourceChanged follows) */
     qint64 sourceSize(const QString &path) const;
-    void started(const Plan &plan);
+    void planInBackground(const QVariantMap &params, std::function<void(Plan)> apply);
+    void started(Plan plan);
     void runSmartClip();
     void startFallback();
     void runPass();
     void onOutput();
     void onFinished(int exitCode, QProcess::ExitStatus status);
-    void finish(bool ok, const QString &error);
+    void completeExport(qint64 size);
+    void finish(bool ok, QString error);
     void setProgress(double progress);
     void updateProgress(double progress);
     void refreshEncoders();
