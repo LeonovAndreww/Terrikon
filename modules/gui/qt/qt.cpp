@@ -1652,11 +1652,24 @@ static void *Thread( void *obj )
     terrikon::Automation::install( p_intf, app );
     terrikon::installQtStrings( app );
     /* Terrikon: a journal of the run and a watchdog of the interface */
-    terrikon::Diagnostics::install( p_intf, app );
+    auto *diagnostics = terrikon::Diagnostics::install( p_intf, app );
+    if (PlayerController *player = p_intf->p_mainPlayerController)
+    {
+        QObject::connect(player, &PlayerController::playingStateChanged, diagnostics,
+                         [diagnostics, player](PlayerController::PlayingState state) {
+            diagnostics->playerState(int(state), player->getTime().toSeconds());
+        });
+        QObject::connect(player, &PlayerController::inputChanged, diagnostics,
+                         [diagnostics, player](bool hasInput) {
+            if (hasInput)
+                diagnostics->mediaOpened(player->getUrl());
+        });
+    }
 
     /* Launch */
     app.exec();
 
+    delete diagnostics; // stops the watchdog before interface settings are destroyed
     msg_Dbg( p_intf, "QApp exec() finished" );
 
     return ThreadCleanup( p_intf, CLEANUP_APP_TERMINATED );

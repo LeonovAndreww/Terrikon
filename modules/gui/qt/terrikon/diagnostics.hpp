@@ -26,14 +26,12 @@
 #include <QString>
 
 class QGuiApplication;
+class QUrl;
 
 namespace terrikon {
 
-/* A journal of each run, in %LOCALAPPDATA%\terrikon\logs (the last ten):
- * what was clicked and where, the pages, the media played and the player's
- * states, Qt's and QML's warnings, the errors shown. A watchdog notes when
- * the interface stops responding for more than a few seconds, with a dump
- * of the process (crashes folder) to see where it was stuck. */
+/* Opt-in journal of interface events. Never records typed input,
+ * displayed text, media addresses or arbitrary Qt messages. */
 class Diagnostics : public QObject
 {
     Q_OBJECT
@@ -42,9 +40,20 @@ public:
     static Diagnostics *instance();
     ~Diagnostics() override;
 
-    /* a line in the journal, from anywhere (QML too) */
-    Q_INVOKABLE void note(const QString &what);
-    Q_INVOKABLE QString folder() const;
+    bool journalEnabled() const;
+    void setJournalEnabled(bool enabled);
+    bool clearJournals();
+    QString folder() const;
+
+    enum class PictureInPicture { Enter, Restore, Exit };
+    void pictureInPicture(PictureInPicture action, int restoreMode);
+    void visualizerFallback();
+    void mediaOpened(const QUrl &url);
+    void playerState(int state, double time);
+
+    // Also used by the Qt-to-VLC bridge: the returned text is safe to log.
+    static QString summarizeQtMessage(QtMsgType type, const QMessageLogContext &context,
+                                      const QString &message);
 
     bool eventFilter(QObject *watched, QEvent *event) override;
 

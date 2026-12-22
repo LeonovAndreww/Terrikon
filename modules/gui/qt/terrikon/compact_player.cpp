@@ -87,12 +87,10 @@ enum { CORNERS_DEFAULT = 0, CORNERS_SQUARE = 1, CORNERS_ROUND = 2 };
 
 /* In the diagnostics log: window troubles are reported as "it came back
  * small", and the log has to tell from what */
-static void note(const char *what, int restore)
+static void note(Diagnostics::PictureInPicture action, int restore)
 {
-    static const char *const names[] = { "normal", "maximized", "interface full screen", "video full screen" };
     if (Diagnostics *diagnostics = Diagnostics::instance())
-        diagnostics->note(QStringLiteral("picture in picture %1, %2")
-                          .arg(QLatin1String(what), QLatin1String(names[restore])));
+        diagnostics->pictureInPicture(action, restore);
 }
 
 unsigned CompactPlayer::fullscreenSources(const QWindow *window)
@@ -158,7 +156,7 @@ void CompactPlayer::enter()
     /* Keys (arrows, space, frame steps) must reach it right away */
     window->requestActivate();
 
-    note("in", int(m_restore));
+    note(Diagnostics::PictureInPicture::Enter, int(m_restore));
     m_active = true;
     m_entered.start();
     /* Maximized from the task bar or with Win+Up: the big window is wanted,
@@ -201,7 +199,7 @@ void CompactPlayer::enterFromMinimized(Qt::WindowStates before)
     if (m_active && m_restore == Restore::Normal && restore != Restore::Normal)
     {
         m_restore = restore;
-        note("back from minimized", int(m_restore));
+        note(Diagnostics::PictureInPicture::Restore, int(m_restore));
     }
 }
 
@@ -216,7 +214,7 @@ void CompactPlayer::leave()
     m_ctx->setMinimalView(m_minimalView);
     setWindowCorners(window, CORNERS_DEFAULT);
 
-    note("out", int(m_restore));
+    note(Diagnostics::PictureInPicture::Exit, int(m_restore));
     window->setMinimumSize(m_minimumSize);
     window->setGeometry(m_geometry);
     switch (m_restore)

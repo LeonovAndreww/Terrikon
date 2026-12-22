@@ -28,6 +28,7 @@
 
 #include "terrikon/window_theme.hpp"
 #include "terrikon/components.hpp"
+#include "terrikon/diagnostics.hpp"
 #include <QGroupBox>
 #include <QBoxLayout>
 #include "simple_preferences.hpp"
@@ -745,6 +746,33 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             ui.setupUi( panel );
             panel_label->setText( qtr("Interface Settings") );
             prefs::reflowInterface(ui, *panel);
+
+            if (auto *diagnostics = terrikon::Diagnostics::instance())
+            {
+                auto *group = new QGroupBox(qtr("Diagnostics"), panel);
+                auto *layout = new QVBoxLayout(group);
+                auto *enabled = new PrefsWrapCheckBox(qtr("Keep a local diagnostics journal"), group);
+                enabled->setChecked(diagnostics->journalEnabled());
+                connect(enabled, &QCheckBox::toggled, diagnostics, &terrikon::Diagnostics::setJournalEnabled);
+                auto *help = new QLabel(qtr("Records player events and warning types, not typed text or media addresses. Nothing is sent automatically."), group);
+                help->setWordWrap(true);
+                auto *clear = new QPushButton(qtr("Delete journals"), group);
+                auto *status = new QLabel(group);
+                status->setWordWrap(true);
+                layout->addWidget(enabled);
+                layout->addWidget(help);
+                layout->addWidget(clear, 0, Qt::AlignLeft);
+                layout->addWidget(status);
+                connect(clear, &QPushButton::clicked, status, [diagnostics, status] {
+                    status->setText(diagnostics->clearJournals()
+                        ? qtr("Journals deleted. If recording is on, the next event starts a new journal.")
+                        : qtr("Some journals could not be deleted. Close other Terrikon windows and try again."));
+                });
+                if (auto *panelLayout = qobject_cast<QBoxLayout *>(panel->layout()))
+                    panelLayout->insertWidget(panelLayout->count() - 1, group);
+                else if (panel->layout())
+                    panel->layout()->addWidget(group);
+            }
 
             if (MainCtx *ctx = p_intf->p_mi)
             {

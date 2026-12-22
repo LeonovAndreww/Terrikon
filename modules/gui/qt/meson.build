@@ -166,6 +166,7 @@ moc_headers = terrikon_media_moc_headers + files(
     'terrikon/autoscroll.hpp',
     'terrikon/automation.hpp',
     'terrikon/diagnostics.hpp',
+    'terrikon/diagnostics_journal.hpp',
     'terrikon/lyrics_finder.hpp',
     'terrikon/clip_selection.hpp',
     'terrikon/compact_player.hpp',

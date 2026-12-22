@@ -21,6 +21,7 @@
 #endif
 
 #include "vlcqtmessagehandler.hpp"
+#include "terrikon/diagnostics.hpp"
 
 #include <QtGlobal>
 #include <QString>
@@ -56,14 +57,13 @@ static void vlcQtMessageHandler(QtMsgType type, const QMessageLogContext &contex
     if (!intf)
         return;
 
+    const QString safe = terrikon::Diagnostics::summarizeQtMessage(type, context, msg);
     if (g_logQtMessages
         || qstrcmp(context.category, "default") == 0
         || qstrcmp(context.category, "qml") == 0
         || qstrcmp(context.category, "js") == 0
         || qstrcmp(context.category, "qt.rhi.general") == 0)
     {
-        const char *file = context.file ? context.file : "";
-        const char *function = context.function ? context.function : "";
         int vlcLogLevel = 0;
         switch (type)
         {
@@ -84,11 +84,13 @@ static void vlcQtMessageHandler(QtMsgType type, const QMessageLogContext &contex
             vlcLogLevel = VLC_MSG_DBG;
         }
 
-        vlc_object_Log(intf, vlcLogLevel, vlc_module_name, file, context.line, function, "(%s) %s", context.category,  msg.toUtf8().constData());
+        vlc_object_Log(intf, vlcLogLevel, vlc_module_name, nullptr, context.line, nullptr,
+                       "%s", qtu(safe));
     }
     else if (defaultMessageHandler)
     {
-        defaultMessageHandler(type, context, msg);
+        const QMessageLogContext safeContext(nullptr, context.line, nullptr, "qt");
+        defaultMessageHandler(type, safeContext, safe);
     }
 };
 

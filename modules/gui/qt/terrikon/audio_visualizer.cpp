@@ -628,7 +628,7 @@ AudioVisualizer::AudioVisualizer(QQuickItem *parent)
         {
             m_kickNoted = true;
             if (auto *journal = Diagnostics::instance())
-                journal->note(QStringLiteral("visualizer: no frames for 50 ms, drawing on a timer"));
+                journal->visualizerFallback();
         }
         sample();
         update();

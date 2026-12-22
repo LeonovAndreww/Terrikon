@@ -23,26 +23,26 @@
 
 #include "diagnostics.hpp"
 
-#include "player/player_controller.hpp"
+#include "diagnostics_journal.hpp"
 
 #include <vlc_common.h>
 #include <vlc_interface.h>
 
-#include <QAbstractButton>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
-#include <QKeyEvent>
-#include <QKeySequence>
 #include <QMouseEvent>
 #include <QRegularExpression>
-#include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopedValueRollback>
+#include <QSettings>
 #include <QStandardPaths>
+#include <QTemporaryFile>
+#include <QUrl>
 #include <QTimer>
 #include <QWidget>
 
@@ -52,6 +52,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -67,14 +68,15 @@ namespace terrikon {
  * waits for the count after it has cleared it */
 static std::atomic<Diagnostics *> s_instance{nullptr};
 static std::atomic<int> s_handlersRunning{0};
-static QtMessageHandler s_previousHandler = nullptr;
 
 struct Diagnostics::Private
 {
-    qt_intf_t *intf = nullptr;
-    QString folder;
-    std::mutex fileLock;
-    QFile file;
+    QSettings *settings = nullptr; // used on the interface thread only
+    QString base;
+    std::atomic_bool enabled{false};
+    std::recursive_mutex fileLock;
+    bool editingFile = false; // callbacks from Qt can reenter on the same thread
+    std::unique_ptr<QTemporaryFile> file;
 
     /* the watchdog */
     std::atomic<qint64> heartbeat{0};
@@ -84,16 +86,40 @@ struct Diagnostics::Private
     std::thread watchdog;
     QTimer beat;
 
-    void write(const QString &line)
+    void write(const QString &line, bool bestEffort = false)
     {
+        if (!enabled)
+            return;
+        std::unique_lock<std::recursive_mutex> lock(fileLock, std::defer_lock);
+        // QFile/QSettings can cause Qt diagnostics during a write.
+        if (bestEffort)
+        {
+            if (!lock.try_lock())
+                return;
+        }
+        else
+            lock.lock();
+        if (!enabled || editingFile)
+            return;
+        const QScopedValueRollback writing(editingFile, true);
+        if (!file)
+        {
+            if (journal::folderState(base, true) != journal::Folder::Safe)
+                return;
+            QDir dir(journal::path(base));
+            const auto start = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss"));
+            auto stream = std::make_unique<QTemporaryFile>(
+                dir.filePath(QStringLiteral("journal-v2-") + start + QStringLiteral("-XXXXXX.log")));
+            if (!stream->open() || stream->fileName().isEmpty())
+                return;
+            stream->setAutoRemove(false);
+            stream->write(QByteArray("Terrikon ") + VERSION + " journal\n");
+            file = std::move(stream);
+        }
         const QByteArray bytes = (QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz "))
                                   + line + QLatin1Char('\n')).toUtf8();
-        std::lock_guard<std::mutex> lock(fileLock);
-        if (file.isOpen())
-        {
-            file.write(bytes);
-            file.flush();
-        }
+        file->write(bytes);
+        file->flush();
     }
 };
 
@@ -103,20 +129,39 @@ static qint64 nowMs()
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-static void messageHandler(QtMsgType type, const QMessageLogContext &context, const QString &message)
+QString Diagnostics::summarizeQtMessage(QtMsgType type, const QMessageLogContext &context,
+                                        const QString &message)
 {
+    // Neither categories from unknown loggers nor arbitrary Qt text are
+    // safe for a persistent log. Retain only stable categories/signatures.
+    const auto category = QByteArrayView(context.category ? context.category : "");
+    const auto area = category == "qml" || category == "js" ? "QML"
+                    : category == "qt.rhi.general" ? "RHI" : "Qt";
+    const char *summary = "message";
+    if (message.startsWith(QLatin1String("Graphics device lost")))
+        summary = "graphics device lost";
+    else if (message.startsWith(QLatin1String("QDxgiVSyncService not destroyed in time")))
+        summary = "DXGI sync shutdown timed out";
+    else if (message.startsWith(QLatin1String("Failed to load and resolve WGL/OpenGL")))
+        summary = "WGL/OpenGL initialization failed";
+    else if (message.contains(QLatin1String("Binding loop detected for property")))
+        summary = "binding loop";
+    else if (message.startsWith(QLatin1String("qmlRegisterSingletonType()")))
+        summary = "QML singleton registration";
+    const auto safe = QStringLiteral("%1: %2").arg(QLatin1String(area), QLatin1String(summary));
     if (type != QtDebugMsg && type != QtInfoMsg)
     {
-        ++s_handlersRunning;
+        struct Running {
+            Running() { ++s_handlersRunning; }
+            ~Running() { --s_handlersRunning; }
+        } running;
         if (Diagnostics *instance = s_instance.load())
         {
-            static const char *const names[] = { "debug", "warning", "critical", "fatal", "info" };
-            instance->note(QStringLiteral("qt %1: %2").arg(QLatin1String(names[qBound(0, int(type), 4)]), message));
+            const char *level = type == QtFatalMsg ? "fatal" : type == QtCriticalMsg ? "critical" : "warning";
+            instance->d->write(QStringLiteral("%1 %2").arg(QLatin1String(level), safe), true);
         }
-        --s_handlersRunning;
     }
-    if (s_previousHandler)
-        s_previousHandler(type, context, message);
+    return safe;
 }
 
 #ifdef _WIN32
@@ -150,19 +195,17 @@ static QString writeDump(const QString &reason)
 Diagnostics::Diagnostics(qt_intf_t *intf, QObject *parent)
     : QObject(parent), d(new Private)
 {
-    d->intf = intf;
-    d->folder = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-              + QStringLiteral("/terrikon/logs");
-    QDir dir(d->folder);
-    dir.mkpath(QStringLiteral("."));
-    /* the last ten runs */
-    const QStringList old = dir.entryList({ QStringLiteral("*.log") }, QDir::Files, QDir::Name | QDir::Reversed);
-    for (int i = 9; i < old.size(); ++i)
-        dir.remove(old[i]);
-    d->file.setFileName(dir.filePath(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss"))
-                                     + QStringLiteral(".log")));
-    d->file.open(QIODevice::WriteOnly | QIODevice::Text);
-    d->write(QStringLiteral("Terrikon %1 started").arg(QLatin1String(VERSION)));
+    d->settings = intf->mainSettings;
+    d->base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    // Try even when journaling is off. Recheck on later runs in case an
+    // older build was started again or a file was locked during the purge.
+    if (journal::prune(d->base, false) && d->settings
+          && d->settings->value(QStringLiteral("Diagnostics/JournalFormat")).toInt() != 2)
+    {
+        d->settings->setValue(QStringLiteral("Diagnostics/JournalFormat"), 2);
+        d->settings->sync();
+    }
+    d->enabled = d->settings && d->settings->value(QStringLiteral("Diagnostics/JournalEnabled"), false).toBool();
     /* the dumps of crashes and hangs, several MB each: the last ten too */
     QDir dumps(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
                + QStringLiteral("/terrikon/crashes"));
@@ -192,15 +235,71 @@ Diagnostics *Diagnostics::instance()
 
 QString Diagnostics::folder() const
 {
-    return d->folder;
+    return journal::path(d->base);
 }
 
-void Diagnostics::note(const QString &what)
+bool Diagnostics::journalEnabled() const
 {
-    d->write(what);
+    return d->enabled;
 }
 
-/* what a click landed on: the topmost item with an id or a text */
+void Diagnostics::setJournalEnabled(bool enabled)
+{
+    {
+        std::lock_guard<std::recursive_mutex> lock(d->fileLock);
+        d->enabled = enabled;
+        if (!enabled)
+            d->file.reset();
+    }
+    if (d->settings)
+    {
+        d->settings->setValue(QStringLiteral("Diagnostics/JournalEnabled"), enabled);
+        d->settings->sync();
+    }
+}
+
+bool Diagnostics::clearJournals()
+{
+    std::lock_guard<std::recursive_mutex> lock(d->fileLock);
+    const QScopedValueRollback clearing(d->editingFile, true);
+    d->file.reset();
+    return journal::prune(d->base, true);
+}
+
+void Diagnostics::pictureInPicture(PictureInPicture action, int restore)
+{
+    static const char *const modes[] = { "normal", "maximized", "interface full screen", "video full screen" };
+    const char *operation = action == PictureInPicture::Enter ? "in"
+                          : action == PictureInPicture::Exit ? "out" : "back from minimized";
+    d->write(QStringLiteral("picture in picture %1, %2")
+        .arg(QLatin1String(operation), QLatin1String(modes[qBound(0, restore, 3)])));
+}
+
+void Diagnostics::visualizerFallback()
+{
+    d->write(QStringLiteral("visualizer: no frames for 50 ms, drawing on a timer"));
+}
+
+void Diagnostics::mediaOpened(const QUrl &url)
+{
+    // Even the path can contain identifying data or credentials. Use only
+    // a known transport label, never encode a URL in the journal.
+    const auto scheme = url.scheme();
+    const char *transport = scheme == QLatin1String("file") ? "file"
+                          : scheme == QLatin1String("smb") ? "smb"
+                          : scheme == QLatin1String("http") ? "http"
+                          : scheme == QLatin1String("https") ? "https"
+                          : scheme == QLatin1String("rtsp") ? "rtsp" : "other";
+    d->write(QStringLiteral("media opened (%1)").arg(QLatin1String(transport)));
+}
+
+void Diagnostics::playerState(int state, double time)
+{
+    static const char *const states[] = { "stopped", "started", "playing", "paused", "stopping" };
+    d->write(QStringLiteral("player %1 at %2 s").arg(QLatin1String(state >= 0 && state < 5 ? states[state] : "?")).arg(time));
+}
+
+/* Record the target type, not names or properties assigned by a component. */
 static QString describeAt(QQuickWindow *window, const QPointF &point)
 {
     QString found;
@@ -220,24 +319,9 @@ static QString describeAt(QQuickWindow *window, const QPointF &point)
         /* layers over the whole window say nothing of what was clicked */
         if (item->width() >= window->width() * 0.95 && item->height() >= window->height() * 0.8)
             return false;
-        QString id;
-        if (QQmlContext *ctx = qmlContext(item))
-            id = ctx->nameForObject(item);
-        QString text;
-        for (const char *name : { "text", "description", "title" })
-        {
-            const QVariant v = item->property(name);
-            if (v.isValid() && v.canConvert<QString>() && !v.toString().isEmpty())
-            {
-                text = v.toString().left(60);
-                break;
-            }
-        }
-        if (id.isEmpty() && text.isEmpty())
-            return false;
         QString type = QString::fromLatin1(item->metaObject()->className());
         type.remove(QRegularExpression(QStringLiteral("_QMLTYPE_\\d+|_QML_\\d+")));
-        found = QStringLiteral("%1 %2 \"%3\"").arg(type, id, text);
+        found = type;
         return true;
     };
     walk(window->contentItem());
@@ -246,27 +330,19 @@ static QString describeAt(QQuickWindow *window, const QPointF &point)
 
 bool Diagnostics::eventFilter(QObject *watched, QEvent *event)
 {
-    if (event->type() == QEvent::MouseButtonPress)
+    if (d->enabled && event->type() == QEvent::MouseButtonPress)
     {
-        auto *mouse = static_cast<QMouseEvent *>(event);
         if (auto *window = qobject_cast<QQuickWindow *>(watched))
         {
+            const auto *mouse = static_cast<QMouseEvent *>(event);
             const QString what = describeAt(window, mouse->position());
-            d->write(QStringLiteral("click %1 at %2,%3 on %4")
-                         .arg(mouse->button() == Qt::RightButton ? QStringLiteral("right") : QStringLiteral("left"))
-                         .arg(qRound(mouse->position().x())).arg(qRound(mouse->position().y()))
-                         .arg(what.isEmpty() ? QStringLiteral("(nothing named)") : what));
+            d->write(what.isEmpty() ? QStringLiteral("click (Quick)")
+                                    : QStringLiteral("click %1").arg(what));
         }
-        else if (auto *button = qobject_cast<QAbstractButton *>(watched))
-            d->write(QStringLiteral("click button \"%1\" in \"%2\"")
-                         .arg(button->text(), button->window()->windowTitle()));
+        else if (auto *widget = qobject_cast<QWidget *>(watched))
+            d->write(QStringLiteral("click %1").arg(QLatin1String(widget->metaObject()->className())));
     }
-    else if (event->type() == QEvent::KeyPress && qobject_cast<QWindow *>(watched))
-    {
-        auto *key = static_cast<QKeyEvent *>(event);
-        if (!key->isAutoRepeat())
-            d->write(QStringLiteral("key %1").arg(QKeySequence(key->keyCombination()).toString()));
-    }
+    // Do not journal any keys, gestures, paste or input method events.
     return QObject::eventFilter(watched, event);
 }
 
@@ -274,24 +350,8 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
 {
     auto *self = new Diagnostics(intf, &app);
     s_instance = self;
-    s_previousHandler = qInstallMessageHandler(messageHandler);
     app.installEventFilter(self);
     Private *d = self->d;
-
-    /* the player */
-    if (PlayerController *player = intf->p_mainPlayerController)
-    {
-        connect(player, &PlayerController::playingStateChanged, self, [d, player](PlayerController::PlayingState state) {
-            static const char *const states[] = { "stopped", "started", "playing", "paused", "stopping" };
-            const int i = int(state);
-            d->write(QStringLiteral("player %1 at %2 s").arg(QLatin1String(i >= 0 && i < 5 ? states[i] : "?"))
-                         .arg(player->getTime().toSeconds()));
-        });
-        connect(player, &PlayerController::inputChanged, self, [d, player](bool hasInput) {
-            if (hasInput)
-                d->write(QStringLiteral("media %1").arg(player->getUrl().toDisplayString()));
-        });
-    }
 
     /* the watchdog: the interface thread beats every half second, once its
      * event loop runs. Until then the start goes on (the interface, the
@@ -333,8 +393,11 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
             }
             if (d->stopping)
                 return;
-            if (d->heartbeat == 0)
-                continue; /* still starting */
+            if (d->heartbeat == 0 || !d->enabled)
+            {
+                frozen = false;
+                continue;
+            } /* still starting */
             const qint64 late = nowMs() - d->heartbeat;
             if (!frozen && late > 4000)
             {
@@ -350,7 +413,7 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
                 }
 #endif
                 d->write(QStringLiteral("NOT RESPONDING for %1 s%2").arg(late / 1000)
-                             .arg(dump.isEmpty() ? QString() : QStringLiteral(", dump ") + dump));
+                             .arg(dump.isEmpty() ? QString() : QStringLiteral(", dump saved")));
             }
             else if (frozen && late < 1000)
             {

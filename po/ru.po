@@ -45051,3 +45051,39 @@ msgid ""
 msgstr ""
 "При открытии одного файла добавлять в очередь другие медиафайлы того же "
 "типа из этой папки."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Diagnostics"
+msgstr "Диагностика"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Keep a local diagnostics journal"
+msgstr "Вести локальный журнал диагностики"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid ""
+"Records player events and warning types, not typed text or media addresses. "
+"Nothing is sent automatically."
+msgstr ""
+"Записывает события плеера и типы предупреждений, но не введённый текст и не адреса файлов. "
+"Ничего не отправляется автоматически."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Delete journals"
+msgstr "Удалить журналы"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid ""
+"Journals deleted. "
+"If recording is on, the next event starts a new journal."
+msgstr ""
+"Журналы удалены. "
+"Если запись включена, следующее событие начнёт новый журнал."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid ""
+"Some journals could not be deleted. "
+"Close other Terrikon windows and try again."
+msgstr ""
+"Не удалось удалить некоторые журналы. "
+"Закройте другие окна Terrikon и повторите попытку."
