@@ -53,9 +53,9 @@
 
 #include <vlc_common.h>
 #include "fs.h"
-#include "file_recovery.h"
 #include <vlc_access.h>
 #include <vlc_interrupt.h>
+#include "file_recovery.h"
 #include <vlc_dialog.h>
 #ifdef _WIN32
 # include <vlc_charset.h>
@@ -68,6 +68,9 @@ typedef struct
     int fd;
     struct file_identity identity;
     bool can_recover;
+#ifdef _WIN32
+    bool is_remote;
+#endif
 
     bool b_pace_control;
 } access_sys_t;
@@ -123,55 +126,6 @@ static bool IsRemote (int fd)
 
 #elif defined(_WIN32)
 
-static bool IsRemote(int fd, const char *path)
-{
-    VLC_UNUSED(fd);
-
-    size_t len = strlen(path);
-    if (len < 2)
-        return false;
-    if (path[0] == '\\' && path[1] == '\\')
-        return true;
-#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP) ||  NTDDI_VERSION >= NTDDI_WIN10_RS3
-    if (path[1] == ':')
-    {
-        char drive[4];
-        drive[0] = path[0]; // can only be < 0x80 if second char is ':'
-        drive[1] = ':';
-        drive[2] = '\\';
-        drive[3] = '\0';
-        UINT driveType = GetDriveTypeA(drive);
-        switch (driveType)
-        {
-            case DRIVE_FIXED:
-            case DRIVE_REMOVABLE: // but a floppy drive is slower than network
-            case DRIVE_RAMDISK:
-            case DRIVE_CDROM:
-                return false;
-            default:
-                return true;
-        }
-    }
-#endif
-    return false;
-}
-
-#else /* __OS2__ */
-
-static bool IsRemote (const char *path)
-{
-    return (! strncmp(path, "\\\\", 2));
-}
-# define IsRemote(fd,path) IsRemote(path)
-#endif
-
-#ifndef HAVE_POSIX_FADVISE
-# define posix_fadvise(fd, off, len, adv)
-#endif
-
-static ssize_t Read (stream_t *, void *, size_t);
-static int FileSeek (stream_t *, uint64_t);
-#ifdef _WIN32
 # include "file_network_prefetch.h"
 
 static bool IsMappedDrive(char letter)
@@ -184,8 +138,32 @@ static bool IsMappedDrive(char letter)
     return false;
 #endif
 }
+
+#else /* __OS2__ */
+
+static bool IsRemote (const char *path)
+{
+    return (! strncmp(path, "\\\\", 2));
+}
+# define IsRemote(fd,path) IsRemote(path)
 #endif
 
+static bool FileIsRemote(const stream_t *access)
+{
+    const access_sys_t *sys = access->p_sys;
+#ifdef _WIN32
+    return sys->is_remote;
+#else
+    return IsRemote(sys->fd, access->psz_filepath);
+#endif
+}
+
+#ifndef HAVE_POSIX_FADVISE
+# define posix_fadvise(fd, off, len, adv)
+#endif
+
+static ssize_t Read (stream_t *, void *, size_t);
+static int FileSeek (stream_t *, uint64_t);
 static int FileControl (stream_t *, int, va_list);
 
 /*****************************************************************************
@@ -276,15 +254,20 @@ int FileOpen( vlc_object_t *p_this )
     p_sys->can_recover = S_ISREG(st.st_mode) && !p_access->b_preparsing
         && p_access->psz_filepath != NULL && !strcasecmp(p_access->psz_name, "file")
         && file_identity_Get(fd, &p_sys->identity);
+#ifdef _WIN32
+    p_sys->is_remote = false;
+#endif
 
     if (S_ISREG (st.st_mode) || S_ISBLK (st.st_mode))
     {
         p_access->pf_seek = FileSeek;
         p_sys->b_pace_control = true;
 #ifdef _WIN32
-        if (p_access->psz_filepath != NULL && strcmp(p_access->psz_name, "file") == 0)
-            terrikon_SetNetworkFileBuffer(p_access,
-                terrikon_IsWindowsNetworkPath(p_access->psz_filepath, IsMappedDrive));
+        // An fd may have a synthetic path. It is not evidence of a share.
+        p_sys->is_remote = strcasecmp(p_access->psz_name, "fd") != 0
+            && terrikon_IsWindowsNetworkPath(p_access->psz_filepath, IsMappedDrive);
+        if (strcasecmp(p_access->psz_name, "file") == 0)
+            terrikon_SetNetworkFileBuffer(p_access, p_sys->is_remote);
 #endif
 
         /* Demuxers will need the beginning of the file for probing. */
@@ -295,7 +278,7 @@ int FileOpen( vlc_object_t *p_this )
         fcntl (fd, F_NOCACHE, 0);
 #endif
 #ifdef F_RDAHEAD
-        if (IsRemote(fd, p_access->psz_filepath))
+        if (FileIsRemote(p_access))
             fcntl (fd, F_RDAHEAD, 0);
         else
             fcntl (fd, F_RDAHEAD, 1);
@@ -469,8 +452,7 @@ static int FileControl( stream_t *p_access, int i_query, va_list args )
             pb_bool = va_arg( args, bool * );
             /* Terrikon: not on a network drive, so that reading ahead of it
              * (the prefetch filter) may be used */
-            *pb_bool = (p_access->pf_seek != NULL)
-                    && !IsRemote (p_sys->fd, p_access->psz_filepath);
+            *pb_bool = p_access->pf_seek != NULL && !FileIsRemote(p_access);
             break;
 
         case STREAM_CAN_PAUSE:
@@ -499,7 +481,7 @@ static int FileControl( stream_t *p_access, int i_query, va_list args )
 
         case STREAM_GET_PTS_DELAY:
             pi_64 = va_arg( args, vlc_tick_t * );
-            if (IsRemote (p_sys->fd, p_access->psz_filepath))
+            if (FileIsRemote(p_access))
                 *pi_64 = VLC_TICK_FROM_MS(
                         var_InheritInteger (p_access, "network-caching") );
             else

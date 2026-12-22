@@ -2,6 +2,7 @@
 #ifndef TERRIKON_FILE_NETWORK_PREFETCH_H
 #define TERRIKON_FILE_NETWORK_PREFETCH_H
 
+#include <vlc_common.h>
 #include <vlc_configuration.h>
 #include <vlc_input_item.h>
 #include <vlc_stream.h>
@@ -10,6 +11,8 @@
 static inline bool terrikon_IsWindowsNetworkPath(const char *path,
     bool (*is_mapped_drive)(char))
 {
+    if (path == NULL)
+        return false;
     const bool extended = strncmp(path, "\\\\?\\", 4) == 0;
     if (strncmp(path, "\\\\.\\", 4) == 0)
         return false;
