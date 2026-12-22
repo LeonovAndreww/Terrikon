@@ -20,6 +20,7 @@
 #endif
 
 #include "lyrics_finder.hpp"
+#include "lyrics_query.hpp"
 #include "media_tools.hpp"
 #include "player/player_controller.hpp"
 
@@ -42,7 +43,6 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QUrl>
-#include <QUrlQuery>
 
 #include <vlc_common.h>
 #include <vlc_configuration.h>
@@ -335,13 +335,13 @@ void LyricsFinder::find(bool all)
         if (!song.artist.isEmpty() && !song.title.isEmpty() && song.seconds > 0)
         {
             QUrl url(base + QStringLiteral("get"));
-            QUrlQuery q;
-            q.addQueryItem(QStringLiteral("artist_name"), song.artist);
-            q.addQueryItem(QStringLiteral("track_name"), song.title);
+            LyricsQuery q;
+            q.append({QStringLiteral("artist_name"), song.artist});
+            q.append({QStringLiteral("track_name"), song.title});
             if (!song.album.isEmpty())
-                q.addQueryItem(QStringLiteral("album_name"), song.album);
-            q.addQueryItem(QStringLiteral("duration"), QString::number(song.seconds));
-            url.setQuery(q);
+                q.append({QStringLiteral("album_name"), song.album});
+            q.append({QStringLiteral("duration"), QString::number(song.seconds)});
+            setLyricsQuery(url, q);
             const QJsonDocument doc = QJsonDocument::fromJson(fetch(network, url, *cancel, &result.reached));
             if (doc.isObject())
                 consider(doc.object());
@@ -352,18 +352,18 @@ void LyricsFinder::find(bool all)
         {
             const Ask &ask = asks[i / 2];
             QUrl url(base + QStringLiteral("search"));
-            QUrlQuery q;
+            LyricsQuery q;
             if (i % 2 == 0)
             {
-                q.addQueryItem(QStringLiteral("track_name"), ask.title);
+                q.append({QStringLiteral("track_name"), ask.title});
                 if (!ask.artist.isEmpty())
-                    q.addQueryItem(QStringLiteral("artist_name"), ask.artist);
+                    q.append({QStringLiteral("artist_name"), ask.artist});
             }
             else if (!ask.artist.isEmpty())
-                q.addQueryItem(QStringLiteral("q"), ask.artist + QLatin1Char(' ') + ask.title);
+                q.append({QStringLiteral("q"), ask.artist + QLatin1Char(' ') + ask.title});
             else
                 continue;
-            url.setQuery(q);
+            setLyricsQuery(url, q);
             for (const QJsonValue &v : QJsonDocument::fromJson(fetch(network, url, *cancel, &result.reached)).array())
                 consider(v.toObject());
         }
