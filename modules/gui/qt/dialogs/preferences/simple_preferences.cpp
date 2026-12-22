@@ -26,6 +26,7 @@
 # include "config.h"
 #endif
 
+#include "terrikon/window_theme.hpp"
 #include "terrikon/components.hpp"
 #include <QGroupBox>
 #include <QBoxLayout>
@@ -236,6 +237,39 @@ private:
 /*********************************************************************
  * The List of categories
  *********************************************************************/
+namespace
+{
+class CategoryButton final : public QToolButton
+{
+public:
+    CategoryButton(const QString &path, QWidget *parent)
+        : QToolButton(parent), m_source(path)
+    {
+        setIconSize(QSize(ICON_WIDTH, ICON_HEIGHT));
+        refreshIcon();
+    }
+
+protected:
+    bool event(QEvent *e) override
+    {
+        const bool handled = QToolButton::event(e);
+        if (e->type() == QEvent::PaletteChange || e->type() == QEvent::StyleChange
+            || e->type() == QEvent::DevicePixelRatioChange)
+            refreshIcon();
+        return handled;
+    }
+
+private:
+    void refreshIcon()
+    {
+        setIcon(terrikon::WindowTheme::categoryIcon(m_source, iconSize(),
+                                                    devicePixelRatioF(), palette()));
+    }
+
+    QIcon m_source;
+};
+}
+
 SPrefsCatList::SPrefsCatList( qt_intf_t *_p_intf, QWidget *_parent ) :
                                   QWidget( _parent ), p_intf( _p_intf )
 {
@@ -246,20 +280,12 @@ SPrefsCatList::SPrefsCatList( qt_intf_t *_p_intf, QWidget *_parent ) :
        See QT bugs 131 & 816 and QAbstractButton's source code. */
     auto *mapper = m_mapper = new QSignalMapper(layout);
     connect( mapper, &QSignalMapper::mappedInt, this, &SPrefsCatList::switchPanel );
-    qreal dpr = devicePixelRatioF();
 
     auto addCategory = [&]( QString label, QString ltooltip, QString icon, int numb) {
-        QToolButton * button = new QToolButton( this );
-        /* Scale icon to non native size outside of toolbutton to avoid widget size */
-        /* computation using native size */
-        /* Terrikon: the svg drawn at the size shown, not drawn small and
-         * blown up (which blurred it) */
-        QPixmap scaled = QIcon( icon ).pixmap( QSize( ICON_WIDTH, ICON_HEIGHT ), dpr );
-        button->setIcon( scaled );
+        auto *button = new CategoryButton(icon, this);
         button->setText( label );
         button->setToolTip( ltooltip );
         button->setToolButtonStyle( Qt::ToolButtonTextUnderIcon );
-        button->setIconSize( QSize( ICON_WIDTH, ICON_HEIGHT ) );
         button->setMinimumWidth( 40 + ICON_WIDTH );
         button->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Minimum);
         button->setAutoRaise( true );
