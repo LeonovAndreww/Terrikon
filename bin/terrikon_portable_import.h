@@ -14,7 +14,17 @@ enum terrikon_profile_choice {
 typedef enum terrikon_profile_choice (*terrikon_import_question)(bool config,
                                                                  bool library,
                                                                  void *);
-bool terrikon_ImportPortableProfile(const wchar_t *profile,
-                                    terrikon_import_question, void *);
+enum terrikon_import_result {
+    TerrikonImportReady = 0,
+    TerrikonImportSettingsPending = 1 << 0,
+    TerrikonImportLibraryPending = 1 << 1,
+    TerrikonImportFailed = 1 << 2,
+};
+
+/* Keep pending settings/library destinations absent until the next attempt. */
+unsigned terrikon_ImportPortableProfile(const wchar_t *profile,
+                                        terrikon_import_question, void *);
+
+#define TERRIKON_PENDING_CONFIG L"vlcrc-import-pending"
 
 #endif

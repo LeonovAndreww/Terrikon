@@ -70,57 +70,87 @@ static void test(bool has_marker, bool other_player)
     fixture(L"portable\\ml\\mlstorage\\artwork\\cached.jpg", "old thumbnail");
     const wchar_t *new_config = L"portable\\terrikon\\vlcrc";
     const wchar_t *new_database = L"portable\\terrikon\\ml\\ml.db";
-    const wchar_t *absolute = L".\\portable\\terrikon";
+    const wchar_t *profile = L".\\portable\\terrikon";
+    const bool automatic = has_marker && !other_player;
 
-    want_config = !has_marker || other_player;
-    want_library = true;
-    answer = TerrikonImportCancel;
+    want_config = want_library = true;
     prompts = 0;
-    assert(!terrikon_ImportPortableProfile(absolute, question, NULL));
-    assert(prompts == 1 && !exists(new_database) && !exists(new_config));
+    if (!automatic)
+    {
+        answer = TerrikonImportCancel;
+        assert(terrikon_ImportPortableProfile(profile, question, NULL)
+            == (TerrikonImportSettingsPending | TerrikonImportLibraryPending));
+        assert(prompts == 1 && !exists(new_database) && !exists(new_config));
 
-    /* A dirty database must never get published, even after consent. The
-       independently completed configuration remains valid. */
+        if (!has_marker)
+            fixture(L"portable\\terrikon\\vlc-qt-interface.ini", "written after cancel");
+    }
+
+    /* A busy WAL must not be copied; preserve the independently complete
+       new settings and defer empty-library initialization until restart. */
     answer = TerrikonImportConfirm;
-    fixture(L"portable\\ml\\ml.db-wal", "journal");
-    assert(!terrikon_ImportPortableProfile(absolute, question, NULL));
-    assert(prompts == 2 && !exists(new_database));
+    fixture(L"portable\\ml\\ml.db-wal", "pending transactions");
+    fixture(L"portable\\ml\\ml.db-shm", "volatile index");
+    HANDLE busy = CreateFileW(L"portable\\ml\\ml.db-wal", GENERIC_READ,
+        FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    assert(busy != INVALID_HANDLE_VALUE);
+    assert(terrikon_ImportPortableProfile(profile, question, NULL)
+        == (TerrikonImportFailed | TerrikonImportLibraryPending));
+    assert(!exists(new_database));
     check(new_config, "qt-hold-speed=0\n");
-    assert(DeleteFileW(L"portable\\ml\\ml.db-wal"));
+    assert(CloseHandle(busy));
 
     want_config = false;
     if (other_player)
     {
         answer = TerrikonImportSkip;
-        assert(terrikon_ImportPortableProfile(absolute, question, NULL));
+        assert(terrikon_ImportPortableProfile(profile, question, NULL) == TerrikonImportReady);
         assert(!exists(new_database));
-        assert(terrikon_ImportPortableProfile(absolute, question, NULL));
     }
     else
     {
-        assert(terrikon_ImportPortableProfile(absolute, question, NULL));
+        assert(terrikon_ImportPortableProfile(profile, question, NULL) == TerrikonImportReady);
         check(new_database, "old catalog");
+        check(L"portable\\terrikon\\ml\\ml.db-wal", "pending transactions");
+        assert(!exists(L"portable\\terrikon\\ml\\ml.db-shm"));
         check(L"portable\\terrikon\\ml\\mlstorage\\artwork\\cached.jpg", "old thumbnail");
-        assert(terrikon_ImportPortableProfile(absolute, question, NULL));
     }
-    assert(prompts == 3);
+    assert(terrikon_ImportPortableProfile(profile, question, NULL) == TerrikonImportReady);
+    assert(prompts == (automatic ? 0 : 3));
     check(L"portable\\vlcrc", "qt-hold-speed=0\n");
     check(L"portable\\ml\\ml.db", "old catalog");
+    check(L"portable\\ml\\ml.db-wal", "pending transactions");
     if (has_marker)
         check(L"portable\\terrikon\\vlc-qt-interface.ini", "own Qt settings");
     if (other_player)
         check(L"vlc.exe", "sibling");
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--import-only"))
+    {
+        assert(terrikon_ImportPortableProfile(L".\\portable\\terrikon", question, NULL)
+               == TerrikonImportReady);
+        assert(prompts == 0);
+        return 0;
+    }
+    assert(argc == 1);
     dir(L"previous-terrikon");
     assert(SetCurrentDirectoryW(L"previous-terrikon"));
     dir(L"portable");
     dir(L"portable\\terrikon");
     fixture(L"portable\\terrikon\\vlc-qt-interface.ini", "own Qt settings");
     fixture(L"portable\\vlcrc", "qt-hold-speed=0\n");
-    assert(terrikon_ImportPortableProfile(L".\\portable\\terrikon", question, NULL));
+    HANDLE busy = CreateFileW(L"portable\\vlcrc", GENERIC_WRITE, FILE_SHARE_READ,
+                             NULL, OPEN_EXISTING, 0, NULL);
+    assert(busy != INVALID_HANDLE_VALUE);
+    assert(terrikon_ImportPortableProfile(L".\\portable\\terrikon", question, NULL)
+           == (TerrikonImportSettingsPending | TerrikonImportFailed));
+    assert(!exists(L"portable\\terrikon\\vlcrc"));
+    assert(CloseHandle(busy));
+    assert(terrikon_ImportPortableProfile(L".\\portable\\terrikon", question, NULL)
+           == TerrikonImportReady);
     check(L"portable\\terrikon\\vlcrc", "qt-hold-speed=0\n");
     assert(prompts == 0);
 
@@ -136,5 +166,5 @@ int main(void)
     dir(L"shared");
     assert(SetCurrentDirectoryW(L"shared"));
     test(true, true);
-    puts("Portable migration passed (settings, ownership, journal and atomic publication)");
+    puts("Portable migration passed (retry, ownership, journal, atomic publication)");
 }

@@ -25,17 +25,18 @@ under `portable/terrikon`, separate from VLC. Existing Terrikon interface
 settings already stored there stay in place.
 
 Close both Terrikon and VLC before opening the new portable version. If
-Terrikon finds its existing interface settings and no VLC executable next to
-it, it copies the old player settings at startup. Otherwise it asks you to
-confirm where the settings came from. Importing an old media library always
-requires confirmation: the two players used the same location in older
-portable versions. Choose **Yes** only for files from your Terrikon copy.
+Terrikon finds its old interface settings and no VLC executable next to it,
+the old player settings and media library are copied automatically.
+Otherwise Terrikon asks for confirmation. Choose **Yes** only for files
+from your Terrikon copy. **Cancel** starts the player and asks again next
+time.
 
-The import leaves the original files alone and does not replace a new
-configuration or library. If you already started a newer version with an
-empty profile, use a separate copy of the original portable folder for the
-upgrade instead of overwriting your current profile. A media library must
-be closed cleanly without SQLite journal files before it can be imported.
+The import never changes the originals or replaces a new profile. It can
+copy a closed media library left with a SQLite journal after a crash. If
+an import cannot finish, the player still starts; close other copies and
+restart to retry. Settings or a media library pending import are not
+replaced with empty versions. If you already created a new profile, use a
+separate copy of the original portable folder instead of overwriting it.
 
 
 There are no Linux packages yet; see "Building" below.

@@ -39,14 +39,15 @@ static enum entry_kind Kind(const wchar_t *path)
     return attr & FILE_ATTRIBUTE_DIRECTORY ? Directory : Regular;
 }
 
-/* Do not follow a final symlink, allow the source to be replaced while
- * copying, or take a snapshot of a file held open for writing. */
-static HANDLE Open(const wchar_t *path, bool directory)
+/* No DELETE sharing: prevent replacement of an opened source. Directory
+ * handles must share writes to allow publishing children with MoveFileEx. */
+static HANDLE Open(const wchar_t *path, bool directory, bool exclusive)
 {
     if (path == NULL)
         return INVALID_HANDLE_VALUE;
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
-        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT |
+    DWORD share = directory ? FILE_SHARE_READ | FILE_SHARE_WRITE
+                            : exclusive ? 0 : FILE_SHARE_READ;
+    HANDLE file = CreateFileW(path, GENERIC_READ, share, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT |
         (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0), NULL);
     if (file == INVALID_HANDLE_VALUE)
         return file;
@@ -90,7 +91,7 @@ static bool CopyTree(const wchar_t *source, const wchar_t *target, unsigned dept
 {
     if (!depth || !target)
         return false;
-    HANDLE dir = Open(source, true);
+    HANDLE dir = Open(source, true, false);
     if (dir == INVALID_HANDLE_VALUE)
         return false;
     bool ok = CreateDirectoryW(target, NULL);
@@ -111,7 +112,7 @@ static bool CopyTree(const wchar_t *source, const wchar_t *target, unsigned dept
                 ok = CopyTree(from, to, depth - 1);
             else if (kind == Regular)
             {
-                HANDLE file = Open(from, false);
+                HANDLE file = Open(from, false, false);
                 ok = file != INVALID_HANDLE_VALUE && Copy(file, to);
                 if (file != INVALID_HANDLE_VALUE)
                     CloseHandle(file);
@@ -163,50 +164,63 @@ static void RemoveStage(const wchar_t *path, unsigned depth)
     RemoveDirectoryW(path);
 }
 
-static bool NoJournal(const wchar_t *library)
-{
-    static const wchar_t *const names[] = { L"ml.db-wal", L"ml.db-shm", L"ml.db-journal" };
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
-    {
-        wchar_t *entry = Join(library, names[i]);
-        /* Even an empty sidecar indicates a profile that should be closed
-         * and checkpointed before doing a filesystem-level copy. */
-        const bool absent = Kind(entry) == Missing;
-        free(entry);
-        if (!absent)
-            return false;
-    }
-    return true;
-}
-
 static bool CopyLibrary(const wchar_t *source, const wchar_t *stage,
                         const wchar_t *target)
 {
-    HANDLE dir = Open(source, true);
+    HANDLE dir = Open(source, true, false);
     if (dir == INVALID_HANDLE_VALUE)
         return false;
-    wchar_t *db = Join(source, L"ml.db");
-    HANDLE file = Open(db, false);
-    free(db);
-    bool ok = false;
-    if (file != INVALID_HANDLE_VALUE && NoJournal(source)
-     && CreateDirectoryW(stage, NULL))
+
+    /* Hold an exclusive read handle on the main DB and every existing
+     * companion until publication. Do not let SQLite open/recover the
+     * original. Its transient shared-memory index is rebuilt on the copy. */
+    static const wchar_t *const names[] = {
+        L"ml.db", L"ml.db-wal", L"ml.db-journal", L"ml.db-shm",
+    };
+    wchar_t *from[4] = { NULL };
+    HANDLE files[4] = { INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE,
+                        INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE };
+    bool ok = true;
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names) && ok; ++i)
     {
-        wchar_t *dest_db = Join(stage, L"ml.db");
+        from[i] = Join(source, names[i]);
+        enum entry_kind kind = Kind(from[i]);
+        if (i != 0 && kind == Missing)
+            continue;
+        if (kind == Regular)
+            files[i] = Open(from[i], false, true);
+        ok = files[i] != INVALID_HANDLE_VALUE;
+    }
+
+    if (ok && (ok = CreateDirectoryW(stage, NULL)))
+    {
+        for (size_t i = 0; i < 3 && ok; ++i)
+            if (files[i] != INVALID_HANDLE_VALUE)
+            {
+                wchar_t *dest = Join(stage, names[i]);
+                ok = Copy(files[i], dest);
+                free(dest);
+            }
         wchar_t *storage = Join(source, L"mlstorage");
         wchar_t *dest_storage = Join(stage, L"mlstorage");
         const enum entry_kind kind = Kind(storage);
-        ok = Copy(file, dest_db) &&
-            (kind == Missing || (kind == Directory && CopyTree(storage, dest_storage, 32)))
-            && NoJournal(source) && MoveFileExW(stage, target, MOVEFILE_WRITE_THROUGH);
-        if (!ok)
-            RemoveStage(stage, 34);
+        ok = ok && (kind == Missing || (kind == Directory && CopyTree(storage, dest_storage, 32)));
         free(dest_storage);
         free(storage);
-        free(dest_db);
+
+        for (size_t i = 1; i < sizeof(names) / sizeof(*names) && ok; ++i)
+            if (files[i] == INVALID_HANDLE_VALUE)
+                ok = Kind(from[i]) == Missing;
+        ok = ok && MoveFileExW(stage, target, MOVEFILE_WRITE_THROUGH);
+        if (!ok)
+            RemoveStage(stage, 34);
     }
-    if (file != INVALID_HANDLE_VALUE)
-        CloseHandle(file);
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
+    {
+        if (files[i] != INVALID_HANDLE_VALUE)
+            CloseHandle(files[i]);
+        free(from[i]);
+    }
     CloseHandle(dir);
     return ok;
 }
@@ -226,7 +240,7 @@ static bool Import(const wchar_t *source, const wchar_t *target, bool library)
             ok = CopyLibrary(source, temp, final);
         else
         {
-            HANDLE file = Open(source, false);
+            HANDLE file = Open(source, false, false);
             if (file != INVALID_HANDLE_VALUE)
             {
                 if (Copy(file, temp))
@@ -244,17 +258,42 @@ static bool Import(const wchar_t *source, const wchar_t *target, bool library)
     return ok;
 }
 
-bool terrikon_ImportPortableProfile(const wchar_t *profile,
-                                    terrikon_import_question question, void *opaque)
+static bool Mark(const wchar_t *path)
 {
+    if (!path)
+        return false;
+    if (Kind(path) == Regular)
+        return true;
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                             FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    const bool flushed = FlushFileBuffers(file);
+    return CloseHandle(file) && flushed;
+}
+
+static unsigned Pending(const wchar_t *config, const wchar_t *library,
+                        const wchar_t *new_config, const wchar_t *new_library)
+{
+    return ((Kind(config) != Missing && Kind(new_config) == Missing)
+                ? TerrikonImportSettingsPending : 0)
+         | ((Kind(library) != Missing && Kind(new_library) == Missing)
+                ? TerrikonImportLibraryPending : 0);
+}
+
+unsigned terrikon_ImportPortableProfile(const wchar_t *profile,
+                                        terrikon_import_question question, void *opaque)
+{
+    const unsigned failed = TerrikonImportSettingsPending
+                          | TerrikonImportLibraryPending | TerrikonImportFailed;
     wchar_t *root = _wcsdup(profile);
     if (!root)
-        return false;
+        return failed;
     wchar_t *slash = wcsrchr(root, L'\\');
     if (!slash || slash == root)
     {
         free(root);
-        return false;
+        return failed;
     }
     *slash = 0;
 
@@ -263,17 +302,22 @@ bool terrikon_ImportPortableProfile(const wchar_t *profile,
     wchar_t *new_config = Join(profile, L"vlcrc");
     wchar_t *new_library = Join(profile, L"ml");
     wchar_t *skipped = Join(profile, L".legacy-profile-skipped");
-    bool ok = config && library && new_config && new_library && skipped;
-    if (!ok || Kind(skipped) == Regular
-     || ((Kind(config) == Missing || Kind(new_config) != Missing)
-      && (Kind(library) == Missing || Kind(new_library) != Missing)))
+    wchar_t *uncertain = Join(profile, L".legacy-profile-confirmation-required");
+    unsigned result = failed;
+    if (!config || !library || !new_config || !new_library || !skipped || !uncertain)
         goto done;
+    result = Pending(config, library, new_config, new_library);
+    if (Kind(skipped) == Regular || !result)
+    {
+        result = TerrikonImportReady;
+        goto done;
+    }
 
-    /* Fail rather than let another launcher start with an empty library
-     * while this one is waiting for a decision or publishing the copy. */
-    HANDLE parent = Open(root, true);
+    /* Only one launcher may make a choice or publish. Another launch may
+     * continue while the destinations reserved for import stay untouched. */
+    HANDLE parent = Open(root, true, false);
     HANDLE private_dir = parent != INVALID_HANDLE_VALUE
-                       ? Open(profile, true) : INVALID_HANDLE_VALUE;
+                       ? Open(profile, true, false) : INVALID_HANDLE_VALUE;
     wchar_t *lockpath = private_dir != INVALID_HANDLE_VALUE
                       ? Join(profile, L".legacy-profile-lock") : NULL;
     HANDLE lock = lockpath ? CreateFileW(lockpath, GENERIC_READ | GENERIC_WRITE,
@@ -281,44 +325,58 @@ bool terrikon_ImportPortableProfile(const wchar_t *profile,
     free(lockpath);
     if (lock == INVALID_HANDLE_VALUE || parent == INVALID_HANDLE_VALUE
      || private_dir == INVALID_HANDLE_VALUE)
-        ok = false;
-    else if (Kind(skipped) != Regular)
+        result |= TerrikonImportFailed;
+    else if (Kind(skipped) == Regular)
+        result = TerrikonImportReady;
+    else
     {
-        const enum entry_kind old_config = Kind(config), old_library = Kind(library);
-        const enum entry_kind dst_config = Kind(new_config), dst_library = Kind(new_library);
-        const bool copy_config = old_config == Regular && dst_config == Missing;
-        const bool copy_library = old_library == Directory && dst_library == Missing;
-        const bool blocked = (old_config != Missing && !copy_config && dst_config == Missing)
-                          || (old_library != Missing && !copy_library && dst_library == Missing);
-        if (blocked)
-            ok = false;
-        else if (copy_config || copy_library)
+        result = Pending(config, library, new_config, new_library);
+        if (result & TerrikonImportLibraryPending && Kind(library) == Directory)
         {
+            wchar_t *database = Join(library, L"ml.db");
+            if (Kind(database) == Missing)
+                result &= ~TerrikonImportLibraryPending;
+            free(database);
+        }
+        if (result)
+        {
+            const bool copy_config = (result & TerrikonImportSettingsPending) != 0;
+            const bool copy_library = (result & TerrikonImportLibraryPending) != 0;
             wchar_t *marker = Join(profile, L"vlc-qt-interface.ini");
             wchar_t *top = wcsrchr(root, L'\\');
             if (top)
                 *top = 0;
             wchar_t *vlc = top ? Join(root, L"vlc.exe") : NULL;
-            const bool automatic = copy_config && Kind(marker) == Regular
-                                && top && Kind(vlc) == Missing;
+            const bool automatic = Kind(marker) == Regular && top && Kind(vlc) == Missing
+                                && Kind(uncertain) == Missing;
             free(vlc);
             free(marker);
 
-            /* An existing Terrikon INI supports the settings migration,
-             * but does not establish ownership of the old shared ML DB. */
-            const bool ask_config = copy_config && !automatic;
-            const enum terrikon_profile_choice choice = ask_config || copy_library
-                ? question(ask_config, copy_library, opaque) : TerrikonImportConfirm;
-            ok = choice != TerrikonImportCancel;
-            if (ok && (automatic || (ask_config && choice == TerrikonImportConfirm)))
-                ok = Import(config, profile, false);
-            if (ok && copy_library && choice == TerrikonImportConfirm)
-                ok = Import(library, profile, true);
-            if (ok && choice == TerrikonImportSkip)
+            /* If we start without importing, this run can create a Qt INI.
+             * It must not turn an ambiguous legacy profile into a trusted
+             * candidate on the next run. */
+            if (!automatic && !Mark(uncertain))
+                result |= TerrikonImportFailed;
+            else
             {
-                HANDLE marker_file = CreateFileW(skipped, GENERIC_WRITE, 0, NULL,
-                    CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-                ok = marker_file != INVALID_HANDLE_VALUE && CloseHandle(marker_file);
+                const enum terrikon_profile_choice choice = automatic ? TerrikonImportConfirm
+                    : question(copy_config, copy_library, opaque);
+                if (choice == TerrikonImportConfirm)
+                {
+                    if (copy_config && Import(config, profile, false))
+                        result &= ~TerrikonImportSettingsPending;
+                    if (copy_library && Import(library, profile, true))
+                        result &= ~TerrikonImportLibraryPending;
+                    if (result)
+                        result |= TerrikonImportFailed;
+                }
+                else if (choice == TerrikonImportSkip)
+                {
+                    if (Mark(skipped))
+                        result = TerrikonImportReady;
+                    else
+                        result |= TerrikonImportFailed;
+                }
             }
         }
     }
@@ -330,11 +388,12 @@ bool terrikon_ImportPortableProfile(const wchar_t *profile,
         CloseHandle(lock);
 
 done:
+    free(uncertain);
     free(skipped);
     free(new_library);
     free(new_config);
     free(library);
     free(config);
     free(root);
-    return ok;
+    return result;
 }

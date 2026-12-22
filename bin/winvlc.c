@@ -306,7 +306,6 @@ static void terrikon_setup_dump_thread(void)
 
 struct portable_prompt {
     bool russian;
-    bool cancelled;
 };
 
 static enum terrikon_profile_choice AskPortableImport(bool config, bool library, void *data)
@@ -327,11 +326,10 @@ static enum terrikon_profile_choice AskPortableImport(bool config, bool library,
             : L"Copy the old media library? Choose Yes only if it belongs to Terrikon, not VLC.";
     wchar_t message[512];
     _snwprintf(message, ARRAY_SIZE(message), L"%ls\n\n%ls", text, prompt->russian
-            ? L"Оригиналы останутся без изменений. «Нет» пропускает перенос, «Отмена» закрывает плеер."
-            : L"The original files will not change. No skips the import; Cancel closes the player.");
+            ? L"Оригиналы останутся без изменений. «Нет» пропускает перенос, «Отмена» откладывает перенос до следующего запуска."
+            : L"The original files will not change. No skips the import; Cancel leaves it for the next launch.");
     const int result = MessageBoxW(NULL, message, L"Terrikon",
                                    MB_YESNOCANCEL | MB_DEFBUTTON3 | MB_ICONQUESTION);
-    prompt->cancelled = result != IDYES && result != IDNO;
     return result == IDYES ? TerrikonImportConfirm
          : result == IDNO ? TerrikonImportSkip : TerrikonImportCancel;
 }
@@ -475,17 +473,39 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
              PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_RUSSIAN),
     };
     free(lang);
-    if (portable_state == TerrikonPortableReady
-     && !terrikon_ImportPortableProfile(portable, AskPortableImport, &prompt))
+    if (portable_state == TerrikonPortableReady)
     {
-        if (!prompt.cancelled)
+        const unsigned result = terrikon_ImportPortableProfile(portable,
+                                                AskPortableImport, &prompt);
+        if (result & TerrikonImportFailed)
             MessageBoxW(NULL, prompt.russian
-                ? L"Не удалось перенести старый профиль. Закройте другие копии Terrikon и VLC, проверьте доступ к папке и снова запустите Terrikon. Старые файлы не изменены."
-                : L"Could not import the old profile. Close other copies of Terrikon and VLC, check that the folder is writable, then restart Terrikon. The original files were kept.",
-                L"Terrikon", MB_OK | MB_ICONERROR);
-        for (int i = 0; i < argc; ++i)
-            free(argv[i]);
-        return 1;
+                ? L"Перенос старого профиля не завершён. Terrikon откроется; оригиналы не изменены. Закройте другие копии плеера, проверьте доступ к папке и перезапустите Terrikon, чтобы повторить перенос."
+                : L"The old profile was not fully imported. Terrikon will open, and the originals are unchanged. Close other copies, check folder access, and restart Terrikon to retry.",
+                L"Terrikon", MB_OK | MB_ICONWARNING);
+
+        /* Do not create an empty destination when retrying next launch.
+         * Keep user-supplied command-line overrides after these defaults. */
+        if (result & TerrikonImportLibraryPending)
+        {
+            free(argv[0]);
+            argv[0] = strdup("--no-media-library");
+        }
+        if ((result & TerrikonImportSettingsPending) &&
+            terrikon_portable_append(portable, ARRAY_SIZE(portable),
+                                     L"\\" TERRIKON_PENDING_CONFIG))
+        {
+            char *path = FromWide(portable);
+            const size_t size = path ? strlen(path) + sizeof("--config=") : 0;
+            char *option = size ? malloc(size) : NULL;
+            if (option)
+            {
+                snprintf(option, size, "--config=%s", path);
+                memmove(argv + 4, argv + 3, (argc - 2) * sizeof(*argv));
+                argv[3] = option;
+                ++argc;
+            }
+            free(path);
+        }
     }
 
     /* Initialize libvlc */
