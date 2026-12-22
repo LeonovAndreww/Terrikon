@@ -22,6 +22,8 @@
 #include <QProxyStyle>
 #include <QStyleOption>
 #include <QStyleHints>
+#include <algorithm>
+#include <cmath>
 
 namespace terrikon {
 
@@ -35,35 +37,84 @@ public:
     void drawPrimitive(PrimitiveElement element, const QStyleOption *option,
                        QPainter *painter, const QWidget *widget) const override
     {
-        if (element == PE_IndicatorRadioButton
-            && qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark)
-        {
+        if (element == PE_IndicatorRadioButton)
             if (const auto *button = qstyleoption_cast<const QStyleOptionButton *>(option))
-            {
-                QStyleOptionButton adjusted(*button);
-                adjusted.palette = WindowTheme::radioPalette(
-                    button->palette, button->state.testFlag(State_On));
-                QProxyStyle::drawPrimitive(element, &adjusted, painter, widget);
-                return;
-            }
-        }
+                if (WindowTheme::paintDarkRadio(*painter, *button, qApp->styleHints()->colorScheme()))
+                    return;
         QProxyStyle::drawPrimitive(element, option, painter, widget);
     }
 };
 }
 
-QPalette WindowTheme::radioPalette(const QPalette &palette, bool selected)
+namespace
 {
-    QPalette result(palette);
-    for (const auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled})
+double luminance(const QColor &color)
+{
+    const auto linear = [](int channel) {
+        const double srgb = channel / 255.0;
+        return srgb <= 0.04045 ? srgb / 12.92 : std::pow((srgb + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(color.red()) + 0.7152 * linear(color.green())
+         + 0.0722 * linear(color.blue());
+}
+
+double contrast(const QColor &fg, const QColor &bg)
+{
+    const auto a = luminance(fg), b = luminance(bg);
+    return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
+}
+
+QColor opaqueOn(const QColor &fg, const QColor &bg)
+{
+    const double alpha = fg.alphaF();
+    const auto mix = [alpha](int f, int b) { return qRound(f * alpha + b * (1 - alpha)); };
+    return QColor(mix(fg.red(), bg.red()), mix(fg.green(), bg.green()), mix(fg.blue(), bg.blue()));
+}
+}
+
+bool WindowTheme::paintDarkRadio(QPainter &painter, const QStyleOptionButton &button,
+                                  Qt::ColorScheme scheme)
+{
+    // Windows reports Unknown in High Contrast; leave that and light mode
+    // to the base style. Do not recolor disabled controls either.
+    if (scheme != Qt::ColorScheme::Dark || !button.state.testFlag(QStyle::State_Enabled))
+        return false;
+    const QRectF bounds(button.rect);
+    const qreal radius = std::min(bounds.width(), bounds.height()) / 2 - 1;
+    if (radius < 3)
+        return false;
+
+    const QColor bg = button.palette.window().color().toRgb();
+    const QColor text = opaqueOn(button.palette.windowText().color(), bg);
+    const QColor black(Qt::black), white(Qt::white);
+    const QColor fallback = contrast(black, bg) > contrast(white, bg) ? black : white;
+    const int gray = qGray(text.rgb());
+    QColor outline(gray, gray, gray);
+    if (contrast(outline, bg) < 3)
+        outline = fallback;
+    QColor dot = opaqueOn(button.palette.accent().color(), bg);
+    if (contrast(dot, bg) < 3)
+        dot = contrast(text, bg) >= 3 ? text : fallback;
+
+    qreal width = std::clamp(radius * 0.27, 1.65, 2.5);
+    if (button.state.testFlag(QStyle::State_HasFocus)
+        && button.state.testFlag(QStyle::State_KeyboardFocusChange))
+        width += 0.65;
+    const qreal inner = radius - width;
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(outline);
+    painter.drawEllipse(bounds.center(), radius, radius);
+    painter.setBrush(bg);
+    painter.drawEllipse(bounds.center(), inner, inner);
+    if (button.state.testFlag(QStyle::State_On))
     {
-        // Fusion fills the indicator with Base and draws the checked dot
-        // with Text. Change just the primitive, not the widget/application.
-        result.setBrush(group, QPalette::Base, palette.brush(group, QPalette::Window));
-        if (selected && group != QPalette::Disabled)
-            result.setBrush(group, QPalette::Text, palette.brush(group, QPalette::Accent));
+        painter.setBrush(dot);
+        painter.drawEllipse(bounds.center(), inner * 0.55, inner * 0.55);
     }
-    return result;
+    painter.restore();
+    return true;
 }
 
 QIcon WindowTheme::categoryIcon(const QIcon &source, const QSize &size,

@@ -22,6 +22,8 @@
 #include <QPalette>
 
 class QApplication;
+class QPainter;
+class QStyleOptionButton;
 
 namespace terrikon {
 
@@ -30,7 +32,7 @@ namespace terrikon {
 struct WindowTheme
 {
     static void install(QApplication &app, bool automaticStyle);
-    static QPalette radioPalette(const QPalette &, bool selected);
+    static bool paintDarkRadio(QPainter &, const QStyleOptionButton &, Qt::ColorScheme);
     static QIcon categoryIcon(const QIcon &, const QSize &, qreal dpr, const QPalette &);
 };
 

@@ -8,20 +8,105 @@
 #include <QStyleOption>
 #include <cassert>
 #include <cstdlib>
+#include <algorithm>
+#include <cmath>
 
-static QColor radioCenter(const QRadioButton &button, const QPalette &palette, bool checked)
+static QImage drawRadio(const QRadioButton &button, const QPalette &palette, bool checked,
+                        qreal dpr, Qt::ColorScheme scheme, bool enabled = true)
 {
     QStyleOptionButton option;
     option.initFrom(&button);
     option.palette = palette;
-    option.state = QStyle::State_Enabled | QStyle::State_Active
-                 | (checked ? QStyle::State_On : QStyle::State_Off);
-    option.rect = QRect(2, 2, 16, 16);
-    QImage image(24, 24, QImage::Format_ARGB32_Premultiplied);
+    option.state = QStyle::State_Active | (checked ? QStyle::State_On : QStyle::State_Off);
+    if (enabled)
+        option.state |= QStyle::State_Enabled;
+    option.rect = QRect(4, 4, 16, 16);
+    QImage image(QSize(24, 24) * dpr, QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(dpr);
     image.fill(palette.window().color());
     QPainter painter(&image);
-    button.style()->drawPrimitive(QStyle::PE_IndicatorRadioButton, &option, &painter, &button);
-    return image.pixelColor(10, 10);
+    const bool custom = terrikon::WindowTheme::paintDarkRadio(painter, option, scheme);
+    assert(custom == (enabled && scheme == Qt::ColorScheme::Dark));
+    if (!custom)
+        button.style()->drawPrimitive(QStyle::PE_IndicatorRadioButton, &option, &painter, &button);
+    painter.end();
+    return image;
+}
+
+static double pixelContrast(const QColor &a, const QColor &b)
+{
+    const auto light = [](QColor c) {
+        const auto linear = [](int x) {
+            const double k = x / 255.0;
+            return k > 0.04045 ? std::pow((k + 0.055) / 1.055, 2.4) : k / 12.92;
+        };
+        return 0.2126 * linear(c.red()) + 0.7152 * linear(c.green()) + 0.0722 * linear(c.blue());
+    };
+    const auto ls = std::minmax({light(a), light(b)});
+    return (ls.second + 0.05) / (ls.first + 0.05);
+}
+
+static void checkRadios(const QRadioButton &radio, QPalette palette)
+{
+    const QColor bg("#1e1e1e"), text("#dedede"), dim("#6c5609"), gold("#f8d15b");
+    palette.setColor(QPalette::Window, bg);
+    palette.setColor(QPalette::WindowText, text);
+    palette.setColor(QPalette::Accent, dim);
+    for (const qreal scale : {1.0, 1.25, 1.5, 2.0})
+    {
+        const auto off = drawRadio(radio, palette, false, scale, Qt::ColorScheme::Dark);
+        const auto on = drawRadio(radio, palette, true, scale, Qt::ColorScheme::Dark);
+        const int middle = qRound(12 * scale);
+        assert(off.pixelColor(middle, middle) == bg);
+        assert(on.pixelColor(middle, middle) == text);
+        assert(pixelContrast(on.pixelColor(middle, middle), bg) >= 3.0);
+
+        // At every quarter turn there is a sufficiently solid stroke pixel
+        // even at fractional scale. Edges themselves are antialiased.
+        for (QPoint axis : {QPoint(1, 0), QPoint(-1, 0), QPoint(0, 1), QPoint(0, -1)})
+        {
+            int contrastPixels = 0;
+            for (int r = qFloor(4 * scale); r <= qCeil(8 * scale); ++r)
+            {
+                const auto pixel = off.pixelColor(QPoint(middle, middle) + r * axis);
+                assert(pixel.red() == pixel.green() && pixel.green() == pixel.blue());
+                contrastPixels += pixelContrast(pixel, bg) >= 3;
+            }
+            assert(contrastPixels > 0);
+        }
+        bool antialias = false;
+        for (int y = 0; y < off.height(); ++y)
+            for (int x = 0; x < off.width(); ++x)
+            {
+                const auto pixel = off.pixelColor(x, y);
+                antialias |= pixel != bg && pixel != text;
+            }
+        assert(antialias);
+
+        QPalette bright(palette);
+        bright.setColor(QPalette::Accent, gold);
+        const auto accentOn = drawRadio(radio, bright, true, scale, Qt::ColorScheme::Dark);
+        assert(accentOn.pixelColor(middle, middle) == gold);
+        assert(pixelContrast(accentOn.pixelColor(middle, middle), bg) >= 3.0);
+
+        bright.setColor(QPalette::Accent, QColor(248, 209, 91, 32));
+        assert(drawRadio(radio, bright, true, scale, Qt::ColorScheme::Dark)
+                   .pixelColor(middle, middle) == text);
+    }
+
+    QPalette poor(palette);
+    poor.setColor(QPalette::WindowText, dim);
+    const auto stillReadable = drawRadio(radio, poor, true, 1, Qt::ColorScheme::Dark);
+    assert(pixelContrast(stillReadable.pixelColor(12, 12), bg) >= 3.0);
+
+    // Qt's Windows high-contrast palette reports an unknown color scheme.
+    QPalette contrastPalette(palette);
+    contrastPalette.setColor(QPalette::Window, Qt::black);
+    contrastPalette.setColor(QPalette::Text, Qt::yellow);
+    assert(drawRadio(radio, contrastPalette, false, 1, Qt::ColorScheme::Unknown)
+        == drawRadio(radio, contrastPalette, false, 1, Qt::ColorScheme::Light));
+    assert(drawRadio(radio, palette, true, 1, Qt::ColorScheme::Dark, false)
+        == drawRadio(radio, palette, true, 1, Qt::ColorScheme::Unknown, false));
 }
 
 static void checkIcon(const QIcon &source, const QPalette &palette)
@@ -108,17 +193,7 @@ int main(int argc, char **argv)
         dark.setColor(group, QPalette::ButtonText, Qt::white);
     }
     dark.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(120, 120, 120));
-    const auto original = radioCenter(radio, dark, false);
-    const auto offPalette = terrikon::WindowTheme::radioPalette(dark, false);
-    const auto onPalette = terrikon::WindowTheme::radioPalette(dark, true);
-    const auto off = radioCenter(radio, offPalette, false);
-    const auto on = radioCenter(radio, onPalette, true);
-    assert(original.red() > original.blue() + 80);
-    assert(off == dark.window().color());
-    assert(on.red() > on.blue() + 40 && on != off);
-    assert(onPalette.highlight() == dark.highlight());
-    assert(onPalette.color(QPalette::Disabled, QPalette::Text)
-        == dark.color(QPalette::Disabled, QPalette::Text));
+    checkRadios(radio, dark);
     checkIcon(source, dark);
 
     QPalette light;
