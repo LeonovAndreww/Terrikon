@@ -102,6 +102,7 @@ moc_headers = terrikon_media_moc_headers + files(
     'dialogs/preferences/preferences_geometry.hpp',
     'dialogs/preferences/preferences_layout.hpp',
     'dialogs/preferences/windows_associations.hpp',
+    'dialogs/preferences/windows_language.hpp',
     'dialogs/preferences/preferences_widgets.hpp',
     'dialogs/preferences/simple_preferences.hpp',
     'dialogs/preferences/surface_style_editor.hpp',

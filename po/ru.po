@@ -45103,3 +45103,8 @@ msgid ""
 msgstr ""
 "Не удалось открыть настройки привязки файлов. "
 "Откройте «Программы по умолчанию» в Windows и выберите Terrikon."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+#: modules/gui/qt/dialogs/preferences/preferences.cpp
+msgid "The interface language could not be saved."
+msgstr "Не удалось сохранить язык интерфейса."

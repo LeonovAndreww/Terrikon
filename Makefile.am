@@ -10,6 +10,8 @@ SUBDIRS = compat po share src modules lib doc bin test
 DIST_SUBDIRS = m4 $(SUBDIRS)
 
 EXTRA_DIST = \
+	include/terrikon_language_policy.h \
+	include/terrikon_language_win32.h \
 	buildsystem/cargo-test.py \
 	buildsystem/check_qml_module.py \
 	extras/include/x86/x86inc.asm \

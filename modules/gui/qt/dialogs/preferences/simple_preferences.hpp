@@ -39,10 +39,6 @@
 
 class MLFoldersEditor;
 
-#ifdef _WIN32
-# include "util/registry.hpp"
-#endif
-
 #include <QWidget>
 class QLineEdit;
 class QLabel;
@@ -100,9 +96,8 @@ public:
     void apply();
     void resetAppearanceControls();
     void revealCompatibility();
-
 #ifdef _WIN32
-    void cleanLang();
+    void resetLanguageControl();
 #endif
 
 protected:
@@ -149,12 +144,11 @@ private:
     QButtonGroup *radioGroup;
     QButtonGroup *layoutImages;
 
-    char *lang;
     MLFoldersEditor *mlFoldersEditor {};
     MLFoldersEditor *mlBannedFoldersEditor {};
 
 #ifdef _WIN32
-    void saveLang();
+    bool m_languageChanged = false;
 #endif
 
     // used to revert properties on cancel which are immediately set
@@ -179,7 +173,6 @@ private slots:
     void lastfm_Changed( int );
     void updateAudioOptions( int );
     void updateAudioVolume( int );
-    void langChanged( int );
     void imageLayoutClick( QAbstractButton* );
     void handleLayoutChange( int );
     void updateLayoutSelection();

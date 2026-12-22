@@ -83,6 +83,7 @@
 #include <math.h>
 #ifdef _WIN32
 #include "dialogs/preferences/windows_associations.hpp"
+#include "dialogs/preferences/windows_language.hpp"
 #include <QDesktopServices>
 #include <QOperatingSystemVersion>
 #include <QSettings>
@@ -401,7 +402,6 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
     module_config_t *p_config;
     ConfigControl *control;
     number = _number;
-    lang = NULL;
     radioGroup = NULL;
 
     QVBoxLayout *panel_layout = new QVBoxLayout();
@@ -886,21 +886,14 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
 #else
             for( size_t i = 0; i < ARRAY_SIZE( language_map ); i++)
                 ui.langCombo->addItem( qfu( language_map[i].name ), language_map[i].iso );
-            connect( ui.langCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SPrefsPanel::langChanged );
-
-            HKEY h_key;
-            char *langReg = NULL;
-            if( RegOpenKeyEx( HKEY_CURRENT_USER, TEXT("Software\\VideoLAN\\VLC\\"), 0, KEY_READ, &h_key )
-                    == ERROR_SUCCESS )
-            {
-                WCHAR szData[256];
-                DWORD len = 256;
-                if( RegQueryValueEx( h_key, TEXT("Lang"), NULL, NULL, (LPBYTE) &szData, &len ) == ERROR_SUCCESS ) {
-                    langReg = FromWide( szData );
-                    ui.langCombo->setCurrentIndex( ui.langCombo->findData(qfu(langReg)) );
-                }
-            }
-            free( langReg);
+            WCHAR language[TERRIKON_LANGUAGE_CAPACITY];
+            terrikon_load_win_language(language);
+            const int selected = ui.langCombo->findData(QString::fromWCharArray(language));
+            ui.langCombo->setCurrentIndex(selected < 0 ? 0 : selected);
+            connect(ui.langCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                    this, [this](int value) {
+                m_languageChanged = value >= 0;
+            });
 #endif
 
 //            ui.defaultLabel->setFont( italicFont );
@@ -1692,7 +1685,6 @@ SPrefsPanel::~SPrefsPanel()
         clean();
 
     qDeleteAll( controls ); controls.clear();
-    free( lang );
 }
 
 /* Checks the layout radio button corresponding the image clicked */
@@ -1820,7 +1812,9 @@ void SPrefsPanel::apply()
 #endif
 
 #ifdef _WIN32
-    saveLang();
+        if (m_languageChanged && !terrikon::saveWindowsLanguage(m_interfaceUI.langCombo->currentData().toString()))
+            QMessageBox::warning(this, qtr("Language"), qtr("The interface language could not be saved."));
+        m_languageChanged = false;
 #endif
         break;
     }
@@ -1934,15 +1928,6 @@ void SPrefsPanel::changeStyle()
     }, Qt::QueuedConnection );
 }
 
-void SPrefsPanel::langChanged( int i )
-{
-    /* -1: nothing chosen, as with a language of the registry that is not in the list */
-    if( i < 0 || (size_t)i >= ARRAY_SIZE( language_map ) )
-        return;
-    free( lang );
-    lang = strdup( language_map[i].iso );
-}
-
 void SPrefsPanel::configML()
 {
 #ifdef SQL_MEDIA_LIBRARY
@@ -1953,26 +1938,11 @@ void SPrefsPanel::configML()
 }
 
 #ifdef _WIN32
-#include "util/registry.hpp"
-
-void SPrefsPanel::cleanLang() {
-    QVLCRegistry qvReg( HKEY_CURRENT_USER );
-    qvReg.DeleteValue( "Software\\VideoLAN\\VLC\\", "Lang" );
-    qvReg.DeleteKey( "Software\\VideoLAN\\", "VLC" );
-    qvReg.DeleteKey( "Software\\", "VideoLAN" );
-}
-
-void SPrefsPanel::saveLang() {
-    if( !lang ) return;
-
-    if( !strncmp( lang, "auto", 4 ) ) {
-        cleanLang();
-    }
-    else
-    {
-        QVLCRegistry qvReg( HKEY_CURRENT_USER );
-        qvReg.WriteRegistry( "Software\\VideoLAN\\VLC\\", "Lang", lang );
-    }
+void SPrefsPanel::resetLanguageControl()
+{
+    const QSignalBlocker block(m_interfaceUI.langCombo);
+    m_interfaceUI.langCombo->setCurrentIndex(0);
+    m_languageChanged = false;
 }
 
 void SPrefsPanel::assoDialog()

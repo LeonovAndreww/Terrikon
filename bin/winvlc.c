@@ -43,6 +43,7 @@
 #include <shlobj.h>
 #include <knownfolders.h>
 #include <dbghelp.h>
+#include <terrikon_language_win32.h>
 
 #include "../lib/libvlc_internal.h"
 
@@ -370,10 +371,12 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
             crash_handling = FALSE;
             continue; /* don't give argument to libvlc */
         }
-        if (!wcsncmp(wargv[i], L"--language", 10) )
+        if (wcscmp(wargv[i], L"--language") == 0 || wcsncmp(wargv[i], L"--language=", 11) == 0)
         {
-            if (i < argc - 1 && wcsncmp( wargv[i + 1], L"--", 2 ))
-                lang = _wcsdup (wargv[++i]);
+            const WCHAR *value = wargv[i][10] == L'=' ? wargv[i] + 11
+                               : (i < argc - 1 && wcsncmp(wargv[i + 1], L"--", 2) != 0) ? wargv[++i] : L"auto";
+            free(lang);
+            lang = _wcsdup(terrikon_valid_language(value) ? value : L"auto");
             continue;
         }
 
@@ -412,33 +415,15 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     _setmode( _fileno( stdin ), _O_BINARY ); /* Needed for pipes */
 
-    /* */
+    WCHAR savedLanguage[TERRIKON_LANGUAGE_CAPACITY];
     if (!lang)
+        terrikon_load_win_language(savedLanguage);
+    const WCHAR *language = lang ? lang : savedLanguage;
+    if (wcscmp(language, L"auto") != 0)
     {
-        HKEY h_key;
-        if( RegOpenKeyEx( HKEY_CURRENT_USER, TEXT("Software\\VideoLAN\\VLC\\"), 0, KEY_READ, &h_key )
-                == ERROR_SUCCESS )
-        {
-            WCHAR szData[256];
-            /* in bytes, room left for the end of the string: the registry
-             * does not promise one */
-            DWORD len = sizeof(szData) - sizeof(WCHAR);
-            DWORD type = REG_NONE;
-            if( RegQueryValueEx( h_key, TEXT("Lang"), NULL, &type, (LPBYTE) &szData, &len ) == ERROR_SUCCESS
-             && type == REG_SZ )
-            {
-                szData[len / sizeof(WCHAR)] = L'\0';
-                lang = _wcsdup( szData );
-            }
-            RegCloseKey( h_key );
-        }
-    }
-
-    if (lang && wcsncmp( lang, L"auto", 4 ) )
-    {
-        char tmp[11];
-        snprintf(tmp, 11, "LANG=%ls", lang);
-        putenv(tmp);
+        char setting[5 + TERRIKON_LANGUAGE_CAPACITY];
+        snprintf(setting, sizeof(setting), "LANG=%ls", language);
+        putenv(setting);
     }
     free(lang);
 

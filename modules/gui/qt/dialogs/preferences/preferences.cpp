@@ -55,6 +55,9 @@
 #include <QWindow>
 
 #include <vlc_configuration.h>
+#ifdef _WIN32
+# include "dialogs/preferences/windows_language.hpp"
+#endif
 #include <vlc_modules.h>
 
 PrefsDialog::PrefsDialog( QWindow *parent, qt_intf_t *_p_intf )
@@ -496,7 +499,10 @@ void PrefsDialog::reset()
             simple_panels[SPrefsInterface]->resetAppearanceControls();
 
 #ifdef _WIN32
-        simple_panels[0]->cleanLang();
+        if (!terrikon::saveWindowsLanguage(QStringLiteral("auto")))
+            QMessageBox::warning(this, qtr("Language"), qtr("The interface language could not be saved."));
+        else if (simple_panels[SPrefsInterface])
+            simple_panels[SPrefsInterface]->resetLanguageControl();
 #endif
 
     }
