@@ -97,6 +97,7 @@ class VideoSurface : public ViewBlockingRectangle
     Q_PROPERTY(VideoSurfaceProvider* videoSurfaceProvider READ videoSurfaceProvider WRITE setVideoSurfaceProvider NOTIFY videoSurfaceProviderChanged FINAL)
     Q_PROPERTY(Qt::CursorShape cursorShape READ getCursorShape WRITE setCursorShape RESET unsetCursor FINAL)
     Q_PROPERTY(bool hovered READ hovered NOTIFY hoveredChanged FINAL)
+    Q_PROPERTY(bool edgeDoubleClickSeek MEMBER m_edgeDoubleClickSeek FINAL)
 
 public:
     VideoSurface( QQuickItem* parent = nullptr );
@@ -148,6 +149,7 @@ protected slots:
 
 private:
     bool m_hovered = false;
+    bool m_edgeDoubleClickSeek = false;
     QPointF m_oldHoverPos;
 
     WheelToVLCConverter m_wheelEventConverter;

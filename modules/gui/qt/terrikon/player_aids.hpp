@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef TERRIKON_PLAYER_AIDS_HPP
+#define TERRIKON_PLAYER_AIDS_HPP
+
+#include <vlc_common.h>
+
+namespace terrikon {
+struct PlayerAid
+{
+    const char *property;
+    const char *option;
+    const char *name;
+};
+
+inline constexpr PlayerAid playerAids[] = {
+    {"holdSpeed", "qt-hold-speed", N_("Hold the video to play at double speed")},
+    {"edgeSeek", "qt-edge-double-click-seek", N_("Double-click the video edge to seek")},
+    {"edgeQueue", "qt-edge-queue-buttons", N_("Previous and next buttons at the video edges")},
+    {"nextCard", "qt-next-video-card", N_("Show the next video card at the end")},
+    {"playbackHints", "qt-playback-hints", N_("Show hints for playback actions")},
+    {"seekHints", "qt-seek-hints", N_("Show jump distance when seeking")},
+    {"middleScroll", "qt-middle-button-scroll", N_("Scroll lists with the middle mouse button")},
+    {"chapterSkip", "qt-chapter-skip-card", N_("Suggest skipping marked chapters")},
+    {"escapeBack", "qt-escape-back-to-library", N_("Leave the player with Escape")},
+};
+
+inline constexpr char volumeStepCap[] = "terrikon-volume-step-cap";
+}
+
+#endif

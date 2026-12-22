@@ -115,6 +115,7 @@ class MainCtx : public QObject, public QMLSingleton<MainCtx>
     Q_PROPERTY(bool showRemainingTime READ isShowRemainingTime WRITE setShowRemainingTime NOTIFY showRemainingTimeChanged FINAL)
     Q_PROPERTY(bool showContinueWatching READ showContinueWatching NOTIFY showContinueWatchingChanged FINAL)
     /* Terrikon: a hand over what can be clicked, or the arrow everywhere */
+    Q_PROPERTY(QVariantMap playerAids READ playerAids NOTIFY playerAidsChanged FINAL)
     Q_PROPERTY(bool pointingCursor READ isPointingCursor WRITE setPointingCursor NOTIFY pointingCursorChanged FINAL)
     /* Terrikon: minimizing while playing goes to picture in picture (a video)
      * or the mini window (music) */
@@ -302,6 +303,7 @@ public:
     inline bool isHideAfterCreation() const { return b_hideAfterCreation; }
     inline bool isShowRemainingTime() const  { return m_showRemainingTime; }
     bool showContinueWatching() const { return m_showContinueWatching; }
+    const QVariantMap &playerAids() const { return m_playerAids; }
     inline bool isPointingCursor() const  { return m_pointingCursor; }
     bool pipOnMinimizeVideo() const;
     bool pipOnMinimizeMusic() const;
@@ -573,6 +575,7 @@ protected:
     bool m_hasEmbededVideo = false;
     VideoSurfaceProvider* m_videoSurfaceProvider = nullptr;
     bool m_showRemainingTime = false;
+    QVariantMap m_playerAids;
     bool m_pointingCursor = true;
     bool m_showContinueWatching = true;
 
@@ -748,6 +751,7 @@ signals:
     void interfaceAlwaysOnTopChanged(bool);
     void hasEmbededVideoChanged(bool);
     void showRemainingTimeChanged(bool);
+    void playerAidsChanged();
     void pointingCursorChanged(bool);
     void showContinueWatchingChanged();
     void pipOnMinimizeChanged();

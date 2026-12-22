@@ -517,8 +517,10 @@ FocusScope {
             _musicDetailsPopup.close()
             return
         }
-        _leavePlayer()
-        MainCtx.playerView = false
+        if (MainCtx.playerAids.escapeBack) {
+            _leavePlayer()
+            MainCtx.playerView = false
+        }
     }
 
     //we draw both the view and the window here
@@ -734,6 +736,7 @@ FocusScope {
                     renderingEnabled: false
 
                     videoSurfaceProvider: MainCtx.videoSurfaceProvider
+                    edgeDoubleClickSeek: MainCtx.playerAids.edgeSeek
 
                     visible: MainCtx.hasEmbededVideo
 
@@ -765,56 +768,43 @@ FocusScope {
 
                     // Holding the left button plays at 2x until it is let go
                     onMousePressed: (button) => {
-                        if (button === 0 && Player.playingState === Player.PLAYING_STATE_PLAYING)
-                            holdTimer.restart()
+                        if (button === 0)
+                            holdTimer.press()
                     }
                     onMouseReleased: (button) => {
                         if (button !== 0)
                             return
-                        holdTimer.endHold()
+                        holdTimer.release()
                     }
                     // A double click is a full screen toggle, not a hold
-                    onMouseDblClicked: holdTimer.stop()
+                    onMouseDblClicked: holdTimer.release()
                     // Double click on the left/right edge skips back/forward (seekHint shows it)
                     onEdgeDoubleClicked: (forward) => {
-                        holdTimer.stop()
+                        holdTimer.release()
                         TerrikonActions.skip(forward)
                     }
 
-                    Timer {
+                    HoldSpeedTimer {
                         id: holdTimer
-                        interval: 400
+                        allowed: videoSurface.visible && MainCtx.playerAids.holdSpeed
+                        playing: Player.playingState === Player.PLAYING_STATE_PLAYING
+                        currentRate: Player.rate
 
-                        function endHold() {
-                            stop()
-                            if (rootPlayer._heldRate > 0) {
-                                rootPlayer._holdEndedAt = Date.now()
-                                Player.rate = rootPlayer._heldRate
-                                rootPlayer._heldRate = 0
-                            }
+                        onRateRequested: (rate) => {
+                            if (Player)
+                                Player.rate = rate
                         }
-
-                        onTriggered: {
-                            rootPlayer._heldRate = Player.rate
-                            Player.rate = 2
-                        }
+                        onHeldRateChanged: if (rootPlayer) rootPlayer._heldRate = heldRate
+                        onEndedAtChanged: if (rootPlayer) rootPlayer._holdEndedAt = endedAt
                     }
 
-                    // The release does not always come (the window left with
-                    // the button down, the video ended meanwhile): the speed
-                    // would stay at 2x
-                    Connections {
-                        target: Player
-                        function onPlayingStateChanged() {
-                            if (Player.playingState !== Player.PLAYING_STATE_PLAYING)
-                                holdTimer.endHold()
-                        }
-                    }
+                    // The release does not always arrive when the
+                    // window deactivates with the button down.
                     Connections {
                         target: Qt.application
                         function onStateChanged() {
                             if (Qt.application.state !== Qt.ApplicationActive)
-                                holdTimer.endHold()
+                                holdTimer.release()
                         }
                     }
 
@@ -2490,8 +2480,19 @@ FocusScope {
         id: osdToast
 
         property string text: ""
+        readonly property bool hintsEnabled: MainCtx.playerAids.playbackHints
+        onHintsEnabledChanged: {
+            if (!hintsEnabled) {
+                if (osdHideTimer)
+                    osdHideTimer.stop()
+                text = ""
+                opacity = 0
+            }
+        }
 
         function show(message) {
+            if (!hintsEnabled)
+                return
             text = message
             opacity = 1
             osdHideTimer.restart()
@@ -2501,7 +2502,7 @@ FocusScope {
         anchors.top: parent.top
         anchors.topMargin: VLCStyle.margin_xlarge
 
-        visible: opacity > 0 && rootPlayer._heldRate === 0
+        visible: hintsEnabled && text !== "" && opacity > 0 && rootPlayer._heldRate === 0
         opacity: 0
         Behavior on opacity { NumberAnimation { duration: VLCStyle.playerSurfaces.controlTransition } }
 
@@ -2536,7 +2537,7 @@ FocusScope {
         readonly property string nextTitle: atEnd ? MainPlaylistController.orderedNextTitle : ""
 
         objectName: "nextCard"
-        visible: nextTitle !== ""
+        visible: MainCtx.playerAids.nextCard && nextTitle !== ""
         z: 10
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -2656,9 +2657,22 @@ FocusScope {
         property int total: 0
         readonly property bool forward: total > 0
         property real phase: 0
+        readonly property bool hintsEnabled: MainCtx.playerAids.seekHints
+        onHintsEnabledChanged: {
+            if (!hintsEnabled) {
+                if (seekHintTimer)
+                    seekHintTimer.stop()
+                if (seekHintRun)
+                    seekHintRun.stop()
+                total = 0
+                opacity = 0
+            }
+        }
 
         function show(seconds) {
-            if (opacity > 0 && (seconds > 0) === (total > 0))
+            if (!hintsEnabled)
+                return
+            if (total !== 0 && opacity > 0 && (seconds > 0) === (total > 0))
                 total += seconds
             else
                 total = seconds
@@ -2676,7 +2690,7 @@ FocusScope {
         anchors.verticalCenter: parent.verticalCenter
         x: (forward ? parent.width * 0.8 : parent.width * 0.2) - width / 2
 
-        visible: opacity > 0 && rootPlayer._heldRate === 0
+        visible: hintsEnabled && total !== 0 && opacity > 0 && rootPlayer._heldRate === 0
         opacity: 0
         Behavior on opacity { NumberAnimation { duration: VLCStyle.playerSurfaces.controlTransition } }
 
@@ -2817,7 +2831,7 @@ FocusScope {
 
         signal activated()
 
-        visible: available && !ClipSelection.active
+        visible: MainCtx.playerAids.edgeQueue && available && !ClipSelection.active
         width: VLCStyle.dp(96, VLCStyle.scale)
         height: parent.height / 3
         anchors.verticalCenter: parent.verticalCenter
@@ -2875,8 +2889,11 @@ FocusScope {
         onActivated: MainPlaylistController.next()
     }
 
-    SkipChapterButton {
-        controlsShown: controlBar.state === "visible"
+    Loader {
+        active: MainCtx.playerAids.chapterSkip
+        sourceComponent: SkipChapterButton {
+            controlsShown: controlBar.state === "visible"
+        }
 
         anchors {
             right: parent.right

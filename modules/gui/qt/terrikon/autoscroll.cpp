@@ -37,9 +37,18 @@ namespace terrikon {
 
 static constexpr qreal deadZone = 12;
 
-void AutoScroll::install(QGuiApplication &app)
+AutoScroll *AutoScroll::install(QGuiApplication &app)
 {
-    app.installEventFilter(new AutoScroll(&app));
+    auto *scroll = new AutoScroll(&app);
+    app.installEventFilter(scroll);
+    return scroll;
+}
+
+void AutoScroll::setEnabled(bool enabled)
+{
+    m_enabled = enabled;
+    if (!enabled)
+        stop();
 }
 
 AutoScroll::AutoScroll(QObject *parent) : QObject(parent)
@@ -147,6 +156,8 @@ void AutoScroll::step()
 
 bool AutoScroll::eventFilter(QObject *watched, QEvent *event)
 {
+    if (!m_enabled)
+        return false;
     switch (event->type())
     {
     case QEvent::MouseButtonPress:

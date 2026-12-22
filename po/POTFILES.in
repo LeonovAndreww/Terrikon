@@ -1468,5 +1468,6 @@ modules/gui/qt/player/qml/controlbarcontrols/ClipButton.qml
 modules/gui/qt/player/qml/controlbarcontrols/CompactPlayerButton.qml
 modules/gui/qt/playlist/playlist_controller_p.hpp
 modules/gui/qt/terrikon/media_tools.cpp
+modules/gui/qt/terrikon/player_aids.hpp
 modules/gui/qt/terrikon/terrikon_actions.cpp
 modules/gui/qt/widgets/qml/MediaCover.qml

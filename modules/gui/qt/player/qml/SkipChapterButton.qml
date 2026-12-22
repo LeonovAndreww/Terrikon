@@ -87,6 +87,8 @@ T.Button {
         onTriggered: root._runCountdown()
     }
 
+    Component.onCompleted: _update()
+
     function _update() {
         _segment = Player.hasChapters ? Player.chapters.skippableAt(Player.position) : ({})
     }

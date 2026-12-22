@@ -96,6 +96,7 @@ extern "C" char **environ;
 #include "terrikon/window_theme.hpp"
 #include "terrikon/video_preview.hpp"
 #include "terrikon/autoscroll.hpp"
+#include "terrikon/player_aids.hpp"
 #include "terrikon/automation.hpp"
 #include "terrikon/qt_strings.hpp"
 #include "terrikon/diagnostics.hpp"
@@ -538,6 +539,10 @@ vlc_module_begin ()
         N_("Hide or show the Home section without changing saved history or playback progress.") )
 
     add_bool( "qt-use-scroll-handler", true, SCROLL_HANDLER_TEXT, SCROLL_HANDLER_LONGTEXT )
+    for (const auto &aid : terrikon::playerAids)
+    {
+        add_bool(aid.option, true, aid.name, nullptr)
+    }
 
     add_bool( "qt-verbose", false, VERBOSE_TEXT, VERBOSE_LONGTEXT )
 
@@ -1648,7 +1653,16 @@ static void *Thread( void *obj )
 
     /* Terrikon: dialogs dark or light like the player */
     terrikon::WindowTheme::install( app, s_style.isEmpty() );
-    terrikon::AutoScroll::install( app );
+    auto *autoScroll = terrikon::AutoScroll::install( app );
+    autoScroll->setEnabled(var_InheritBool(p_intf, "qt-middle-button-scroll"));
+    if (auto *context = p_intf->p_mi)
+    {
+        const auto refreshScroll = [autoScroll, context] {
+            autoScroll->setEnabled(context->playerAids().value(QStringLiteral("middleScroll")).toBool());
+        };
+        refreshScroll();
+        QObject::connect(context, &MainCtx::playerAidsChanged, autoScroll, refreshScroll);
+    }
     terrikon::Automation::install( p_intf, app );
     terrikon::installQtStrings( app );
     /* Terrikon: a journal of the run and a watchdog of the interface */

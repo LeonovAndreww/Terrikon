@@ -337,7 +337,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/audio_visualizer.cpp terrikon/audio_visualizer.hpp terrikon/cover_palette.hpp \
 	terrikon/autoplay.cpp terrikon/autoplay.hpp \
 	terrikon/autoplay_policy.hpp \
-	terrikon/autoscroll.cpp terrikon/autoscroll.hpp \
+	terrikon/autoscroll.cpp terrikon/autoscroll.hpp terrikon/player_aids.hpp \
 	terrikon/automation.cpp terrikon/automation.hpp \
 	terrikon/qt_strings.cpp terrikon/qt_strings.hpp \
 	terrikon/release.h \
@@ -1334,6 +1334,7 @@ libqml_module_player_a_QML = \
 	player/qml/PipOverlay.qml \
 	player/qml/SeekPreview.qml \
 	player/qml/SkipChapterButton.qml \
+	player/qml/HoldSpeedTimer.qml \
 	player/qml/SliderBar.qml \
 	player/qml/SubtitleStyleSection.qml \
 	player/qml/TrackWaveforms.qml \

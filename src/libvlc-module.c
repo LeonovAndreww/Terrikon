@@ -1651,6 +1651,7 @@ vlc_module_begin ()
         change_safe ()
     add_float( "gain", 1., GAIN_TEXT, GAIN_LONGTEXT )
         change_float_range( 0., 8. )
+    add_bool("terrikon-volume-step-cap", true, N_("Stop volume steps at 100%"), NULL)
     add_float( "volume-step", AOUT_VOLUME_STEP, VOLUME_STEP_TEXT,
                  VOLUME_STEP_LONGTEXT )
         change_float_range( 1., AOUT_VOLUME_DEFAULT )

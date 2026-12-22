@@ -36,6 +36,7 @@
 #include <QJSEngine>
 
 #include "mainctx.hpp"
+#include "terrikon/player_aids.hpp"
 #include "mainctx_submodels.hpp"
 #include "medialibrary/mlhelper.hpp"
 
@@ -778,6 +779,15 @@ void MainCtx::loadPrefs(const bool callSignals)
     loadFromVLCOption(m_windowTitlebar, "qt-titlebar" , &MainCtx::useClientSideDecorationChanged);
 
     loadFromVLCOption(m_smoothScroll, "qt-smooth-scrolling", &MainCtx::smoothScrollChanged);
+    QVariantMap aids;
+    for (const auto &aid : terrikon::playerAids)
+        aids.insert(QLatin1String(aid.property), loadVLCOption<bool>(VLC_OBJECT(p_intf), aid.option));
+    if (m_playerAids != aids)
+    {
+        m_playerAids = std::move(aids);
+        if (callSignals)
+            emit playerAidsChanged();
+    }
     loadFromVLCOption(m_showContinueWatching, "qt-show-continue-watching", &MainCtx::showContinueWatchingChanged);
 
     const auto previousAppearance = playerAppearance();

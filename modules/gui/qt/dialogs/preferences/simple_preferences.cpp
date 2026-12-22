@@ -29,6 +29,7 @@
 #include "terrikon/window_theme.hpp"
 #include "terrikon/components.hpp"
 #include "terrikon/diagnostics.hpp"
+#include "terrikon/player_aids.hpp"
 #include <QGroupBox>
 #include <QBoxLayout>
 #include "simple_preferences.hpp"
@@ -747,6 +748,26 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             ui.setupUi( panel );
             panel_label->setText( qtr("Interface Settings") );
             prefs::reflowInterface(ui, *panel);
+            {
+                auto *group = new QGroupBox(qtr("Gestures and hints"), panel);
+                auto *layout = new QVBoxLayout(group);
+                for (const auto &aid : terrikon::playerAids)
+                {
+                    auto *box = new PrefsWrapCheckBox(qtr(aid.name), group);
+                    layout->addWidget(box);
+                    configBool(aid.option, box);
+                    m_aidOptions.append({aid.option, box});
+                }
+                auto *volume = new PrefsWrapCheckBox(qtr("Stop volume steps at 100%"), group);
+                layout->addWidget(volume);
+                configBool(terrikon::volumeStepCap, volume);
+                m_aidOptions.append({terrikon::volumeStepCap, volume});
+                if (auto *panelLayout = qobject_cast<QBoxLayout *>(panel->layout()))
+                    panelLayout->insertWidget(panelLayout->count() - 1, group);
+                else if (panel->layout())
+                    panel->layout()->addWidget(group);
+            }
+
 
             if (auto *diagnostics = terrikon::Diagnostics::instance())
             {
@@ -1655,6 +1676,8 @@ void SPrefsPanel::resetAppearanceControls()
 {
     for (const auto &[option, control] : m_compatibilityOptions)
         control->setCurrentIndex(config_GetInt(option) ? 0 : 1);
+    for (const auto &[option, control] : m_aidOptions)
+        control->setChecked(config_GetInt(option) != 0);
 
     if (number != SPrefsInterface || !p_intf->p_mi)
         return;

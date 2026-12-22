@@ -240,7 +240,7 @@ void VideoSurface::mouseDoubleClickEvent(QMouseEvent* event)
     if( vlc_button >= 0 )
     {
         const qreal w = width();
-        if( event->button() == Qt::LeftButton && w > 0 )
+        if( m_edgeDoubleClickSeek && event->button() == Qt::LeftButton && w > 0 )
         {
             const qreal x = event->position().x();
             if( x < w * 0.3 || x > w * 0.7 )

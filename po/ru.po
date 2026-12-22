@@ -45108,3 +45108,47 @@ msgstr ""
 #: modules/gui/qt/dialogs/preferences/preferences.cpp
 msgid "The interface language could not be saved."
 msgstr "Не удалось сохранить язык интерфейса."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Gestures and hints"
+msgstr "Жесты и подсказки"
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Hold the video to play at double speed"
+msgstr "Удерживать кнопку мыши на видео для скорости 2×"
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Double-click the video edge to seek"
+msgstr "Перематывать двойным щелчком по краю видео"
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Previous and next buttons at the video edges"
+msgstr "Кнопки предыдущего и следующего видео по краям"
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Show the next video card at the end"
+msgstr "Показывать карточку следующего видео в конце"
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Show hints for playback actions"
+msgstr "Показывать подсказки о действиях плеера"
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Show jump distance when seeking"
+msgstr "Показывать величину перемотки"
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Scroll lists with the middle mouse button"
+msgstr "Прокручивать списки средней кнопкой мыши"
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Suggest skipping marked chapters"
+msgstr "Предлагать пропуск отмеченных глав"
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Leave the player with Escape"
+msgstr "Выходить из плеера по Escape"
+
+#: src/libvlc-module.c
+msgid "Stop volume steps at 100%"
+msgstr "Ограничивать пошаговое повышение громкости до 100%"

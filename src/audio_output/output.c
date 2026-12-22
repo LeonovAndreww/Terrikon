@@ -859,11 +859,13 @@ int aout_VolumeUpdate (audio_output_t *aout, int value, float *volp)
     {
         /* Steps stop at 100%: going louder is a deliberate choice, made
          * by setting the volume, never by an accidental wheel or key. */
-        const float top = vol > 1.f ? vol : 1.f;
+        const float maximum = AOUT_VOLUME_MAX / defaultVolume;
+        const bool cap = value > 0 && var_InheritBool(aout, "terrikon-volume-step-cap");
+        const float top = cap ? fmaxf(vol, 1.f) : maximum;
 
         vol += (value * stepSize);
         vol = (roundf (vol / stepSize)) * stepSize;
-        vol = clampf(vol, 0.f, value > 0 ? top : AOUT_VOLUME_MAX / defaultVolume);
+        vol = clampf(vol, 0.f, top);
         if (volp != NULL)
             *volp = vol;
         ret = aout_VolumeSet (aout, vol);

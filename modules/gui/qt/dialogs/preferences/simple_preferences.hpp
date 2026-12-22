@@ -161,6 +161,7 @@ private:
     QScrollArea *m_scroller = nullptr;
     QGroupBox *m_compatibilityGroup = nullptr;
     QList<std::pair<const char *, QComboBox *>> m_compatibilityOptions;
+    QList<QPair<const char *, QAbstractButton *>> m_aidOptions;
     Ui::SPrefsInterface m_interfaceUI;
     Ui::SPrefsVideo m_videoUI;
     Ui::SPrefsAudio m_audioUI;

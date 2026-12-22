@@ -39,7 +39,8 @@ class AutoScroll : public QObject
 {
     Q_OBJECT
 public:
-    static void install(QGuiApplication &app);
+    static AutoScroll *install(QGuiApplication &app);
+    void setEnabled(bool enabled);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -55,6 +56,7 @@ private:
     QPointer<QQuickWindow> m_window;
     QPointer<QQuickItem> m_flickable;
     QPointF m_anchor;
+    bool m_enabled = true;
     bool m_active = false;
     bool m_vertical = true;
     bool m_moved = false;
