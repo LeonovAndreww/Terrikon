@@ -74,10 +74,11 @@ def set_up(folder, source):
         property real volume: 0.5
         property var time: ({ toSeconds: function() { return 30 } })
         property var length: ({ toSeconds: function() { return 100 } })
+        property int shortJumpSeconds: 7
         property int back: 0
         property int forward: 0
-        function jumpBwd() { back++ }
-        function jumpFwd() { forward++ }
+        function jumpBwd() { back += shortJumpSeconds }
+        function jumpFwd() { forward += shortJumpSeconds }
     """)
     singleton(folder, "MainPlaylistController", """
         property int toggles: 0
@@ -202,6 +203,12 @@ def set_up(folder, source):
             property alias shown: pipOverlay.shown
             property int toggles: MainPlaylistController.toggles
             property int back: Player.back
+            property int forward: Player.forward
+            property int jumpSeconds: 7
+            property bool playing: true
+            onJumpSecondsChanged: Player.shortJumpSeconds = jumpSeconds
+            onPlayingChanged: Player.playingState = playing
+                ? Player.PLAYING_STATE_PLAYING : Player.PLAYING_STATE_STOPPED
             Item { focus: true }
             PipOverlay { id: pipOverlay; anchors.fill: parent }
     """ + key_handler + "\n}")
@@ -277,12 +284,26 @@ def test_pip(folder):
     QTest.keyClick(window, Qt.Key.Key_Tab)
     accessible(window.activeFocusItem(), "Close", QAccessible.Role.Button)
     QTest.keyClick(window, Qt.Key.Key_Tab)
-    accessible(window.activeFocusItem(), "Back 10 seconds", QAccessible.Role.Button)
+    back = window.activeFocusItem()
+    accessible(back, "Back 7 s", QAccessible.Role.Button)
+    assert back.property("tip") == "Back 7 s"
     QTest.keyClick(window, Qt.Key.Key_Return)
-    assert root.property("back") == 1 and root.property("toggles") == 0
+    assert root.property("back") == 7 and root.property("toggles") == 0
+    root.setProperty("jumpSeconds", 17)
+    accessible(back, "Back 17 s", QAccessible.Role.Button)
     QTest.keyClick(window, Qt.Key.Key_Tab)
     play = window.activeFocusItem()
     accessible(play, "Pause", QAccessible.Role.Button)
+    root.setProperty("playing", False)
+    accessible(play, "Play", QAccessible.Role.Button)
+    assert play.property("tip") == "Play"
+    root.setProperty("playing", True)
+    accessible(play, "Pause", QAccessible.Role.Button)
+    QTest.keyClick(window, Qt.Key.Key_Tab)
+    forward = window.activeFocusItem()
+    accessible(forward, "Forward 17 s", QAccessible.Role.Button)
+    QTest.keyClick(window, Qt.Key.Key_Enter)
+    assert root.property("forward") == 17
     QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=centre(play))
     assert root.property("toggles") == 1, "Overlay button also clicked the video"
     QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(30, 90))

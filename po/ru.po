@@ -45281,3 +45281,13 @@ msgstr "&Развернуть Terrikon"
 #, c-format
 msgid "Terrikon version %s (%s)\n"
 msgstr "Версия Terrikon %s (%s)\n"
+
+#: modules/gui/qt/player/qml/PipOverlay.qml
+#, qt-format
+msgid "Back %1 s"
+msgstr "Назад на %1 с"
+
+#: modules/gui/qt/player/qml/PipOverlay.qml
+#, qt-format
+msgid "Forward %1 s"
+msgstr "Вперёд на %1 с"

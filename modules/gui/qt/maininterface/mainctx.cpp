@@ -876,6 +876,8 @@ void MainCtx::loadFromSettingsImpl(const bool callSignals)
 void MainCtx::reloadPrefs()
 {
     loadPrefs(true);
+    if (auto *player = p_intf->p_mainPlayerController)
+        emit player->shortJumpSecondsChanged();
     emit folderQueuePreferencesReloaded();
 }
 

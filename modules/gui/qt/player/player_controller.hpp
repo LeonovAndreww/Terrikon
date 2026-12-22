@@ -122,6 +122,7 @@ public:
     Q_PROPERTY(VLCDuration length READ getLength NOTIFY lengthChanged FINAL)
 
     Q_PROPERTY(bool seekable READ isSeekable NOTIFY seekableChanged FINAL)
+    Q_PROPERTY(int shortJumpSeconds READ shortJumpSeconds NOTIFY shortJumpSecondsChanged FINAL)
     Q_PROPERTY(bool rewindable READ isRewindable NOTIFY rewindableChanged FINAL)
     Q_PROPERTY(bool pausable READ isPausable NOTIFY pausableChanged FINAL)
     Q_PROPERTY(bool ratechangable READ isRateChangable NOTIFY rateChangableChanged FINAL)
@@ -208,6 +209,9 @@ public:
 
     // High resolution time fed by SMPTE Timer
     Q_PROPERTY(QString highResolutionTime READ highResolutionTime FINAL)
+
+public:
+    int shortJumpSeconds() const;
 
     /* exposed actions */
 public slots:
@@ -444,6 +448,7 @@ signals:
     void seekRequested( double pos ); //not exposed through Q_PROPERTY
 
     void seekableChanged( bool );
+    void shortJumpSecondsChanged();
     void rewindableChanged( bool );
     void pausableChanged( bool );
     void recordableChanged( bool );

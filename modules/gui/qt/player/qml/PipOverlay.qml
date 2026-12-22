@@ -220,14 +220,14 @@ Item {
             }
         }
 
-        // Middle: 10 s back, play/pause, 10 s forward
+        // Middle: the configured short jumps and play/pause
         RowLayout {
             anchors.centerIn: parent
             spacing: VLCStyle.margin_normal
 
             OverlayButton {
                 glyph: VLCIcons.skip_back
-                tip: qsTr("Back 10 seconds") + TerrikonActions.hint("jump-short")
+                tip: qsTr("Back %1 s").arg(Player.shortJumpSeconds) + TerrikonActions.hint("jump-short")
                 onClicked: Player.jumpBwd()
             }
 
@@ -235,13 +235,13 @@ Item {
                 glyph: (Player.playingState === Player.PLAYING_STATE_PLAYING) ? VLCIcons.pause_filled
                                                                                : VLCIcons.play_filled
                 size: VLCStyle.icon_large
-                Accessible.name: Player.playingState === Player.PLAYING_STATE_PLAYING ? qsTr("Pause") : qsTr("Play")
+                tip: Player.playingState === Player.PLAYING_STATE_PLAYING ? qsTr("Pause") : qsTr("Play")
                 onClicked: MainPlaylistController.togglePlayPause()
             }
 
             OverlayButton {
                 glyph: VLCIcons.skip_for
-                tip: qsTr("Forward 10 seconds") + TerrikonActions.hint("jump+short")
+                tip: qsTr("Forward %1 s").arg(Player.shortJumpSeconds) + TerrikonActions.hint("jump+short")
                 onClicked: Player.jumpFwd()
             }
         }

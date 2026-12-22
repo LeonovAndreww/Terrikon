@@ -1424,11 +1424,17 @@ void PlayerController::setPosition(double position)
     vlc_player_SetPosition( d->m_player, position );
 }
 
+int PlayerController::shortJumpSeconds() const
+{
+    Q_D(const PlayerController);
+    return var_InheritInteger(d->p_intf, "short-jump-size");
+}
+
 void PlayerController::jumpFwd()
 {
     Q_D(PlayerController);
     msg_Dbg( d->p_intf, "jumpFwd");
-    int i_interval = var_InheritInteger( d->p_intf, "short-jump-size" );
+    const int64_t i_interval = shortJumpSeconds();
     vlc_player_locker lock{ d->m_player };
     if( !d->isCurrentItemSynced() )
         return;
@@ -1439,7 +1445,7 @@ void PlayerController::jumpBwd()
 {
     Q_D(PlayerController);
     msg_Dbg( d->p_intf, "jumpBwd");
-    int i_interval = var_InheritInteger( d->p_intf, "short-jump-size" );
+    const int64_t i_interval = shortJumpSeconds();
     vlc_player_locker lock{ d->m_player };
     if( !d->isCurrentItemSynced() )
         return;
