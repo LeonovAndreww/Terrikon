@@ -11,7 +11,6 @@
 #include <vlc_demux.h>
 #include <vlc_playlist.h>
 #include "queue_snapshot.hpp"
-#include "network_prefetch.hpp"
 #include "terrikon/library_append.hpp"
 #include "util/model_recovery_snapshot.hpp"
 #include "util/shared_input_item.hpp"
@@ -53,8 +52,7 @@ int saveQueue(vlc_playlist_t *playlist, const QString &fileName, const QString &
                 continue;
             QJsonArray options;
             for (int j = 0; j < item->i_options; ++j)
-                if (!(item->optflagv[j] & VLC_INPUT_OPTION_TERRIKON_NETWORK_PREFETCH))
-                    options.append(QString::fromUtf8(item->ppsz_options[j]));
+                options.append(QString::fromUtf8(item->ppsz_options[j]));
             entries.append(QJsonObject{
                 {QStringLiteral("uri"), QString::fromUtf8(uri)},
                 {QStringLiteral("name"), QString::fromUtf8(item->psz_name)},
@@ -176,10 +174,7 @@ bool restoreQueue(vlc_object_t *obj, vlc_playlist_t *playlist,
     QVector<input_item_t *> queue;
     queue.reserve(items.size());
     for (const auto &item : items)
-    {
-        terrikon::readAheadOnNetworkDrive(obj, item.get());
         queue.append(item.get());
-    }
     vlc_locker<vlc_playlist_t, vlc_playlist_Lock, vlc_playlist_Unlock> lock{playlist};
     // The complete parsed list is inserted together. No placeholder item,
     // no URL resolver, and no call to the player to start anything. The

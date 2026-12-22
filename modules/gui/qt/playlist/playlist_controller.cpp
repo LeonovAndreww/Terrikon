@@ -26,7 +26,6 @@
 #include "playlist_controller_p.hpp"
 #include <vlc_player.h>
 #include "queue_snapshot.hpp"
-#include "network_prefetch.hpp"
 #include "util/model_recovery_snapshot.hpp"
 #include <vlc_url.h>
 #include <vlc_input_item.h>
@@ -408,14 +407,12 @@ PlaylistControllerPrivate::~PlaylistControllerPrivate()
 
 //public API
 
-PlaylistController::PlaylistController(vlc_playlist_t *playlist, QObject *parent,
-                                       vlc_object_t *optionOwner)
+PlaylistController::PlaylistController(vlc_playlist_t *playlist, QObject *parent)
     : QObject(parent)
     , d_ptr( new PlaylistControllerPrivate(this, playlist) )
 {
     Q_D(PlaylistController);
     assert(playlist);
-    d->m_optionOwner = optionOwner;
 
     connect(this, &PlaylistController::itemsMoved, this, &PlaylistController::resetSortKey);
     connect(this, &PlaylistController::itemsAdded, this, &PlaylistController::resetSortKey);
@@ -546,8 +543,6 @@ PlaylistController::appendNow(const QVector<Media> &media, bool startPlaying)
 
     if (Q_UNLIKELY(media.isEmpty()))
         return;
-    for (const auto &item : media)
-        terrikon::readAheadOnNetworkDrive(d->m_optionOwner, item.raw());
 
     vlc_playlist_locker locker(d->m_playlist);
 
@@ -576,8 +571,6 @@ PlaylistController::insert(size_t index, const QVector<Media> &media, bool start
 
     if (Q_UNLIKELY(media.isEmpty()))
         return;
-    for (const auto &item : media)
-        terrikon::readAheadOnNetworkDrive(d->m_optionOwner, item.raw());
 
     vlc_playlist_locker locker(d->m_playlist);
 

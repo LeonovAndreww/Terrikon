@@ -28,7 +28,7 @@ access_PLUGINS += libdcp_plugin.la
 endif
 endif
 
-libfilesystem_plugin_la_SOURCES = access/fs.h access/file.c access/directory.c access/fs.c
+libfilesystem_plugin_la_SOURCES = access/fs.h access/file.c access/file_network_prefetch.h access/directory.c access/fs.c
 libfilesystem_plugin_la_CPPFLAGS = $(AM_CPPFLAGS)
 access_PLUGINS += libfilesystem_plugin.la
 

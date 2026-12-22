@@ -242,8 +242,6 @@ enum input_item_option_e
     /* Allow VLC to trust the given option.
      * By default options are untrusted */
     VLC_INPUT_OPTION_TRUSTED = 0x2,
-    /** In-memory provenance for Terrikon's derived Windows drive options. */
-    VLC_INPUT_OPTION_TERRIKON_NETWORK_PREFETCH = 0x4,
 
     /* Add the option, unless the same option
      * is already present. */

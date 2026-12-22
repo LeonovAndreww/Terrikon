@@ -168,6 +168,21 @@ static bool IsRemote (const char *path)
 
 static ssize_t Read (stream_t *, void *, size_t);
 static int FileSeek (stream_t *, uint64_t);
+#ifdef _WIN32
+# include "file_network_prefetch.h"
+
+static bool IsMappedDrive(char letter)
+{
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP) || NTDDI_VERSION >= NTDDI_WIN10_RS3
+    const wchar_t root[] = { (wchar_t)letter, L':', L'\\', 0 };
+    return GetDriveTypeW(root) == DRIVE_REMOTE;
+#else
+    VLC_UNUSED(letter);
+    return false;
+#endif
+}
+#endif
+
 static int FileControl (stream_t *, int, va_list);
 
 /*****************************************************************************
@@ -258,6 +273,11 @@ int FileOpen( vlc_object_t *p_this )
     {
         p_access->pf_seek = FileSeek;
         p_sys->b_pace_control = true;
+#ifdef _WIN32
+        if (p_access->psz_filepath != NULL && strcmp(p_access->psz_name, "file") == 0)
+            terrikon_SetNetworkFileBuffer(p_access,
+                terrikon_IsWindowsNetworkPath(p_access->psz_filepath, IsMappedDrive));
+#endif
 
         /* Demuxers will need the beginning of the file for probing. */
         posix_fadvise (fd, 0, 4096, POSIX_FADV_WILLNEED);

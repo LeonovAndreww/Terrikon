@@ -1438,7 +1438,7 @@ static void *Thread( void *obj )
     /* Initialize the Dialog Provider and the Main Input Manager */
     DialogsProvider::createInstance( p_intf );
     p_intf->p_mainPlayerController = MainPlayerController::createInstance(p_intf);
-    p_intf->p_mainPlaylistController = vlc::playlist::MainPlaylistController::createInstance(p_intf->p_playlist, nullptr, VLC_OBJECT(p_intf));
+    p_intf->p_mainPlaylistController = vlc::playlist::MainPlaylistController::createInstance(p_intf->p_playlist);
 
     /* extensions are loaded lazily by the manager */
     ExtensionsManager::createInstance( p_intf );
