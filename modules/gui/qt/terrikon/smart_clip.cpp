@@ -575,6 +575,7 @@ struct StreamSelection
     QString path;
     QList<int> indices;
     bool intermediate = false;
+    bool subtitleSeeked = false;
 };
 
 // Stage a single continuous audio encode. Independently seeking and encoding
@@ -707,10 +708,7 @@ StreamSelection prepareSubtitles(const SmartClip &clip, Input &input, const Cut 
     const double seek = std::max(0., first - clipSubtitleSeekPreroll);
     QStringList args{u"-copyts"_s};
     if (seek > 0.)
-    {
         args << u"-ss"_s << ffSeconds(seek);
-        status.subtitleConversionSought = true;
-    }
     args << u"-i"_s << clip.input;
     args << maps << codecs << u"-map_chapters"_s << u"-1"_s
          << u"-to"_s << timestamp(cut.end, timeBase)
@@ -719,7 +717,7 @@ StreamSelection prepareSubtitles(const SmartClip &clip, Input &input, const Cut 
     runFfmpeg(clip, args, status, 0.65, cut.end * av_q2d(timeBase),
               u"Could not convert the clip subtitles to the selected container."_s);
     std::iota(indices.begin(), indices.end(), 0);
-    return {path, indices, true};
+    return {path, indices, true, seek > 0.};
 }
 
 struct FreeOutput
@@ -825,7 +823,8 @@ class ExtraPackets
 public:
     ExtraPackets(const StreamSelection &selection, Muxer &muxer,
                  const Cut &cut, AVRational base, bool subtitles, SmartClipStatus &status)
-        : m_cut(cut), m_videoBase(base), m_subtitles(subtitles)
+        : m_cut(cut), m_videoBase(base), m_subtitles(subtitles),
+          m_subtitleSeeked(selection.subtitleSeeked), m_status(status)
     {
         if (selection.indices.empty())
             return;
@@ -843,13 +842,17 @@ public:
             const Tick start = av_rescale_q(cut.start(), base, clock->time_base);
             const Tick origin = av_rescale_q(m_input->origin(), microseconds, clock->time_base);
             const Tick seek = start - av_rescale_q(clipSubtitleSeekPreroll, {1, 1}, clock->time_base);
-            if (seek > origin && !m_input->seek(clock, seek))
+            if (seek > origin)
             {
-                // A failed seek need not leave the demuxer at the beginning.
-                checkCancelled(status);
-                m_input = std::make_unique<Input>(selection.path, status);
-                format = m_input->format();
-                clock = m_input->video();
+                m_subtitleSeeked = m_input->seek(clock, seek);
+                if (!m_subtitleSeeked)
+                {
+                    // The failed seek might have moved the demuxer.
+                    checkCancelled(status);
+                    m_input = std::make_unique<Input>(selection.path, status);
+                    format = m_input->format();
+                    clock = m_input->video();
+                }
             }
             m_subtitleClock = clock->index;
             // A stream may have no cue near the end, or none at all. Use
@@ -925,15 +928,23 @@ private:
             {
                 const Tick start = av_rescale_q(m_cut.start(), m_videoBase, m_base);
                 const Tick end = av_rescale_q(m_cut.end, m_videoBase, m_base);
-                if (packet->pts == AV_NOPTS_VALUE || packet->duration <= 0
-                        || packet->pts >= end || packet->pts + packet->duration <= start)
-                    continue;
                 // MOV text includes empty samples to end each preceding cue.
                 // The muxer will create new ones for the trimmed cue times.
                 const bool movText = output->codecpar->codec_id == AV_CODEC_ID_MOV_TEXT;
                 if (movText && packet->size == 2 && packet->data[0] == 0 && packet->data[1] == 0)
                     continue;
-                const Tick last = std::min(end, packet->pts + packet->duration);
+                if (packet->pts == AV_NOPTS_VALUE || packet->duration <= 0)
+                {
+                    m_status.subtitleTimingUnchecked = true;
+                    continue;
+                }
+                const Tick cueEnd = packet->pts + packet->duration;
+                if (packet->pts >= end || cueEnd <= start)
+                    continue;
+                if (m_subtitleSeeked && subtitleCueAtSeekEdge(packet->pts * av_q2d(m_base),
+                        cueEnd * av_q2d(m_base), start * av_q2d(m_base)))
+                    m_status.subtitleTimingUnchecked = true;
+                const Tick last = std::min(end, cueEnd);
                 const Tick first = std::max(start, packet->pts);
                 packet->pts = packet->dts = first - start;
                 packet->duration = last - first;
@@ -949,6 +960,8 @@ private:
     const Cut &m_cut;
     AVRational m_videoBase;
     bool m_subtitles;
+    bool m_subtitleSeeked;
+    SmartClipStatus &m_status;
     int m_subtitleClock = -1;
     Tick m_subtitleReadEnd = AV_NOPTS_VALUE;
     std::unique_ptr<Input> m_input;

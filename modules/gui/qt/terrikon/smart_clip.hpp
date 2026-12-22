@@ -20,6 +20,14 @@ namespace terrikon {
 inline constexpr int clipSubtitleSeekPreroll = 90;
 inline constexpr int clipSubtitleScanTail = 5;
 
+// An unusually long cue still showing at the cut and beginning near the
+// seek boundary is evidence that the window might miss other active cues.
+inline bool subtitleCueAtSeekEdge(double cueStart, double cueEnd, double clipStart)
+{
+    return cueStart <= clipStart - clipSubtitleSeekPreroll + clipSubtitleScanTail
+        && cueEnd > clipStart;
+}
+
 struct SubtitleOverlap
 {
     qint64 startUs;
@@ -59,7 +67,6 @@ struct SmartClipStatus
     bool pictureSubtitlesOmitted = false;
     bool requiresMatroska = false;
     bool subtitleTimingUnchecked = false;
-    bool subtitleConversionSought = false;
 };
 
 // Runs on a worker. The caller owns the private output directory and publishes

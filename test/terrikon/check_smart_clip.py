@@ -340,6 +340,7 @@ def check_bounded_subtitle_probe(runner, workspace, video):
     helper.write_text(r"""#!/usr/bin/env python3
 import json
 import os
+import subprocess
 import sys
 import time
 if any("packet=stream_index,pts_time,duration_time" in arg for arg in sys.argv):
@@ -347,6 +348,13 @@ if any("packet=stream_index,pts_time,duration_time" in arg for arg in sys.argv):
         print(json.dumps(sys.argv[1:]), file=log)
     if "-read_intervals" not in sys.argv or os.environ.get("LATE_PROBE_TIMEOUT") == "1":
         time.sleep(60)
+    if os.environ.get("LATE_PROBE_INCOMPLETE") == "1":
+        real = os.environ["LATE_PROBE_FFPROBE"]
+        probe = subprocess.run([real, *sys.argv[1:]], check=True, capture_output=True)
+        packets = json.loads(probe.stdout)
+        packets["packets"].append({"stream_index": 1, "duration_time": "1.000"})
+        print(json.dumps(packets))
+        sys.exit(0)
 real = os.environ["LATE_PROBE_FFPROBE"]
 os.execv(real, [real, *sys.argv[1:]])
 """)
@@ -392,7 +400,7 @@ os.execv(real, [real, *sys.argv[1:]])
     reply = execute(params, env)
     elapsed = time.monotonic() - before
     assert reply["ok"] and reply["output"].endswith(".mp4"), reply
-    assert "could not be checked completely" in reply["note"], reply
+    assert reply["note"] == "", reply
     args = json.loads(log.read_text().splitlines()[0])
     first, last = (Fraction(n) for n in args[args.index("-read_intervals") + 1].split("%"))
     assert 0 < first < seconds(703.5) < seconds(708.5) < last
@@ -413,18 +421,19 @@ os.execv(real, [real, *sys.argv[1:]])
         assert "-copyts" in command, command
 
     seeked_conversion()
-    assert "may be missing" in reply["note"], reply
 
     conversion_log.unlink()
     quality = execute({**params, "output": str(workspace / "late-quality.mp4"), "preset": "quality"}, env)
-    assert quality["ok"] and "may be missing" in quality["note"], quality
+    assert quality["ok"] and quality["note"] == "", quality
     seeked_conversion()
     quality_packets = [p for p in packet_probe(Path(quality["output"]), "s:0") if int(p["size"]) > 2]
     assert [(Fraction(p["pts_time"]), Fraction(p["duration_time"])) for p in quality_packets] == [
         (seconds(0), seconds(2)), (seconds(2), seconds(2.5))]
 
-    # The container cannot reliably find cues that started arbitrarily
-    # far before a seek. A skipped prefix is disclosed, not hidden.
+    # Matroska can seek ffprobe to an earlier subtitle index point than
+    # FFmpeg's video seek. A found but potentially omitted cue is evidence
+    # for the warning, even when it began well before the window.
+    warning = "Some subtitle timing could not be verified."
     distant = workspace / "distant.srt"
     distant.write_text(srt.read_text().replace("00:10:59,000", "00:05:00,000"), encoding="utf-8")
     distant_source = workspace / "long-distant.mkv"
@@ -433,7 +442,7 @@ os.execv(real, [real, *sys.argv[1:]])
     conversion_log.unlink()
     distant_reply = execute({**params, "input": str(distant_source),
                              "output": str(workspace / "late-distant.mp4")}, env)
-    assert distant_reply["ok"] and "may be missing" in distant_reply["note"], distant_reply
+    assert distant_reply["ok"] and distant_reply["note"] == warning, distant_reply
     seeked_conversion()
     distant_text = ffmpeg("-i", distant_reply["output"], "-map", "0:s:0", "-f", "srt", "-")
     assert b"Adjacent cue" in distant_text, distant_text
@@ -443,7 +452,22 @@ os.execv(real, [real, *sys.argv[1:]])
     uncertain = execute({**params, "output": str(workspace / "unknown-auto")},
                         {**env, "LATE_PROBE_TIMEOUT": "1"})
     assert uncertain["ok"] and uncertain["output"].endswith(".mp4"), uncertain
-    assert "could not be checked completely" in uncertain["note"], uncertain
+    assert uncertain["note"] == warning, uncertain
+    incomplete = execute({**params, "output": str(workspace / "incomplete.mp4")},
+                         {**env, "LATE_PROBE_INCOMPLETE": "1"})
+    assert incomplete["ok"] and incomplete["note"] == warning, incomplete
+
+    edge = workspace / "edge.srt"
+    edge.write_text(srt.read_text().replace("00:10:59,000", "00:10:11,000"), encoding="utf-8")
+    edge_source = workspace / "long-edge.mkv"
+    ffmpeg("-i", str(source), "-i", str(edge), "-map", "0:v", "-map", "1:s",
+           "-c", "copy", str(edge_source))
+    for preset, extension in (("copy", "mp4"), ("copy", "mkv"), ("quality", "mp4"), ("quality", "mkv")):
+        edged = execute({**params, "input": str(edge_source), "preset": preset,
+                        "output": str(workspace / f"edge-{preset}.{extension}")}, env)
+        assert edged["ok"] and edged["note"] == warning, edged
+        assert b"Long cue before the cut" in ffmpeg(
+            "-i", edged["output"], "-map", "0:s:0", "-f", "srt", "-")
 
     overlaps = workspace / "late-overlap.srt"
     overlaps.write_text(srt.read_text().replace("00:11:42,000 -->", "00:11:41,000 -->"), encoding="utf-8")

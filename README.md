@@ -27,6 +27,7 @@ branch, so expect rough edges.
 
 - Several audio tracks can play at once, each with its own volume.
 - Clips: pick a part of a video, loop it, save or copy it, also as a vertical 9:16 crop.
+  See [clip subtitles](doc/terrikon-clip-export.md) for format limits.
 - A music player with a big cover, the queue, synced lyrics and a visualizer.
 - The seek bar shows previews, audio waveforms and chapters.
 - Picture in picture, in the window or in a small window of its own.

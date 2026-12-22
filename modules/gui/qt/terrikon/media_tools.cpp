@@ -448,7 +448,7 @@ static std::optional<SubtitleOverlapScan> subtitleOverlaps(const QString &input,
     if (!packets.isArray())
         return std::nullopt;
 
-    SubtitleOverlapScan scan{{}, std::llround(after * 1e6), first > 0.};
+    SubtitleOverlapScan scan{{}, std::llround(after * 1e6)};
     for (const auto &value : packets.toArray())
     {
         const auto packet = value.toObject();
@@ -462,7 +462,11 @@ static std::optional<SubtitleOverlapScan> subtitleOverlaps(const QString &input,
             scan.incomplete = true;
             continue;
         }
-        stream->append({ *pts - originUs, *pts - originUs + *duration });
+        const auto cueStart = *pts - originUs;
+        const auto cueEnd = cueStart + *duration;
+        if (first > 0. && subtitleCueAtSeekEdge(cueStart / 1e6, cueEnd / 1e6, start))
+            scan.incomplete = true;
+        stream->append({ cueStart, cueEnd });
     }
 
     for (auto &stream : timing)
@@ -483,13 +487,7 @@ static std::optional<SubtitleOverlapScan> subtitleOverlaps(const QString &input,
 
 static QString uncheckedSubtitleTimingNote()
 {
-    return qtr("MP4 subtitle timing could not be checked completely. Some overlaps may not be preserved.");
-}
-
-static QString earlierSubtitlesNote()
-{
-    return qtr("Subtitle cues that began more than %1 seconds before the clip may be missing.")
-        .arg(clipSubtitleSeekPreroll);
+    return qtr("Some subtitle timing could not be verified.");
 }
 
 static void appendClipNote(QString &note, const QString &addition)
@@ -500,6 +498,13 @@ static void appendClipNote(QString &note, const QString &addition)
             note += QLatin1Char(' ');
         note += addition;
     }
+}
+
+static void noteUncheckedSubtitleTiming(QString &note)
+{
+    const QString warning = uncheckedSubtitleTimingNote();
+    if (!note.contains(warning))
+        appendClipNote(note, warning);
 }
 
 static QString overlappingSubtitlesError()
@@ -601,7 +606,7 @@ enum class AssClip { Empty, Written, Error };
 /* Keep Script Info, styles, event fields and override tags. The only
  * fields that change are the start and end of each kept dialogue. */
 static AssClip clipAss(const QString &input, const QString &output, double start, double end,
-                      bool &timedCueAtStart)
+                      bool &timedCueAtStart, bool &timingUnchecked)
 {
     QFile in(input);
     if (!in.open(QIODevice::ReadOnly))
@@ -658,6 +663,8 @@ static AssClip clipAss(const QString &input, const QString &output, double start
             continue;
         if (cueStart < start && line.contains(timedTag))
             timedCueAtStart = true;
+        if (start > clipSubtitleSeekPreroll && subtitleCueAtSeekEdge(cueStart, cueEnd, start))
+            timingUnchecked = true;
         fields[startCol] = assStamp(fromCs);
         fields[endCol] = assStamp(toCs);
         lines.append(QStringLiteral("Dialogue:") + fields.join(QLatin1Char(',')));
@@ -683,6 +690,7 @@ struct ClipSubtitles
     QStringList inputs;   /* -i of each clipped track */
     QStringList maps;     /* -map and -c:s of each */
     QString note;         /* what could not be kept */
+    bool timingUnchecked = false;
 };
 
 /* The text subtitles of the range as separate ASS or SRT inputs, cut by
@@ -772,8 +780,6 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
     }
     if (isCancelled())
         return result;
-    if (seek > 0.)
-        appendClipNote(result.note, earlierSubtitlesNote());
     bool keptAss = false, flattenedAss = false, timedCueAtStart = false, unreadableAss = false;
     for (const int track : text)
     {
@@ -783,7 +789,8 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
         if (keepAss(track))
         {
             bool timed = false;
-            const auto state = clipAss(trackFile(track, false), clipped, start, end, timed);
+            const auto state = clipAss(trackFile(track, false), clipped, start, end,
+                                       timed, result.timingUnchecked);
             if (state != AssClip::Written)
             {
                 unreadableAss |= state == AssClip::Error;
@@ -796,7 +803,12 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
         {
             /* A track with nothing said in the range is left out: ffmpeg
              * refuses an empty SRT file, and the whole clip with it. */
-            const auto cues = clipCues(readSrt(trackFile(track, false)), start, end);
+            const auto sourceCues = readSrt(trackFile(track, false));
+            if (seek > 0. && std::any_of(sourceCues.cbegin(), sourceCues.cend(), [start](const SubtitleCue &cue) {
+                return subtitleCueAtSeekEdge(cue.start, cue.end, start);
+            }))
+                result.timingUnchecked = true;
+            const auto cues = clipCues(sourceCues, start, end);
             if (cues.isEmpty() || !writeSrt(clipped, cues))
                 continue;
             flattenedAss |= isAss(track);
@@ -1414,6 +1426,8 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
             return p;
         }
         appendClipNote(p.note, subtitles.note);
+        if (subtitles.timingUnchecked)
+            noteUncheckedSubtitleTiming(p.note);
     }
 
     QStringList tail;
@@ -1566,7 +1580,6 @@ void ClipExporter::runSmartClip()
         const bool pictureSubtitlesOmitted = m_smart->pictureSubtitlesOmitted;
         const bool requiresMatroska = m_smart->requiresMatroska;
         const bool subtitleTimingUnchecked = m_smart->subtitleTimingUnchecked;
-        const bool subtitleConversionSought = m_smart->subtitleConversionSought;
         m_smart.reset();
         if (cancelled)
             error = QStringLiteral("Cancelled.");
@@ -1590,10 +1603,8 @@ void ClipExporter::runSmartClip()
                 ? publish() : QStringLiteral("The clip contains no data.");
         if (error.isEmpty())
         {
-            if (subtitleTimingUnchecked && !m_note.contains(uncheckedSubtitleTimingNote()))
-                appendClipNote(m_note, uncheckedSubtitleTimingNote());
-            if (subtitleConversionSought)
-                appendClipNote(m_note, earlierSubtitlesNote());
+            if (subtitleTimingUnchecked)
+                noteUncheckedSubtitleTiming(m_note);
             if (pictureSubtitlesOmitted)
                 appendClipNote(m_note, pictureSubtitlesOmittedNote());
         }
