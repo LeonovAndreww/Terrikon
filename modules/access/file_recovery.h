@@ -65,7 +65,8 @@ static inline bool file_identity_Matches(const struct file_identity *expected, i
         // IDs may be reused after disconnect. FAT/exFAT IDs need not be
         // stable; SMB servers may expose partial or changed metadata.
         // Equality is best effort, not a content check.
-        // Keep the old handle open throughout the recovery attempt.
+        // A dead Windows handle must be released before the device can
+        // return; matching the saved metadata remains mandatory.
         && expected->size == recovered.size
         && expected->created == recovered.created
         && expected->written == recovered.written

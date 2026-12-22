@@ -320,7 +320,8 @@ void FileClose (vlc_object_t * p_this)
 
     access_sys_t *p_sys = p_access->p_sys;
 
-    vlc_close (p_sys->fd);
+    if (p_sys->fd != -1)
+        vlc_close (p_sys->fd);
 }
 
 
@@ -346,7 +347,7 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
 {
     access_sys_t *p_sys = p_access->p_sys;
 #ifdef _WIN32
-    if (p_sys->terminal_read_error)
+    if (p_sys->terminal_read_error || p_sys->fd == -1)
         return 0;
 #endif
     int fd = p_sys->fd;
@@ -394,7 +395,18 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
             const vlc_tick_t begin = vlc_tick_now();
 #ifdef _WIN32
             const vlc_tick_t deadline = begin + VLC_TICK_FROM_SEC(60);
+            const vlc_tick_t interval = VLC_TICK_FROM_MS(1500);
+            vlc_tick_t next_attempt = begin + interval;
             unsigned attempt = 0;
+            // A dead handle can prevent Windows from re-enumerating a SATA
+            // volume. Identity and exact read offset are already saved.
+            // Detach ownership before closing; only a verified reopen can
+            // install a new descriptor.
+            p_sys->fd = -1;
+            if (vlc_close(fd) == 0)
+                msg_Dbg(p_access, "Released failed file handle before recovery");
+            else
+                msg_Warn(p_access, "Failed to close the disconnected file handle");
 #else
             const vlc_tick_t deadline = begin + VLC_TICK_FROM_SEC(10);
 #endif
@@ -412,7 +424,14 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
                 }
                 if (waiting != NULL && vlc_dialog_is_cancelled(p_access, waiting))
                     break;
-                if (vlc_msleep_i11e(__MIN(deadline - now, VLC_TICK_FROM_MS(500))))
+#ifdef _WIN32
+                // Poll cancellation independently of the slower open cadence.
+                const vlc_tick_t wake = __MIN(deadline, next_attempt);
+                const vlc_tick_t delay = __MAX(0, __MIN(wake - now, VLC_TICK_FROM_MS(250)));
+#else
+                const vlc_tick_t delay = __MIN(deadline - now, VLC_TICK_FROM_MS(500));
+#endif
+                if (delay && vlc_msleep_i11e(delay))
                 {
                     interrupted = true;
                     break;
@@ -422,6 +441,10 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
                     break;
 
 #ifdef _WIN32
+                const vlc_tick_t attempt_now = vlc_tick_now();
+                if (attempt_now < next_attempt)
+                    continue;
+                next_attempt = attempt_now + interval;
                 SetLastError(ERROR_SUCCESS);
 #endif
                 int nfd = vlc_open(p_access->psz_filepath, O_RDONLY | O_NONBLOCK);
@@ -444,6 +467,7 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
 #ifdef _WIN32
                     if (!file_error_CanReopen(open_error, remote))
                         break;
+                    next_attempt = vlc_tick_now() + interval;
 #endif
                     continue;
                 }
@@ -491,7 +515,12 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
                     interrupted = val < 0 && read_errno == EINTR;
                     vlc_close(nfd);
                     if (retry)
+                    {
+#ifdef _WIN32
+                        next_attempt = vlc_tick_now() + interval;
+#endif
                         continue;
+                    }
                     break;
                 }
                 if (vlc_tick_now() >= deadline || vlc_killed() ||
@@ -506,7 +535,9 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
                     msg_Info(p_access, "Reading resumed on the same file");
                 if (waiting != NULL)
                     vlc_dialog_release(p_access, waiting);
+#ifndef _WIN32
                 vlc_close(p_sys->fd);
+#endif
                 p_sys->fd = nfd;
 #ifdef _WIN32
                 p_sys->read_offset = file_read_AdvanceOffset(pos, val);
@@ -520,11 +551,22 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
 #endif
                 vlc_dialog_release(p_access, waiting);
             }
+#ifdef _WIN32
+            // There is no descriptor to retry after an interrupt. A killed
+            // input is already stopping; otherwise report a read failure
+            // below rather than silently returning normal EOF.
+            if (vlc_killed())
+#else
             if (interrupted || vlc_killed())
+#endif
             {
                 errno = EINTR;
                 return -1;
             }
+#ifdef _WIN32
+            if (interrupted)
+                msg_Dbg(p_access, "File recovery interrupted after releasing handle");
+#endif
         }
 #ifdef _WIN32
         if (p_sys->is_named_playback_file && !vlc_killed())
@@ -557,7 +599,7 @@ static int FileSeek (stream_t *p_access, uint64_t i_pos)
     access_sys_t *sys = p_access->p_sys;
 
 #ifdef _WIN32
-    if (sys->terminal_read_error)
+    if (sys->terminal_read_error || sys->fd == -1)
         return VLC_EGENERIC;
 #endif
 #ifdef _WIN32
@@ -613,7 +655,7 @@ static int FileControl( stream_t *p_access, int i_query, va_list args )
         case STREAM_GET_MTIME:
         {
 #ifdef _WIN32
-            if (p_sys->terminal_read_error)
+            if (p_sys->terminal_read_error || p_sys->fd == -1)
                 return VLC_EGENERIC;
 #endif
             struct stat st;
