@@ -698,11 +698,20 @@ StreamSelection prepareSubtitles(const SmartClip &clip, Input &input, const Cut 
         return {clip.input, indices};
     }
 
-    // Retain cues that began before the selected range. Seeking to its
-    // start could silently lose these; clip cue intervals when muxing.
+    // Retain cues already in progress with a lead-in. Seeking directly
+    // to the cut would drop them; reading from the beginning can scan
+    // hours of unrelated video.
     const QString path = stage.filePath(clip.mp4 ? u"subtitles.mp4"_s : u"subtitles.mks"_s);
     const auto timeBase = input.video()->time_base;
-    QStringList args{u"-copyts"_s, u"-i"_s, clip.input};
+    const double first = cut.start() * av_q2d(timeBase) - input.origin() / 1e6;
+    const double seek = std::max(0., first - clipSubtitleSeekPreroll);
+    QStringList args{u"-copyts"_s};
+    if (seek > 0.)
+    {
+        args << u"-ss"_s << ffSeconds(seek);
+        status.subtitleConversionSought = true;
+    }
+    args << u"-i"_s << clip.input;
     args << maps << codecs << u"-map_chapters"_s << u"-1"_s
          << u"-to"_s << timestamp(cut.end, timeBase)
          << u"-avoid_negative_ts"_s << u"disabled"_s

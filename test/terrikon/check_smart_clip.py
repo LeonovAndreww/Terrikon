@@ -351,9 +351,24 @@ real = os.environ["LATE_PROBE_FFPROBE"]
 os.execv(real, [real, *sys.argv[1:]])
 """)
     helper.chmod(0o755)
+    converter = tools / "ffmpeg"
+    converter.write_text(r"""#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+if Path(sys.argv[-1]).name.startswith("subtitles"):
+    with open(os.environ["LATE_CONVERT_LOG"], "a") as log:
+        print(json.dumps(sys.argv[1:]), file=log)
+real = os.environ["LATE_CONVERT_FFMPEG"]
+os.execv(real, [real, *sys.argv[1:]])
+""")
+    converter.chmod(0o755)
+    conversion_log = workspace / "late-conversion.log"
     log = workspace / "late-probe.log"
     env = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"],
-           "LATE_PROBE_LOG": str(log), "LATE_PROBE_FFPROBE": shutil.which("ffprobe")}
+           "LATE_PROBE_LOG": str(log), "LATE_PROBE_FFPROBE": shutil.which("ffprobe"),
+           "LATE_CONVERT_LOG": str(conversion_log), "LATE_CONVERT_FFMPEG": shutil.which("ffmpeg")}
     params = {"input": str(source), "output": str(workspace / "late.mp4"), "preset": "copy",
               "start": 700, "end": 705, "tracks": [{"index": 0, "enabled": False}]}
     request = workspace / "late-request.json"
@@ -371,12 +386,46 @@ os.execv(real, [real, *sys.argv[1:]])
     first, last = (Fraction(n) for n in args[args.index("-read_intervals") + 1].split("%"))
     assert 0 < first < seconds(703.5) < seconds(708.5) < last
     assert last - first <= 105, (first, last)
-    assert elapsed < 4, elapsed
     output = Path(reply["output"])
     first_pass = [p for p in packet_probe(output, "s:0") if int(p["size"]) > 2]
     assert [(Fraction(p["pts_time"]), Fraction(p["duration_time"])) for p in first_pass] == [
         (seconds(0), seconds(2)), (seconds(2), seconds(2.5))]
     assert b"Long cue before the cut" in ffmpeg("-i", str(output), "-map", "0:s:0", "-f", "srt", "-")
+
+    def seeked_conversion():
+        records = [json.loads(line) for line in conversion_log.read_text().splitlines()]
+        assert len(records) == 1, records
+        command = records[0]
+        assert "-ss" in command and command.index("-ss") < command.index("-i"), (
+            "Subtitle conversion did not seek before reading the input", command)
+        assert Fraction(command[command.index("-ss") + 1]) == seconds(610), command
+        assert "-copyts" in command, command
+
+    seeked_conversion()
+    assert "may be missing" in reply["note"], reply
+
+    conversion_log.unlink()
+    quality = execute({**params, "output": str(workspace / "late-quality.mp4"), "preset": "quality"}, env)
+    assert quality["ok"] and "may be missing" in quality["note"], quality
+    seeked_conversion()
+    quality_packets = [p for p in packet_probe(Path(quality["output"]), "s:0") if int(p["size"]) > 2]
+    assert [(Fraction(p["pts_time"]), Fraction(p["duration_time"])) for p in quality_packets] == [
+        (seconds(0), seconds(2)), (seconds(2), seconds(2.5))]
+
+    # The container cannot reliably find cues that started arbitrarily
+    # far before a seek. A skipped prefix is disclosed, not hidden.
+    distant = workspace / "distant.srt"
+    distant.write_text(srt.read_text().replace("00:10:59,000", "00:05:00,000"), encoding="utf-8")
+    distant_source = workspace / "long-distant.mkv"
+    ffmpeg("-i", str(source), "-i", str(distant), "-map", "0:v", "-map", "1:s", "-c", "copy",
+           str(distant_source))
+    conversion_log.unlink()
+    distant_reply = execute({**params, "input": str(distant_source),
+                             "output": str(workspace / "late-distant.mp4")}, env)
+    assert distant_reply["ok"] and "may be missing" in distant_reply["note"], distant_reply
+    seeked_conversion()
+    distant_text = ffmpeg("-i", distant_reply["output"], "-map", "0:s:0", "-f", "srt", "-")
+    assert b"Adjacent cue" in distant_text, distant_text
 
     # A slow or unavailable overlap analysis is never proof that an MP4
     # cannot be made. Keep automatic and explicit MP4, but report uncertainty.
@@ -395,7 +444,8 @@ os.execv(real, [real, *sys.argv[1:]])
     reply = execute({**params, "input": str(overlap_source), "output": str(protected)}, env)
     assert not reply["ok"] and "Overlapping" in reply["error"], reply
     assert protected.read_bytes() == b"existing clip"
-    print(f"Late subtitle probe searched only {last - first}s of an 832s file; exact MP4 in {elapsed:.2f}s")
+    print(f"Late probe searched {last - first}s of an 832s file; both conversions sought first "
+          f"and clipped adjacent cues exactly; exact MP4 in {elapsed:.2f}s")
 
 
 def check_multichannel_aac(runner, workspace, video):

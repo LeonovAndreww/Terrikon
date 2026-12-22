@@ -45295,3 +45295,8 @@ msgstr "Вперёд на %1 с"
 #: modules/gui/qt/terrikon/media_tools.cpp
 msgid "MP4 subtitle timing could not be checked completely. Some overlaps may not be preserved."
 msgstr "Не удалось полностью проверить интервалы субтитров для MP4. Некоторые перекрытия могут не сохраниться."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+#, qt-format
+msgid "Subtitle cues that began more than %1 seconds before the clip may be missing."
+msgstr "Реплики субтитров, начавшиеся более чем за %1 с до клипа, могли не попасть в него."

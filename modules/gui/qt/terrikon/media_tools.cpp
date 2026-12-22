@@ -486,6 +486,12 @@ static QString uncheckedSubtitleTimingNote()
     return qtr("MP4 subtitle timing could not be checked completely. Some overlaps may not be preserved.");
 }
 
+static QString earlierSubtitlesNote()
+{
+    return qtr("Subtitle cues that began more than %1 seconds before the clip may be missing.")
+        .arg(clipSubtitleSeekPreroll);
+}
+
 static void appendClipNote(QString &note, const QString &addition)
 {
     if (!addition.isEmpty())
@@ -729,8 +735,15 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
         result.note += note;
     };
 
+    const double seek = std::max(0., start - clipSubtitleSeekPreroll);
     QStringList args = { QStringLiteral("-hide_banner"), QStringLiteral("-nostdin"), QStringLiteral("-y"),
-                         QStringLiteral("-loglevel"), QStringLiteral("error"), QStringLiteral("-i"), input };
+                         QStringLiteral("-loglevel"), QStringLiteral("error") };
+    // Keep the original media timeline (relative to its start), including
+    // when the first video/subtitle timestamp is not zero.
+    if (seek > 0.)
+        args << QStringLiteral("-copyts") << QStringLiteral("-start_at_zero")
+             << QStringLiteral("-ss") << QString::number(seek, 'f', 6);
+    args << QStringLiteral("-i") << input;
     for (const int track : text)
         args << QStringLiteral("-map") << QStringLiteral("0:s:%1").arg(track)
              << QStringLiteral("-c:s") << (keepAss(track) ? QStringLiteral("copy") : QStringLiteral("srt"))
@@ -742,8 +755,7 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
     QProcess process;
     process.setStandardOutputFile(QProcess::nullDevice());
     process.start(findTool(QStringLiteral("ffmpeg")), args);
-    /* The whole range has to be read: long for the end of a film on a slow
-     * disk. A cancelled export stops it at once. */
+    /* A cancelled export stops the subtitle read without waiting for EOF. */
     QElapsedTimer reading;
     reading.start();
     bool done = false;
@@ -760,6 +772,8 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
     }
     if (isCancelled())
         return result;
+    if (seek > 0.)
+        appendClipNote(result.note, earlierSubtitlesNote());
     bool keptAss = false, flattenedAss = false, timedCueAtStart = false, unreadableAss = false;
     for (const int track : text)
     {
@@ -1552,6 +1566,7 @@ void ClipExporter::runSmartClip()
         const bool pictureSubtitlesOmitted = m_smart->pictureSubtitlesOmitted;
         const bool requiresMatroska = m_smart->requiresMatroska;
         const bool subtitleTimingUnchecked = m_smart->subtitleTimingUnchecked;
+        const bool subtitleConversionSought = m_smart->subtitleConversionSought;
         m_smart.reset();
         if (cancelled)
             error = QStringLiteral("Cancelled.");
@@ -1577,6 +1592,8 @@ void ClipExporter::runSmartClip()
         {
             if (subtitleTimingUnchecked && !m_note.contains(uncheckedSubtitleTimingNote()))
                 appendClipNote(m_note, uncheckedSubtitleTimingNote());
+            if (subtitleConversionSought)
+                appendClipNote(m_note, earlierSubtitlesNote());
             if (pictureSubtitlesOmitted)
                 appendClipNote(m_note, pictureSubtitlesOmittedNote());
         }

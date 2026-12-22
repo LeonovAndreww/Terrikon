@@ -58,6 +58,7 @@ struct SmartClipStatus
     bool pictureSubtitlesOmitted = false;
     bool requiresMatroska = false;
     bool subtitleTimingUnchecked = false;
+    bool subtitleConversionSought = false;
 };
 
 // Runs on a worker. The caller owns the private output directory and publishes
