@@ -485,6 +485,7 @@ qt_plugin_sources = files(
     'terrikon/cover_palette.hpp',
     'terrikon/audio_visualizer.hpp',
     'terrikon/autoplay.cpp',
+    'terrikon/autoplay_policy.hpp',
     'terrikon/autoplay.hpp',
     'terrikon/clip_publish.hpp',
     'terrikon/clip_selection.cpp',

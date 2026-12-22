@@ -334,6 +334,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/audio_bars_geometry.hpp \
 	terrikon/audio_visualizer.cpp terrikon/audio_visualizer.hpp terrikon/cover_palette.hpp \
 	terrikon/autoplay.cpp terrikon/autoplay.hpp \
+	terrikon/autoplay_policy.hpp \
 	terrikon/autoscroll.cpp terrikon/autoscroll.hpp \
 	terrikon/automation.cpp terrikon/automation.hpp \
 	terrikon/qt_strings.cpp terrikon/qt_strings.hpp \

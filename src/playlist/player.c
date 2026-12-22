@@ -209,3 +209,10 @@ vlc_playlist_SetMediaStoppedAction(vlc_playlist_t *playlist,
     vlc_playlist_UpdateNextMedia(playlist);
     vlc_playlist_Notify(playlist, on_media_stopped_action_changed, action);
 }
+
+enum vlc_playlist_media_stopped_action
+vlc_playlist_GetMediaStoppedAction(vlc_playlist_t *playlist)
+{
+    vlc_playlist_AssertLocked(playlist);
+    return playlist->stopped_action;
+}

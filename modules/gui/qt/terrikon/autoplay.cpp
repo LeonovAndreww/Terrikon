@@ -22,6 +22,7 @@
 #endif
 
 #include "autoplay.hpp"
+#include "autoplay_policy.hpp"
 #include "playlist/playlist_controller.hpp"
 
 #include <QSettings>
@@ -43,6 +44,7 @@ Autoplay::Autoplay(qt_intf_t *intf, QObject *parent)
     connect(playlist, &PlaylistController::hasNextChanged, this, &Autoplay::apply);
     connect(playlist, &PlaylistController::repeatModeChanged, this, &Autoplay::apply);
     connect(playlist, &PlaylistController::currentIndexChanged, this, &Autoplay::apply);
+    connect(playlist, &PlaylistController::mediaStopActionChanged, this, &Autoplay::apply);
     apply();
 }
 
@@ -61,12 +63,7 @@ void Autoplay::apply()
     auto *playlist = m_intf->p_mainPlaylistController->getPlaylist().m_playlist;
     vlc::playlist::vlc_playlist_locker lock{ playlist };
 
-    /* Manual Next can be unavailable even though Repeat One will replay the
-     * current entry at EOF. Do not pause the player before it can do so. */
-    const bool repeatCurrent = vlc_playlist_GetPlaybackRepeat(playlist) == VLC_PLAYLIST_PLAYBACK_REPEAT_CURRENT
-                            && vlc_playlist_GetCurrentIndex(playlist) != -1;
-    const bool goOn = m_enabled && (repeatCurrent || vlc_playlist_HasNext(playlist));
-    vlc_player_SetPlayAndPause(vlc_playlist_GetPlayer(playlist), !goOn);
+    applyAutoplayPolicy(playlist, m_enabled, var_InheritBool(m_intf, "play-and-pause"));
 }
 
 }

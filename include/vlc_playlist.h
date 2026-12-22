@@ -456,6 +456,10 @@ VLC_API void
 vlc_playlist_SetMediaStoppedAction(vlc_playlist_t *playlist,
                               enum vlc_playlist_media_stopped_action action);
 
+/** Return the stopped action of a locked playlist. */
+VLC_API enum vlc_playlist_media_stopped_action
+vlc_playlist_GetMediaStoppedAction(vlc_playlist_t *playlist);
+
 /**
  * Return the number of items.
  *

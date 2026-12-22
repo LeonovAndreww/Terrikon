@@ -350,14 +350,19 @@ on_playlist_has_next_changed(vlc_playlist_t *playlist, bool has_next,
 
 static void
 on_media_stopped_action_changed(vlc_playlist_t *playlist,
-                          enum vlc_playlist_media_stopped_action new_action,
+                          enum vlc_playlist_media_stopped_action,
                           void *userdata)
 {
     PlaylistControllerPrivate *that = static_cast<PlaylistControllerPrivate *>(userdata);
     that->callAsync([=](){
-        auto action = static_cast<PlaylistController::MediaStopAction>(new_action);
         if (that->m_playlist != playlist)
             return;
+        PlaylistController::MediaStopAction action;
+        {
+            vlc_playlist_locker lock{playlist};
+            action = static_cast<PlaylistController::MediaStopAction>(
+                vlc_playlist_GetMediaStoppedAction(playlist));
+        }
         if (that->m_mediaStopAction == action)
             return;
         that->m_mediaStopAction = action;
@@ -1070,8 +1075,19 @@ PlaylistController::MediaStopAction PlaylistController::getMediaStopAction() con
 void PlaylistController::setMediaStopAction(PlaylistController::MediaStopAction action)
 {
     Q_D(PlaylistController);
-    vlc_playlist_locker lock{ d->m_playlist };
-    vlc_playlist_SetMediaStoppedAction(d->m_playlist, static_cast<vlc_playlist_media_stopped_action>(action) );
+    {
+        vlc_playlist_locker lock{d->m_playlist};
+        vlc_playlist_SetMediaStoppedAction(d->m_playlist, static_cast<vlc_playlist_media_stopped_action>(action));
+        if (action != MEDIA_STOPPED_CONTINUE)
+            vlc_player_SetPlayAndPause(vlc_playlist_GetPlayer(d->m_playlist), false);
+    }
+
+    // A menu change must affect autoplay now, not one queued event later.
+    if (d->m_mediaStopAction != action)
+    {
+        d->m_mediaStopAction = action;
+        emit mediaStopActionChanged(action);
+    }
 }
 
 bool PlaylistController::isEmpty() const
