@@ -255,7 +255,12 @@ bool CompositorDirectComposition::setup()
         if (var_InheritBool(m_intf, "qt-backdrop-blur"))
         {
             QMetaObject::invokeMethod(this, [this]() {
-                if (Q_UNLIKELY(!m_dcompDevice || !interfaceMainWindow()))
+                {
+                    QMutexLocker lock(&m_setupStateLock);
+                    if (m_setupState != SetupState::Success)
+                        return;
+                }
+                if (!m_mainCtx || !m_dcompDevice || !interfaceMainWindow() || m_acrylicSurface)
                     return;
 
                 try
@@ -402,9 +407,6 @@ void CompositorDirectComposition::destroyMainInterface()
 
 void CompositorDirectComposition::unloadGUI()
 {
-    m_acrylicSurface.reset();
-    m_interfaceWindowHandler.reset();
-
     {
         QMutexLocker lock(&m_setupStateLock);
         if (m_quickView) {
@@ -414,6 +416,9 @@ void CompositorDirectComposition::unloadGUI()
         m_setupState = SetupState::Fail;
         m_setupStateCond.notify_all();
     }
+
+    m_acrylicSurface.reset();
+    stopNativeWindowHandlers();
 
     //at this point we need to unload the QML content but the window still need to
     //be valid as it may still be used by the vout window.

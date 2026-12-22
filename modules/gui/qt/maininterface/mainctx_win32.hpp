@@ -28,6 +28,7 @@
 #include "maininterface/compositor.hpp"
 #include "player/player_controller.hpp"
 #include "interface_window_handler.hpp"
+#include "util/native_event_filter_registration.hpp"
 #include <QAbstractNativeEventFilter>
 #include <QOperatingSystemVersion>
 #include <wrl/client.h>
@@ -56,7 +57,8 @@ private:
     HIMAGELIST himl = nullptr;
     Microsoft::WRL::ComPtr<ITaskbarList3> p_taskbl;
     UINT taskbar_wmsg = 0;
-    QWindow* m_window = nullptr;
+    QPointer<QWindow> m_window;
+    NativeEventFilterRegistration m_nativeEvents;
 
     class ComHolder
     {
@@ -130,7 +132,8 @@ protected:
 
 private:
     void updateCSDWindowSettings() override;
-    QObject *m_CSDWindowEventHandler {};
+    std::unique_ptr<QObject> m_CSDWindowEventHandler;
+    NativeEventFilterRegistration m_nativeEvents;
 
     bool m_disableVolumeKeys = false;
 };

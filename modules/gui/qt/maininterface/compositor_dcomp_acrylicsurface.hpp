@@ -22,6 +22,7 @@
 #define COMPOSITOR_DCOMP_ACRYLICSURFACE_HPP
 
 #include <QAbstractNativeEventFilter>
+#include "util/native_event_filter_registration.hpp"
 #include <QBasicTimer>
 
 #include "mainctx.hpp"
@@ -216,7 +217,8 @@ private:
 
     qt_intf_t *m_intf = nullptr;
     CompositorDirectComposition *m_compositor = nullptr;
-    MainCtx *m_mainCtx = nullptr;
+    QPointer<MainCtx> m_mainCtx;
+    NativeEventFilterRegistration m_nativeEvents;
     bool m_resetPending = false;
     bool m_active = false;
     bool m_transparencyEnabled = false;

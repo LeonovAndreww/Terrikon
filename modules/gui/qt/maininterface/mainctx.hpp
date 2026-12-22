@@ -724,6 +724,8 @@ protected slots:
     void onVOutChanged( bool );
 
 signals:
+    // Emitted at the start of destruction, while all window models live.
+    void aboutToTearDown();
     void canShowVideoPIPChanged();
     void nativeVideoChildChanged();
     void playerFromPipChanged();

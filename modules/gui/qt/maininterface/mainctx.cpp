@@ -478,6 +478,8 @@ void MainCtx::saveConfig()
 
 MainCtx::~MainCtx()
 {
+    emit aboutToTearDown();
+
     /* Save states */
 
     m_threadRunner->destroy();

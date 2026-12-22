@@ -116,26 +116,37 @@ CompositorDCompositionAcrylicSurface::CompositorDCompositionAcrylicSurface(qt_in
     if (!init())
         throw std::exception();
 
-    qApp->installNativeEventFilter(this);
+    connect(m_mainCtx, &MainCtx::aboutToTearDown, this, [this] {
+        m_nativeEvents.reset();
+        m_mainCtx.clear();
+    }, Qt::DirectConnection);
+    m_nativeEvents.install(this);
 
     setActive(m_transparencyEnabled && m_mainCtx->acrylicActive());
     connect(m_mainCtx, &MainCtx::acrylicActiveChanged, this, [this]()
     {
-        setActive(m_transparencyEnabled && m_mainCtx->acrylicActive());
+        if (m_nativeEvents.active() && m_mainCtx)
+            setActive(m_transparencyEnabled && m_mainCtx->acrylicActive());
     });
 
     // Terrikon: the blur settings, applied at once
     connect(m_mainCtx, &MainCtx::windowBlurChanged, this, [this]()
     {
-        applyBlurSettings();
-        commitChanges();
+        if (m_nativeEvents.active() && m_mainCtx)
+        {
+            applyBlurSettings();
+            commitChanges();
+        }
     });
 
     // CSDWin32EventHandler updates frame when window is maximized
     connect(window(), &QWindow::windowStateChanged, this, [this]()
     {
-        sync();
-        commitChanges();
+        if (m_nativeEvents.active() && m_mainCtx)
+        {
+            sync();
+            commitChanges();
+        }
     }
     // CSDWin32EventHandler changes client rect on window state change
     // use queued connection so that we can get correct state.
@@ -144,7 +155,15 @@ CompositorDCompositionAcrylicSurface::CompositorDCompositionAcrylicSurface(qt_in
 
 CompositorDCompositionAcrylicSurface::~CompositorDCompositionAcrylicSurface()
 {
-    m_mainCtx->setHasAcrylicSurface(false);
+    m_nativeEvents.reset();
+    if (auto *w = window())
+        disconnect(w, nullptr, this, nullptr);
+    setActive(false);
+    if (m_mainCtx)
+    {
+        disconnect(m_mainCtx, nullptr, this, nullptr);
+        m_mainCtx->setHasAcrylicSurface(false);
+    }
 
     if (m_dummyWindow)
         DestroyWindow(m_dummyWindow);
@@ -154,7 +173,7 @@ bool CompositorDCompositionAcrylicSurface::nativeEventFilter(const QByteArray &,
 {
     MSG* msg = static_cast<MSG*>( message );
 
-    if (msg->hwnd != hwnd())
+    if (!m_nativeEvents.active() || !m_mainCtx || msg->hwnd != hwnd())
         return false;
 
     switch (msg->message)

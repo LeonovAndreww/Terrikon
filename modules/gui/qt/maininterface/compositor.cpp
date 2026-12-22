@@ -333,7 +333,6 @@ bool CompositorVideo::commonGUICreateImpl(QWindow* window, CompositorVideo::Flag
 
 #ifdef _WIN32
     m_taskbarWidget = std::make_unique<WinTaskbarWidget>(m_intf, window);
-    qApp->installNativeEventFilter(m_taskbarWidget.get());
 #endif
     m_ui = std::make_unique<MainUI>(m_intf, m_mainCtx, window);
     return true;
@@ -409,14 +408,23 @@ void CompositorVideo::commonGUIDestroy()
     // requests from the vout must not reach the dying interface window.
     if (m_videoWindowHandler)
         m_videoWindowHandler->setGUILoaded(false);
-    m_ui.reset();
 #ifdef _WIN32
-    qApp->removeNativeEventFilter(m_taskbarWidget.get());
-    m_taskbarWidget.reset();
+    stopNativeWindowHandlers();
 #endif
+    m_ui.reset();
     m_interfaceWindowHandler.reset();
     m_mainCtx = nullptr;
 }
+
+#ifdef _WIN32
+void CompositorVideo::stopNativeWindowHandlers()
+{
+    if (m_videoWindowHandler)
+        m_videoWindowHandler->setGUILoaded(false);
+    m_taskbarWidget.reset();
+    m_interfaceWindowHandler.reset();
+}
+#endif
 
 void CompositorVideo::commonIntfDestroy()
 {

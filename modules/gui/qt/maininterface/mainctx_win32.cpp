@@ -108,8 +108,7 @@ namespace  {
 
 HWND WinId( const QWindow *window )
 {
-    assert(window);
-    if (!window->handle())
+    if (!window || !window->handle())
         return NULL;
     return reinterpret_cast<HWND>(window->winId());
 }
@@ -117,9 +116,8 @@ HWND WinId( const QWindow *window )
 class CSDWin32EventHandler : public QObject, public QAbstractNativeEventFilter
 {
 public:
-    CSDWin32EventHandler(MainCtx* mainctx, QWindow *window, QObject *parent)
-        : QObject {parent}
-        , m_useClientSideDecoration {mainctx->useClientSideDecoration()}
+    CSDWin32EventHandler(MainCtx* mainctx, QWindow *window)
+        : m_useClientSideDecoration {mainctx->useClientSideDecoration()}
         , m_window {window}
         , m_buttonmodel {mainctx->csdButtonModel()}
         , m_mainCtx(mainctx)
@@ -130,13 +128,16 @@ public:
         // CSDWin32EventHandler does not support Qt::FramelessWindowHint:
         m_window->setFlag(Qt::FramelessWindowHint, false);
 
-        QApplication::instance()->installNativeEventFilter(this);
+        connect(mainctx, &MainCtx::aboutToTearDown, this, [this] {
+            m_nativeEvents.reset();
+        }, Qt::DirectConnection);
+        m_nativeEvents.install(this);
         updateCSDSettings();
     }
 
-    ~CSDWin32EventHandler()
+    ~CSDWin32EventHandler() override
     {
-        QApplication::instance()->removeNativeEventFilter(this);
+        m_nativeEvents.reset();
     }
 
     static int getSystemMetricsForDpi(int nIndex, UINT dpi)
@@ -183,7 +184,8 @@ public:
     {
         MSG* msg = static_cast<MSG*>( message );
 
-        if ( !m_useClientSideDecoration || (msg->hwnd != WinId(m_window)) )
+        if (!m_nativeEvents.active() || !m_mainCtx || !m_buttonmodel
+                || !m_window || !m_useClientSideDecoration || msg->hwnd != WinId(m_window))
             return false;
 
         switch ( msg->message )
@@ -445,6 +447,8 @@ public:
 
     void setUseClientSideDecoration(bool useClientSideDecoration)
     {
+        if (!m_nativeEvents.active() || !m_window)
+            return;
         m_useClientSideDecoration = useClientSideDecoration;
 
         updateCSDSettings();
@@ -566,11 +570,12 @@ private:
     }
 
     bool m_useClientSideDecoration;
-    QWindow *m_window;
-    CSDButtonModel *m_buttonmodel;
+    QPointer<QWindow> m_window;
+    QPointer<CSDButtonModel> m_buttonmodel;
     bool m_trackingMouse = false;
-    MainCtx *m_mainCtx = nullptr;
+    QPointer<MainCtx> m_mainCtx;
     const bool m_platformHandlesResize;
+    NativeEventFilterRegistration m_nativeEvents;
 };
 
 }
@@ -587,11 +592,17 @@ WinTaskbarWidget::WinTaskbarWidget(qt_intf_t *_p_intf, QWindow* windowHandle, QO
             this, &WinTaskbarWidget::playlistItemCountChanged);
     connect(THEMIM, &PlayerController::fullscreenChanged,
             this, &WinTaskbarWidget::onVideoFullscreenChanged);
+    if (auto *mainCtx = p_intf->p_mi)
+        connect(mainCtx, &MainCtx::aboutToTearDown, this, [this] {
+            m_nativeEvents.reset();
+        }, Qt::DirectConnection);
+    m_nativeEvents.install(this);
     msg_Info(p_intf, "WinTaskbarWidget::WinTaskbarWidget");
 }
 
 WinTaskbarWidget::~WinTaskbarWidget()
 {
+    m_nativeEvents.reset();
     if( himl )
         ImageList_Destroy( himl );
     p_taskbl.Reset();
@@ -713,7 +724,7 @@ void WinTaskbarWidget::createTaskBarButtons()
 bool WinTaskbarWidget::nativeEventFilter(const QByteArray &, void *message, qintptr* /* result */)
 {
     MSG * msg = static_cast<MSG*>( message );
-    if (msg->hwnd != WinId(m_window))
+    if (!m_nativeEvents.active() || !m_window || msg->hwnd != WinId(m_window))
         return false;
 
     if (msg->message == taskbar_wmsg)
@@ -758,7 +769,7 @@ void WinTaskbarWidget::onVideoFullscreenChanged( bool fs )
 
 void WinTaskbarWidget::changeThumbbarButtons( )
 {
-    if( p_taskbl == NULL )
+    if (!m_nativeEvents.active() || !m_window || p_taskbl == NULL)
         return;
 
     // Define an array of three buttons. These buttons provide images through an
@@ -902,7 +913,7 @@ InterfaceWindowHandlerWin32::InterfaceWindowHandlerWin32(qt_intf_t *_p_intf, Mai
     if (mainCtx->platformHandlesResizeWithCSD() || mainCtx->platformHandlesShadowsWithCSD())
     {
         assert(mainCtx->platformHandlesResizeWithCSD() && mainCtx->platformHandlesShadowsWithCSD());
-        m_CSDWindowEventHandler = new CSDWin32EventHandler(mainCtx, window, window);
+        m_CSDWindowEventHandler = std::make_unique<CSDWin32EventHandler>(mainCtx, window);
     }
 
     auto mainCtxWin32 = qobject_cast<MainCtxWin32*>(mainCtx);
@@ -912,12 +923,18 @@ InterfaceWindowHandlerWin32::InterfaceWindowHandlerWin32(qt_intf_t *_p_intf, Mai
         m_disableVolumeKeys = disable;
     });
 
-    QApplication::instance()->installNativeEventFilter(this);
+    connect(mainCtx, &MainCtx::aboutToTearDown, this, [this] {
+        m_nativeEvents.reset();
+        if (m_window)
+            m_window->removeEventFilter(this);
+    }, Qt::DirectConnection);
+    m_nativeEvents.install(this);
 }
 
 InterfaceWindowHandlerWin32::~InterfaceWindowHandlerWin32()
 {
-    QApplication::instance()->removeNativeEventFilter(this);
+    m_nativeEvents.reset();
+    m_CSDWindowEventHandler.reset();
 }
 
 void InterfaceWindowHandlerWin32::toggleWindowVisibility(bool _requestActivate)
@@ -1013,8 +1030,10 @@ bool InterfaceWindowHandlerWin32::eventFilter(QObject* obj, QEvent* ev)
     return ret;
 }
 
-    bool InterfaceWindowHandlerWin32::nativeEventFilter(const QByteArray &, void *message, qintptr *result)
+bool InterfaceWindowHandlerWin32::nativeEventFilter(const QByteArray &, void *message, qintptr *result)
 {
+    if (!m_nativeEvents.active() || !m_window)
+        return false;
     MSG* msg = static_cast<MSG*>( message );
 
     short cmd;
@@ -1098,8 +1117,10 @@ bool InterfaceWindowHandlerWin32::eventFilter(QObject* obj, QEvent* ev)
 
 void InterfaceWindowHandlerWin32::updateCSDWindowSettings()
 {
+    if (!m_nativeEvents.active() || !m_window)
+        return;
     if (m_CSDWindowEventHandler)
-        static_cast<CSDWin32EventHandler *>(m_CSDWindowEventHandler)->setUseClientSideDecoration(m_mainCtx->useClientSideDecoration());
+        static_cast<CSDWin32EventHandler *>(m_CSDWindowEventHandler.get())->setUseClientSideDecoration(m_mainCtx->useClientSideDecoration());
     else
         InterfaceWindowHandler::updateCSDWindowSettings();
 }

@@ -186,7 +186,6 @@ void CompositorWin7::unloadGUI()
     if (!m_qmlView)
         return;
 
-    m_interfaceWindowHandler.reset();
     m_qmlView->removeEventFilter(this);
     if (m_videoSurfaceProvider)
         QObject::disconnect(m_videoSurfaceProvider.get(), nullptr, this, nullptr);
@@ -195,6 +194,7 @@ void CompositorWin7::unloadGUI()
         qApp->removeNativeEventFilter(m_nativeEventFilter.get());
         m_nativeEventFilter.reset();
     }
+    stopNativeWindowHandlers();
     if (m_stable)
     {
         m_stable->removeEventFilter(this);
@@ -416,7 +416,7 @@ void CompositorWin7::updateComposition()
 
 void CompositorWin7::updateVideoVisibility()
 {
-    if (!m_qmlView || !m_stable)
+    if (!m_qmlView || !m_mainCtx || !m_stable)
         return;
 
     if (m_detached)
@@ -492,7 +492,7 @@ void CompositorWin7::updateDetachedVideo()
 
 void CompositorWin7::reportNativeSize()
 {
-    if (!m_videoSurfaceProvider || !m_stableHWND || !m_qmlView)
+    if (!m_videoSurfaceProvider || !m_stableHWND || !m_qmlView || !m_mainCtx)
         return;
     // wingdi and glwin32 size their inner HWND against this client area.
     // Report its physical size after moving the host, not a render-node

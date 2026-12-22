@@ -177,6 +177,11 @@ protected:
      */
     void commonGUIDestroy();
 
+#ifdef _WIN32
+    // Stop window observers before a compositor hides or detaches its UI.
+    void stopNativeWindowHandlers();
+#endif
+
     /**
      * @brief commonIntfDestroy release interface resources allocated by commonGUICreate
      * this should be called from destroyMainInterface specialisation

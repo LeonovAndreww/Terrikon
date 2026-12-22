@@ -126,7 +126,11 @@ void CompositorPlatform::destroyMainInterface()
 void CompositorPlatform::unloadGUI()
 {
     m_rootWindow->removeEventFilter(this);
+#ifdef _WIN32
+    stopNativeWindowHandlers();
+#else
     m_interfaceWindowHandler.reset();
+#endif
     m_quickWindow->setSource(QUrl());
     commonGUIDestroy();
 }

@@ -172,6 +172,8 @@ InterfaceWindowHandler::InterfaceWindowHandler(qt_intf_t *_p_intf, MainCtx* main
 
 InterfaceWindowHandler::~InterfaceWindowHandler()
 {
+    if (!m_window)
+        return;
     m_window->removeEventFilter(this);
     /* Terrikon: never remember the small window of picture in picture,
      * whichever way the player quits */

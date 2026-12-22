@@ -670,6 +670,7 @@ if host_system == 'windows'
     qt_plugin_sources += files(
         'maininterface/mainctx_win32.cpp',
         'maininterface/mainctx_win32.hpp',
+        'util/native_event_filter_registration.hpp',
         'maininterface/compositor_win7.cpp',
         'maininterface/compositor_win7.hpp',
         'style/windowsthemeprovider.cpp',
