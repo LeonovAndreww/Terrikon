@@ -50,7 +50,8 @@ class ModelRecoveryAgent
 public:
     // NOTE: settings and model must outlive the instance of this class.
     template<class T>
-    ModelRecoveryAgent(class QSettings *settings, const QString& modelIdentifier, T* model)
+    ModelRecoveryAgent(class QSettings *settings, const QString& modelIdentifier, T* model,
+                       qt_intf_t *intf = nullptr)
         : m_settings(settings), m_key(modelIdentifier + QStringLiteral("/RecoveryFilePath"))
     {
         assert(settings);
@@ -85,15 +86,24 @@ public:
                     m_question->setDefaultButton(QMessageBox::Yes);
                     m_question->setWindowModality(Qt::ApplicationModal);
 
-                    QObject::connect(m_question.get(), &QDialog::finished, m_question.get(), [this, model, restore]() {
+                    QObject::connect(m_question.get(), &QDialog::finished, m_question.get(), [this, model, restore, intf]() {
                         const bool accepted =
                             m_question->standardButton(m_question->clickedButton()) == QMessageBox::Yes;
                         m_question.release()->deleteLater();
-                        // Observe both sync and queued append events. The first
-                        // save may also contain user edits made after restoring.
+                        if (accepted && !model->restoreSnapshot(intf, restore, m_recoveryFileName))
+                        {
+                            // Do not replace or clean up a failed recovery on
+                            // normal exit. It remains available on next launch.
+                            m_question = std::make_unique<QMessageBox>();
+                            m_question->setIcon(QMessageBox::Warning);
+                            m_question->setText(qtr("The play queue could not be restored. The saved copy was kept."));
+                            m_question->setStandardButtons(QMessageBox::Ok);
+                            m_question->show();
+                            return;
+                        }
                         startMonitoring(model);
                         if (accepted)
-                            model->append(restore);
+                            m_timer.start();
                     });
                 }
             }
@@ -167,8 +177,8 @@ private:
                 return;
             }
 
-            if (!recovery::saveSnapshot(m_recoveryFileName, [model](const QString &path) {
-                    return model->serialize(path) == VLC_SUCCESS;
+            if (!recovery::saveSnapshot(m_recoveryFileName, [this, model](const QString &path) {
+                    return model->serialize(path, m_recoveryFileName) == VLC_SUCCESS;
                 }))
                 return;
 

@@ -150,7 +150,8 @@ public:
 
     Q_INVOKABLE void explore(const PlaylistItem& pItem);
 
-    int serialize(const QString& fileName);
+    int serialize(const QString &fileName, const QString &snapshot);
+    bool restoreSnapshot(qt_intf_t *, const QString &path, const QString &snapshot);
 
 public:
     PlaylistController(vlc_playlist_t *playlist, QObject *parent = nullptr);

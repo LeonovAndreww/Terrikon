@@ -19,10 +19,15 @@
 #ifndef MODEL_RECOVERY_SNAPSHOT_HPP
 #define MODEL_RECOVERY_SNAPSHOT_HPP
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSaveFile>
 #include <QTemporaryFile>
+#include <QUrl>
 
 namespace recovery {
 
@@ -31,14 +36,73 @@ inline QString previousSnapshot(const QString &path)
     return path + QStringLiteral(".old");
 }
 
+inline constexpr qint64 maxSnapshotSize = 16 * 1024 * 1024;
+
+inline QUrl mediaUrl(const QString &text)
+{
+    // A drive letter is not a URI scheme. Normalize native UNC separators
+    // before Qt interprets the server name, and leave actual URLs untouched.
+    if (text.size() >= 3 && ((text[0] >= u'A' && text[0] <= u'Z')
+                          || (text[0] >= u'a' && text[0] <= u'z'))
+        && text[1] == u':' && (text[2] == u'/' || text[2] == u'\\'))
+    {
+        QString path = text;
+        return QUrl::fromLocalFile(path.replace(u'\\', u'/'));
+    }
+    if (text.startsWith(QLatin1String("\\\\")))
+    {
+        QString path = text;
+        return QUrl::fromLocalFile(path.replace(u'\\', u'/'));
+    }
+    return QUrl(text);
+}
+
+inline bool referencesSnapshot(const QUrl &url, const QString &path)
+{
+    if (!url.isLocalFile())
+        return false;
+    QUrl localUrl(url);
+    if (localUrl.host().compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0)
+        localUrl.setHost(QString());
+    const QFileInfo entry(localUrl.toLocalFile());
+    const QFileInfo snapshot(path);
+#ifdef _WIN32
+    constexpr auto sensitivity = Qt::CaseInsensitive;
+#else
+    constexpr auto sensitivity = Qt::CaseSensitive;
+#endif
+    const auto same = [&](const QString &lhs, const QString &rhs) {
+        return !lhs.isEmpty() && !rhs.isEmpty()
+            && QDir::cleanPath(lhs).compare(QDir::cleanPath(rhs), sensitivity) == 0;
+    };
+    if (same(entry.absoluteFilePath(), snapshot.absoluteFilePath()))
+        return true;
+    // Do not stat arbitrary media locations, which may be offline SMB
+    // shares. Resolve aliases only in the directory containing the snapshot.
+    if (!same(entry.absolutePath(), snapshot.absolutePath()))
+        return false;
+    return same(entry.canonicalFilePath(), snapshot.canonicalFilePath());
+}
+
+inline QJsonArray readEntries(const QByteArray &data)
+{
+    const QJsonObject root = QJsonDocument::fromJson(data).object();
+    if (root.value(QStringLiteral("terrikonQueue")).toInt() != 1)
+        return {};
+    return root.value(QStringLiteral("items")).toArray();
+}
+
 inline bool openSnapshot(QFile &file)
 {
-    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly))
+    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)
+        || file.size() > maxSnapshotSize)
         return false;
-    const QByteArray header = file.readLine(16);
-    return header.trimmed() == QByteArrayLiteral("#EXTM3U") && !file.atEnd()
-        && file.seek(file.size() - 1) && file.read(1) == QByteArrayLiteral("\n")
-        && file.seek(0);
+    const QByteArray header = file.peek(16);
+    if (header.startsWith('{'))
+        return !readEntries(file.readAll()).isEmpty()
+            && file.error() == QFileDevice::NoError && file.seek(0);
+    return header.startsWith("#EXTM3U") && file.readLine(16).trimmed() == "#EXTM3U"
+        && !file.atEnd() && file.seek(file.size() - 1) && file.read(1) == "\n" && file.seek(0);
 }
 
 inline QString snapshotToRestore(const QString &path)

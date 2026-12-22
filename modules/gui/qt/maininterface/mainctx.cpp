@@ -364,7 +364,7 @@ MainCtx::MainCtx(qt_intf_t *_p_intf)
     try {
         m_playlistRecoveryAgent = std::make_unique<ModelRecoveryAgent>(settings,
                                                                        QStringLiteral("Playlist"),
-                                                                       p_intf->p_mainPlaylistController);
+                                                                       p_intf->p_mainPlaylistController, p_intf);
         QMetaObject::invokeMethod(this, [this]() {
             m_playlistRecoveryAgent->prompt(p_intf);
         }, Qt::QueuedConnection);

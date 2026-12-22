@@ -24,6 +24,8 @@
 #include "terrikon/link_resolver.hpp"
 #include "playlist_controller_p.hpp"
 #include <vlc_player.h>
+#include "queue_snapshot.hpp"
+#include "util/model_recovery_snapshot.hpp"
 #include <vlc_url.h>
 #include <vlc_input_item.h>
 #ifdef _WIN32
@@ -76,7 +78,7 @@ QVector<Media> toMediaList(const QVariantList &sources)
             if (typeId == QMetaType::QString)
             {
                 input = value.value<QString>().trimmed(); // akin to `UrlValidator::fixup()`
-                mrl = *input; // plain text to QUrl, tolerant mode
+                mrl = recovery::mediaUrl(*input);
             }
             else if (typeId == QMetaType::QUrl)
             {
@@ -829,11 +831,17 @@ void PlaylistController::explore(const PlaylistItem& pItem)
     }
 }
 
-int PlaylistController::serialize(const QString &fileName)
+int PlaylistController::serialize(const QString &fileName, const QString &snapshot)
 {
     Q_D(PlaylistController);
-    vlc_playlist_locker lock{d->m_playlist};
-    return vlc_playlist_Export(d->m_playlist, qtu(fileName), "export-m3u8");
+    return recovery::saveQueue(d->m_playlist, fileName, snapshot);
+}
+
+bool PlaylistController::restoreSnapshot(qt_intf_t *intf, const QString &path,
+                                         const QString &snapshot)
+{
+    Q_D(PlaylistController);
+    return recovery::restoreQueue(VLC_OBJECT(intf), d->m_playlist, path, snapshot);
 }
 
 int PlaylistController::currentIndex() const

@@ -16,7 +16,7 @@ public:
 
     bool isEmpty() const { return contents.isEmpty(); }
 
-    void append(const QString &path)
+    bool restoreSnapshot(qt_intf_t *, const QString &path, const QString &)
     {
         // PlaylistController delivers add notifications through the UI queue.
         QTimer::singleShot(0, this, [this, path]() {
@@ -25,6 +25,7 @@ public:
             contents = file.readAll();
             emit itemsAdded();
         });
+        return true;
     }
 
     void appendUserEntry()
@@ -33,7 +34,7 @@ public:
         emit itemsAdded();
     }
 
-    int serialize(const QString &path) const
+    int serialize(const QString &path, const QString &) const
     {
         QFile file(path);
         return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size()

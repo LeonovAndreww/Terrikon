@@ -369,6 +369,7 @@ libqt_plugin_la_SOURCES = \
 	playlist/media.hpp \
 	playlist/playlist_common.hpp \
 	playlist/playlist_controller.cpp \
+	playlist/queue_snapshot.hpp playlist/queue_snapshot.cpp \
 	playlist/playlist_controller.hpp \
 	playlist/playlist_controller_p.hpp \
 	playlist/playlist_item.cpp \
@@ -2145,6 +2146,7 @@ test_ml_model_SOURCES = \
 	medialibrary/medialib.hpp medialibrary/medialib.cpp \
 	medialibrary/mlthreadpool.hpp medialibrary/mlthreadpool.cpp \
 	playlist/playlist_controller.hpp playlist/playlist_controller.cpp \
+	playlist/queue_snapshot.hpp playlist/queue_snapshot.cpp \
 	playlist/playlist_item.hpp playlist/playlist_item.cpp
 
 nodist_test_ml_model_SOURCES = \

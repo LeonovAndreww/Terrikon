@@ -1,0 +1,137 @@
+#include "playlist/queue_snapshot.hpp"
+#include "util/model_recovery_snapshot.hpp"
+
+#include <vlc_input_item.h>
+#include <vlc_player.h>
+
+#include <QCoreApplication>
+#include <QTemporaryDir>
+#include <cassert>
+
+extern "C" {
+libvlc_int_t *libvlc_InternalCreate();
+int libvlc_InternalInit(libvlc_int_t *, int, const char *[]);
+void libvlc_InternalCleanup(libvlc_int_t *);
+void libvlc_InternalDestroy(libvlc_int_t *);
+}
+
+static void put(const QString &path, const QByteArray &data)
+{
+    QFile file(path);
+    assert(file.open(QIODevice::WriteOnly));
+    assert(file.write(data) == data.size());
+}
+
+static QByteArray read(const QString &path)
+{
+    QFile file(path);
+    assert(file.open(QIODevice::ReadOnly));
+    return file.readAll();
+}
+
+static void check(vlc_playlist_t *list, bool restoredLegacy)
+{
+    vlc_playlist_Lock(list);
+    assert(vlc_playlist_Count(list) == 3);
+    assert(vlc_player_GetState(vlc_playlist_GetPlayer(list)) == VLC_PLAYER_STATE_STOPPED);
+    auto *first = vlc_playlist_item_GetMedia(vlc_playlist_Get(list, 0));
+    const auto expected = QUrl::fromLocalFile(QStringLiteral("C:/media/file #1.wav"));
+    assert(QUrl::fromEncoded(first->psz_uri).toLocalFile() == expected.toLocalFile());
+    assert(QByteArray(first->psz_name) == (restoredLegacy ? "Drive title" : "name - title, exact"));
+    vlc_mutex_lock(&first->lock);
+    assert(first->i_options == 2);
+    assert(QByteArray(first->ppsz_options[0]) == "start-time=12");
+    assert(QByteArray(first->ppsz_options[1]) == "audio-track=2");
+    assert(!(first->optflagv[0] & VLC_INPUT_OPTION_TRUSTED));
+    assert(!(first->optflagv[1] & VLC_INPUT_OPTION_TRUSTED));
+    vlc_mutex_unlock(&first->lock);
+    auto *second = vlc_playlist_item_GetMedia(vlc_playlist_Get(list, 1));
+    assert(QByteArray(second->psz_uri) == "file://my-server/share/movie.wav");
+    auto *third = vlc_playlist_item_GetMedia(vlc_playlist_Get(list, 2));
+    assert(QByteArray(third->psz_uri) == "https://example.invalid/media?x=1%26y");
+    vlc_playlist_Unlock(list);
+}
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    const QTemporaryDir directory;
+    assert(directory.isValid());
+    const auto snapshot = directory.filePath(QStringLiteral("queue snapshot"));
+    const auto previous = recovery::previousSnapshot(snapshot);
+
+    const auto url = recovery::mediaUrl(QStringLiteral("C:/media/file #1.wav"));
+    assert(url.isLocalFile() && url.toEncoded() == "file:///C:/media/file%20%231.wav");
+    assert(recovery::mediaUrl(QStringLiteral("C:\\media\\file.wav")).isLocalFile());
+    assert(recovery::mediaUrl(QStringLiteral("\\\\my-server\\share\\movie.wav")).host()
+        == QStringLiteral("my-server"));
+    assert(recovery::mediaUrl(QStringLiteral("smb://my-server/share/movie.wav")).scheme() == QStringLiteral("smb"));
+    assert(recovery::referencesSnapshot(url, url.toLocalFile()));
+
+    auto *vlc = libvlc_InternalCreate();
+    assert(vlc);
+    const char *args[] = {"--ignore-config", "--no-media-library", "--aout=adummy"};
+    assert(libvlc_InternalInit(vlc, 3, args) == VLC_SUCCESS);
+    auto *obj = VLC_OBJECT(vlc);
+    auto *playlist = vlc_playlist_New(obj, VLC_PLAYLIST_PREPARSING_DISABLED, 1, 0);
+    assert(playlist);
+
+    const QByteArray legacy = "#EXTM3U\n#EXTINF:-1,Drive title\n"
+        "#EXTVLCOPT:start-time=12\n#EXTVLCOPT:audio-track=2\n"
+        + url.toEncoded()
+        + "\nfile://my-server/share/movie.wav\nhttps://example.invalid/media?x=1%26y\n";
+    put(previous, legacy);
+    assert(recovery::restoreQueue(obj, playlist, previous, snapshot));
+    check(playlist, true);
+    assert(read(previous) == legacy);
+
+    vlc_playlist_Lock(playlist);
+    auto *first = vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, 0));
+    input_item_SetName(first, "name - title, exact");
+    input_item_SetTitle(first, "original display title");
+    vlc_playlist_Unlock(playlist);
+    assert(recovery::saveSnapshot(snapshot, [&](const QString &stage) {
+        return recovery::saveQueue(playlist, stage, snapshot) == VLC_SUCCESS;
+    }));
+    assert(!QFileInfo::exists(previous));
+    const auto saved = read(snapshot);
+    assert(recovery::readEntries(saved).size() == 3);
+    vlc_playlist_Lock(playlist);
+    vlc_playlist_Clear(playlist);
+    vlc_playlist_Unlock(playlist);
+    assert(recovery::restoreQueue(obj, playlist, snapshot, snapshot));
+    check(playlist, false);
+    vlc_playlist_Lock(playlist);
+    first = vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, 0));
+    char *title = input_item_GetTitle(first);
+    assert(QByteArray(title) == "original display title");
+    free(title);
+    vlc_playlist_Unlock(playlist);
+
+    auto broken = saved;
+    broken.replace("https://example.invalid/media?x=1%26y", QUrl::fromLocalFile(snapshot).toEncoded());
+    put(previous, broken);
+    assert(!recovery::restoreQueue(obj, playlist, previous, snapshot));
+    assert(read(snapshot) == saved && read(previous) == broken);
+    check(playlist, false); // no partial append
+
+    const QByteArray self = "#EXTM3U\n" + QUrl::fromLocalFile(snapshot).toEncoded() + "\n";
+    put(previous, self);
+    assert(!recovery::restoreQueue(obj, playlist, previous, snapshot));
+    check(playlist, false);
+    assert(read(snapshot) == saved && read(previous) == self);
+
+    auto *recursive = input_item_New(QUrl::fromLocalFile(snapshot).toEncoded().constData(), nullptr);
+    assert(recursive);
+    vlc_playlist_Lock(playlist);
+    assert(vlc_playlist_AppendOne(playlist, recursive) == VLC_SUCCESS);
+    vlc_playlist_Unlock(playlist);
+    input_item_Release(recursive);
+    assert(!recovery::saveSnapshot(snapshot, [&](const QString &stage) {
+        return recovery::saveQueue(playlist, stage, snapshot) == VLC_SUCCESS;
+    }));
+    assert(read(snapshot) == saved && read(previous) == self);
+    vlc_playlist_Delete(playlist);
+    libvlc_InternalCleanup(vlc);
+    libvlc_InternalDestroy(vlc);
+}
