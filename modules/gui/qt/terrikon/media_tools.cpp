@@ -428,7 +428,7 @@ static std::optional<SubtitleOverlapScan> subtitleOverlaps(const QString &input,
         return SubtitleOverlapScan{};
 
     const double first = std::max(0., start - clipSubtitleSeekPreroll);
-    const double after = end + 5.; // subtitle packets may follow nearby video packets
+    const double after = end + clipSubtitleScanTail;
     const double origin = originUs / 1e6;
     const QString interval = (first > 0. ? QString::number(origin + first, 'f', 6) : QString())
         + QLatin1Char('%') + QString::number(origin + after, 'f', 6);

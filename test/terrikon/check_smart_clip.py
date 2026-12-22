@@ -377,6 +377,17 @@ os.execv(real, [real, *sys.argv[1:]])
         request.write_text(json.dumps(current), encoding="utf-8")
         return json.loads(command(str(runner), str(request), env=flags))
 
+    # Native Matroska packet copy uses neither FFmpeg conversion nor MP4
+    # timing analysis. It must keep the lead-in cue and clip its timestamps.
+    copy = execute({**params, "output": str(workspace / "late-direct.mkv")}, env)
+    assert copy["ok"], copy
+    assert not conversion_log.exists() and not log.exists()
+    direct = packet_probe(Path(copy["output"]), "s:0")
+    assert [(Fraction(p["pts_time"]), Fraction(p["duration_time"])) for p in direct] == [
+        (seconds(0), seconds(2)), (seconds(2), seconds(2.5))]
+    assert b"Long cue before the cut" in ffmpeg(
+        "-i", copy["output"], "-map", "0:s:0", "-f", "srt", "-")
+
     before = time.monotonic()
     reply = execute(params, env)
     elapsed = time.monotonic() - before

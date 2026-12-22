@@ -837,6 +837,27 @@ public:
             m_input.reset();
             return;
         }
+        if (subtitles && !selection.intermediate)
+        {
+            auto *clock = m_input->video();
+            const Tick start = av_rescale_q(cut.start(), base, clock->time_base);
+            const Tick origin = av_rescale_q(m_input->origin(), microseconds, clock->time_base);
+            const Tick seek = start - av_rescale_q(clipSubtitleSeekPreroll, {1, 1}, clock->time_base);
+            if (seek > origin && !m_input->seek(clock, seek))
+            {
+                // A failed seek need not leave the demuxer at the beginning.
+                checkCancelled(status);
+                m_input = std::make_unique<Input>(selection.path, status);
+                format = m_input->format();
+                clock = m_input->video();
+            }
+            m_subtitleClock = clock->index;
+            // A stream may have no cue near the end, or none at all. Use
+            // the video clock with an interleave allowance so that looking
+            // for the next subtitle packet does not read the rest of the file.
+            m_subtitleReadEnd = av_rescale_q(cut.end, base, clock->time_base)
+                + av_rescale_q(clipSubtitleScanTail, {1, 1}, clock->time_base);
+        }
         m_outputs.resize(format->nb_streams);
         m_lastSubtitleEnd.resize(format->nb_streams, AV_NOPTS_VALUE);
         for (int i : selection.indices)
@@ -887,6 +908,15 @@ private:
         while (m_input->read(packet))
         {
             const int index = packet->stream_index;
+            if (index == m_subtitleClock)
+            {
+                const Tick timestamp = packet->dts != AV_NOPTS_VALUE ? packet->dts : packet->pts;
+                if (timestamp != AV_NOPTS_VALUE && timestamp > m_subtitleReadEnd)
+                {
+                    m_input.reset();
+                    break;
+                }
+            }
             auto *output = m_outputs[index];
             if (!output)
                 continue;
@@ -919,6 +949,8 @@ private:
     const Cut &m_cut;
     AVRational m_videoBase;
     bool m_subtitles;
+    int m_subtitleClock = -1;
+    Tick m_subtitleReadEnd = AV_NOPTS_VALUE;
     std::unique_ptr<Input> m_input;
     std::vector<AVStream *> m_outputs;
     std::vector<Tick> m_lastSubtitleEnd;

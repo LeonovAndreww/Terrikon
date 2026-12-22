@@ -18,6 +18,7 @@ namespace terrikon {
 // Subtitle cues can begin before the clip. Check a real lead-in without
 // reading potentially hours of interleaved video and audio from the start.
 inline constexpr int clipSubtitleSeekPreroll = 90;
+inline constexpr int clipSubtitleScanTail = 5;
 
 struct SubtitleOverlap
 {
