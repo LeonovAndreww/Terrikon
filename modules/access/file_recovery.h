@@ -4,6 +4,7 @@
 
 #include <vlc_common.h>
 #include <sys/stat.h>
+#include <limits.h>
 
 #ifdef _WIN32
 # include <io.h>
@@ -14,6 +15,9 @@ struct file_identity
 {
     uint64_t volume;
     uint64_t index;
+#ifdef _WIN32
+    uint64_t size, created, written;
+#endif
 };
 
 static inline bool file_identity_Get(int fd, struct file_identity *identity)
@@ -21,11 +25,25 @@ static inline bool file_identity_Get(int fd, struct file_identity *identity)
 #ifdef _WIN32
     HANDLE handle = (HANDLE)_get_osfhandle(fd);
     BY_HANDLE_FILE_INFORMATION info;
-    if (handle == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(handle, &info) ||
-        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+    if (handle == INVALID_HANDLE_VALUE || GetFileType(handle) != FILE_TYPE_DISK
+     || !GetFileInformationByHandle(handle, &info)
+     || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        return false;
+    /* The legacy ID is documented as non-unique on ReFS. Without a
+     * verified 128-bit ID, do not enable recovery there. */
+    wchar_t filesystem[16];
+    if (GetVolumeInformationByHandleW(handle, NULL, 0, NULL, NULL, NULL,
+                                      filesystem, ARRAY_SIZE(filesystem))
+     && !_wcsicmp(filesystem, L"ReFS"))
         return false;
     identity->volume = info.dwVolumeSerialNumber;
     identity->index = ((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+    identity->size = ((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+    identity->created = ((uint64_t)info.ftCreationTime.dwHighDateTime << 32) | info.ftCreationTime.dwLowDateTime;
+    identity->written = ((uint64_t)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
+    // A network provider can return partial information even on success.
+    if (!identity->volume || !identity->created || !identity->written)
+        return false;
 #else
     struct stat info;
     if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode))
@@ -40,11 +58,97 @@ static inline bool file_identity_Matches(const struct file_identity *expected, i
 {
     struct file_identity recovered;
     return file_identity_Get(fd, &recovered)
-        && expected->volume == recovered.volume && expected->index == recovered.index;
+        && expected->volume == recovered.volume && expected->index == recovered.index
+#ifdef _WIN32
+        // IDs may be reused after disconnect. FAT/exFAT IDs need not be
+        // stable; SMB servers may expose partial or changed metadata.
+        // Equality is best effort, not a content check.
+        // Keep the old handle open throughout the recovery attempt.
+        && expected->size == recovered.size
+        && expected->created == recovered.created
+        && expected->written == recovered.written
+#endif
+        ;
 }
 
-static inline bool file_error_CanRetry(int error)
+#ifdef _WIN32
+typedef DWORD file_read_error_t;
+
+// Only for our own named, regular binary file with a synchronous handle.
+// Unlike CRT errno, the native error distinguishes a disconnected drive
+// from a permanent media fault. The underlying file position is unchanged
+// by this wrapper beyond the transfer performed by ReadFile.
+static inline ssize_t file_read_Windows(int fd, void *buffer, size_t count,
+                                        file_read_error_t *error)
 {
+    *error = ERROR_SUCCESS;
+    HANDLE handle = (HANDLE)_get_osfhandle(fd);
+    if (handle == INVALID_HANDLE_VALUE)
+    {
+        *error = ERROR_INVALID_HANDLE;
+        errno = EBADF;
+        return -1;
+    }
+
+    DWORD transferred;
+    if (ReadFile(handle, buffer, (DWORD)__MIN(count, (size_t)INT_MAX),
+                 &transferred, NULL))
+        return transferred;
+
+    *error = GetLastError();
+    if (*error == ERROR_HANDLE_EOF)
+        return 0;
+    errno = *error == ERROR_OPERATION_ABORTED ? EINTR : EIO;
+    return -1;
+}
+
+static inline bool file_error_CanRetry(file_read_error_t error, bool remote)
+{
+    switch (error)
+    {
+        case ERROR_NOT_READY:
+        case ERROR_DEV_NOT_EXIST:
+        case ERROR_DEVICE_NOT_CONNECTED:
+        case ERROR_SEM_TIMEOUT:
+            return true;
+        case ERROR_NETNAME_DELETED:
+        case ERROR_CONNECTION_ABORTED:
+            return remote;
+        default:
+            return false;
+    }
+}
+
+// These open failures are meaningful only after a confirmed transient
+// read from an identified, already-open file. A returning drive or share
+// may temporarily have no path; never classify such failures as transient
+// on ordinary opens or reads.
+static inline bool file_error_CanReopen(file_read_error_t error, bool remote)
+{
+    if (file_error_CanRetry(error, remote))
+        return true;
+    switch (error)
+    {
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:
+        case ERROR_INVALID_DRIVE:
+            return true;
+        case ERROR_BAD_NETPATH:
+        case ERROR_BAD_NET_NAME:
+        case ERROR_NETWORK_UNREACHABLE:
+        case ERROR_HOST_UNREACHABLE:
+        case ERROR_NO_NETWORK:
+            return remote;
+        default:
+            return false;
+    }
+}
+#else
+typedef int file_read_error_t;
+
+static inline bool file_error_CanRetry(file_read_error_t error, bool remote)
+{
+    VLC_UNUSED(remote);
     switch (error)
     {
         case EIO:
@@ -58,5 +162,7 @@ static inline bool file_error_CanRetry(int error)
             return false;
     }
 }
+
+#endif /* _WIN32 */
 
 #endif

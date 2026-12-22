@@ -316,6 +316,24 @@ void FileClose (vlc_object_t * p_this)
 }
 
 
+static ssize_t ReadOnce(const access_sys_t *sys, int fd, void *buffer,
+                        size_t count, file_read_error_t *error)
+{
+    *error = 0;
+#ifdef _WIN32
+    if (sys->can_recover)
+        return file_read_Windows(fd, buffer, count, error);
+#else
+    VLC_UNUSED(sys);
+#endif
+    ssize_t val = vlc_read_i11e(fd, buffer, count);
+#ifndef _WIN32
+    if (val < 0)
+        *error = errno;
+#endif
+    return val;
+}
+
 static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
 {
     access_sys_t *p_sys = p_access->p_sys;
@@ -323,7 +341,12 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
 
     /* where the read starts, to go on from there with the file opened again */
     const off_t pos = p_sys->can_recover ? lseek(fd, 0, SEEK_CUR) : -1;
-    ssize_t val = vlc_read_i11e (fd, p_buffer, i_len);
+    file_read_error_t read_error;
+    bool remote = false;
+#ifdef _WIN32
+    remote = p_sys->is_remote;
+#endif
+    ssize_t val = ReadOnce(p_sys, fd, p_buffer, i_len, &read_error);
     if (val < 0)
     {
         switch (errno)
@@ -334,12 +357,18 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
         }
 
         const int error = errno;
-        msg_Err(p_access, "read error: %s", vlc_strerror_c(error));
+#ifdef _WIN32
+        if (read_error != ERROR_SUCCESS)
+            msg_Err(p_access, "read error: %s (Windows error %lu)",
+                    vlc_strerror_c(error), (unsigned long)read_error);
+        else
+#endif
+            msg_Err(p_access, "read error: %s", vlc_strerror_c(error));
 
         /* Allow a sleeping or temporarily disconnected drive to return.
          * Retry only transient errors and only while the same file returns.
          * The deadline limits retries, not time the OS spends in one call. */
-        if (pos != (off_t)-1 && file_error_CanRetry(error))
+        if (pos != (off_t)-1 && file_error_CanRetry(read_error, remote))
         {
             vlc_dialog_id *waiting = NULL;
             bool requested_dialog = false, interrupted = false;
@@ -368,14 +397,28 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
                     (waiting != NULL && vlc_dialog_is_cancelled(p_access, waiting)))
                     break;
 
+#ifdef _WIN32
+                SetLastError(ERROR_SUCCESS);
+#endif
                 int nfd = vlc_open(p_access->psz_filepath, O_RDONLY | O_NONBLOCK);
+#ifdef _WIN32
+                DWORD open_error = nfd < 0 ? GetLastError() : ERROR_SUCCESS;
+#endif
                 if (nfd == -1)
                 {
+#ifdef _WIN32
+                    if (open_error == ERROR_OPERATION_ABORTED)
+#else
                     if (errno == EINTR)
+#endif
                     {
                         interrupted = true;
                         break;
                     }
+#ifdef _WIN32
+                    if (!file_error_CanReopen(open_error, remote))
+                        break;
+#endif
                     continue;
                 }
                 if (!file_identity_Matches(&p_sys->identity, nfd))
@@ -389,14 +432,19 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
                     vlc_close(nfd);
                     break;
                 }
-                val = vlc_read_i11e(nfd, p_buffer, i_len);
+                val = ReadOnce(p_sys, nfd, p_buffer, i_len, &read_error);
                 if (val <= 0)
                 {
-                    const bool retry = val < 0 && file_error_CanRetry(errno);
+                    const bool retry = val < 0 && file_error_CanRetry(read_error, remote);
                     interrupted = val < 0 && errno == EINTR;
                     vlc_close(nfd);
                     if (retry)
                         continue;
+                    break;
+                }
+                if (vlc_killed() || (waiting != NULL && vlc_dialog_is_cancelled(p_access, waiting)))
+                {
+                    vlc_close(nfd);
                     break;
                 }
                 msg_Info(p_access, "Reading resumed on the same file");

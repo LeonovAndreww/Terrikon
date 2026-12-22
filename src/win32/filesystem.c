@@ -230,8 +230,6 @@ int vlc_open (const char *filename, int flags, ...)
             NULL, dwCreationDisposition, dwFlagsAndAttributes, NULL)
       : INVALID_HANDLE_VALUE;
     vlc_io_cancel_end(&cancel);
-    if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_OPERATION_ABORTED)
-        errno = EINTR;
 #else
     CREATEFILE2_EXTENDED_PARAMETERS params = { 0 };
     params.dwSize = sizeof(params);
@@ -243,13 +241,24 @@ int vlc_open (const char *filename, int flags, ...)
         dwCreationDisposition,
         &params);
 #endif
-    free (wpath);
+    // Preserve the native CreateFile error across CRT cleanup so a caller
+    // can distinguish temporary drive loss from permanent open failures.
+    DWORD error = h == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    free(wpath);
     if (h == INVALID_HANDLE_VALUE)
+    {
+        if (error == ERROR_OPERATION_ABORTED)
+            errno = EINTR;
+        SetLastError(error);
         return -1;
+    }
     int fd = _open_osfhandle((intptr_t)h, flags);
     if (unlikely(fd == -1))
     {
+        int err = errno;
         CloseHandle(h);
+        errno = err;
+        SetLastError(ERROR_SUCCESS); // CRT failure, not CreateFile failure.
     }
     return fd;
 }
