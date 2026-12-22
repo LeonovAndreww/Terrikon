@@ -2062,8 +2062,9 @@ vlc_player_SetEsIdDelay(vlc_player_t *player, vlc_es_id_t *es_id,
  *
  * @param player locked player instance
  * @param es_id an audio ES ID
- * @param volume linear volume in [0.0, 2.0], 1.0 leaves the track unchanged
- * @return VLC_SUCCESS or VLC_EGENERIC if es_id is not an audio track
+ * @param volume finite linear volume, bounded to [0.0, 2.0]; 1.0 is unchanged
+ * @return VLC_SUCCESS, VLC_EINVAL for a non-finite volume, or VLC_EGENERIC
+ * if es_id is not an active audio track
  */
 VLC_API int
 vlc_player_SetEsIdVolume(vlc_player_t *player, vlc_es_id_t *es_id,

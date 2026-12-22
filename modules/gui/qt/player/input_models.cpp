@@ -24,6 +24,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 //***************************
@@ -119,7 +120,7 @@ void TrackListModel::applyRemembered()
         /* the volume of a track of that name, the last one set */
         const auto volume = volumes.constFind(m_data[i].m_title);
         if (volume != volumes.constEnd() && m_data[i].m_selected)
-            setData(index(i), volume->toFloat(), VolumeRole);
+            setData(index(i), *volume, VolumeRole);
         if (!matches)
             continue;
         const bool want = titles.contains(m_data[i].m_title);
@@ -173,9 +174,10 @@ bool TrackListModel::setData(const QModelIndex &index, const QVariant &value, in
         return false;
     if ( role == VolumeRole )
     {
-        if (!value.canConvert<float>())
+        bool ok;
+        const float volume = value.toFloat(&ok);
+        if (!ok || !std::isfinite(volume))
             return false;
-        float volume = value.toFloat();
         if (m_data[row].m_muted)
             /* Kept for when the track is switched on again */
             m_data[row].m_volume = std::clamp(volume, 0.f, 2.f);

@@ -23,6 +23,7 @@
 #endif
 
 #include <limits.h>
+#include <math.h>
 
 #include <vlc_common.h>
 #include "player.h"
@@ -1963,6 +1964,8 @@ vlc_player_SetEsIdVolume(vlc_player_t *player, vlc_es_id_t *es_id,
         vlc_player_input_FindTrackById(input, es_id, NULL);
     if (trackpriv == NULL || trackpriv->t.fmt.i_cat != AUDIO_ES)
         return VLC_EGENERIC;
+    if (!isfinite(volume))
+        return VLC_EINVAL;
 
     if (volume < 0.f)
         volume = 0.f;
