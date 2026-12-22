@@ -182,15 +182,22 @@ static block_t *Process(filter_t *filter, block_t *block)
     filter_sys_t *sys = filter->p_sys;
     const float *in = (const float *)block->p_buffer;
     const unsigned channels = sys->channels;
-    const float gain = 1.f / channels;
+    const double gain = 1. / channels;
 
     for (unsigned i = 0; i < block->i_nb_samples; i++)
     {
-        float s = 0.f;
+        double sum = 0.;
         for (unsigned c = 0; c < channels; c++)
-            s += in[i * channels + c];
-
-        sys->history[sys->pos] = s * gain;
+        {
+            const float sample = in[i * channels + c];
+            if (isfinite(sample))
+                sum += sample;
+        }
+        // Ignore broken channels in the visualization without touching
+        // the audio block. Bound the mono history before the FFT squares
+        // its values; even finite, out-of-range input can overflow a float.
+        const double mono = sum * gain;
+        sys->history[sys->pos] = mono < -1. ? -1.f : mono > 1. ? 1.f : (float)mono;
         sys->pos = (sys->pos + 1) % WINDOW_SIZE;
         if (sys->filled < WINDOW_SIZE)
             sys->filled++;
