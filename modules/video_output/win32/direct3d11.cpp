@@ -39,6 +39,7 @@
 #include <cassert>
 #include <math.h>
 #include <new>
+#include <utility>
 
 #include "../../video_chroma/d3d11_fmt.h"
 #include "../../hw/nvdec/nvdec_fmt.h"
@@ -130,6 +131,7 @@ typedef struct vout_display_sys_t
     struct event_thread_t    *video_wnd = nullptr;
 #endif
     bool                     place_changed = false;
+    bool                     format_ready = false;
 
     int                      log_level = 1;
 
@@ -199,7 +201,8 @@ static int Direct3D11MapSubpicture(vout_display_t *, int *, picture_t ***, const
 static int UpdateSource(vout_display_t *, bool force_placement);
 static int SetDisplaySize(vout_display_t *, unsigned width, unsigned height);
 
-static int UpdateDisplayFormat(vout_display_t *vd, const video_format_t *fmt)
+static int UpdateDisplayFormat(vout_display_t *vd, const video_format_t *fmt,
+                               bool update_resources = true)
 {
     vout_display_sys_t *sys = static_cast<vout_display_sys_t *>(vd->sys);
     libvlc_video_render_cfg_t cfg;
@@ -270,6 +273,7 @@ static int UpdateDisplayFormat(vout_display_t *vd, const video_format_t *fmt)
     if (!sys->updateOutputCb( sys->outside_opaque, &cfg, &out ))
     {
         msg_Err(vd, "Failed to set format %dx%d %d bits on output", cfg.width, cfg.height, cfg.bitdepth);
+        sys->format_ready = false;
         return VLC_EGENERIC;
     }
 
@@ -307,6 +311,7 @@ static int UpdateDisplayFormat(vout_display_t *vd, const video_format_t *fmt)
     if (unlikely(new_display.pixelFormat == NULL))
     {
         msg_Err(vd, "Could not find the output format.");
+        sys->format_ready = false;
         return VLC_EGENERIC;
     }
 
@@ -331,7 +336,7 @@ static int UpdateDisplayFormat(vout_display_t *vd, const video_format_t *fmt)
         break;
     }
 
-    if ( sys->display.pixelFormat == NULL ||
+    if ( !sys->format_ready || sys->display.pixelFormat == NULL ||
          ( sys->display.pixelFormat    != new_display.pixelFormat ||
            sys->display.luminance_peak != new_display.luminance_peak ||
            sys->display.color          != new_display.color ||
@@ -341,8 +346,7 @@ static int UpdateDisplayFormat(vout_display_t *vd, const video_format_t *fmt)
            sys->display.orientation    != new_display.orientation ))
     {
         sys->display = new_display;
-        /* TODO release the pixel shaders if the format changed */
-        if (Direct3D11CreateFormatResources(vd, fmt)) {
+        if (update_resources && Direct3D11CreateFormatResources(vd, fmt)) {
             msg_Err(vd, "Failed to allocate format resources");
             return VLC_EGENERIC;
         }
@@ -351,13 +355,15 @@ static int UpdateDisplayFormat(vout_display_t *vd, const video_format_t *fmt)
     return VLC_SUCCESS;
 }
 
-static void UpdateSize(vout_display_t *vd)
+static int UpdateSize(vout_display_t *vd)
 {
     vout_display_sys_t *sys = static_cast<vout_display_sys_t *>(vd->sys);
     msg_Dbg(vd, "Detected size change %dx%d", vd->cfg->display.width,
             vd->cfg->display.height);
 
-    UpdateDisplayFormat(vd, vd->fmt);
+    const int ret = UpdateDisplayFormat(vd, vd->fmt);
+    if (ret != VLC_SUCCESS)
+        return ret;
 
     const vout_display_place_t *quad_place;
     if (sys->scaleProc && D3D11_UpscalerUsed(sys->scaleProc))
@@ -383,6 +389,7 @@ static void UpdateSize(vout_display_t *vd)
              sys->picQuad.cropViewport[0].TopLeftX, sys->picQuad.cropViewport[0].TopLeftY,
              sys->picQuad.cropViewport[0].Width, sys->picQuad.cropViewport[0].Height );
 #endif
+    return VLC_SUCCESS;
 }
 
 static int SetViewpoint(vout_display_t *vd, const vlc_viewpoint_t *viewpoint)
@@ -401,62 +408,56 @@ static int SetViewpoint(vout_display_t *vd, const vlc_viewpoint_t *viewpoint)
 static int UpdateStaging(vout_display_t *vd, const video_format_t *fmt)
 {
     vout_display_sys_t *sys = static_cast<vout_display_sys_t *>(vd->sys);
-    /* the format resources can be created again (display or format change):
-     * the previous staging textures and views would hold the device forever */
-    ReleaseD3D11PictureSys(&sys->stagingSys);
-    sys->stagingSys = {};
+    picture_sys_d3d11_t staging = {};
+    plane_t planes[PICTURE_PLANE_MAX] = {};
+    ComPtr<ID3D11VideoProcessorOutputView> outputView;
 
-    if (!sys->use_staging_texture)
-        return VLC_SUCCESS;
-
-    /* we need a staging texture */
-    ID3D11Texture2D *textures[DXGI_MAX_SHADER_VIEW] = {0};
-    video_format_t texture_fmt = *vd->source;
-    texture_fmt.i_width  = sys->picQuad.generic.i_width;
-    texture_fmt.i_height = sys->picQuad.generic.i_height;
-    if (!is_d3d11_opaque(fmt->i_chroma))
+    if (sys->use_staging_texture)
     {
-        texture_fmt.i_chroma = sys->picQuad.generic.textureFormat->fourcc;
-    }
+        video_format_t texture_fmt = *vd->source;
+        texture_fmt.i_width = sys->picQuad.generic.i_width;
+        texture_fmt.i_height = sys->picQuad.generic.i_height;
+        if (!is_d3d11_opaque(fmt->i_chroma))
+            texture_fmt.i_chroma = sys->picQuad.generic.textureFormat->fourcc;
 
-    if (AllocateTextures(vd, sys->d3d_dev, sys->picQuad.generic.textureFormat, &texture_fmt,
-                            false, textures, sys->stagingPlanes))
-    {
-        msg_Err(vd, "Failed to allocate the staging texture");
-        return VLC_EGENERIC;
-    }
-
-    if (D3D11_AllocateResourceView(vlc_object_logger(vd), sys->d3d_dev->d3ddevice, sys->picQuad.generic.textureFormat,
-                                textures, 0, sys->stagingSys.renderSrc))
-    {
-        msg_Err(vd, "Failed to allocate the staging shader view");
-        for (unsigned plane = 0; plane < DXGI_MAX_SHADER_VIEW; plane++)
-            if (textures[plane])
-                textures[plane]->Release();
-        return VLC_EGENERIC;
-    }
-
-    for (unsigned plane = 0; plane < DXGI_MAX_SHADER_VIEW; plane++)
-        sys->stagingSys.texture[plane] = textures[plane];
-
-    if (sys->old_feature.processor)
-    {
-        HRESULT hr;
-        D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC outDesc;
-        outDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
-        outDesc.Texture2D.MipSlice = 0;
-
-        hr = sys->old_feature.d3dviddev->CreateVideoProcessorOutputView(
-                                                                textures[0],
-                                                                sys->old_feature.enumerator.Get(),
-                                                                &outDesc,
-                                                                sys->old_feature.outputView.ReleaseAndGetAddressOf());
-        if (FAILED(hr))
+        if (AllocateTextures(vd, sys->d3d_dev, sys->picQuad.generic.textureFormat,
+                             &texture_fmt, false, staging.texture, planes))
         {
-            msg_Dbg(vd,"Failed to create processor output. (hr=0x%lX)", hr);
+            msg_Err(vd, "Failed to allocate the staging texture");
             return VLC_EGENERIC;
         }
+
+        if (D3D11_AllocateResourceView(vlc_object_logger(vd), sys->d3d_dev->d3ddevice,
+                                       sys->picQuad.generic.textureFormat,
+                                       staging.texture, 0, staging.renderSrc))
+        {
+            msg_Err(vd, "Failed to allocate the staging shader view");
+            ReleaseD3D11PictureSys(&staging);
+            return VLC_EGENERIC;
+        }
+
+        if (sys->old_feature.processor)
+        {
+            D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC desc = {};
+            desc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+            HRESULT hr = sys->old_feature.d3dviddev->CreateVideoProcessorOutputView(
+                staging.texture[0], sys->old_feature.enumerator.Get(),
+                &desc, outputView.ReleaseAndGetAddressOf());
+            if (FAILED(hr))
+            {
+                msg_Dbg(vd, "Failed to create processor output. (hr=0x%lX)", hr);
+                ReleaseD3D11PictureSys(&staging);
+                return VLC_EGENERIC;
+            }
+        }
     }
+
+    // Keep the previous set intact until every resource for the next one
+    // is ready. The processor output view also holds a texture reference.
+    sys->old_feature.outputView = std::move(outputView);
+    ReleaseD3D11PictureSys(&sys->stagingSys);
+    sys->stagingSys = staging;
+    memcpy(sys->stagingPlanes, planes, sizeof(planes));
     return VLC_SUCCESS;
 }
 
@@ -559,7 +560,7 @@ static int UpdateFormat(vout_display_t *vd, const video_format_t *fmtp, vlc_vide
         goto error;
     }
 
-    err = UpdateDisplayFormat(vd, &sys->picQuad.quad_fmt);
+    err = UpdateDisplayFormat(vd, &sys->picQuad.quad_fmt, false);
     if (err != VLC_SUCCESS)
         goto error;
 
@@ -571,6 +572,7 @@ static int UpdateFormat(vout_display_t *vd, const video_format_t *fmtp, vlc_vide
     return VLC_SUCCESS;
 
 error:
+    sys->format_ready = false;
     video_format_Clean(&fmt);
     return err;
 }
@@ -781,10 +783,8 @@ static int SetDisplaySize(vout_display_t *vd, unsigned width, unsigned height)
     CommonDisplaySizeChanged(sys->video_wnd);
 #endif /* WINAPI_PARTITION_DESKTOP */
 
-    if ( sys->place_changed )
-    {
-        UpdateSize(vd);
-    }
+    if (sys->place_changed)
+        return UpdateSize(vd);
     return VLC_SUCCESS;
 }
 
@@ -839,10 +839,8 @@ static int UpdateSource(vout_display_t *vd, bool force_placement)
         sys->place_changed |= !vout_display_PlaceEquals(&before_place, &sys->scalePlace);
     }
 
-    if ( sys->place_changed )
-    {
-        UpdateSize(vd);
-    }
+    if (sys->place_changed)
+        return UpdateSize(vd);
 
     return VLC_SUCCESS;
 }
@@ -1029,7 +1027,8 @@ static void PreparePicture(vout_display_t *vd, picture_t *picture,
                 sys->picQuad.generic.i_width  = sys->picQuad.quad_fmt.i_width;
                 sys->picQuad.generic.i_height = sys->picQuad.quad_fmt.i_height;
 
-                UpdateSize(vd);
+                if (UpdateSize(vd) != VLC_SUCCESS)
+                    return;
             }
         }
     }
@@ -1096,6 +1095,8 @@ static void Prepare(vout_display_t *vd, picture_t *picture,
                     const vlc_render_subpicture *subpicture, vlc_tick_t date)
 {
     vout_display_sys_t *sys = static_cast<vout_display_sys_t *>(vd->sys);
+    if (!sys->format_ready)
+        return;
 
     d3d11_device_lock( sys->d3d_dev );
     if ( sys->startEndRenderingCb( sys->outside_opaque, true ))
@@ -1129,6 +1130,8 @@ static void Prepare(vout_display_t *vd, picture_t *picture,
 static void Display(vout_display_t *vd, picture_t *picture)
 {
     vout_display_sys_t *sys = static_cast<vout_display_sys_t *>(vd->sys);
+    if (!sys->format_ready)
+        return;
     VLC_UNUSED(picture);
 
     d3d11_device_lock( sys->d3d_dev );
@@ -1587,6 +1590,7 @@ static void Direct3D11Close(vout_display_t *vd)
 static int Direct3D11CreateFormatResources(vout_display_t *vd, const video_format_t *fmt)
 {
     vout_display_sys_t *sys = static_cast<vout_display_sys_t *>(vd->sys);
+    sys->format_ready = false;
     HRESULT hr;
 
     if (sys->tonemapProc == NULL && !is_d3d11_opaque(fmt->i_chroma))
@@ -1647,7 +1651,9 @@ static int Direct3D11CreateFormatResources(vout_display_t *vd, const video_forma
             pMultithread->SetMultithreadProtected(TRUE);
     }
 
-    return UpdateStaging(vd, fmt);
+    const int ret = UpdateStaging(vd, fmt);
+    sys->format_ready = ret == VLC_SUCCESS;
+    return ret;
 }
 
 static int Direct3D11CreateGenericResources(vout_display_t *vd)
@@ -1776,6 +1782,8 @@ static void Direct3D11DestroyResources(vout_display_t *vd)
     sys->d3dregion_count = 0;
     sys->regionQuad.Reset();
 
+    sys->format_ready = false;
+    sys->old_feature.outputView.Reset();
     ReleaseD3D11PictureSys(&sys->stagingSys);
     sys->stagingSys = {};
 
