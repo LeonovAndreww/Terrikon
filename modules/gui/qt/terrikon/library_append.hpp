@@ -2,8 +2,6 @@
 #ifndef TERRIKON_LIBRARY_APPEND_HPP
 #define TERRIKON_LIBRARY_APPEND_HPP
 
-#include <atomic>
-
 namespace terrikon {
 
 // A library selection is already an explicit queue; do not add its siblings
@@ -16,10 +14,12 @@ public:
     LibraryAppend(const LibraryAppend &) = delete;
     LibraryAppend &operator=(const LibraryAppend &) = delete;
 
-    static bool active() { return s_count.load() > 0; }
+    static bool active() { return s_count != 0; }
 
 private:
-    inline static std::atomic<int> s_count{0};
+    // Playlist notifications run synchronously in the inserting thread.
+    // A concurrent insertion by another client is not part of this scope.
+    inline static thread_local unsigned s_count = 0;
 };
 
 } // namespace terrikon

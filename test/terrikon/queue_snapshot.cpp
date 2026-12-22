@@ -1,4 +1,5 @@
 #include "playlist/queue_snapshot.hpp"
+#include "terrikon/folder_queue_policy.hpp"
 #include "util/model_recovery_snapshot.hpp"
 
 #include <vlc_input_item.h>
@@ -7,6 +8,7 @@
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <cassert>
+#include <thread>
 
 extern "C" {
 libvlc_int_t *libvlc_InternalCreate();
@@ -55,6 +57,61 @@ static void check(vlc_playlist_t *list, bool restoredLegacy)
     vlc_playlist_Unlock(list);
 }
 
+static void checkRestoreDoesNotExpand(QCoreApplication &app, vlc_object_t *obj,
+                                      vlc_playlist_t *playlist, const QString &snapshot,
+                                      const QByteArray &mrl)
+{
+    struct Observed
+    {
+        QObject *receiver;
+        unsigned notifications = 0;
+        unsigned queuedExpansions = 0;
+    } observed{&app};
+    const auto callbacks = [] {
+        vlc_playlist_callbacks cbs{};
+        cbs.on_items_added = [](vlc_playlist_t *list, size_t,
+                                vlc_playlist_item_t *const *, size_t count, void *opaque) {
+            auto &state = *static_cast<Observed *>(opaque);
+            ++state.notifications;
+            if (terrikon::canExpandFolderQueue(list, count))
+                QMetaObject::invokeMethod(state.receiver, [&state] {
+                    ++state.queuedExpansions;
+                }, Qt::QueuedConnection);
+        };
+        return cbs;
+    }();
+
+    vlc_playlist_Lock(playlist);
+    auto *listener = vlc_playlist_AddListener(playlist, &callbacks, &observed, false);
+    vlc_playlist_Unlock(playlist);
+    assert(listener);
+    put(snapshot, "#EXTM3U\n" + mrl + "\n");
+    assert(recovery::restoreQueue(obj, playlist, snapshot, snapshot));
+    QCoreApplication::sendPostedEvents(&app);
+    assert(observed.notifications == 1 && observed.queuedExpansions == 0);
+
+    {
+        const terrikon::LibraryAppend unrelated;
+        std::thread other([] { assert(!terrikon::LibraryAppend::active()); });
+        other.join();
+    }
+    assert(!terrikon::LibraryAppend::active());
+    vlc_playlist_Lock(playlist);
+    assert(vlc_playlist_Count(playlist) == 1);
+    assert(vlc_player_GetState(vlc_playlist_GetPlayer(playlist)) == VLC_PLAYER_STATE_STOPPED);
+    vlc_playlist_Clear(playlist);
+    auto *manual = input_item_New(mrl.constData(), nullptr);
+    assert(manual);
+    assert(vlc_playlist_AppendOne(playlist, manual) == VLC_SUCCESS);
+    input_item_Release(manual);
+    vlc_playlist_RemoveListener(playlist, listener);
+    vlc_playlist_Clear(playlist);
+    vlc_playlist_Unlock(playlist);
+    QCoreApplication::sendPostedEvents(&app);
+    assert(observed.notifications == 2 && observed.queuedExpansions == 1);
+    QFile::remove(snapshot);
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -78,6 +135,7 @@ int main(int argc, char **argv)
     auto *obj = VLC_OBJECT(vlc);
     auto *playlist = vlc_playlist_New(obj, VLC_PLAYLIST_PREPARSING_DISABLED, 1, 0);
     assert(playlist);
+    checkRestoreDoesNotExpand(app, obj, playlist, snapshot, url.toEncoded());
 
     const QByteArray legacy = "#EXTM3U\n#EXTINF:-1,Drive title\n"
         "#EXTVLCOPT:start-time=12\n#EXTVLCOPT:audio-track=2\n"

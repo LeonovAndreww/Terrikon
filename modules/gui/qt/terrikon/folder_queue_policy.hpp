@@ -3,6 +3,7 @@
 #define TERRIKON_FOLDER_QUEUE_POLICY_HPP
 
 #include <vlc_playlist.h>
+#include "library_append.hpp"
 
 namespace terrikon
 {
@@ -34,7 +35,7 @@ private:
 // The caller holds the playlist lock, both before and after enumeration.
 inline bool canExpandFolderQueue(vlc_playlist_t *playlist, size_t added)
 {
-    return added == 1 && vlc_playlist_Count(playlist) == 1
+    return added == 1 && vlc_playlist_Count(playlist) == 1 && !LibraryAppend::active()
         && vlc_playlist_GetMediaStoppedAction(playlist) == VLC_PLAYLIST_MEDIA_STOPPED_CONTINUE;
 }
 

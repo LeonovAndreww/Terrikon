@@ -11,6 +11,7 @@
 #include <vlc_demux.h>
 #include <vlc_playlist.h>
 #include "queue_snapshot.hpp"
+#include "terrikon/library_append.hpp"
 #include "util/model_recovery_snapshot.hpp"
 #include "util/shared_input_item.hpp"
 
@@ -176,7 +177,9 @@ bool restoreQueue(vlc_object_t *obj, vlc_playlist_t *playlist,
         queue.append(item.get());
     vlc_locker<vlc_playlist_t, vlc_playlist_Lock, vlc_playlist_Unlock> lock{playlist};
     // The complete parsed list is inserted together. No placeholder item,
-    // no URL resolver, and no call to the player to start anything.
+    // no URL resolver, and no call to the player to start anything. The
+    // synchronous playlist notification must not enqueue folder siblings.
+    const terrikon::LibraryAppend fromRecovery;
     return vlc_playlist_Append(playlist, queue.constData(), queue.size()) == VLC_SUCCESS;
 }
 

@@ -23,7 +23,6 @@
 
 #include "qt.hpp"
 #include "terrikon_actions.hpp"
-#include "library_append.hpp"
 #include "clip_selection.hpp"
 #include "compact_player.hpp"
 #include "moment_marks.hpp"
@@ -139,7 +138,7 @@ void TerrikonActions::onItemsAdded(vlc_playlist_t *playlist, size_t,
 {
     auto self = static_cast<TerrikonActions *>(data);
     const auto revision = self->m_folderQueuePreference.revision();
-    if (!canExpandFolderQueue(playlist, count) || LibraryAppend::active()
+    if (!canExpandFolderQueue(playlist, count)
         || !self->m_folderQueuePreference.accepts(revision)
         || !var_InheritBool(self->m_intf, folderQueueOption))
         return;
