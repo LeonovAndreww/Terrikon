@@ -35,7 +35,11 @@ static QByteArray replayableUri(const QByteArray &original, const QString &snaps
     // scheme-specific syntax which must not be rewritten by QUrl.
     if (url.isLocalFile() && !uri.startsWith(QLatin1String("file:"), Qt::CaseInsensitive))
         return url.toEncoded();
+#ifdef _WIN32
+    return recovery::canonicalWindowsDriveMrl(original);
+#else
     return original;
+#endif
 }
 
 int saveQueue(vlc_playlist_t *playlist, const QString &fileName, const QString &snapshot)

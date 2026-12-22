@@ -42,6 +42,16 @@ static void check(vlc_playlist_t *list, bool restoredLegacy)
     auto *first = vlc_playlist_item_GetMedia(vlc_playlist_Get(list, 0));
     const auto expected = QUrl::fromLocalFile(QStringLiteral("C:/media/file #1.wav"));
     assert(QUrl::fromEncoded(first->psz_uri).toLocalFile() == expected.toLocalFile());
+    const QByteArray actual(first->psz_uri);
+#ifdef _WIN32
+    assert(actual == expected.toEncoded());
+#else
+    // Verify Linux runs the real M3U parser, then exercise just the Windows
+    // canonicalization. A POSIX path with a colon is not a Windows drive.
+    if (restoredLegacy)
+        assert(actual == "file:///C%3A/media/file%20%231.wav");
+    assert(recovery::canonicalWindowsDriveMrl(actual) == expected.toEncoded());
+#endif
     assert(QByteArray(first->psz_name) == (restoredLegacy ? "Drive title" : "name - title, exact"));
     vlc_mutex_lock(&first->lock);
     assert(first->i_options == 2);
@@ -142,6 +152,14 @@ int main(int argc, char **argv)
     assert(directory.isValid());
     const auto snapshot = directory.filePath(QStringLiteral("queue snapshot"));
     const auto previous = recovery::previousSnapshot(snapshot);
+
+    assert(recovery::canonicalWindowsDriveMrl("file:///z%3a/folder%3Aname/f%2F") ==
+           "file:///z:/folder%3Aname/f%2F");
+    assert(recovery::canonicalWindowsDriveMrl("https://example.invalid/C%3A/a") ==
+           "https://example.invalid/C%3A/a");
+    assert(recovery::canonicalWindowsDriveMrl("file://host/C%3A/f") == "file://host/C%3A/f");
+    assert(recovery::canonicalWindowsDriveMrl("file:///1%3A/f") == "file:///1%3A/f");
+    assert(recovery::canonicalWindowsDriveMrl("file:///C%3Afile/f") == "file:///C%3Afile/f");
 
     const auto url = recovery::mediaUrl(QStringLiteral("C:/media/file #1.wav"));
     assert(url.isLocalFile() && url.toEncoded() == "file:///C:/media/file%20%231.wav");

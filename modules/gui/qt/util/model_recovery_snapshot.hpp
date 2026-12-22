@@ -57,6 +57,18 @@ inline QUrl mediaUrl(const QString &text)
     return QUrl(text);
 }
 
+// The M3U parser can escape the drive colon. VLC's Windows path encoder
+// and the media library's file keys use a literal colon in that position.
+inline QByteArray canonicalWindowsDriveMrl(QByteArray mrl)
+{
+    if (mrl.size() >= 13 && mrl.left(8).compare("file:///", Qt::CaseInsensitive) == 0
+        && ((mrl[8] >= 'A' && mrl[8] <= 'Z') || (mrl[8] >= 'a' && mrl[8] <= 'z'))
+        && mrl[9] == '%' && mrl[10] == '3' && (mrl[11] == 'A' || mrl[11] == 'a')
+        && mrl[12] == '/')
+        mrl.replace(9, 3, ":");
+    return mrl;
+}
+
 inline bool referencesSnapshot(const QUrl &url, const QString &path)
 {
     if (!url.isLocalFile())
