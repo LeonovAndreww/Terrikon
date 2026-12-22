@@ -184,7 +184,7 @@ bool restoreQueue(vlc_object_t *obj, vlc_playlist_t *playlist,
     // The complete parsed list is inserted together. No placeholder item,
     // no URL resolver, and no call to the player to start anything. The
     // synchronous playlist notification must not enqueue folder siblings.
-    const terrikon::LibraryAppend fromRecovery;
+    const terrikon::LibraryAppend fromRecovery(playlist);
     return vlc_playlist_Append(playlist, queue.constData(), queue.size()) == VLC_SUCCESS;
 }
 

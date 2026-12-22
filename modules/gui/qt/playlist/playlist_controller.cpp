@@ -22,6 +22,7 @@
 
 #include "playlist_controller.hpp"
 #include "terrikon/link_resolver.hpp"
+#include "terrikon/library_append.hpp"
 #include "playlist_controller_p.hpp"
 #include <vlc_player.h>
 #include "queue_snapshot.hpp"
@@ -485,9 +486,11 @@ PlaylistController::append(const QVector<Media> &media, bool startPlaying)
         QVector<bool> ready;
         qsizetype next = 0;
         bool play;
+        bool explicitQueue;
     };
     auto pending = std::make_shared<Pending>();
     pending->play = startPlaying;
+    pending->explicitQueue = terrikon::LibraryAppend::active(getPlaylist().m_playlist);
     QVector<qsizetype> pages; /* their runs */
     for (const Media &m : media)
     {
@@ -509,6 +512,10 @@ PlaylistController::append(const QVector<Media> &media, bool startPlaying)
     auto flush = [this, pending]() {
         while (pending->next < pending->runs.size() && pending->ready[pending->next])
         {
+            // A resolver may finish after the library's original append()
+            // scope ended. Restore that origin only around this insertion.
+            const terrikon::LibraryAppend fromLibrary(getPlaylist().m_playlist,
+                                                       pending->explicitQueue);
             appendNow(pending->runs[pending->next], pending->play && pending->next == 0);
             ++pending->next;
         }

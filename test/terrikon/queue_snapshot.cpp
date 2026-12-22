@@ -91,23 +91,46 @@ static void checkRestoreDoesNotExpand(QCoreApplication &app, vlc_object_t *obj,
     QCoreApplication::sendPostedEvents(&app);
     assert(observed.notifications == 1 && observed.queuedExpansions == 0);
 
+    auto *second = vlc_playlist_New(obj, VLC_PLAYLIST_PREPARSING_DISABLED, 1, 0);
+    assert(second);
     {
-        const terrikon::LibraryAppend unrelated;
-        std::thread other([] { assert(!terrikon::LibraryAppend::active()); });
+        const terrikon::LibraryAppend outer(playlist);
+        assert(terrikon::LibraryAppend::active(playlist));
+        assert(!terrikon::LibraryAppend::active(second));
+        {
+            const terrikon::LibraryAppend nested(playlist);
+            assert(terrikon::LibraryAppend::active(playlist));
+        }
+        {
+            const terrikon::LibraryAppend sameOwner(second);
+            assert(terrikon::LibraryAppend::active(second));
+            assert(terrikon::LibraryAppend::active(playlist));
+        }
+        assert(!terrikon::LibraryAppend::active(second));
+        assert(terrikon::LibraryAppend::active(playlist));
+        std::thread other([&] {
+            assert(!terrikon::LibraryAppend::active(playlist));
+            const terrikon::LibraryAppend independent(second);
+            assert(terrikon::LibraryAppend::active(second));
+            assert(!terrikon::LibraryAppend::active(playlist));
+            vlc_playlist_Lock(playlist);
+            assert(vlc_playlist_Count(playlist) == 1);
+            assert(vlc_player_GetState(vlc_playlist_GetPlayer(playlist)) == VLC_PLAYER_STATE_STOPPED);
+            vlc_playlist_Clear(playlist);
+            auto *manual = input_item_New(mrl.constData(), nullptr);
+            assert(manual);
+            assert(vlc_playlist_AppendOne(playlist, manual) == VLC_SUCCESS);
+            input_item_Release(manual);
+            vlc_playlist_RemoveListener(playlist, listener);
+            vlc_playlist_Clear(playlist);
+            vlc_playlist_Unlock(playlist);
+        });
         other.join();
+        assert(terrikon::LibraryAppend::active(playlist));
+        assert(!terrikon::LibraryAppend::active(second));
     }
-    assert(!terrikon::LibraryAppend::active());
-    vlc_playlist_Lock(playlist);
-    assert(vlc_playlist_Count(playlist) == 1);
-    assert(vlc_player_GetState(vlc_playlist_GetPlayer(playlist)) == VLC_PLAYER_STATE_STOPPED);
-    vlc_playlist_Clear(playlist);
-    auto *manual = input_item_New(mrl.constData(), nullptr);
-    assert(manual);
-    assert(vlc_playlist_AppendOne(playlist, manual) == VLC_SUCCESS);
-    input_item_Release(manual);
-    vlc_playlist_RemoveListener(playlist, listener);
-    vlc_playlist_Clear(playlist);
-    vlc_playlist_Unlock(playlist);
+    assert(!terrikon::LibraryAppend::active(playlist));
+    vlc_playlist_Delete(second);
     QCoreApplication::sendPostedEvents(&app);
     assert(observed.notifications == 2 && observed.queuedExpansions == 1);
     QFile::remove(snapshot);
