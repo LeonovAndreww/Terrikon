@@ -56,15 +56,16 @@ Function un.RegisterExtension
   StrCmp $1 "Terrikon$R0" 0 NoOwn ; only do this if we own it
     ; Read the old value from Backup
     ReadRegStr $1 HKCR "$R0" "Terrikon.backup"
-    StrCmp $1 "" 0 Restore ; if backup="" then delete the whole key
-      DeleteRegKey HKCR "$R0"
+    StrCmp $1 "" 0 Restore
+      ; Other apps can store shell verbs and MIME data under the extension.
+      DeleteRegValue HKCR "$R0" ""
     Goto NoOwn
 Restore:
       WriteRegStr HKCR "$R0" "" $1
       DeleteRegValue HKCR "$R0" "Terrikon.backup"
 NoOwn:
     DeleteRegKey HKCR "Terrikon$R0" ;Delete key with association settings
-    DeleteRegKey HKLM "Software\Clients\Media\Terrikon\Capabilities\FileAssociations\Terrikon$R0" ; for vista
+    DeleteRegValue HKLM "Software\Clients\Media\Terrikon\Capabilities\FileAssociations" "$R0"
 FunctionEnd
 
 !macro AssociateExtensionSection TYPE EXT

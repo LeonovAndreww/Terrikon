@@ -45087,3 +45087,19 @@ msgid ""
 msgstr ""
 "Не удалось удалить некоторые журналы. "
 "Закройте другие окна Terrikon и повторите попытку."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid ""
+"This copy of Terrikon is not registered with Windows. "
+"Install Terrikon to choose it as a default app."
+msgstr ""
+"Эта копия Terrikon не зарегистрирована в Windows. "
+"Установите Terrikon, чтобы выбрать его приложением по умолчанию."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid ""
+"Windows could not open file association settings. "
+"Open Default Programs in Windows and select Terrikon."
+msgstr ""
+"Не удалось открыть настройки привязки файлов. "
+"Откройте «Программы по умолчанию» в Windows и выберите Terrikon."
