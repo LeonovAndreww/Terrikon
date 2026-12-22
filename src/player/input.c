@@ -116,7 +116,14 @@ vlc_player_assert_seek_params(enum vlc_player_seek_speed speed,
     (void) speed; (void) whence;
 }
 
-void
+static bool
+vlc_player_input_CanSeekAtCurrentState(const struct vlc_player_input *input)
+{
+    return !input->eof_released && (!input->paused_at_eof ||
+        ((input->capabilities & VLC_PLAYER_CAP_SEEK) && !input->recording));
+}
+
+bool
 vlc_player_input_SeekByPos(struct vlc_player_input *input, double position,
                            enum vlc_player_seek_speed speed,
                            enum vlc_player_whence whence)
@@ -124,8 +131,8 @@ vlc_player_input_SeekByPos(struct vlc_player_input *input, double position,
     vlc_player_t *player = input->player;
     vlc_player_assert_seek_params(speed, whence);
 
-    if (input->eof_released)
-        return;
+    if (!vlc_player_input_CanSeekAtCurrentState(input))
+        return false;
 
     /* Assert before we modify position internally, this only check that user
      * positions are correct. */
@@ -144,20 +151,22 @@ vlc_player_input_SeekByPos(struct vlc_player_input *input, double position,
     else if (position > 1)
         position = 1;
 
-    vlc_player_UpdateTimerSeekState(player, VLC_TICK_INVALID, position);
-    input->eof_held = false;
-
     int ret = input_ControlPush(input->thread, INPUT_CONTROL_SET_POSITION,
         &(input_control_param_t) {
             .pos.f_val = position,
             .pos.b_fast_seek = speed == VLC_PLAYER_SEEK_FAST,
     });
 
-    if (ret == VLC_SUCCESS)
-        vlc_player_osd_Position(player, input, VLC_TICK_INVALID, position);
+    if (ret != VLC_SUCCESS)
+        return false;
+
+    input->eof_held = false;
+    vlc_player_UpdateTimerSeekState(player, VLC_TICK_INVALID, position);
+    vlc_player_osd_Position(player, input, VLC_TICK_INVALID, position);
+    return true;
 }
 
-void
+bool
 vlc_player_input_SeekByTime(struct vlc_player_input *input, vlc_tick_t time,
                             enum vlc_player_seek_speed speed,
                             enum vlc_player_whence whence)
@@ -165,8 +174,8 @@ vlc_player_input_SeekByTime(struct vlc_player_input *input, vlc_tick_t time,
     vlc_player_t *player = input->player;
     vlc_player_assert_seek_params(speed, whence);
 
-    if (input->eof_released)
-        return;
+    if (!vlc_player_input_CanSeekAtCurrentState(input))
+        return false;
 
     if (whence != VLC_PLAYER_WHENCE_ABSOLUTE)
         time += vlc_player_input_GetTime(input, true, vlc_tick_now());
@@ -174,17 +183,19 @@ vlc_player_input_SeekByTime(struct vlc_player_input *input, vlc_tick_t time,
     if (time < VLC_TICK_0)
         time = VLC_TICK_0;
 
-    vlc_player_UpdateTimerSeekState(player, time, -1);
-    input->eof_held = false;
-
     int ret = input_ControlPush(input->thread, INPUT_CONTROL_SET_TIME,
         &(input_control_param_t) {
             .time.i_val = time,
             .time.b_fast_seek = speed == VLC_PLAYER_SEEK_FAST,
     });
 
-    if (ret == VLC_SUCCESS)
-        vlc_player_osd_Position(player, input, time, -1);
+    if (ret != VLC_SUCCESS)
+        return false;
+
+    input->eof_held = false;
+    vlc_player_UpdateTimerSeekState(player, time, -1);
+    vlc_player_osd_Position(player, input, time, -1);
+    return true;
 }
 
 void

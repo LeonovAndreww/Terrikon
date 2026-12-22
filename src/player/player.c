@@ -1379,9 +1379,10 @@ vlc_player_Resume(vlc_player_t *player)
     /* Paused at the end: there is nothing left to play from there */
     if (input != NULL && input->paused_at_eof)
     {
+        if (!vlc_player_input_SeekByPos(input, 0, VLC_PLAYER_SEEK_PRECISE,
+                                       VLC_PLAYER_WHENCE_ABSOLUTE))
+            return;
         input->paused_at_eof = false;
-        vlc_player_input_SeekByPos(input, 0, VLC_PLAYER_SEEK_PRECISE,
-                                   VLC_PLAYER_WHENCE_ABSOLUTE);
     }
     vlc_player_SetPause(player, false);
 }
@@ -1413,9 +1414,9 @@ vlc_player_PreviousVideoFrame(vlc_player_t *player)
     struct vlc_player_input *input = vlc_player_get_input_locked(player);
     if (!input)
         return;
-    input->eof_held = false;
-    input_ControlPushHelper(input->thread,
-                            INPUT_CONTROL_SET_FRAME_PREVIOUS, NULL);
+    if (input_ControlPushHelper(input->thread, INPUT_CONTROL_SET_FRAME_PREVIOUS, NULL)
+        == VLC_SUCCESS)
+        input->eof_held = false;
 }
 
 enum vlc_player_state
@@ -1559,11 +1560,8 @@ vlc_player_SeekByPos(vlc_player_t *player, double position,
                      enum vlc_player_whence whence)
 {
     struct vlc_player_input *input = vlc_player_get_input_locked(player);
-    if (input != NULL)
-    {
-        vlc_player_input_SeekByPos(input, position, speed, whence);
+    if (input != NULL && vlc_player_input_SeekByPos(input, position, speed, whence))
         vlc_player_ResumeAfterEofSeek(player, input);
-    }
 }
 
 void
@@ -1572,11 +1570,8 @@ vlc_player_SeekByTime(vlc_player_t *player, vlc_tick_t time,
                       enum vlc_player_whence whence)
 {
     struct vlc_player_input *input = vlc_player_get_input_locked(player);
-    if (input != NULL)
-    {
-        vlc_player_input_SeekByTime(input, time, speed, whence);
+    if (input != NULL && vlc_player_input_SeekByTime(input, time, speed, whence))
         vlc_player_ResumeAfterEofSeek(player, input);
-    }
 }
 
 void

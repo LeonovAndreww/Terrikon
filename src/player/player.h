@@ -490,12 +490,12 @@ vlc_player_input_GetPos(struct vlc_player_input *input, bool seeking,
 int
 vlc_player_input_Start(struct vlc_player_input *input);
 
-void
+bool
 vlc_player_input_SeekByPos(struct vlc_player_input *input, double position,
                            enum vlc_player_seek_speed speed,
                            enum vlc_player_whence whence);
 
-void
+bool
 vlc_player_input_SeekByTime(struct vlc_player_input *input, vlc_tick_t time,
                             enum vlc_player_seek_speed speed,
                             enum vlc_player_whence whence);

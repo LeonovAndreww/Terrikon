@@ -318,5 +318,7 @@ vlc_player_GetLastPosition(vlc_player_t *player)
 void
 vlc_player_RestorePlaybackPos(vlc_player_t *player)
 {
-    vlc_player_input_RestoreMlStates(player->input, true);
+    struct vlc_player_input *input = vlc_player_get_input_locked(player);
+    if (input != NULL && !input->eof_released)
+        vlc_player_input_RestoreMlStates(input, true);
 }
