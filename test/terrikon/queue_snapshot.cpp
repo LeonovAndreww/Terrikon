@@ -1,4 +1,5 @@
 #include "playlist/queue_snapshot.hpp"
+#include "playlist/network_prefetch.hpp"
 #include "terrikon/folder_queue_policy.hpp"
 #include "util/model_recovery_snapshot.hpp"
 
@@ -112,6 +113,95 @@ static void checkRestoreDoesNotExpand(QCoreApplication &app, vlc_object_t *obj,
     QFile::remove(snapshot);
 }
 
+static void checkPrefetchPolicy(vlc_object_t *obj, vlc_playlist_t *playlist,
+                                const QString &snapshot)
+{
+    unsigned driveLookups = 0;
+    const auto mapped = [&driveLookups](char letter) {
+        ++driveLookups;
+        return letter == 'Z';
+    };
+    assert(terrikon::isNetworkDrivePath(R"(\\example.invalid\share\movie.wav)", mapped));
+    assert(terrikon::isNetworkDrivePath(R"(\\?\UNC\example.invalid\share\movie.wav)", mapped));
+    assert(!terrikon::isNetworkDrivePath(R"(\\example.invalid)", mapped));
+    assert(!terrikon::isNetworkDrivePath(R"(\\.\NUL)", mapped));
+    assert(driveLookups == 0);
+    assert(terrikon::isNetworkDrivePath(R"(Z:\movie.wav)", mapped));
+    assert(!terrikon::isNetworkDrivePath(R"(C:\movie.wav)", mapped));
+    assert(!terrikon::isNetworkDrivePath(R"(\\?\C:\movie.wav)", mapped));
+    assert(driveLookups == 3);
+
+    constexpr auto prefetch = VLC_INPUT_OPTION_TERRIKON_NETWORK_PREFETCH;
+    constexpr auto trusted = VLC_INPUT_OPTION_TRUSTED;
+    auto *item = input_item_New("file://example.invalid/share/movie.wav", "Network media");
+    assert(item);
+    assert(input_item_AddOption(item, ":stream-filter=prefetch", 0) == VLC_SUCCESS);
+    assert(input_item_AddOption(item, "prefetch-buffer-size=49152", 0) == VLC_SUCCESS);
+    assert(input_item_AddOption(item, "start-time=4", 0) == VLC_SUCCESS);
+    terrikon::addNetworkPrefetchOptions(item, false, true, true);
+    terrikon::addNetworkPrefetchOptions(item, true, false, true);
+    assert(item->i_options == 3);
+    terrikon::addNetworkPrefetchOptions(item, true, true, true);
+    terrikon::addNetworkPrefetchOptions(item, true, true, true); // no duplicates
+    assert(item->i_options == 4 && item->optflagv[0] == 0 && item->optflagv[1] == 0);
+    assert(QByteArray(item->ppsz_options[3]) == ":stream-filter=prefetch");
+    assert(item->optflagv[3] == (prefetch | trusted));
+
+    auto *copy = input_item_Copy(item);
+    assert(copy && copy->optflagv[3] == (prefetch | trusted));
+    input_item_Release(item);
+    vlc_playlist_Lock(playlist);
+    assert(vlc_playlist_AppendOne(playlist, copy) == VLC_SUCCESS);
+    vlc_playlist_Unlock(playlist);
+    input_item_Release(copy);
+    assert(recovery::saveSnapshot(snapshot, [&](const QString &stage) {
+        return recovery::saveQueue(playlist, stage, snapshot) == VLC_SUCCESS;
+    }));
+    const auto entries = recovery::readEntries(read(snapshot));
+    const auto options = entries[0].toObject().value("options").toArray();
+    assert(options == QJsonArray({":stream-filter=prefetch", "prefetch-buffer-size=49152", "start-time=4"}));
+    vlc_playlist_Lock(playlist);
+    vlc_playlist_Clear(playlist);
+    vlc_playlist_Unlock(playlist);
+    assert(recovery::restoreQueue(obj, playlist, snapshot, snapshot));
+    vlc_playlist_Lock(playlist);
+    item = vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, 0));
+    assert(item && item->i_options == 3);
+    for (int i = 0; i < item->i_options; ++i)
+        assert(item->optflagv[i] == 0); // no network classification on this Linux build
+    vlc_playlist_Clear(playlist);
+    vlc_playlist_Unlock(playlist);
+    QFile::remove(snapshot);
+
+    // Legacy M3U and early JSON did not carry option flags. An untouched
+    // default pair may be automatic or explicit; keep it, do not trust it.
+    put(snapshot, "#EXTM3U\n#EXTVLCOPT:stream-filter=prefetch\n"
+        "#EXTVLCOPT:prefetch-buffer-size=131072\nfile://example.invalid/share/movie.wav\n");
+    assert(recovery::restoreQueue(obj, playlist, snapshot, snapshot));
+    vlc_playlist_Lock(playlist);
+    item = vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, 0));
+    assert(item->i_options == 2 && item->optflagv[0] == 0 && item->optflagv[1] == 0);
+    terrikon::addNetworkPrefetchOptions(item, true, true, true);
+    assert(item->i_options == 4 && item->optflagv[0] == 0 && item->optflagv[1] == 0);
+    assert(item->optflagv[2] == (prefetch | trusted) && item->optflagv[3] == (prefetch | trusted));
+    vlc_playlist_Clear(playlist);
+    vlc_playlist_Unlock(playlist);
+    QFile::remove(snapshot);
+
+    item = input_item_New("file://example.invalid/share/movie.wav", nullptr);
+    assert(item && input_item_AddOption(item, "stream-filter=cache_read", 0) == VLC_SUCCESS);
+    terrikon::addNetworkPrefetchOptions(item, true, true, true);
+    assert(item->i_options == 1 && item->optflagv[0] == 0);
+    input_item_Release(item);
+
+    item = input_item_New("file://example.invalid/share/movie.wav", nullptr);
+    assert(item);
+    terrikon::addNetworkPrefetchOptions(item, true, true, false);
+    assert(item->i_options == 1); // keep a non-default global buffer setting
+    assert(item->optflagv[0] == (prefetch | trusted));
+    input_item_Release(item);
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -136,6 +226,7 @@ int main(int argc, char **argv)
     auto *playlist = vlc_playlist_New(obj, VLC_PLAYLIST_PREPARSING_DISABLED, 1, 0);
     assert(playlist);
     checkRestoreDoesNotExpand(app, obj, playlist, snapshot, url.toEncoded());
+    checkPrefetchPolicy(obj, playlist, snapshot);
 
     const QByteArray legacy = "#EXTM3U\n#EXTINF:-1,Drive title\n"
         "#EXTVLCOPT:start-time=12\n#EXTVLCOPT:audio-track=2\n"

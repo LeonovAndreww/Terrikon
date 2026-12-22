@@ -154,7 +154,8 @@ public:
     bool restoreSnapshot(qt_intf_t *, const QString &path, const QString &snapshot);
 
 public:
-    PlaylistController(vlc_playlist_t *playlist, QObject *parent = nullptr);
+    PlaylistController(vlc_playlist_t *playlist, QObject *parent = nullptr,
+                       vlc_object_t *optionOwner = nullptr);
     virtual ~PlaylistController();
 
 

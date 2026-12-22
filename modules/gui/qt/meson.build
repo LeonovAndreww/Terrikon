@@ -541,6 +541,7 @@ qt_plugin_sources = files(
     'playlist/playlist_common.hpp',
     'playlist/playlist_controller.cpp',
     'playlist/queue_snapshot.cpp',
+    'playlist/network_prefetch.cpp',
     'playlist/playlist_controller.hpp',
     'playlist/playlist_controller_p.hpp',
     'playlist/playlist_item.cpp',
@@ -1508,6 +1509,7 @@ if qt6_dep.found()
                 'medialibrary/mlthreadpool.cpp',
                 'playlist/playlist_controller.cpp',
                 'playlist/queue_snapshot.cpp',
+                'playlist/network_prefetch.cpp',
                 'playlist/playlist_item.cpp',
             ),
             'moc_sources': files(
