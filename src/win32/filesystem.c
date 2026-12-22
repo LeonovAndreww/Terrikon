@@ -76,8 +76,9 @@ static wchar_t *widen_path (const char *path)
  *
  * The questions below can be given up: by the interruption of the thread's
  * context (vlc_interrupt_kill(), vlc_interrupt_raise()), and, once the
- * context is killed, after VLC_IO_KILLED_MS at most (a thread that was told
- * to end may still have files to finish, on drives that do answer).
+ * context was already killed, request cancellation after VLC_IO_KILLED_MS
+ * (the thread can still have files to finish on responsive drives).
+ * Drivers need not complete the cancellation immediately.
  */
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
 #define VLC_IO_KILLED_MS 2000
@@ -90,31 +91,29 @@ struct vlc_io_cancel
     atomic_bool done;
 };
 
-static void vlc_io_cancel_now(struct vlc_io_cancel *c)
+static VOID CALLBACK vlc_io_timeout(PVOID data, BOOLEAN fired)
 {
-    /* The thread may be a few instructions away from its call, or back
-     * from it: try for a short while */
-    for (int i = 0; i < 20 && !atomic_load(&c->done); i++)
-    {
-        if (CancelSynchronousIo(c->thread)
-         || GetLastError() != ERROR_NOT_FOUND)
-            break;
-        Sleep(1);
-    }
+    (void) fired;
+    struct vlc_io_cancel *c = data;
+    if (!atomic_load(&c->done))
+        CancelSynchronousIo(c->thread);
 }
 
 static void vlc_io_interrupted(void *data)
 {
-    vlc_io_cancel_now(data);
+    struct vlc_io_cancel *c = data;
+    if (atomic_load(&c->done))
+        return;
+
+    // The watched thread can still be about to enter the OS call.
+    // Retry asynchronously rather than sleeping under the interrupt lock.
+    CancelSynchronousIo(c->thread);
+    if (c->timer == NULL &&
+        !CreateTimerQueueTimer(&c->timer, NULL, vlc_io_timeout, c, 10, 25, 0))
+        c->timer = NULL;
 }
 
-static VOID CALLBACK vlc_io_timeout(PVOID data, BOOLEAN fired)
-{
-    (void) fired;
-    vlc_io_cancel_now(data);
-}
-
-static void vlc_io_cancel_begin(struct vlc_io_cancel *c)
+static bool vlc_io_cancel_begin(struct vlc_io_cancel *c)
 {
     c->timer = NULL;
     c->watched = false;
@@ -125,17 +124,26 @@ static void vlc_io_cancel_begin(struct vlc_io_cancel *c)
                          DUPLICATE_SAME_ACCESS))
     {
         c->thread = NULL;
-        return;
+        return true;
     }
 
     if (vlc_killed())
     {
         if (!CreateTimerQueueTimer(&c->timer, NULL, vlc_io_timeout, c,
-                                   VLC_IO_KILLED_MS, 0, WT_EXECUTEONLYONCE))
+                                   VLC_IO_KILLED_MS, 25, 0))
             c->timer = NULL;
     }
     else
-        c->watched = vlc_interrupt_watch_start(vlc_io_interrupted, c);
+    {
+        bool pending;
+        c->watched = vlc_interrupt_watch_start(vlc_io_interrupted, c, &pending);
+        if (pending)
+        {
+            SetLastError(ERROR_OPERATION_ABORTED);
+            return false;
+        }
+    }
+    return true;
 }
 
 /* To be called right after the question, GetLastError() being its own.
@@ -145,10 +153,12 @@ static void vlc_io_cancel_end(struct vlc_io_cancel *c)
     const DWORD error = GetLastError();
 
     atomic_store(&c->done, true);
-    if (c->timer != NULL) /* waits for vlc_io_timeout() if it is running */
-        DeleteTimerQueueTimer(NULL, c->timer, INVALID_HANDLE_VALUE);
+    // The watch callback can arm the timer. Join it before deleting the
+    // timer and releasing the duplicate thread handle and stack context.
     if (c->watched)
         vlc_interrupt_watch_stop();
+    if (c->timer != NULL)
+        DeleteTimerQueueTimer(NULL, c->timer, INVALID_HANDLE_VALUE);
     if (c->thread != NULL)
         CloseHandle(c->thread);
 
@@ -156,7 +166,7 @@ static void vlc_io_cancel_end(struct vlc_io_cancel *c)
 }
 #else
 struct vlc_io_cancel { char unused; };
-# define vlc_io_cancel_begin(c) ((void)(c))
+# define vlc_io_cancel_begin(c) ((void)(c), true)
 # define vlc_io_cancel_end(c) ((void)(c))
 #endif
 
@@ -214,11 +224,11 @@ int vlc_open (const char *filename, int flags, ...)
     HANDLE h;
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
     struct vlc_io_cancel cancel;
-    vlc_io_cancel_begin(&cancel);
-    h = CreateFileW(wpath, dwDesiredAccess,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        NULL, dwCreationDisposition,
-        dwFlagsAndAttributes, NULL);
+    h = vlc_io_cancel_begin(&cancel)
+      ? CreateFileW(wpath, dwDesiredAccess,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            NULL, dwCreationDisposition, dwFlagsAndAttributes, NULL)
+      : INVALID_HANDLE_VALUE;
     vlc_io_cancel_end(&cancel);
     if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_OPERATION_ABORTED)
         errno = EINTR;
@@ -405,10 +415,10 @@ vlc_DIR *vlc_opendir (const char *dirname)
     }
 
     struct vlc_io_cancel cancel;
-    vlc_io_cancel_begin(&cancel);
-    p_dir->fHandle = FindFirstFileExW(p_dir->wildcard, FindExInfoBasic,
-                                      &p_dir->wdir, (FINDEX_SEARCH_OPS)0,
-                                      NULL, FIND_FIRST_EX_LARGE_FETCH);
+    p_dir->fHandle = vlc_io_cancel_begin(&cancel)
+                  ? FindFirstFileExW(p_dir->wildcard, FindExInfoBasic,
+                        &p_dir->wdir, (FINDEX_SEARCH_OPS)0, NULL, FIND_FIRST_EX_LARGE_FETCH)
+                  : INVALID_HANDLE_VALUE;
     vlc_io_cancel_end(&cancel);
     if (p_dir->fHandle == INVALID_HANDLE_VALUE)
     {
@@ -464,7 +474,10 @@ const char *vlc_readdir (vlc_DIR *p_dir)
     else
     {
         p_dir->entry = FromWide(p_dir->wdir.cFileName);
-        p_dir->eol = !FindNextFileW(p_dir->fHandle, &p_dir->wdir);
+        struct vlc_io_cancel cancel;
+        p_dir->eol = !vlc_io_cancel_begin(&cancel)
+                  || !FindNextFileW(p_dir->fHandle, &p_dir->wdir);
+        vlc_io_cancel_end(&cancel);
     }
     return p_dir->entry;
 }
@@ -532,14 +545,20 @@ int vlc_stat (const char *filename, struct stat *buf)
                    "Mismatched struct stat definition.");
 
     struct vlc_io_cancel cancel;
-    vlc_io_cancel_begin(&cancel);
-    int ret = _wstati64 (wpath, buf);
-    if ( ret != 0 )
+    int ret = -1;
+    if (vlc_io_cancel_begin(&cancel))
     {
-        const int err = errno;
-        vlc_io_cancel_end(&cancel);
+        SetLastError(ERROR_SUCCESS);
+        ret = _wstati64(wpath, buf);
+    }
+    int err = errno;
+    if (ret != 0 && GetLastError() == ERROR_OPERATION_ABORTED)
+        err = EINTR;
+    vlc_io_cancel_end(&cancel);
+    if (ret != 0)
+    {
+        free(wpath);
         errno = err;
-        free (wpath);
         return ret;
     }
 
@@ -548,14 +567,18 @@ int vlc_stat (const char *filename, struct stat *buf)
     // This is not the case in UCRT builds.
     // GetFileAttributesExW() doesn't have this problem.
     WIN32_FILE_ATTRIBUTE_DATA fad;
-    BOOL res = GetFileAttributesExW( wpath, GetFileExInfoStandard, &fad );
+    BOOL res = vlc_io_cancel_begin(&cancel)
+            && GetFileAttributesExW(wpath, GetFileExInfoStandard, &fad);
+    DWORD error = GetLastError();
     vlc_io_cancel_end(&cancel);
-    free (wpath);
-    if ( unlikely(!res) )
+    free(wpath);
+    if (unlikely(!res))
     {
-        DWORD error = GetLastError();
-
         switch (error) {
+            case ERROR_OPERATION_ABORTED:
+                errno = EINTR;
+                break;
+
             case ERROR_FILE_NOT_FOUND:
             case ERROR_PATH_NOT_FOUND:
             case ERROR_INVALID_NAME:

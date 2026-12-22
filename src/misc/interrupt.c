@@ -165,15 +165,17 @@ static int vlc_interrupt_finish(vlc_interrupt_t *ctx)
     return ret;
 }
 
-bool vlc_interrupt_watch_start(void (*cb)(void *), void *opaque)
+bool vlc_interrupt_watch_start(void (*cb)(void *), void *opaque, bool *pending)
 {
+    *pending = false;
     vlc_interrupt_t *ctx = vlc_interrupt_var;
     if (ctx == NULL)
         return false;
 
     bool set = false;
     vlc_mutex_lock(&ctx->lock);
-    if (ctx->callback == NULL)
+    *pending = ctx->interrupted || atomic_load(&ctx->killed);
+    if (!*pending && ctx->callback == NULL)
     {
         ctx->callback = cb;
         ctx->data = opaque;

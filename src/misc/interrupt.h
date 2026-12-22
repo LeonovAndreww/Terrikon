@@ -39,10 +39,11 @@ void vlc_interrupt_deinit(vlc_interrupt_t *);
  * vlc_interrupt_watch_stop() leaves the interruption to the wait it is
  * meant for.
  *
+ * @param pending set if an interruption already preceded registration
  * @return true if the callback was set: vlc_interrupt_watch_stop() must
- * then be called
+ * be called. Do not enter the wait if an interruption is already pending.
  */
-bool vlc_interrupt_watch_start(void (*cb)(void *), void *opaque);
+bool vlc_interrupt_watch_start(void (*cb)(void *), void *opaque, bool *pending);
 
 /**
  * Removes the callback set by vlc_interrupt_watch_start(), once it has
