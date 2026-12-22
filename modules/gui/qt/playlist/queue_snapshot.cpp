@@ -17,14 +17,24 @@
 namespace recovery
 {
 
-static bool validRecoveryUri(const QString &uri, const QString &snapshot,
-                             const QString &other)
+static QByteArray replayableUri(const QByteArray &original, const QString &snapshot,
+                                const QString &other)
 {
+    const QString uri = QString::fromUtf8(original);
     const QUrl url = recovery::mediaUrl(uri);
-    return !uri.contains(QChar::Null) && url.isValid() && !url.scheme().isEmpty()
-        && !recovery::referencesSnapshot(url, snapshot)
-        && !recovery::referencesSnapshot(url, recovery::previousSnapshot(snapshot))
-        && !recovery::referencesSnapshot(url, other);
+    if (original.contains('\0') || uri.toUtf8() != original || !url.isValid()
+        || url.scheme().isEmpty()
+        || (url.isLocalFile() && url.toLocalFile().contains(QChar::Null))
+        || recovery::referencesSnapshot(url, snapshot)
+        || recovery::referencesSnapshot(url, recovery::previousSnapshot(snapshot))
+        || recovery::referencesSnapshot(url, other))
+        return {};
+
+    // Only native paths need conversion. A URI can contain escaped or
+    // scheme-specific syntax which must not be rewritten by QUrl.
+    if (url.isLocalFile() && !uri.startsWith(QLatin1String("file:"), Qt::CaseInsensitive))
+        return url.toEncoded();
+    return original;
 }
 
 int saveQueue(vlc_playlist_t *playlist, const QString &fileName, const QString &snapshot)
@@ -36,14 +46,14 @@ int saveQueue(vlc_playlist_t *playlist, const QString &fileName, const QString &
         {
             auto *item = vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, i));
             vlc_mutex_locker itemLock(&item->lock);
-            const QString uri = QString::fromUtf8(item->psz_uri);
-            if (!validRecoveryUri(uri, snapshot, fileName))
-                return VLC_EGENERIC;
+            const auto uri = replayableUri(item->psz_uri, snapshot, fileName);
+            if (uri.isEmpty())
+                continue;
             QJsonArray options;
             for (int j = 0; j < item->i_options; ++j)
                 options.append(QString::fromUtf8(item->ppsz_options[j]));
             entries.append(QJsonObject{
-                {QStringLiteral("uri"), uri},
+                {QStringLiteral("uri"), QString::fromUtf8(uri)},
                 {QStringLiteral("name"), QString::fromUtf8(item->psz_name)},
                 {QStringLiteral("title"), item->p_meta
                     ? QString::fromUtf8(vlc_meta_Get(item->p_meta, vlc_meta_Title))
@@ -102,8 +112,11 @@ static bool readLegacyQueue(vlc_object_t *obj, const QByteArray &data,
     for (int i = 0; i < node->i_children; ++i)
     {
         auto *child = node->pp_children[i]->p_item;
-        if (!validRecoveryUri(QString::fromUtf8(child->psz_uri), snapshot, path))
+        const auto uri = replayableUri(child->psz_uri, snapshot, path);
+        if (uri.isEmpty())
             return false;
+        if (uri != child->psz_uri)
+            input_item_SetURI(child, uri.constData());
         items.append(SharedInputItem(child, true));
     }
     return true;
@@ -130,10 +143,11 @@ bool restoreQueue(vlc_object_t *obj, vlc_playlist_t *playlist,
             const auto options = fields.value(QStringLiteral("options"));
             if (!uri.isString() || !name.isString() || !options.isArray()
                 || name.toString().contains(QChar::Null)
-                || !titleField.isString() || titleField.toString().contains(QChar::Null)
-                || !validRecoveryUri(uri.toString(), snapshot, path))
+                || !titleField.isString() || titleField.toString().contains(QChar::Null))
                 return false;
-            const auto encoded = recovery::mediaUrl(uri.toString()).toEncoded();
+            const auto encoded = replayableUri(uri.toString().toUtf8(), snapshot, path);
+            if (encoded.isEmpty())
+                return false;
             const auto title = name.toString().toUtf8();
             SharedInputItem item(input_item_New(encoded.constData(), title.constData()), false);
             if (!item)

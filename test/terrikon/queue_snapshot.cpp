@@ -29,6 +29,9 @@ static QByteArray read(const QString &path)
     return file.readAll();
 }
 
+static constexpr char legacyUri[] = "https://example.invalid/media?x=1%26y";
+static constexpr char exactUri[] = "https://example.invalid/%41%2fclip?x=%32%26y";
+
 static void check(vlc_playlist_t *list, bool restoredLegacy)
 {
     vlc_playlist_Lock(list);
@@ -48,7 +51,7 @@ static void check(vlc_playlist_t *list, bool restoredLegacy)
     auto *second = vlc_playlist_item_GetMedia(vlc_playlist_Get(list, 1));
     assert(QByteArray(second->psz_uri) == "file://my-server/share/movie.wav");
     auto *third = vlc_playlist_item_GetMedia(vlc_playlist_Get(list, 2));
-    assert(QByteArray(third->psz_uri) == "https://example.invalid/media?x=1%26y");
+    assert(QByteArray(third->psz_uri) == (restoredLegacy ? legacyUri : exactUri));
     vlc_playlist_Unlock(list);
 }
 
@@ -89,6 +92,9 @@ int main(int argc, char **argv)
     auto *first = vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, 0));
     input_item_SetName(first, "name - title, exact");
     input_item_SetTitle(first, "original display title");
+    auto *third = vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, 2));
+    input_item_SetURI(third, exactUri);
+    assert(QUrl::fromEncoded(exactUri).toEncoded() != exactUri);
     vlc_playlist_Unlock(playlist);
     assert(recovery::saveSnapshot(snapshot, [&](const QString &stage) {
         return recovery::saveQueue(playlist, stage, snapshot) == VLC_SUCCESS;
@@ -109,7 +115,7 @@ int main(int argc, char **argv)
     vlc_playlist_Unlock(playlist);
 
     auto broken = saved;
-    broken.replace("https://example.invalid/media?x=1%26y", QUrl::fromLocalFile(snapshot).toEncoded());
+    broken.replace(exactUri, QUrl::fromLocalFile(snapshot).toEncoded());
     put(previous, broken);
     assert(!recovery::restoreQueue(obj, playlist, previous, snapshot));
     assert(read(snapshot) == saved && read(previous) == broken);
@@ -122,15 +128,33 @@ int main(int argc, char **argv)
     assert(read(snapshot) == saved && read(previous) == self);
 
     auto *recursive = input_item_New(QUrl::fromLocalFile(snapshot).toEncoded().constData(), nullptr);
-    assert(recursive);
+    auto *invalid = input_item_New("not-a-uri", nullptr);
+    assert(recursive && invalid);
     vlc_playlist_Lock(playlist);
     assert(vlc_playlist_AppendOne(playlist, recursive) == VLC_SUCCESS);
+    assert(vlc_playlist_AppendOne(playlist, invalid) == VLC_SUCCESS);
+    vlc_playlist_Unlock(playlist);
+    assert(recovery::saveSnapshot(snapshot, [&](const QString &stage) {
+        return recovery::saveQueue(playlist, stage, snapshot) == VLC_SUCCESS;
+    }));
+    const auto mixed = recovery::readEntries(read(snapshot));
+    assert(mixed.size() == 3);
+    assert(mixed[2].toObject().value("uri").toString().toUtf8() == exactUri);
+
+    // No valid entries: keep both the last good snapshot and its fallback.
+    const auto good = read(snapshot);
+    put(previous, self);
+    vlc_playlist_Lock(playlist);
+    vlc_playlist_Clear(playlist);
+    assert(vlc_playlist_AppendOne(playlist, recursive) == VLC_SUCCESS);
+    assert(vlc_playlist_AppendOne(playlist, invalid) == VLC_SUCCESS);
     vlc_playlist_Unlock(playlist);
     input_item_Release(recursive);
+    input_item_Release(invalid);
     assert(!recovery::saveSnapshot(snapshot, [&](const QString &stage) {
         return recovery::saveQueue(playlist, stage, snapshot) == VLC_SUCCESS;
     }));
-    assert(read(snapshot) == saved && read(previous) == self);
+    assert(read(snapshot) == good && read(previous) == self);
     vlc_playlist_Delete(playlist);
     libvlc_InternalCleanup(vlc);
     libvlc_InternalDestroy(vlc);
