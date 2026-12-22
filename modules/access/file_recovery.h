@@ -29,6 +29,7 @@ static inline bool file_identity_Get(int fd, struct file_identity *identity)
      || !GetFileInformationByHandle(handle, &info)
      || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
         return false;
+# if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
     /* The legacy ID is documented as non-unique on ReFS. Without a
      * verified 128-bit ID, do not enable recovery there. */
     wchar_t filesystem[16];
@@ -36,6 +37,7 @@ static inline bool file_identity_Get(int fd, struct file_identity *identity)
                                       filesystem, ARRAY_SIZE(filesystem))
      && !_wcsicmp(filesystem, L"ReFS"))
         return false;
+# endif
     identity->volume = info.dwVolumeSerialNumber;
     identity->index = ((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow;
     identity->size = ((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
