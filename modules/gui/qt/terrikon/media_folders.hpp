@@ -97,10 +97,6 @@ public:
     Q_INVOKABLE int folderMenu(const QUrl &folder) const;
 };
 
-/* Name filters of the video and audio files looked for in folders */
-const QStringList &videoPatterns();
-const QStringList &audioPatterns();
-
 }
 
 #endif

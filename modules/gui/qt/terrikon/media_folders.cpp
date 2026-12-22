@@ -20,6 +20,7 @@
 #endif
 
 #include "media_folders.hpp"
+#include "media_folder_patterns.hpp"
 
 #include "qt.hpp"
 #include "folder_tree.hpp"
@@ -113,26 +114,6 @@ bool MediaFolders::copyFiles(const QList<QUrl> &urls) const
 QStringList MediaFolders::videoFields() const
 {
     return VideoFields::instance()->fields();
-}
-
-const QStringList &videoPatterns()
-{
-    static const QStringList patterns = {
-        QStringLiteral("*.mp4"), QStringLiteral("*.mkv"), QStringLiteral("*.mov"),
-        QStringLiteral("*.avi"), QStringLiteral("*.webm"), QStringLiteral("*.flv"),
-        QStringLiteral("*.ts"), QStringLiteral("*.m4v"), QStringLiteral("*.wmv"),
-    };
-    return patterns;
-}
-
-const QStringList &audioPatterns()
-{
-    static const QStringList patterns = {
-        QStringLiteral("*.mp3"), QStringLiteral("*.flac"), QStringLiteral("*.ogg"),
-        QStringLiteral("*.opus"), QStringLiteral("*.m4a"), QStringLiteral("*.wav"),
-        QStringLiteral("*.aac"), QStringLiteral("*.wma"),
-    };
-    return patterns;
 }
 
 static int countIn(const QString &path, int depth, const QStringList &patterns = videoPatterns())

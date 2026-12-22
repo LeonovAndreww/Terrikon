@@ -350,7 +350,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/compatibility.hpp \
 	terrikon/clip_packets.hpp terrikon/queue_selection.hpp \
 	terrikon/compact_player.cpp terrikon/compact_player.hpp \
-	terrikon/media_folders.cpp terrikon/media_folders.hpp \
+	terrikon/media_folders.cpp terrikon/media_folders.hpp terrikon/media_folder_patterns.hpp \
 	terrikon/explorer_order.cpp terrikon/explorer_order.hpp \
 	terrikon/lyrics_finder.cpp terrikon/lyrics_finder.hpp \
 	terrikon/worker_reply.hpp \

@@ -27,7 +27,7 @@
 #include "compact_player.hpp"
 #include "moment_marks.hpp"
 #include "player/player_controller.hpp"
-#include "media_folders.hpp"
+#include "media_folder_patterns.hpp"
 #include "explorer_order.hpp"
 #include "folder_tree.hpp"
 #include "media_tools.hpp"

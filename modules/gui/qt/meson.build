@@ -504,6 +504,7 @@ qt_plugin_sources = files(
     'terrikon/lyrics_finder.cpp',
     'terrikon/lyrics_finder.hpp',
     'terrikon/media_folders.cpp',
+    'terrikon/media_folder_patterns.hpp',
     'terrikon/media_folders.hpp',
     'terrikon/worker_reply.hpp',
     'terrikon/moment_marks.cpp',
