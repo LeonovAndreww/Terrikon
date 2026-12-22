@@ -18,7 +18,6 @@
 
 #include "mlfoldersmodel.hpp"
 #include "medialibrary/medialib.hpp"
-#include <cassert>
 
 static const char* const ML_FOLDER_ADD_QUEUE = "ML_FOLDER_ADD_QUEUE";
 static const char* const ML_FOLDER_BAN_QUEUE = "ML_FOLDER_BAN_QUEUE";
@@ -43,20 +42,27 @@ MLFoldersBaseModel::EntryPoint::EntryPoint( const vlc_ml_folder_t& entryPoint)
 
 void MLFoldersBaseModel::setCtx(MainCtx* ctx)
 {
-    if (ctx)
+    MediaLib *library = ctx ? ctx->getMediaLibrary() : nullptr;
+    if (m_ctx == ctx && m_mediaLib == library)
+        return;
+
+    // The handle belongs to the previous library, not the next context.
+    m_ml_event_handle.reset();
+    m_ctx = ctx;
+    m_mediaLib = library;
+    ++m_generation;
+    m_updatePending = m_updateAgain = false;
+    if (!m_mrls.empty())
     {
-        m_ctx = ctx;
-        m_mediaLib = m_ctx->getMediaLibrary();
+        beginResetModel();
+        m_mrls.clear();
+        endResetModel();
+    }
+    if (m_mediaLib)
+    {
         m_ml_event_handle.reset(m_mediaLib->registerEventListener(onMlEvent, this));
+        update();
     }
-    else
-    {
-        m_ctx = nullptr;
-        //reset *before* setting m_mediaLib to nullptr
-        m_ml_event_handle.reset( nullptr );
-        m_mediaLib = nullptr;
-    }
-    update();
     emit ctxChanged();
 }
 
@@ -100,6 +106,8 @@ QHash<int, QByteArray> MLFoldersBaseModel::roleNames() const
 
 void MLFoldersBaseModel::reload(const int row)
 {
+    if (!m_mediaLib || row < 0 || row >= rowCount())
+        return;
     const QString mrl = m_mrls.at(row).mrl;
     m_mediaLib->runOnMLThread(this, [mrl](vlc_medialibrary_t *ml)
     {
@@ -109,7 +117,6 @@ void MLFoldersBaseModel::reload(const int row)
 
 void MLFoldersBaseModel::removeAt(int index)
 {
-    assert(index < rowCount());
     const QModelIndex idx = this->index( index, 0 );
     if (idx.isValid())
         remove( data( idx,  MRL ).toUrl() );
@@ -129,6 +136,8 @@ void MLFoldersBaseModel::onMlEvent( void* data , const vlc_ml_event_t* event )
 
 void MLFoldersBaseModel::updateImpl(vlc_ml_folder_list_t* (*folderListFunc)( vlc_medialibrary_t* p_ml, const vlc_ml_query_params_t* params ))
 {
+    if (!m_mediaLib)
+        return;
     if (m_updatePending)
     {
         /* the list on its way may predate the change: a folder added right
@@ -154,8 +163,10 @@ void MLFoldersBaseModel::updateImpl(vlc_ml_folder_list_t* (*folderListFunc)( vlc
         }
     },
     //UI thread
-    [this, folderListFunc](quint64, Ctx& ctx)
+    [this, folderListFunc, generation = m_generation](quint64, Ctx& ctx)
     {
+        if (!m_mediaLib || generation != m_generation)
+            return;
         beginResetModel();
         m_mrls = std::move(ctx.r);
         m_updatePending = false;
@@ -192,6 +203,8 @@ bool MLFoldersModel::failed(const vlc_ml_event_t *event) const
 
 void MLFoldersModel::remove( const QUrl &mrl )
 {
+    if (!m_mediaLib)
+        return;
     //UI data is updated on onMlEvent
     m_mediaLib->runOnMLThread(this,
     //ML thread
@@ -203,6 +216,8 @@ void MLFoldersModel::remove( const QUrl &mrl )
 
 void MLFoldersModel::add(const QUrl &mrl )
 {
+    if (!m_mediaLib)
+        return;
     //UI data is updated on onMlEvent
     m_mediaLib->runOnMLThread(this,
     //ML thread
@@ -214,6 +229,8 @@ void MLFoldersModel::add(const QUrl &mrl )
 
 void MLBannedFoldersModel::remove(const QUrl &mrl)
 {
+    if (!m_mediaLib)
+        return;
     //UI data is updated on onMlEvent
     m_mediaLib->runOnMLThread(this,
     //ML thread
@@ -225,6 +242,8 @@ void MLBannedFoldersModel::remove(const QUrl &mrl)
 
 void MLBannedFoldersModel::add(const QUrl &mrl)
 {
+    if (!m_mediaLib)
+        return;
     //UI data is updated on onMlEvent
     m_mediaLib->runOnMLThread(this,
     //ML thread

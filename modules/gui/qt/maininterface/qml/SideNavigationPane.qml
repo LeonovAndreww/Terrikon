@@ -22,7 +22,6 @@ import QtQml.Models
 
 import VLC.Style
 import VLC.Widgets as Widgets
-import VLC.MediaLibrary
 import VLC.Network
 
 import VLC.MainInterface
@@ -282,9 +281,11 @@ T.Pane {
                          && foldersRepeater.count > 0
                          && root.height > VLCStyle.dp(380, VLCStyle.scale)
 
-                MLFoldersModel {
+                Loader {
                     id: sideFolders
-                    ctx: MainCtx
+                    visible: false
+                    active: MainCtx.mediaLibraryAvailable
+                    sourceComponent: MLFoldersModel { ctx: MainCtx }
                 }
 
                 Text {
@@ -299,7 +300,7 @@ T.Pane {
                 Repeater {
                     id: foldersRepeater
 
-                    model: sideFolders
+                    model: sideFolders.item
 
                     delegate: Item {
                         id: folderRow
@@ -350,7 +351,8 @@ T.Pane {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: MainCtx.mediaLibrary.lookUpFolder(folderRow.url)
+                            onClicked: if (MainCtx.mediaLibrary)
+                                MainCtx.mediaLibrary.lookUpFolder(folderRow.url)
                         }
 
                         T.ToolTip.visible: folderMouse.containsMouse

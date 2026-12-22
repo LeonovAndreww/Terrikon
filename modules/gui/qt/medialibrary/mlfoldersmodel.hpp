@@ -27,6 +27,7 @@
 
 #include "qt.hpp"
 #include <QAbstractListModel>
+#include <QPointer>
 #include <QUrl>
 #include "mlhelper.hpp"
 
@@ -102,9 +103,10 @@ protected:
     using EventCallbackPtr = std::unique_ptr<vlc_ml_event_callback_t, std::function<void( vlc_ml_event_callback_t* )>>;
 
     std::vector<EntryPoint> m_mrls;
-    MediaLib *m_mediaLib = nullptr;
-    MainCtx* m_ctx = nullptr;
+    QPointer<MediaLib> m_mediaLib;
+    QPointer<MainCtx> m_ctx;
     EventCallbackPtr m_ml_event_handle;
+    quint64 m_generation = 0;
     bool m_updatePending = false;
     /* asked again while a list was on its way: listed once more after it */
     bool m_updateAgain = false;
