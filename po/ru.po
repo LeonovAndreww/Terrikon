@@ -45169,3 +45169,115 @@ msgstr "Для перекрывающихся реплик субтитров н
 #: modules/gui/qt/terrikon/media_tools.cpp
 msgid "Could not check subtitle timing for MP4. Use an MKV file."
 msgstr "Не удалось проверить интервалы субтитров для MP4. Используйте файл MKV."
+
+#: modules/gui/qt/qt.cpp
+msgid ""
+"Show an icon in the systray allowing you to control Terrikon for basic "
+"actions."
+msgstr "Значок в области уведомлений для основных действий с плеером."
+
+#: modules/gui/qt/qt.cpp
+msgid "Start Terrikon with only a systray icon"
+msgstr "Запуск Terrikon в виде значка в области уведомлений"
+
+#: modules/gui/qt/qt.cpp
+msgid "Terrikon will start with just an icon in your taskbar."
+msgstr "Плеер запустится только со значком на панели задач."
+
+#: modules/gui/qt/qt.cpp
+msgid ""
+"Show a notification popup with the artist and track name when the current "
+"play queue item changes, when Terrikon is minimized or hidden."
+msgstr ""
+"Показывать уведомление с исполнителем и названием при смене трека, когда "
+"плеер свёрнут или скрыт."
+
+#: modules/gui/qt/qt.cpp
+msgid ""
+"Start Terrikon with:\n"
+" - normal mode\n"
+" - a zone always present to show information as lyrics, album arts...\n"
+" - minimal mode with limited controls"
+msgstr ""
+"Запуск в режиме:\n"
+" - обычном;\n"
+" - с областью для сведений (текст песни, обложки...);\n"
+" - минимальном, с немногими элементами управления."
+
+#: modules/gui/qt/qt.cpp
+msgid ""
+"With this option checked, the volume up, volume down and mute buttons on "
+"your keyboard will always change your system volume. With this option "
+"unchecked, the volume buttons will change Terrikon's volume when Terrikon is"
+" selected and change the system volume when Terrikon is not selected."
+msgstr ""
+"Если включено, клавиши громкости и отключения звука на клавиатуре всегда "
+"меняют громкость системы. Если выключено — громкость плеера, когда он "
+"активен, и системы в остальных случаях."
+
+#: modules/gui/qt/dialogs/preferences/preferences.cpp
+msgid ""
+"Terrikon needs to be restarted for the reset to take full effect.\n"
+"\n"
+"Restart now?"
+msgstr ""
+"Чтобы сброс вступил в силу полностью, плеер нужно перезапустить.\n"
+"\n"
+"Перезапустить сейчас?"
+
+#: modules/gui/qt/dialogs/preferences/preferences.cpp
+msgid "Are you sure you want to reset your Terrikon preferences?"
+msgstr "Вы действительно хотите сбросить настройки медиаплеера Terrikon?"
+
+#: modules/gui/qt/dialogs/firstrun/firstrunwizard.cpp
+msgid ""
+"<p>In order to protect your privacy, <i>Terrikon</i> does <b>not</b> collect personal data or transmit them, not even in anonymized form, to anyone.</p>\n"
+"<p>Nevertheless, <i>Terrikon</i> is able to automatically retrieve information about the media in your play queue from third party Internet-based services. This includes cover art, track names, artist names and other meta-data.</p>\n"
+"<p>Consequently, this may entail identifying some of your media files to third party entities. Therefore the <i>Terrikon</i> developers require your express consent for the media player to access the Internet automatically.</p>\n"
+msgstr ""
+"<p>Ради вашей конфиденциальности <i>Terrikon</i> <b>не</b> собирает личные данные и никому их не передаёт, даже в обезличенном виде.</p>\n"
+"<p>Тем не менее плеер может сам получать сведения о файлах в очереди из сторонних интернет-сервисов: обложки, названия треков, имена исполнителей и другие метаданные.</p>\n"
+"<p>При этом сторонние сервисы могут узнать, какие файлы у вас есть. Поэтому плееру нужно ваше явное согласие, чтобы автоматически выходить в интернет.</p>\n"
+
+#: modules/gui/qt/dialogs/firstrun/firstrunwizard.cpp
+msgid ""
+"<i>Terrikon will automatically switch to dark mode accordingly with system "
+"settings</i>"
+msgstr "<i>Тёмная тема будет включаться вместе с системной</i>"
+
+#: modules/gui/qt/dialogs/firstrun/firstrunwizard.cpp
+msgid "<i>Terrikon will automatically use light mode</i>"
+msgstr "<i>Всегда светлая тема</i>"
+
+#: modules/gui/qt/dialogs/firstrun/firstrunwizard.cpp
+msgid "<i>Terrikon will automatically use dark mode</i>"
+msgstr "<i>Всегда тёмная тема</i>"
+
+#: modules/gui/qt/dialogs/firstrun/firstrunwizard.cpp
+msgid ""
+"<i>Terrikon will use a modern layout with no menubar or pinned controls but "
+"with client-side decoration</i>"
+msgstr ""
+"<i>Современный вид: без строки меню и закреплённых элементов, со своей "
+"рамкой окна</i>"
+
+#: modules/gui/qt/dialogs/firstrun/firstrunwizard.cpp
+msgid ""
+"<i>Terrikon will use a classic layout with a menubar and pinned controls but"
+" with no client-side decoration</i>"
+msgstr ""
+"<i>Классический вид: строка меню, закреплённые элементы, системная рамка "
+"окна</i>"
+
+#: modules/gui/qt/dialogs/systray/systray.cpp
+msgid "&Hide Terrikon in the taskbar"
+msgstr "&Свернуть Terrikon в панель задач"
+
+#: modules/gui/qt/dialogs/systray/systray.cpp
+msgid "Sho&w Terrikon"
+msgstr "&Развернуть Terrikon"
+
+#: src/config/help.c
+#, c-format
+msgid "Terrikon version %s (%s)\n"
+msgstr "Версия Terrikon %s (%s)\n"

@@ -171,13 +171,13 @@ void VLCSystray::update()
     if( m_ctx->interfaceVisibility() != QWindow::Hidden )
     {
         m_menu->addAction(
-            QIcon( ":/logo/vlc16.png" ), qtr( "&Hide VLC media player in taskbar" ),
+            QIcon( ":/logo/vlc16.png" ), qtr( "&Hide Terrikon in the taskbar" ),
             this, &VLCSystray::hideUpdateMenu);
     }
     else
     {
         m_menu->addAction(
-            QIcon( ":/logo/vlc16.png" ), qtr( "Sho&w VLC media player" ),
+            QIcon( ":/logo/vlc16.png" ), qtr( "Sho&w Terrikon" ),
             this, &VLCSystray::showUpdateMenu);
     }
     m_menu->addSeparator();
