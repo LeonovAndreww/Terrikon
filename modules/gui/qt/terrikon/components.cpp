@@ -28,7 +28,6 @@
 #include <QDateTime>
 #include <QTemporaryDir>
 #include <QLockFile>
-#include <QCryptographicHash>
 #include <QVBoxLayout>
 #include <QUrl>
 #include <QRegularExpression>
@@ -186,6 +185,24 @@ QString downloadBlock(const Spec &spec)
 }
 }
 
+struct Components::InstallJob
+{
+    explicit InstallJob(const QDir &tools, const QString &id)
+        : lock(tools.filePath(id + QStringLiteral(".lock"))) {}
+    QLockFile lock;
+    std::unique_ptr<QTemporaryDir> stage;
+    QPointer<QProcess> process; // only touched on the interface thread
+    std::atomic_bool cancelled{false};
+
+    void stop()
+    {
+        cancelled.store(true, std::memory_order_relaxed);
+        if (process)
+            process->kill();
+    }
+
+};
+
 Components::Components(qt_intf_t *intf, QObject *parent)
     : QObject(parent), m_intf(intf)
 {
@@ -255,6 +272,24 @@ void Components::installAskedByInstaller()
 
 Components::~Components()
 {
+    // Reap child processes before releasing their stage and before any
+    // callbacks could observe a partially destroyed Components.
+    if (m_dialog)
+        m_dialog->close();
+    const auto processes = findChildren<QProcess *>(QString(), Qt::FindDirectChildrenOnly);
+    for (auto *process : processes)
+        disconnect(process, nullptr, this, nullptr);
+    for (const auto &job : m_installs)
+        job->stop();
+    for (auto *process : processes)
+    {
+        if (process->state() != QProcess::NotRunning)
+        {
+            process->kill();
+            process->waitForFinished();
+        }
+        delete process;
+    }
     if (s_instance == this)
         s_instance = nullptr;
 }
@@ -387,8 +422,6 @@ void Components::install(const QString &id)
         return;
     }
     m_busy.insert(id, true);
-    emit changed(id);
-
     if (!*spec->asset)
     {
         finish(id, qtr("Install this component using your distribution's package manager."));
@@ -400,44 +433,60 @@ void Components::install(const QString &id)
         finish(id, qtr("The file could not be put in place."));
         return;
     }
-    auto lock = std::make_shared<QLockFile>(tools.filePath(id + QStringLiteral(".lock")));
-    lock->setStaleLockTime(0);
-    if (!lock->tryLock(0))
+    auto job = std::make_shared<InstallJob>(tools, id);
+    job->lock.setStaleLockTime(0);
+    if (!job->lock.tryLock(0))
     {
         finish(id, qtr("This component is being changed by another Terrikon instance."));
         return;
     }
-    auto stage = std::make_shared<QTemporaryDir>(tools.filePath(QStringLiteral(".component-XXXXXX")));
-    if (!stage->isValid())
+    job->stage = std::make_unique<QTemporaryDir>(tools.filePath(QStringLiteral(".component-XXXXXX")));
+    if (!job->stage->isValid())
     {
         finish(id, qtr("The file could not be put in place."));
         return;
     }
-    const QString download = stage->filePath(QStringLiteral("download"));
-    const QString checksum = stage->filePath(QStringLiteral("sha256"));
-    const auto curlArgs = [](const QString &url, const QString &path, const QString &maximum) {
-        return QStringList{ QStringLiteral("--location"), QStringLiteral("--fail"),
+    m_installs.insert(id, job);
+    const QString download = job->stage->filePath(QStringLiteral("download"));
+    const QString checksum = job->stage->filePath(QStringLiteral("sha256"));
+    const auto curlArgs = [](const QString &url, const QString &path, bool checksumFile) {
+        QStringList args{ QStringLiteral("--location"), QStringLiteral("--fail"),
              QStringLiteral("--proto"), QStringLiteral("=https"),
              QStringLiteral("--proto-redir"), QStringLiteral("=https"),
              QStringLiteral("--retry"), QStringLiteral("2"),
              QStringLiteral("--connect-timeout"), QStringLiteral("30"),
              QStringLiteral("--speed-limit"), QStringLiteral("1000"),
-             QStringLiteral("--speed-time"), QStringLiteral("60"),
-             QStringLiteral("--max-time"), QStringLiteral("300"),
-             QStringLiteral("--max-filesize"), maximum,
-             QStringLiteral("-o"), path, url };
+             QStringLiteral("--speed-time"), QStringLiteral("60") };
+        // A slow but live archive transfer may need more than five
+        // minutes. Only bound the small checksum request by wall time.
+        if (checksumFile)
+            args << QStringLiteral("--max-time") << QStringLiteral("300");
+        return args << QStringLiteral("--max-filesize")
+                    << (checksumFile ? QStringLiteral("65536") : QStringLiteral("268435456"))
+                    << QStringLiteral("-o") << path << url;
     };
 
+    const auto watch = [this, job](QProcess *child) {
+        job->process = child;
+        // Also cover a cancellation received while the child is starting.
+        connect(child, &QProcess::started, this, [job, child] {
+            if (job->cancelled.load(std::memory_order_relaxed))
+                child->kill();
+        });
+    };
     auto curl = new QProcess(this);
+    watch(curl);
     curl->setProgram(systemTool("curl"));
     curl->setArguments(QStringList{QStringLiteral("--disable"), QStringLiteral("--fail-early")}
-                       + curlArgs(QString::fromLatin1(spec->checksumUrl), checksum, QStringLiteral("65536"))
+                       + curlArgs(QString::fromLatin1(spec->checksumUrl), checksum, true)
                        + QStringList{QStringLiteral("--next")}
-                       + curlArgs(QString::fromLatin1(spec->url), download, QStringLiteral("268435456")));
+                       + curlArgs(QString::fromLatin1(spec->url), download, false));
     m_progress.insert(id, -1.);
     m_progressText.remove(id);
     /* curl's meter: "% Total % Received ...", rows rewritten after \r */
-    connect(curl, &QProcess::readyReadStandardError, this, [this, id, curl] {
+    connect(curl, &QProcess::readyReadStandardError, this, [this, id, curl, job] {
+        if (job->cancelled.load(std::memory_order_relaxed))
+            return;
         const QString text = QString::fromUtf8(curl->readAllStandardError());
         curl->setProperty("log", QVariant(QString(curl->property("log").toString() + text).right(8192)));
         const QStringList rows = text.split(QRegularExpression(QStringLiteral("[\\r\\n]")), Qt::SkipEmptyParts);
@@ -456,36 +505,48 @@ void Components::install(const QString &id)
             break;
         }
     });
-    connect(curl, &QProcess::errorOccurred, this, [this, id, curl](QProcess::ProcessError e) {
+    connect(curl, &QProcess::errorOccurred, this, [this, id, curl, job](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart)
             return;
         curl->deleteLater();
 #ifdef _WIN32
-        finish(id, qtr("curl, which comes with Windows, could not be started."));
+        completeInstall(id, job, qtr("curl, which comes with Windows, could not be started."));
 #else
-        finish(id, qtr("curl could not be started; install the curl package."));
+        completeInstall(id, job, qtr("curl could not be started; install the curl package."));
 #endif
     });
-    connect(curl, &QProcess::finished, this, [this, id, spec, curl, download, checksum, stage, lock](int code, QProcess::ExitStatus status) {
+    connect(curl, &QProcess::finished, this, [this, id, spec, curl, download, checksum, job, watch](int code, QProcess::ExitStatus status) {
         /* the message, not the meter */
         QString error;
         for (const QString &line : QString(curl->property("log").toString() + QString::fromUtf8(curl->readAllStandardError()))
                                        .split(QRegularExpression(QStringLiteral("[\\r\\n]")), Qt::SkipEmptyParts))
             if (line.startsWith(QLatin1String("curl:")))
                 error = line.mid(5).trimmed();
+        job->process.clear();
         curl->deleteLater();
+        if (job->cancelled.load(std::memory_order_relaxed))
+        {
+            completeInstall(id, job);
+            return;
+        }
         if (status != QProcess::NormalExit || code != 0 || QFileInfo(download).size() <= 0)
         {
             QFile::remove(download);
-            finish(id, error.isEmpty() ? qtr("The download failed.") : error);
+            completeInstall(id, job, error.isEmpty() ? qtr("The download failed.") : error);
             return;
         }
-        offThread(this, [download, checksum, spec, stage, lock] {
-            return matchesComponentChecksum(download, checksum, QByteArray(spec->asset), spec->bareHash);
-        }, [this, id, spec, download, stage, lock](bool verified) {
+        offThread(this, [download, checksum, spec, job] {
+            return matchesComponentChecksum(download, checksum, QByteArray(spec->asset),
+                                            spec->bareHash, &job->cancelled);
+        }, [this, id, spec, download, job, watch](bool verified) {
+            if (job->cancelled.load(std::memory_order_relaxed))
+            {
+                completeInstall(id, job);
+                return;
+            }
             if (!verified)
             {
-                finish(id, qtr("The downloaded component did not match its SHA-256 checksum."));
+                completeInstall(id, job, qtr("The downloaded component did not match its SHA-256 checksum."));
                 return;
             }
             if (!spec->zip)
@@ -497,31 +558,35 @@ void Components::install(const QString &id)
                 const bool placed = replaceFiles({ { download, target } });
                 if (!placed)
                     QFile::remove(download);
-                finish(id, placed ? QString() : qtr("The file could not be put in place."));
+                completeInstall(id, job, placed ? QString() : qtr("The file could not be put in place."));
                 return;
             }
             /* a zip: unpacked aside, its programs taken from bin/ */
-            const QString unpacked = stage->filePath(QStringLiteral("unpacked"));
+            const QString unpacked = job->stage->filePath(QStringLiteral("unpacked"));
             QDir().mkpath(unpacked);
             auto tar = new QProcess(this);
+            watch(tar);
             tar->setProgram(systemTool("tar"));
             tar->setArguments({ QStringLiteral("-xf"), download, QStringLiteral("-C"), unpacked });
-            connect(tar, &QProcess::errorOccurred, this, [this, id, tar, download, unpacked, stage, lock](QProcess::ProcessError e) {
+            connect(tar, &QProcess::errorOccurred, this, [this, id, tar, job](QProcess::ProcessError e) {
                 /* no finished() after this one */
                 if (e != QProcess::FailedToStart)
                     return;
                 tar->deleteLater();
-                QFile::remove(download);
-                QDir(unpacked).removeRecursively();
     #ifdef _WIN32
-                finish(id, qtr("tar, which comes with Windows, could not be started."));
+                completeInstall(id, job, qtr("tar, which comes with Windows, could not be started."));
     #else
-                finish(id, qtr("tar could not be started; install the tar and xz packages."));
+                completeInstall(id, job, qtr("tar could not be started; install the tar and xz packages."));
     #endif
             });
-            connect(tar, &QProcess::finished, this, [this, id, spec, tar, download, unpacked, stage, lock](int code, QProcess::ExitStatus status) {
+            connect(tar, &QProcess::finished, this, [this, id, spec, tar, unpacked, job](int code, QProcess::ExitStatus status) {
+                job->process.clear();
                 tar->deleteLater();
-                QFile::remove(download);
+                if (job->cancelled.load(std::memory_order_relaxed))
+                {
+                    completeInstall(id, job);
+                    return;
+                }
                 QString error;
                 if (code != 0 || status != QProcess::NormalExit)
                     error = qtr("The archive could not be unpacked.");
@@ -541,13 +606,31 @@ void Components::install(const QString &id)
                 /* all the programs or none: they are one release */
                 if (error.isEmpty() && !replaceFiles(fromTo))
                     error = qtr("The file could not be put in place.");
-                QDir(unpacked).removeRecursively();
-                finish(id, error);
+                completeInstall(id, job, error);
             });
             tar->start();
         });
     });
     curl->start();
+    emit changed(id);
+}
+
+void Components::cancelInstall(const QString &id)
+{
+    if (const auto job = m_installs.value(id))
+    {
+        job->stop();
+        emit changed(id);
+    }
+}
+
+void Components::completeInstall(const QString &id, const std::shared_ptr<InstallJob> &job,
+                                 const QString &error)
+{
+    job->stage.reset();
+    job->lock.unlock();
+    m_installs.remove(id);
+    finish(id, job->cancelled.load(std::memory_order_relaxed) ? QString() : error);
 }
 
 void Components::finish(const QString &id, const QString &error)
@@ -585,7 +668,11 @@ void Components::offer(const QString &id, const QString &why)
     box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
     box.setDefaultButton(QMessageBox::Yes);
     if (box.exec() == QMessageBox::Yes)
+    {
         install(id);
+        if (busy(id))
+            showDialog(); // make progress and Cancel reachable from a feature
+    }
 }
 
 bool Components::ownCopy(const QString &id) const
@@ -742,9 +829,11 @@ void Components::showDialog()
 
         auto refresh = [this, id, state, bar, action, removeButton, helperNotice] {
             const bool downloading = busy(id);
+            const auto job = m_installs.value(id);
+            const bool cancelling = job && job->cancelled.load(std::memory_order_relaxed);
             bar->setVisible(downloading);
             removeButton->setVisible(!downloading && ownCopy(id));
-            action->setEnabled(!downloading);
+            action->setEnabled(!downloading || (job && !cancelling));
             if (downloading)
             {
                 const double p = progress(id);
@@ -752,8 +841,9 @@ void Components::showDialog()
                 if (p >= 0)
                     bar->setValue(int(p * 1000));
                 const QString text = progressText(id);
-                state->setText(text.isEmpty() ? qtr("Downloading…") : qtr("Downloading… %1").arg(text));
-                action->setText(qtr("Downloading"));
+                state->setText(cancelling ? qtr("Cancelling download…")
+                                         : text.isEmpty() ? qtr("Downloading…") : qtr("Downloading… %1").arg(text));
+                action->setText(job ? qtr("Cancel") : qtr("Downloading"));
                 return;
             }
             if (installed(id))
@@ -774,7 +864,12 @@ void Components::showDialog()
             }
         };
         refresh();
-        connect(action, &QPushButton::clicked, this, [this, id] { install(id); });
+        connect(action, &QPushButton::clicked, this, [this, id] {
+            if (busy(id))
+                cancelInstall(id);
+            else
+                install(id);
+        });
         connect(removeButton, &QPushButton::clicked, this, [this, id] { remove(id); });
         connect(this, &Components::changed, card, [id, refresh](const QString &changedId) {
             if (changedId == id)

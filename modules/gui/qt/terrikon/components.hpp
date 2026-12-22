@@ -28,6 +28,8 @@
 #include <QSet>
 #include <QString>
 
+#include <memory>
+
 class QDialog;
 
 namespace terrikon {
@@ -60,6 +62,7 @@ public:
     static void setAutoUpdate(bool on);
     /* Downloads (or replaces) a component */
     Q_INVOKABLE void install(const QString &id);
+    void cancelInstall(const QString &id);
     /* Asks the user whether to download a missing component a feature
      * needs, then does; "why" says for what */
     Q_INVOKABLE void offer(const QString &id, const QString &why);
@@ -74,12 +77,16 @@ signals:
     void failed(const QString &id, const QString &error);
 
 private:
+    struct InstallJob;
+    void completeInstall(const QString &id, const std::shared_ptr<InstallJob> &job,
+                         const QString &error = {});
     void updateYtdlpInBackground();
     void finish(const QString &id, const QString &error);
     QString toolsDir() const;
 
     qt_intf_t *m_intf;
     QHash<QString, bool> m_busy;
+    QHash<QString, std::shared_ptr<InstallJob>> m_installs;
     QHash<QString, double> m_progress;
     QHash<QString, QString> m_progressText;
     mutable QHash<QString, QString> m_versions;

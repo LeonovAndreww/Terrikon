@@ -44166,6 +44166,10 @@ msgid "Downloading…"
 msgstr "Скачивается…"
 
 #: modules/gui/qt/terrikon/components.cpp
+msgid "Cancelling download…"
+msgstr "Отмена загрузки…"
+
+#: modules/gui/qt/terrikon/components.cpp
 msgid "Not installed"
 msgstr "Не установлен"
 

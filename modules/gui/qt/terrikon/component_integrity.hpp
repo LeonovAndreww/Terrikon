@@ -24,6 +24,8 @@
 #include <QFile>
 #include <QRegularExpression>
 
+#include <atomic>
+
 namespace terrikon {
 
 inline QByteArray componentChecksum(const QByteArray &sums, const QByteArray &asset, bool bare)
@@ -57,7 +59,8 @@ inline QByteArray componentChecksum(const QByteArray &sums, const QByteArray &as
 }
 
 inline bool matchesComponentChecksum(const QString &download, const QString &checksum,
-                                     const QByteArray &asset, bool bare)
+                                     const QByteArray &asset, bool bare,
+                                     const std::atomic_bool *cancelled = nullptr)
 {
     QFile sums(checksum), package(download);
     if (!sums.open(QIODevice::ReadOnly) || sums.size() > 65536)
@@ -67,7 +70,18 @@ inline bool matchesComponentChecksum(const QString &download, const QString &che
             || package.size() <= 0 || package.size() > 256 * 1024 * 1024)
         return false;
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    return hash.addData(&package) && hash.result().toHex() == expected;
+    qint64 left = package.size();
+    while (left > 0)
+    {
+        if (cancelled && cancelled->load(std::memory_order_relaxed))
+            return false;
+        const auto block = package.read(qMin(left, qint64(128 * 1024)));
+        if (block.isEmpty())
+            return false;
+        hash.addData(block);
+        left -= block.size();
+    }
+    return package.atEnd() && hash.result().toHex() == expected;
 }
 
 }
