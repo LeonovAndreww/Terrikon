@@ -343,43 +343,60 @@ FocusScope {
             function onInputChanged() { visPanel.close() }
         }
 
-        component Chip: Rectangle {
+        component Chip: PlayerActionButton {
             id: chip
             property string label
             property bool on: false
+            property bool exclusiveChoice: true
             property color swatch: "transparent"
             signal picked()
 
+            text: label
+            Accessible.role: exclusiveChoice ? Accessible.RadioButton : Accessible.CheckBox
+            Accessible.checkable: true
+            Accessible.checked: on
+            onClicked: picked()
+
             implicitWidth: chipRow.implicitWidth + VLCStyle.margin_small * 2
             implicitHeight: VLCStyle.dp(30, VLCStyle.scale)
-            radius: height / 2
+            hoverEnabled: true
             readonly property var tokens: VLCStyle.playerSurfaces
-            property color passiveFill: chipHover.hovered ? tokens.optionHoverFill : tokens.optionFill
-            Behavior on passiveFill { ColorAnimation { duration: chip.tokens.controlTransition } }
-            color: on ? tokens.optionSelectedFill : passiveFill
 
-            Row {
-                id: chipRow
-                anchors.centerIn: parent
-                spacing: VLCStyle.margin_xxsmall
-                Rectangle {
-                    visible: chip.swatch.a > 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: VLCStyle.dp(12, VLCStyle.scale)
-                    height: width
-                    radius: width / 2
-                    color: chip.swatch
-                    border.color: chip.tokens.swatchOutline
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: chip.label
-                    color: chip.on ? chip.tokens.optionSelectedText : chip.tokens.overlayText
-                    font.pixelSize: VLCStyle.fontSize_normal
+            background: Rectangle {
+                radius: height / 2
+                color: chip.on ? chip.tokens.optionSelectedFill
+                               : chip.hovered || chip.down ? chip.tokens.optionHoverFill : chip.tokens.optionFill
+                border.width: chip.visualFocus ? Math.max(1, chip.tokens.outlineWidth) : 0
+                border.color: chip.on ? chip.tokens.optionSelectedText : chip.tokens.overlayText
+                Behavior on color { ColorAnimation { duration: chip.tokens.controlTransition } }
+            }
+
+            contentItem: Item {
+                Accessible.ignored: true
+
+                Row {
+                    id: chipRow
+                    anchors.centerIn: parent
+                    spacing: VLCStyle.margin_xxsmall
+                    Rectangle {
+                        visible: chip.swatch.a > 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: VLCStyle.dp(12, VLCStyle.scale)
+                        height: width
+                        radius: width / 2
+                        color: chip.swatch
+                        border.color: chip.tokens.swatchOutline
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: chip.label
+                        color: chip.on ? chip.tokens.optionSelectedText : chip.tokens.overlayText
+                        font.pixelSize: VLCStyle.fontSize_normal
+                    }
                 }
             }
-            HoverHandler { id: chipHover; cursorShape: VLCStyle.pointerCursor }
-            TapHandler { onTapped: chip.picked() }
+
+            HoverHandler { cursorShape: VLCStyle.pointerCursor }
         }
 
         component Section: Text {
@@ -454,6 +471,7 @@ FocusScope {
             }
 
             Chip {
+                exclusiveChoice: false
                 label: qsTr("Always reduce music effects")
                 on: Visualizer.economyMode
                 onPicked: Visualizer.economyMode = !Visualizer.economyMode
@@ -462,6 +480,7 @@ FocusScope {
             // Only where the graphics card is not used: the full blur is off there
             Chip {
                 visible: rootPlayer._softwareRenderer
+                exclusiveChoice: false
                 label: qsTr("Simplified cover blur")
                 on: Visualizer.softBlur === Visualizer.SoftBlurCheap
                 onPicked: Visualizer.softBlur = (Visualizer.softBlur === Visualizer.SoftBlurCheap
@@ -477,17 +496,20 @@ FocusScope {
                 // each style draws besides its main shape (the mirror: none)
                 Chip {
                     visible: Visualizer.style !== 5
+                    exclusiveChoice: false
                     label: qsTr("Extra elements")
                     on: Visualizer.echoes
                     onPicked: Visualizer.echoes = !Visualizer.echoes
                 }
                 Chip {
                     visible: Visualizer.style === 1
+                    exclusiveChoice: false
                     label: qsTr("Round cover")
                     on: Visualizer.roundCover
                     onPicked: Visualizer.roundCover = !Visualizer.roundCover
                 }
                 Chip {
+                    exclusiveChoice: false
                     label: qsTr("Mini window over the others")
                     on: Visualizer.miniWindow
                     onPicked: Visualizer.miniWindow = !Visualizer.miniWindow
@@ -2530,7 +2552,7 @@ FocusScope {
     // At the end of a video that stays on its last frame (autoplay off), a
     // card names the next video in the queue; a click plays it. Nothing is
     // started by itself.
-    Rectangle {
+    PlayerActionButton {
         id: nextCard
 
         readonly property bool atEnd: Player.hasVideoOutput && Player.pausedAtEof
@@ -2546,13 +2568,19 @@ FocusScope {
 
         width: Math.min(VLCStyle.dp(360, VLCStyle.scale), rootPlayer.width - VLCStyle.margin_large * 2)
         height: nextColumn.implicitHeight + VLCStyle.margin_normal * 2
-        radius: VLCStyle.dp(8, VLCStyle.scale)
-        color: VLCStyle.playerSurfaces.noticeFill
+        text: qsTr("Up next") + ": " + nextTitle
+        onClicked: MainPlaylistController.next()
 
-        Column {
+        background: Rectangle {
+            radius: VLCStyle.dp(8, VLCStyle.scale)
+            color: VLCStyle.playerSurfaces.noticeFill
+            border.width: nextCard.visualFocus ? Math.max(1, VLCStyle.playerSurfaces.outlineWidth) : 0
+            border.color: VLCStyle.playerSurfaces.overlayText
+        }
+
+        contentItem: Column {
             id: nextColumn
-            anchors.fill: parent
-            anchors.margins: VLCStyle.margin_normal
+            Accessible.ignored: true
             spacing: VLCStyle.margin_xxxsmall
             Text {
                 text: qsTr("Up next")
@@ -2568,11 +2596,8 @@ FocusScope {
                 elide: Text.ElideRight
             }
         }
-        MouseArea {
-            anchors.fill: parent
-            cursorShape: VLCStyle.pointerCursor
-            onClicked: MainPlaylistController.next()
-        }
+        padding: VLCStyle.margin_normal
+        HoverHandler { cursorShape: VLCStyle.pointerCursor }
     }
 
     // Counters of the input (key Alt+I): rates, decoded and lost frames. Hidden

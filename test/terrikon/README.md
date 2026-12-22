@@ -105,3 +105,12 @@ and Details, and a late rule while Preferences is open. It also checks
 focus, stale callbacks, and hide/restore. The native layout uses a stand-in
 for the video HWND; verify it separately on Windows 7 without composition.
 Pass a PNG filename to save the rendered notice.
+
+## Player controls accessibility
+
+Run `python3 test/terrikon/check_player_accessibility.py` with PySide6.
+The Qt Quick Software fixture uses the real visualization chip, PiP overlay
+and mini visualizer controls with synthetic player state. It checks Tab and
+Backtab, visible focus, keyboard and pointer activation, accessible names,
+roles and checked state. Check the actual screen reader and video window
+separately on Windows.

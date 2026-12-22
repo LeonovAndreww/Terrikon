@@ -221,6 +221,10 @@ FocusScope {
         property bool current: false
 
         font.bold: current
+        focusPolicy: Qt.StrongFocus
+        Accessible.role: Accessible.RadioButton
+        Accessible.checkable: true
+        Accessible.checked: current
 
         Rectangle {
             visible: choice.current
@@ -307,6 +311,7 @@ FocusScope {
                 }
 
                 Widgets.SliderExt {
+                    Accessible.name: qsTr("Volume: %1").arg(modelData.title)
                     Layout.fillWidth: true
                     from: 0
                     to: 2
@@ -339,6 +344,7 @@ FocusScope {
             }
 
             Widgets.SliderExt {
+                Accessible.name: qsTr("Boost")
                 Layout.fillWidth: true
                 from: 1
                 to: 2
@@ -496,6 +502,7 @@ FocusScope {
             // Always shown, so "Fit in" reads as "fit in N MB"; changing
             // the number picks this choice
             Widgets.SpinBoxExt {
+                Accessible.name: qsTr("Target size (MB)")
                 from: 1
                 to: root._originalMB
                 value: root.targetMB

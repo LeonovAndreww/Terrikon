@@ -18,6 +18,7 @@
 
 import QtQuick
 import QtQuick.Window
+import QtQuick.Templates as T
 
 import VLC.MainInterface
 import VLC.Widgets as Widgets
@@ -45,6 +46,13 @@ Window {
     // The visualization chosen in the player, none included
     readonly property int chosenStyle: Visualizer.style
     readonly property bool hovered: hover.hovered
+    readonly property bool controlsShown: hovered || _keyboardControls
+    property bool _keyboardControls: false
+
+    onActiveChanged: {
+        if (!active)
+            _keyboardControls = false
+    }
     readonly property bool playing: Player.playingState === Player.PLAYING_STATE_PLAYING
     readonly property url coverSource: (Player.artwork && Player.artwork.toString())
                                        ? VLCAccessImage.uri(Player.artwork) : VLCStyle.noArtAlbumCover
@@ -149,6 +157,19 @@ Window {
     Item {
         id: content
         anchors.fill: parent
+        focus: true
+
+        Keys.priority: Keys.AfterItem
+        Keys.onPressed: (event) => {
+            if (root._keyboardControls || (event.key !== Qt.Key_Tab && event.key !== Qt.Key_Backtab)
+                    || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
+                return
+            root._keyboardControls = true
+            const reverse = event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier)
+            const first = reverse ? backButton.nextItemInFocusChain(false) : backButton
+            first.forceActiveFocus(reverse ? Qt.BacktabFocusReason : Qt.TabFocusReason)
+            event.accepted = true
+        }
 
         HoverHandler { id: hover }
 
@@ -274,10 +295,11 @@ Window {
             anchors.top: parent.top
             anchors.margins: 6
             spacing: 4
-            visible: root.hovered
+            visible: root.controlsShown
             z: 1
 
             RoundButton {
+                id: backButton
                 size: 22
                 image: SVGColorImage.colorize("qrc:///icons/compact_player_exit.svg").color1("white").uri()
                 tip: qsTr("Back to the player")
@@ -285,7 +307,7 @@ Window {
             }
             RoundButton {
                 size: 22
-                icon: VLCIcons.close
+                iconGlyph: VLCIcons.close
                 tip: qsTr("Close")
                 onClicked: root._close()
             }
@@ -294,48 +316,52 @@ Window {
 
     // --- pieces shared by the shapes
 
-    component RoundButton: Item {
+    component RoundButton: PlayerActionButton {
         id: button
 
-        property string icon
-        property url image
-        property string tip
+        property string iconGlyph: ""
+        property url image: ""
+        property string tip: ""
         property real size: 32
-        signal clicked()
 
+        text: tip
         width: size
         height: size
+        hoverEnabled: true
 
-        Rectangle {
-            anchors.fill: parent
+        background: Rectangle {
             radius: width / 2
-            color: buttonHover.hovered ? root.surfaceTokens.mediaControlHoverFill : root.surfaceTokens.mediaControlFill
+            color: button.hovered || button.visualFocus || button.down ? root.surfaceTokens.mediaControlHoverFill
+                                                                       : root.surfaceTokens.mediaControlFill
+            border.width: button.visualFocus ? Math.max(1, root.surfaceTokens.outlineWidth) : 0
+            border.color: root.surfaceTokens.overlayText
             Behavior on color { ColorAnimation { duration: root.surfaceTokens.controlTransition } }
         }
 
-        Widgets.IconLabel {
-            anchors.centerIn: parent
-            visible: button.icon !== ""
-            text: button.icon
-            font.pixelSize: button.size * 0.62
-            color: root.surfaceTokens.overlayText
-        }
+        contentItem: Item {
+            Widgets.IconLabel {
+                anchors.centerIn: parent
+                visible: button.iconGlyph !== ""
+                text: button.iconGlyph
+                font.pixelSize: button.size * 0.62
+                color: root.surfaceTokens.overlayText
+            }
 
-        Image {
-            anchors.centerIn: parent
-            visible: button.image.toString() !== ""
-            source: button.image
-            sourceSize: Qt.size(button.size * 0.55, button.size * 0.55)
+            Image {
+                anchors.centerIn: parent
+                visible: button.image.toString() !== ""
+                source: button.image
+                sourceSize: Qt.size(button.size * 0.55, button.size * 0.55)
+            }
         }
 
         Widgets.ToolTipExt {
-            visible: buttonHover.hovered && button.tip !== ""
+            visible: button.hovered && button.tip !== ""
             text: button.tip
             colorContext.palette: VLCStyle.palette
         }
 
-        HoverHandler { id: buttonHover; cursorShape: VLCStyle.pointerCursor }
-        TapHandler { onTapped: button.clicked() }
+        HoverHandler { cursorShape: VLCStyle.pointerCursor }
     }
 
     component Controls: Row {
@@ -345,48 +371,62 @@ Window {
         RoundButton {
             size: parent.size * 0.85
             anchors.verticalCenter: parent.verticalCenter
-            icon: VLCIcons.previous
+            iconGlyph: VLCIcons.previous
+            tip: qsTr("Previous")
             onClicked: MainPlaylistController.prev()
         }
         RoundButton {
             size: parent.size
             anchors.verticalCenter: parent.verticalCenter
-            icon: root.playing ? VLCIcons.pause_filled : VLCIcons.play_filled
+            iconGlyph: root.playing ? VLCIcons.pause_filled : VLCIcons.play_filled
+            tip: root.playing ? qsTr("Pause") : qsTr("Play")
             onClicked: MainPlaylistController.togglePlayPause()
         }
         RoundButton {
             size: parent.size * 0.85
             anchors.verticalCenter: parent.verticalCenter
-            icon: VLCIcons.next
+            iconGlyph: VLCIcons.next
+            tip: qsTr("Next")
             onClicked: MainPlaylistController.next()
         }
     }
 
-    // A thin line of the time played; a click moves there
-    component Progress: Item {
+    // Preserve the thin time track, with keyboard and accessibility input.
+    component Progress: T.Slider {
+        id: progress
+
         height: 10
+        padding: 0
+        focusPolicy: Qt.StrongFocus
+        from: 0
+        to: 1
+        stepSize: 0.01
+        value: Player.position
+        enabled: Player.seekable
+        onMoved: Player.position = value
+        Accessible.name: qsTr("Playback position")
 
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 3
+        background: Rectangle {
+            x: 0
+            y: progress.height - height
+            width: progress.width
+            height: progress.visualFocus ? 5 : 3
             color: root.surfaceTokens.mediaProgressTrack
-
             Rectangle {
-                width: parent.width * Math.max(0, Math.min(1, Player.position))
+                width: parent.width * progress.position
                 height: parent.height
                 color: root.accent
             }
+
+            Rectangle {
+                anchors.fill: parent
+                visible: progress.visualFocus
+                color: "transparent"
+                border.color: root.surfaceTokens.overlayText
+            }
         }
 
-        TapHandler {
-            onTapped: (eventPoint) => { Player.position = eventPoint.position.x / parent.width }
-        }
-
-        HoverHandler {
-            cursorShape: VLCStyle.pointerCursor
-        }
+        HoverHandler { enabled: progress.enabled; cursorShape: VLCStyle.pointerCursor }
     }
 
     component Titles: Column {
@@ -492,12 +532,14 @@ Window {
                 byHeight: Visualizer.colorByHeight
             }
 
-            // On hover: the title, the buttons, the time
+            // On hover or keyboard navigation: title, buttons and time
             Rectangle {
                 anchors.fill: parent
                 radius: root.surfaceTokens.panelRadius
                 color: root.surfaceTokens.artworkTextScrim
-                opacity: root.hovered ? 1 : 0
+                opacity: root.controlsShown ? 1 : 0
+                visible: root.controlsShown || opacity > 0
+                enabled: root.controlsShown
                 Behavior on opacity { NumberAnimation { duration: root.surfaceTokens.controlTransition } }
 
                 Titles {
@@ -565,7 +607,7 @@ Window {
                 source: root.coverSource
             }
 
-            // On hover: the buttons and the time, on the cover
+            // On hover or keyboard navigation: buttons and time on the cover
             Rectangle {
                 anchors.centerIn: roundCover
                 width: roundCover.width
@@ -573,8 +615,9 @@ Window {
                 radius: width / 2
                 color: root.surfaceTokens.artworkScrim
                 scale: roundCover.scale   // beating with the cover
-                opacity: root.hovered ? 1 : 0
-                visible: opacity > 0
+                opacity: root.controlsShown ? 1 : 0
+                visible: root.controlsShown || opacity > 0
+                enabled: root.controlsShown
                 Behavior on opacity { NumberAnimation { duration: root.surfaceTokens.controlTransition } }
 
                 Controls {

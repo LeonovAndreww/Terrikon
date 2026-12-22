@@ -45152,3 +45152,12 @@ msgstr "Выходить из плеера по Escape"
 #: src/libvlc-module.c
 msgid "Stop volume steps at 100%"
 msgstr "Ограничивать пошаговое повышение громкости до 100%"
+
+#: modules/gui/qt/player/qml/ClipPanel.qml
+#, qt-format
+msgid "Volume: %1"
+msgstr "Громкость: %1"
+
+#: modules/gui/qt/player/qml/ClipPanel.qml
+msgid "Target size (MB)"
+msgstr "Целевой размер (МБ)"

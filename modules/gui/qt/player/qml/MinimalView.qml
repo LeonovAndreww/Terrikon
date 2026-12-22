@@ -169,6 +169,7 @@ FocusScope {
 
     // Picture in picture: browser-like controls over the video
     PipOverlay {
+        id: pipOverlay
         anchors.fill: parent
         visible: CompactPlayer.active
         z: 10
@@ -177,6 +178,12 @@ FocusScope {
     Keys.onPressed: (event) => {
         if (event.accepted)
             return
+        if (pipOverlay.visible && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
+                && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+            const reverse = event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier)
+            event.accepted = pipOverlay.beginKeyboardNavigation(reverse)
+            return
+        }
         MainCtx.sendHotkey(event.key, event.modifiers, event.nativeScanCode);
     }
 }

@@ -17,6 +17,7 @@
  *****************************************************************************/
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Window
 import QtQuick.Templates as T
 
 import VLC.MainInterface
@@ -36,7 +37,28 @@ Item {
     id: root
 
     readonly property var surfaceTokens: VLCStyle.playerSurfaces
-    readonly property bool shown: hover.hovered || seek.pressed
+    readonly property bool shown: hover.hovered || seek.pressed || _keyboardControls
+    readonly property bool _windowActive: Window.active
+    property bool _keyboardControls: false
+
+    on_WindowActiveChanged: {
+        if (!_windowActive)
+            _keyboardControls = false
+    }
+
+    onVisibleChanged: {
+        if (!visible)
+            _keyboardControls = false
+    }
+
+    function beginKeyboardNavigation(reverse) {
+        if (_keyboardControls)
+            return false
+        _keyboardControls = true
+        const first = reverse ? backButton.nextItemInFocusChain(false) : backButton
+        first.forceActiveFocus(reverse ? Qt.BacktabFocusReason : Qt.TabFocusReason)
+        return true
+    }
 
     function _time(seconds) {
         seconds = Math.max(0, Math.floor(seconds))
@@ -73,18 +95,21 @@ Item {
         }
     }
 
-    TapHandler {
-        onTapped: MainPlaylistController.togglePlayPause()
+    // Behind the controls: their clicks must not also toggle the video.
+    MouseArea {
+        anchors.fill: parent
+        onClicked: MainPlaylistController.togglePlayPause()
     }
 
     // A white icon button on the dark overlay, with a round hover
-    component OverlayButton: T.Button {
+    component OverlayButton: PlayerActionButton {
         id: button
 
         property string glyph: ""
         property url image: ""
         property real size: VLCStyle.icon_normal
         property string tip: ""
+        Accessible.name: tip
 
         implicitWidth: size + VLCStyle.margin_small * 2
         implicitHeight: implicitWidth
@@ -127,7 +152,8 @@ Item {
         anchors.fill: parent
 
         opacity: root.shown ? 1 : 0
-        visible: opacity > 0
+        visible: root.shown || opacity > 0
+        enabled: root.shown
         Behavior on opacity { NumberAnimation { duration: root.surfaceTokens.controlTransition } }
 
         // Shading so white controls read on any picture
@@ -175,6 +201,7 @@ Item {
             }
 
             OverlayButton {
+                id: backButton
                 image: SVGColorImage.colorize("qrc:///icons/compact_player_exit.svg").color1(root.surfaceTokens.overlayText).uri()
                 size: VLCStyle.icon_small
                 tip: qsTr("Back to the player") + TerrikonActions.hint("pip-toggle")
@@ -208,6 +235,7 @@ Item {
                 glyph: (Player.playingState === Player.PLAYING_STATE_PLAYING) ? VLCIcons.pause_filled
                                                                                : VLCIcons.play_filled
                 size: VLCStyle.icon_large
+                Accessible.name: Player.playingState === Player.PLAYING_STATE_PLAYING ? qsTr("Pause") : qsTr("Play")
                 onClicked: MainPlaylistController.togglePlayPause()
             }
 
@@ -231,7 +259,9 @@ Item {
             Widgets.SliderExt {
                 id: seek
 
+                Accessible.name: qsTr("Playback position")
                 Layout.fillWidth: true
+                enabled: Player.seekable
                 from: 0
                 to: 1
                 value: Player.position
