@@ -296,6 +296,7 @@ struct vlc_player_t
 
     enum vlc_player_state global_state;
     bool started;
+    bool hold_after_fatal_read;
 
     /**
      * Playing a tiny stream (either empty, or with unreported errors) in a loop

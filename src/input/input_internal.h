@@ -532,6 +532,7 @@ typedef struct input_thread_private_t
     /* Terrikon: when the demuxer was last called, VLC_TICK_INVALID out of
      * it; read by the es_out stall watch */
     _Atomic vlc_tick_t demux_start;
+    atomic_bool fatal_access_read; /* primary access only */
     vlc_tick_t  i_jitter_max;
 
     /* Output */

@@ -27,6 +27,10 @@ int main(int argc, char **argv)
     close(replacement);
 
 #ifdef _WIN32
+    assert(file_read_AdvanceOffset(INT64_C(4294967419), 100) == INT64_C(4294967519));
+    assert(file_read_AdvanceOffset(INT64_MAX, 0) == INT64_MAX);
+    assert(file_read_AdvanceOffset(INT64_MAX, 1) == -1);
+    assert(file_read_AdvanceOffset(-1, 100) == -1);
     assert(file_error_CanRetry(ERROR_NOT_READY, false));
     assert(file_error_CanRetry(ERROR_DEV_NOT_EXIST, false));
     assert(file_error_CanRetry(ERROR_DEVICE_NOT_CONNECTED, false));
@@ -38,12 +42,15 @@ int main(int argc, char **argv)
     assert(!file_error_CanRetry(ERROR_SUCCESS, true));
     assert(!file_error_CanRetry(ERROR_OPERATION_ABORTED, true));
     assert(!file_error_CanRetry(ERROR_CRC, true));
-    assert(!file_error_CanRetry(ERROR_IO_DEVICE, true));
+    assert(file_error_CanRetry(ERROR_IO_DEVICE, false));
     assert(!file_error_CanRetry(ERROR_READ_FAULT, true));
     assert(!file_error_CanRetry(ERROR_ACCESS_DENIED, true));
     assert(!file_error_CanRetry(ERROR_SHARING_VIOLATION, true));
     assert(!file_error_CanRetry(ERROR_INVALID_HANDLE, true));
-    assert(!file_error_CanRetry(ERROR_FILE_NOT_FOUND, true));
+    assert(file_error_CanRetry(ERROR_FILE_NOT_FOUND, false));
+    assert(file_error_CanRetry(ERROR_NO_SUCH_DEVICE, false));
+    assert(file_error_CanRetry(ERROR_FILE_INVALID, false));
+    assert(file_error_CanRetry(ERROR_NO_MEDIA_IN_DRIVE, false));
     assert(!file_error_CanRetry(ERROR_PATH_NOT_FOUND, true));
     assert(!file_error_CanRetry(ERROR_INVALID_DRIVE, true));
     assert(!file_error_CanRetry(ERROR_BAD_NETPATH, true));

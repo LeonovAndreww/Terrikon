@@ -58,6 +58,23 @@ vlc_player_OpenNextMedia(vlc_player_t *player)
 {
     assert(player->input == NULL);
 
+    if (player->hold_after_fatal_read)
+    {
+        if (!player->started)
+            return VLC_EGENERIC;
+        /* Play was pressed while the failed input was still closing.
+         * Reopen the current item, not the automatically prepared next one. */
+        assert(player->media);
+        player->hold_after_fatal_read = false;
+        player->input = vlc_player_input_New(player, player->media);
+        if (player->input && player->input->ml.delay_restore)
+        {
+            vlc_player_SendEvent(player, on_playback_restore_queried);
+            player->input->ml.delay_restore = false;
+        }
+        return player->input ? VLC_SUCCESS : VLC_ENOMEM;
+    }
+
     /* Tracks string ids are only remembered for one media */
     free(player->video_string_ids);
     free(player->audio_string_ids);
@@ -1089,6 +1106,7 @@ vlc_player_SetCurrentMedia(vlc_player_t *player, input_item_t *media)
 
     vlc_player_CancelWaitError(player);
 
+    player->hold_after_fatal_read = false;
     vlc_player_InvalidateNextMedia(player);
 
     if (media)
@@ -1250,6 +1268,16 @@ vlc_player_Start(vlc_player_t *player)
 
     if (player->started)
         return VLC_SUCCESS;
+
+    if (player->hold_after_fatal_read)
+    {
+        if (!vlc_player_destructor_IsEmpty(player))
+        {
+            player->started = true;
+            return VLC_SUCCESS;
+        }
+        player->hold_after_fatal_read = false;
+    }
 
     if (!vlc_player_destructor_IsEmpty(player))
     {
@@ -2218,6 +2246,7 @@ vlc_player_New(vlc_object_t *parent, enum vlc_player_lock_type lock_type)
     player->input = NULL;
     player->global_state = VLC_PLAYER_STATE_STOPPED;
     player->started = false;
+    player->hold_after_fatal_read = false;
 
     player->last_eos = VLC_TICK_INVALID;
     player->eos_burst_count = 0;

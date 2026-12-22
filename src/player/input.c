@@ -313,6 +313,16 @@ vlc_player_input_HandleState(struct vlc_player_input *input,
                 reason = VLC_PLAYER_MEDIA_STOPPING_EOS;
             input->started = false;
 
+            /* Keep the failed file selected. Do not turn an exhausted
+             * read recovery into an automatic playlist advance. A manual
+             * selection has already detached this input and takes priority. */
+            if (input == player->input && reason == VLC_PLAYER_MEDIA_STOPPING_ERROR &&
+                atomic_load(&input_priv(input->thread)->fatal_access_read))
+            {
+                player->hold_after_fatal_read = true;
+                player->started = false;
+            }
+
             /* Note: no need to hold the media here, as it is already protected
                by the player lock. User can hold the input_item, if they want
                to use it beyond the callback scope. */

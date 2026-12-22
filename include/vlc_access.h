@@ -56,6 +56,16 @@
 VLC_API stream_t *vlc_access_NewMRL(vlc_object_t *obj, const char *mrl);
 
 /**
+ * Report a terminal read failure on an access opened for the primary input.
+ *
+ * Call before returning zero from a read callback when playback cannot
+ * continue. Unlike a normal end of the stream, the owning input must stop
+ * with an error. This is a no-op for independent and secondary accesses.
+ * Returns true when an active primary input accepted the report.
+ */
+VLC_API bool vlc_access_ReportFatalRead(stream_t *access);
+
+/**
  * \defgroup access_helper Access Helpers
  * @{
  */

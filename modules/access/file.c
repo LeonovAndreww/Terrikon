@@ -70,6 +70,9 @@ typedef struct
     bool can_recover;
 #ifdef _WIN32
     bool is_remote;
+    bool terminal_read_error;
+    bool is_named_playback_file;
+    int64_t read_offset; /* -1 if the current position is not known */
 #endif
 
     bool b_pace_control;
@@ -248,13 +251,18 @@ int FileOpen( vlc_object_t *p_this )
     p_access->pf_block = NULL;
     p_access->pf_control = FileControl;
     p_access->p_sys = p_sys;
+#ifdef _WIN32
+    p_sys->terminal_read_error = false;
+#endif
     p_sys->fd = fd;
     // Only reopen a named regular file used for playback, not an fd or a
     // media-library probe. Keep its identity before a drive can disappear.
-    p_sys->can_recover = S_ISREG(st.st_mode) && !p_access->b_preparsing
-        && p_access->psz_filepath != NULL && !strcasecmp(p_access->psz_name, "file")
-        && file_identity_Get(fd, &p_sys->identity);
+    const bool named_playback_file = S_ISREG(st.st_mode) && !p_access->b_preparsing
+        && p_access->psz_filepath != NULL && !strcasecmp(p_access->psz_name, "file");
+    p_sys->can_recover = named_playback_file && file_identity_Get(fd, &p_sys->identity);
 #ifdef _WIN32
+    p_sys->is_named_playback_file = named_playback_file;
+    p_sys->read_offset = named_playback_file ? 0 : -1;
     p_sys->is_remote = false;
 #endif
 
@@ -321,7 +329,7 @@ static ssize_t ReadOnce(const access_sys_t *sys, int fd, void *buffer,
 {
     *error = 0;
 #ifdef _WIN32
-    if (sys->can_recover)
+    if (sys->is_named_playback_file)
         return file_read_Windows(fd, buffer, count, error);
 #else
     VLC_UNUSED(sys);
@@ -337,10 +345,21 @@ static ssize_t ReadOnce(const access_sys_t *sys, int fd, void *buffer,
 static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
 {
     access_sys_t *p_sys = p_access->p_sys;
+#ifdef _WIN32
+    if (p_sys->terminal_read_error)
+        return 0;
+#endif
     int fd = p_sys->fd;
 
     /* where the read starts, to go on from there with the file opened again */
+#ifdef _WIN32
+    // A disconnected drive may make even a position query fail. We own
+    // this synchronous handle and every successful read and seek below.
+    const int64_t pos = p_sys->read_offset;
+    bool cancelled = false;
+#else
     const off_t pos = p_sys->can_recover ? lseek(fd, 0, SEEK_CUR) : -1;
+#endif
     file_read_error_t read_error;
     bool remote = false;
 #ifdef _WIN32
@@ -368,12 +387,17 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
         /* Allow a sleeping or temporarily disconnected drive to return.
          * Retry only transient errors and only while the same file returns.
          * The deadline limits retries, not time the OS spends in one call. */
-        if (pos != (off_t)-1 && file_error_CanRetry(read_error, remote))
+        if (p_sys->can_recover && pos != -1 && file_error_CanRetry(read_error, remote))
         {
             vlc_dialog_id *waiting = NULL;
             bool requested_dialog = false, interrupted = false;
             const vlc_tick_t begin = vlc_tick_now();
+#ifdef _WIN32
+            const vlc_tick_t deadline = begin + VLC_TICK_FROM_SEC(60);
+            unsigned attempt = 0;
+#else
             const vlc_tick_t deadline = begin + VLC_TICK_FROM_SEC(10);
+#endif
             while (!vlc_killed())
             {
                 const vlc_tick_t now = vlc_tick_now();
@@ -403,6 +427,8 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
                 int nfd = vlc_open(p_access->psz_filepath, O_RDONLY | O_NONBLOCK);
 #ifdef _WIN32
                 DWORD open_error = nfd < 0 ? GetLastError() : ERROR_SUCCESS;
+                msg_Dbg(p_access, "file recovery attempt %u: open Windows error %lu",
+                        ++attempt, (unsigned long)open_error);
 #endif
                 if (nfd == -1)
                 {
@@ -421,50 +447,105 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
 #endif
                     continue;
                 }
+                if (vlc_tick_now() >= deadline || vlc_killed() ||
+                    (waiting != NULL && vlc_dialog_is_cancelled(p_access, waiting)))
+                {
+                    vlc_close(nfd);
+                    break;
+                }
                 if (!file_identity_Matches(&p_sys->identity, nfd))
                 {
                     vlc_close(nfd);
                     msg_Warn(p_access, "The reopened file could not be identified as the same file");
                     break;
                 }
+#ifdef _WIN32
+                if (_lseeki64(nfd, pos, SEEK_SET) != pos)
+#else
                 if (lseek(nfd, pos, SEEK_SET) != pos)
+#endif
+                {
+                    vlc_close(nfd);
+                    break;
+                }
+                if (vlc_tick_now() >= deadline || vlc_killed() ||
+                    (waiting != NULL && vlc_dialog_is_cancelled(p_access, waiting)))
                 {
                     vlc_close(nfd);
                     break;
                 }
                 val = ReadOnce(p_sys, nfd, p_buffer, i_len, &read_error);
-                if (val <= 0)
+                const int read_errno = errno;
+#ifdef _WIN32
+                msg_Dbg(p_access, "file recovery attempt %u: read Windows error %lu",
+                        attempt, (unsigned long)read_error);
+#endif
+#ifdef _WIN32
+                const bool verified_eof = val == 0 && (uint64_t)pos == p_sys->identity.size;
+#else
+                const bool verified_eof = false;
+#endif
+                if (val < 0 || (val == 0 && !verified_eof))
                 {
                     const bool retry = val < 0 && file_error_CanRetry(read_error, remote);
-                    interrupted = val < 0 && errno == EINTR;
+                    interrupted = val < 0 && read_errno == EINTR;
                     vlc_close(nfd);
                     if (retry)
                         continue;
                     break;
                 }
-                if (vlc_killed() || (waiting != NULL && vlc_dialog_is_cancelled(p_access, waiting)))
+                if (vlc_tick_now() >= deadline || vlc_killed() ||
+                    (waiting != NULL && vlc_dialog_is_cancelled(p_access, waiting)))
                 {
                     vlc_close(nfd);
                     break;
                 }
-                msg_Info(p_access, "Reading resumed on the same file");
+                if (verified_eof)
+                    msg_Dbg(p_access, "Recovered file is at its verified end");
+                else
+                    msg_Info(p_access, "Reading resumed on the same file");
                 if (waiting != NULL)
                     vlc_dialog_release(p_access, waiting);
                 vlc_close(p_sys->fd);
                 p_sys->fd = nfd;
+#ifdef _WIN32
+                p_sys->read_offset = file_read_AdvanceOffset(pos, val);
+#endif
                 return val;
             }
             if (waiting != NULL)
+            {
+#ifdef _WIN32
+                cancelled = vlc_dialog_is_cancelled(p_access, waiting);
+#endif
                 vlc_dialog_release(p_access, waiting);
+            }
             if (interrupted || vlc_killed())
             {
                 errno = EINTR;
                 return -1;
             }
         }
+#ifdef _WIN32
+        if (p_sys->is_named_playback_file && !vlc_killed())
+        {
+            if (!p_sys->can_recover || pos == -1)
+                msg_Warn(p_access, "File recovery unavailable: unknown file identity or position");
+            msg_Err(p_access, "File reading could not continue");
+            // pf_read must still return zero for a fatal error. Returning
+            // -1 here would let callers retry forever as if not ready yet.
+            p_sys->terminal_read_error = true;
+            if (vlc_access_ReportFatalRead(p_access) && !cancelled)
+                vlc_dialog_display_error(p_access, _("Error"), "%s",
+                                         _("File reading failed"));
+        }
+#endif
         val = 0;
     }
-
+#ifdef _WIN32
+    if (p_sys->is_named_playback_file && val > 0)
+        p_sys->read_offset = file_read_AdvanceOffset(pos, val);
+#endif
     return val;
 }
 
@@ -475,8 +556,22 @@ static int FileSeek (stream_t *p_access, uint64_t i_pos)
 {
     access_sys_t *sys = p_access->p_sys;
 
+#ifdef _WIN32
+    if (sys->terminal_read_error)
+        return VLC_EGENERIC;
+#endif
+#ifdef _WIN32
+    if (i_pos > INT64_MAX)
+        return VLC_EGENERIC;
+    const int64_t offset = _lseeki64(sys->fd, i_pos, SEEK_SET);
+    if (offset == -1)
+        return VLC_EGENERIC;
+    if (sys->is_named_playback_file)
+        sys->read_offset = offset;
+#else
     if (lseek(sys->fd, i_pos, SEEK_SET) == (off_t)-1)
         return VLC_EGENERIC;
+#endif
     return VLC_SUCCESS;
 }
 
@@ -517,6 +612,10 @@ static int FileControl( stream_t *p_access, int i_query, va_list args )
         case STREAM_GET_SIZE:
         case STREAM_GET_MTIME:
         {
+#ifdef _WIN32
+            if (p_sys->terminal_read_error)
+                return VLC_EGENERIC;
+#endif
             struct stat st;
 
             if (fstat (p_sys->fd, &st) || !S_ISREG(st.st_mode))

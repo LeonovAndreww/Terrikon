@@ -39,6 +39,7 @@
 struct vlc_access_private
 {
     module_t *module;
+    input_thread_t *primary_input;
 };
 
 struct vlc_access_stream_private
@@ -86,7 +87,8 @@ static stream_t *accessNewAttachment(vlc_object_t *parent,
  * access_New:
  *****************************************************************************/
 static stream_t *access_New(vlc_object_t *parent, input_thread_t *input,
-                            es_out_t *out, bool preparsing, const char *mrl)
+                            es_out_t *out, bool preparsing, bool primary,
+                            const char *mrl)
 {
     struct vlc_access_private *priv;
     char *redirv[MAX_REDIR];
@@ -107,6 +109,7 @@ static stream_t *access_New(vlc_object_t *parent, input_thread_t *input,
     access->psz_filepath = NULL;
     access->b_preparsing = preparsing;
     priv = vlc_stream_Private(access);
+    priv->primary_input = primary && !preparsing ? input : NULL;
 
     if (unlikely(access->psz_url == NULL))
         goto error;
@@ -179,7 +182,27 @@ error:
 
 stream_t *vlc_access_NewMRL(vlc_object_t *parent, const char *mrl)
 {
-    return access_New(parent, NULL, NULL, false, mrl);
+    return access_New(parent, NULL, NULL, false, false, mrl);
+}
+
+bool vlc_access_ReportFatalRead(stream_t *access)
+{
+    struct vlc_access_private *access_priv = vlc_stream_Private(access);
+    if (access_priv->primary_input == NULL)
+        return false;
+
+    input_thread_private_t *priv = input_priv(access_priv->primary_input);
+    // A prefetch worker can report this while the input is asleep or paused.
+    // Only the input thread changes state and notifies the player.
+    vlc_mutex_lock(&priv->lock_control);
+    const bool active = !priv->is_stopped;
+    if (active)
+    {
+        atomic_store(&priv->fatal_access_read, true);
+        vlc_cond_signal(&priv->wait_control);
+    }
+    vlc_mutex_unlock(&priv->lock_control);
+    return active;
 }
 
 /*****************************************************************************
@@ -281,9 +304,10 @@ static void AStreamDestroy(stream_t *s)
 }
 
 stream_t *stream_AccessNew(vlc_object_t *parent, input_thread_t *input,
-                           es_out_t *out, bool preparsing, const char *url)
+                           es_out_t *out, bool preparsing, bool primary,
+                           const char *url)
 {
-    stream_t *access = access_New(parent, input, out, preparsing, url);
+    stream_t *access = access_New(parent, input, out, preparsing, primary, url);
     if (access == NULL)
         return NULL;
 

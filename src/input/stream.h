@@ -43,7 +43,7 @@ stream_t *vlc_stream_AttachmentNew(vlc_object_t *p_this,
 /**
  * This function creates a raw stream_t from an URL.
  */
-stream_t *stream_AccessNew(vlc_object_t *, input_thread_t *, es_out_t *, bool,
+stream_t *stream_AccessNew(vlc_object_t *, input_thread_t *, es_out_t *, bool, bool,
                            const char *);
 
 /**

@@ -76,6 +76,16 @@ static inline bool file_identity_Matches(const struct file_identity *expected, i
 #ifdef _WIN32
 typedef DWORD file_read_error_t;
 
+// A named synchronous file owns its position. Track successful transfers
+// even when a disconnected device no longer supports position queries.
+static inline int64_t file_read_AdvanceOffset(int64_t pos, size_t transferred)
+{
+    if (pos < 0 || transferred > (uint64_t)(INT64_MAX - pos))
+        return -1;
+    return pos + (int64_t)transferred;
+}
+
+
 // Only for our own named, regular binary file with a synchronous handle.
 // Unlike CRT errno, the native error distinguishes a disconnected drive
 // from a permanent media fault. The underlying file position is unchanged
@@ -108,6 +118,14 @@ static inline bool file_error_CanRetry(file_read_error_t error, bool remote)
 {
     switch (error)
     {
+        // The file was already opened and identified. A removable SATA
+        // volume can vanish underneath an open handle with any of these
+        // codes, including FILE_NOT_FOUND (observed on FAT32).
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_IO_DEVICE:
+        case ERROR_NO_SUCH_DEVICE:
+        case ERROR_FILE_INVALID:
+        case ERROR_NO_MEDIA_IN_DRIVE:
         case ERROR_NOT_READY:
         case ERROR_DEV_NOT_EXIST:
         case ERROR_DEVICE_NOT_CONNECTED:
@@ -123,15 +141,14 @@ static inline bool file_error_CanRetry(file_read_error_t error, bool remote)
 
 // These open failures are meaningful only after a confirmed transient
 // read from an identified, already-open file. A returning drive or share
-// may temporarily have no path; never classify such failures as transient
-// on ordinary opens or reads.
+// may temporarily have no path. PATH_NOT_FOUND and the network/path
+// errors below are not retryable reads or ordinary opens.
 static inline bool file_error_CanReopen(file_read_error_t error, bool remote)
 {
     if (file_error_CanRetry(error, remote))
         return true;
     switch (error)
     {
-        case ERROR_FILE_NOT_FOUND:
         case ERROR_PATH_NOT_FOUND:
         case ERROR_INVALID_DRIVE:
             return true;

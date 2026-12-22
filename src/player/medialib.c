@@ -218,7 +218,13 @@ vlc_player_UpdateMLStates(vlc_player_t *player, struct vlc_player_input* input)
     }
     assert(media->i_type != VLC_ML_MEDIA_TYPE_UNKNOWN);
 
-    if ( var_GetBool( input->thread, "save-recentplay" ) )
+    // A terminal file failure can happen before the first valid playback
+    // update. Do not replace a saved resume position with 0 or EOF then.
+    const bool fatal_read = atomic_load(&input_priv(input->thread)->fatal_access_read);
+    const bool partial_position = input->time != VLC_TICK_INVALID &&
+                                  input->position > 0.f && input->position < 1.f;
+    if (var_GetBool(input->thread, "save-recentplay") &&
+        (!fatal_read || partial_position))
         vlc_ml_media_update_progress( ml, media->i_id, input->position );
 
     /* If the value changed during the playback, update it in the medialibrary.
