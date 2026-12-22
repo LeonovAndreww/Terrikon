@@ -523,6 +523,7 @@ qt_plugin_sources = files(
     'terrikon/waveform_peaks.hpp',
     'terrikon/subtitle_style.hpp',
     'terrikon/terrikon_actions.cpp',
+    'terrikon/folder_queue_policy.hpp',
     'terrikon/terrikon_actions.hpp',
     'terrikon/waveform_view.cpp',
     'terrikon/thumbnail_index.hpp',

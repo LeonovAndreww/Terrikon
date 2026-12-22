@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#ifndef TERRIKON_FOLDER_QUEUE_POLICY_HPP
+#define TERRIKON_FOLDER_QUEUE_POLICY_HPP
+
+#include <vlc_playlist.h>
+
+namespace terrikon
+{
+
+// The caller holds the playlist lock, both before and after enumeration.
+inline bool canExpandFolderQueue(vlc_playlist_t *playlist, size_t added)
+{
+    return added == 1 && vlc_playlist_Count(playlist) == 1
+        && vlc_playlist_GetMediaStoppedAction(playlist) == VLC_PLAYLIST_MEDIA_STOPPED_CONTINUE;
+}
+
+inline bool isFolderQueueSeed(vlc_playlist_t *playlist, uint64_t id)
+{
+    return canExpandFolderQueue(playlist, 1)
+        && vlc_playlist_item_GetId(vlc_playlist_Get(playlist, 0)) == id;
+}
+
+}
+
+#endif

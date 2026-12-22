@@ -93,7 +93,7 @@ private:
     /* the file given on the command line is there before the interface */
     static void onItemsReset(vlc_playlist_t *, vlc_playlist_item_t *const items[],
                              size_t count, void *data);
-    void queueFolderOf(const QString &mrl);
+    void queueFolderOf(const QString &mrl, uint64_t id);
     struct vlc_playlist_listener_id *m_playlistListener = nullptr;
 
     qt_intf_t *m_intf;

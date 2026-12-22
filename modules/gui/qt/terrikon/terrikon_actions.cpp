@@ -31,6 +31,7 @@
 #include "media_folders.hpp"
 #include "explorer_order.hpp"
 #include "folder_tree.hpp"
+#include "folder_queue_policy.hpp"
 #include "media_tools.hpp"
 #include "maininterface/mainctx.hpp"
 
@@ -131,14 +132,15 @@ void TerrikonActions::onItemsAdded(vlc_playlist_t *playlist, size_t,
                                    vlc_playlist_item_t *const items[], size_t count,
                                    void *data)
 {
-    if (count != 1 || vlc_playlist_Count(playlist) != 1 || LibraryAppend::active())
+    if (!canExpandFolderQueue(playlist, count) || LibraryAppend::active())
         return;
     input_item_t *media = vlc_playlist_item_GetMedia(items[0]);
     if (!media || !media->psz_uri || strncmp(media->psz_uri, "file://", 7) != 0)
         return;
     const QString mrl = QString::fromUtf8(media->psz_uri);
+    const uint64_t id = vlc_playlist_item_GetId(items[0]);
     auto self = static_cast<TerrikonActions *>(data);
-    QMetaObject::invokeMethod(self, [self, mrl] { self->queueFolderOf(mrl); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(self, [self, mrl, id] { self->queueFolderOf(mrl, id); }, Qt::QueuedConnection);
 }
 
 void TerrikonActions::onItemsReset(vlc_playlist_t *playlist, vlc_playlist_item_t *const items[],
@@ -147,7 +149,7 @@ void TerrikonActions::onItemsReset(vlc_playlist_t *playlist, vlc_playlist_item_t
     onItemsAdded(playlist, 0, items, count, data);
 }
 
-void TerrikonActions::queueFolderOf(const QString &mrl)
+void TerrikonActions::queueFolderOf(const QString &mrl, uint64_t id)
 {
     struct Found { QStringList before, after; };
     /* the folder may be on a drive slow to answer: listed aside */
@@ -211,13 +213,13 @@ void TerrikonActions::queueFolderOf(const QString &mrl)
             (i < at ? found.before : found.after) << url;
         }
         return found;
-    }, [this, mrl](const Found &found) {
+    }, [this, mrl, id](const Found &found) {
         if (found.before.isEmpty() && found.after.isEmpty())
             return;
         vlc_playlist_t *playlist = vlc_intf_GetMainPlaylist(m_intf->intf);
         vlc_playlist_Lock(playlist);
         /* still that file alone: nothing else was asked meanwhile */
-        input_item_t *media = vlc_playlist_Count(playlist) == 1
+        input_item_t *media = isFolderQueueSeed(playlist, id)
             ? vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, 0)) : nullptr;
         if (media && media->psz_uri
             && terrikon::mediaPathIdentity(QUrl(QString::fromUtf8(media->psz_uri))) == terrikon::mediaPathIdentity(QUrl(mrl)))

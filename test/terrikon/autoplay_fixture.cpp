@@ -4,6 +4,7 @@
 #include <vlc_plugin.h>
 #include <new>
 #include "terrikon/autoplay_policy.hpp"
+#include "terrikon/folder_queue_policy.hpp"
 
 struct intf_sys_t
 {
@@ -41,6 +42,25 @@ static int Open(vlc_object_t *object)
         return cbs;
     }();
     vlc_playlist_Lock(list);
+    if (getenv("TERRIKON_TEST_FOLDER") && terrikon::canExpandFolderQueue(list, 1))
+    {
+        auto *seed = vlc_playlist_Get(list, 0);
+        const uint64_t id = vlc_playlist_item_GetId(seed);
+        assert(terrikon::isFolderQueueSeed(list, id));
+        if (getenv("TERRIKON_TEST_FOLDER_STOP_BEFORE_INSERT"))
+            vlc_playlist_SetMediaStoppedAction(list, VLC_PLAYLIST_MEDIA_STOPPED_STOP);
+        if (terrikon::isFolderQueueSeed(list, id))
+        {
+            auto *media = vlc_playlist_item_GetMedia(seed);
+            auto *sibling = input_item_Copy(media);
+            if (sibling)
+            {
+                vlc_playlist_AppendOne(list, sibling);
+                input_item_Release(sibling);
+            }
+            msg_Info(intf, "fixture: included neighbouring media");
+        }
+    }
     sys->listener = vlc_player_AddListener(vlc_playlist_GetPlayer(list), &callbacks, sys);
     terrikon::applyAutoplayPolicy(list, true, var_InheritBool(intf, "play-and-pause"));
     vlc_playlist_Unlock(list);

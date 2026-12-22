@@ -357,7 +357,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/settings_preview.cpp terrikon/settings_preview.hpp \
 	terrikon/waveform_peaks.hpp \
 	terrikon/window_theme.cpp terrikon/window_theme.hpp \
-	terrikon/terrikon_actions.cpp terrikon/terrikon_actions.hpp \
+	terrikon/terrikon_actions.cpp terrikon/terrikon_actions.hpp terrikon/folder_queue_policy.hpp \
 	terrikon/waveform_view.cpp terrikon/waveform_view.hpp \
 	terrikon/thumbnail_index.hpp \
 	player/delay_estimator.cpp \

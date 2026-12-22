@@ -55,4 +55,14 @@ for scenario in repeat loop; do
     check "$scenario" test "$(grep -c 'using demux module "wav"' "$scratch/$scenario.log")" -gt 1
     check "$scenario" test "$(grep -c 'fixture: paused' "$scratch/$scenario.log" || :)" -eq 0
 done
+TERRIKON_TEST_FOLDER=1 run folder-exit 0 --play-and-exit
+TERRIKON_TEST_FOLDER=1 run folder-stop 124 --play-and-stop
+TERRIKON_TEST_FOLDER=1 TERRIKON_TEST_FOLDER_STOP_BEFORE_INSERT=1 run folder-late-stop 124
+TERRIKON_TEST_FOLDER=1 run folder-continue 124
+for scenario in folder-exit folder-stop folder-late-stop; do
+    check "$scenario" test "$(grep -c 'using demux module "wav"' "$scratch/$scenario.log")" -eq 1
+    check "$scenario" test "$(grep -c 'fixture: included neighbouring media' "$scratch/$scenario.log" || :)" -eq 0
+done
+check folder-continue grep -q 'fixture: included neighbouring media' "$scratch/folder-continue.log"
+check folder-continue test "$(grep -c 'using demux module "wav"' "$scratch/folder-continue.log")" -eq 2
 printf 'exit, stop, menu action, hold, Repeat One and Loop: OK\n'
