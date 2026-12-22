@@ -484,6 +484,11 @@ static AssClip clipAss(const QString &input, const QString &output, double start
     return AssClip::Written;
 }
 
+static QString pictureSubtitlesOmittedNote()
+{
+    return qtr("Picture subtitles were left out of the clip.");
+}
+
 struct ClipSubtitles
 {
     QStringList inputs;   /* -i of each clipped track */
@@ -521,7 +526,7 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
             ++pictures;
     }
     if (pictures > 0)
-        result.note = qtr("Picture subtitles were left out of the clip.");
+        result.note = pictureSubtitlesOmittedNote();
     if (text.isEmpty())
         return result;
 
@@ -1302,6 +1307,7 @@ void ClipExporter::runSmartClip()
         m_smartPoll.stop();
         const bool cancelled = m_smart->cancelled;
         const bool unsupported = m_smart->unsupported;
+        const bool pictureSubtitlesOmitted = m_smart->pictureSubtitlesOmitted;
         m_smart.reset();
         if (cancelled)
             error = QStringLiteral("Cancelled.");
@@ -1313,6 +1319,8 @@ void ClipExporter::runSmartClip()
         if (error.isEmpty())
             error = QFileInfo(m_plan.part).size() > 0
                 ? publish() : QStringLiteral("The clip contains no data.");
+        if (error.isEmpty() && pictureSubtitlesOmitted)
+            m_note = pictureSubtitlesOmittedNote();
         finish(error.isEmpty(), error);
     });
 }

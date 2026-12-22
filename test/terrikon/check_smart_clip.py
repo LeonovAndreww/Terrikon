@@ -6,6 +6,7 @@ from fractions import Fraction
 import hashlib
 import json
 import re
+import struct
 import math
 import os
 import time
@@ -108,10 +109,10 @@ def packet_probe(path, stream):
 
 
 def verify_case(runner, workspace, source, name, start, end, *, copied_min=0,
-                lossless=False, first_copied=False, tracks=None):
+                lossless=False, first_copied=False, tracks=None, note=""):
     output, result = export(runner, workspace, source, name, start, end, tracks=tracks)
     assert result["ok"], (name, result)
-    assert not result["note"], (name, "unexpected fallback", result["note"])
+    assert result["note"] == note, (name, note, result["note"])
     ffmpeg("-threads", "1", "-i", str(output), "-map", "0:v", "-map", "0:a?",
            "-f", "null", "-")
 
@@ -205,6 +206,51 @@ def check_auxiliary(source, output, start, end):
         shift = min(range(-32, 33), key=error)
         assert abs(shift) <= 2 and math.sqrt(error(shift)) < 550, (output, pos, shift, error(shift))
     print(f"{output.name}: time-aligned audio and two clipped cues")
+
+
+def check_picture_subtitles(runner, workspace, video):
+    # A standards-shaped 2x2, one-colour PGS bitmap and a later clear.
+    def segment(ticks, kind, content):
+        return b"PG" + struct.pack(">IIBH", ticks, ticks, kind, len(content)) + content
+
+    def composition(number, state, objects):
+        return struct.pack(">HHBHBBBB", WIDTH, HEIGHT, 0x10, number, state, 0, 0, bool(objects)) + objects
+
+    bitmap = workspace / "sign.sup"
+    ticks = 90000
+    pixels = b"\x01\x01\x00\x00" * 2
+    bitmap.write_bytes(b"".join([
+        segment(ticks, 0x16, composition(0, 0x80, struct.pack(">HBBHH", 0, 0, 0, 3, 3))),
+        segment(ticks, 0x17, struct.pack(">BBHHHH", 1, 0, 0, 0, WIDTH, HEIGHT)),
+        segment(ticks, 0x14, bytes((0, 0, 1, 235, 128, 128, 255))),
+        segment(ticks, 0x15, b"\x00\x00\x00\xc0" + (len(pixels) + 4).to_bytes(3, "big")
+                + struct.pack(">HH", 2, 2) + pixels),
+        segment(ticks, 0x80, b""),
+        segment(ticks * 2, 0x16, composition(1, 0, b"")),
+        segment(ticks * 2, 0x80, b""),
+    ]))
+    cues = workspace / "picture-with-text.srt"
+    cues.write_text("1\n00:00:00,600 --> 00:00:01,900\nBegins before the cut\n\n"
+                    "2\n00:00:03,200 --> 00:00:05,500\nEnds after the cut\n",
+                    encoding="utf-8")
+    source = workspace / "picture-with-text.mkv"
+    ffmpeg("-i", str(video), "-f", "sup", "-i", str(bitmap), "-i", str(cues),
+           "-map", "0:v", "-map", "1:s", "-map", "2:s", "-c", "copy", str(source))
+    source_streams = probe(source, "-select_streams", "s", "-show_streams")["streams"]
+    assert [s["codec_name"] for s in source_streams] == ["hdmv_pgs_subtitle", "subrip"]
+    assert len(packet_probe(source, "s:0")) >= 2
+
+    for extension, codec in (("mp4", "mov_text"), ("mkv", "subrip")):
+        out = verify_case(runner, workspace, source, f"omit-picture.{extension}",
+                          seconds(1.2), seconds(4.12), copied_min=45,
+                          note="Picture subtitles were left out of the clip.")
+        tracks = probe(out, "-select_streams", "s", "-show_streams")["streams"]
+        assert [s["codec_name"] for s in tracks] == [codec], tracks
+        subtitles = [p for p in packet_probe(out, "s:0") if int(p["size"]) > 2]
+        spans = [(Fraction(cue["pts_time"]), Fraction(cue["duration_time"])) for cue in subtitles]
+        assert spans == [(seconds(0), seconds(.7)), (seconds(2), seconds(.92))], spans
+        text = ffmpeg("-i", str(out), "-map", "0:s:0", "-f", "srt", "-")
+        assert b"Begins before the cut" in text and b"Ends after the cut" in text
 
 
 def check_delayed_mix(runner, workspace, source_video):
@@ -470,6 +516,7 @@ def main(runner, workspace):
                           seconds(4.12), copied_min=48,
                           tracks=[{"index": 0}, {"index": 1, "enabled": False}])
         check_auxiliary(auxiliary, dst, seconds(1.2), seconds(4.12))
+    check_picture_subtitles(runner, workspace, closed)
     check_delayed_mix(runner, workspace, closed)
 
     # MPEG-4 Part 2 cannot be cut exactly: Original cuts it at keyframes as
@@ -553,7 +600,11 @@ def main(runner, workspace):
 
 if __name__ == "__main__":
     runner, workspace = map(Path, sys.argv[1:3])
-    if sys.argv[3:] == ["--one-picture-only"]:
+    if sys.argv[3:] == ["--picture-subtitles-only"]:
+        closed = workspace / "closed.mp4"
+        generate(closed, gop=50)
+        check_picture_subtitles(runner, workspace, closed)
+    elif sys.argv[3:] == ["--one-picture-only"]:
         check_one_picture_quality(runner, workspace)
     else:
         check_retry_policy(runner, workspace)

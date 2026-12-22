@@ -36,6 +36,8 @@ struct SmartClipStatus
     // Set with the error when the video is one the exact cut does not
     // handle (another codec, an H.264 variant it cannot splice)
     std::atomic_bool unsupported{false};
+    // Read by the caller after the worker finishes.
+    bool pictureSubtitlesOmitted = false;
 };
 
 // Runs on a worker. The caller owns the private output directory and publishes

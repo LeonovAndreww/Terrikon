@@ -672,6 +672,11 @@ StreamSelection prepareSubtitles(const SmartClip &clip, Input &input, const Cut 
         if (par->codec_type != AVMEDIA_TYPE_SUBTITLE)
             continue;
         const auto *description = avcodec_descriptor_get(par->codec_id);
+        if (description && (description->props & AV_CODEC_PROP_BITMAP_SUB))
+        {
+            status.pictureSubtitlesOmitted = true;
+            continue;
+        }
         if (!description || !(description->props & AV_CODEC_PROP_TEXT_SUB))
             unsupported(u"Original export supports text subtitle tracks."_s);
 
