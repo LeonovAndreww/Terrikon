@@ -47,6 +47,7 @@ struct terrikon_tap
     vlc_mutex_t lock;
     unsigned head;                       /* the next frame written */
     unsigned count;
+    vlc_tick_t last_publish;             /* wall clock; not media timestamps */
     struct terrikon_tap_frame ring[TERRIKON_TAP_RING];
 };
 

@@ -170,6 +170,7 @@ static void Publish(filter_sys_t *sys, vlc_tick_t ts)
     struct terrikon_tap *tap = sys->tap;
     vlc_mutex_lock(&tap->lock);
     tap->ring[tap->head] = *frame;
+    tap->last_publish = vlc_tick_now();
     tap->head = (tap->head + 1) % TERRIKON_TAP_RING;
     if (tap->count < TERRIKON_TAP_RING)
         tap->count++;

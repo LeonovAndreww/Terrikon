@@ -22,6 +22,7 @@
 
 #include "qt.hpp"
 #include "cover_palette.hpp"
+#include "../../../audio_filter/terrikon_tap.h"
 
 #include <QColor>
 #include <QVariant>
@@ -272,6 +273,7 @@ public:
     bool byHeight() const { return m_byHeight; }
     void setByHeight(bool on);
     explicit AudioVisualizer(QQuickItem *parent = nullptr);
+    ~AudioVisualizer() override;
     bool economyRendering() const { return m_economyRendering; }
     bool softwareRenderer() const { return m_softwareRenderer; }
 
@@ -304,13 +306,29 @@ signals:
 protected:
     QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
     void itemChange(ItemChange change, const ItemChangeData &value) override;
+    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    bool eventFilter(QObject *object, QEvent *event) override;
+
+    struct AudioFrame {
+        bool playing = false;
+        bool found = false;
+        terrikon_tap_frame data{};
+    };
+    virtual AudioFrame readFrame() const;
+    void refreshFrames();
+
+private slots:
+    void refreshCover();
 
 private:
+    enum class FrameMode { Off, Animate, Poll };
+    bool canDraw() const;
     void onFrame();
-    void updateFrameSource();
+    void chooseFrameMode(FrameMode mode);
     void updateEconomyRendering();
     void observeRenderer(QQuickWindow *window);
-    void sample();
+    void tick(bool redraw = false);
+    bool sample(const AudioFrame &audio);
 
     int m_style = 0;
     QColor m_color = QColor(255, 136, 0);
@@ -339,6 +357,9 @@ private:
     QElapsedTimer m_clock;
     qint64 m_lastMs = 0;
     QMetaObject::Connection m_frameConnection;
+    QPointer<QQuickWindow> m_observedWindow;
+    FrameMode m_frameMode = FrameMode::Off;
+    unsigned m_frameGeneration = 0;
     QMetaObject::Connection m_rendererConnection;
     QMetaObject::Connection m_invalidationConnection;
     unsigned m_rendererGeneration = 0;
@@ -348,6 +369,7 @@ private:
     /* Draws when the frames stop coming (after a power change the window
      * went on drawing only once a second, for the clock) */
     QTimer *m_kick = nullptr;
+    QTimer *m_idlePoll = nullptr;
     qint64 m_lastFrameMs = 0;
     bool m_kickNoted = false;
     int m_kicks = 0;   /* in a row, without a frame */

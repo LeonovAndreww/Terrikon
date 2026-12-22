@@ -28,7 +28,6 @@
 #include <QScreen>
 #include "player/player_controller.hpp"
 
-#include "../../../audio_filter/terrikon_tap.h"
 
 #include <QQuickWindow>
 #include <QSettings>
@@ -38,6 +37,8 @@
 #include <array>
 #include <vector>
 #include <QColorDialog>
+#include <QEvent>
+#include <QMetaProperty>
 #include <QtMath>
 #include <rhi/qrhi.h>
 
@@ -612,13 +613,18 @@ AudioVisualizer::AudioVisualizer(QQuickItem *parent)
 
     m_kick = new QTimer(this);
     m_kick->setTimerType(Qt::PreciseTimer);
+    m_idlePoll = new QTimer(this);
+    m_idlePoll->setInterval(200);
+    connect(m_idlePoll, &QTimer::timeout, this, [this] { tick(); });
     connect(m_kick, &QTimer::timeout, this, [this] {
-        if (!window() || !window()->isExposed() || window()->visibility() == QWindow::Minimized)
+        if (!canDraw())
+        {
+            chooseFrameMode(FrameMode::Off);
             return;
+        }
         if (m_economyRendering)
         {
-            sample();
-            update();
+            tick();
             return;
         }
         if (m_clock.elapsed() - m_lastFrameMs < 50)
@@ -630,13 +636,33 @@ AudioVisualizer::AudioVisualizer(QQuickItem *parent)
             if (auto *journal = Diagnostics::instance())
                 journal->visualizerFallback();
         }
-        sample();
-        update();
+        tick();
     });
     if (auto *settings = Visualizer::instance())
+    {
         connect(settings, &Visualizer::economyModeChanged, this, &AudioVisualizer::updateEconomyRendering);
+        connect(settings, &Visualizer::echoesChanged, this, &AudioVisualizer::refreshFrames);
+        connect(settings, &Visualizer::colorsChanged, this, &AudioVisualizer::refreshFrames);
+        auto *player = settings->intf()->p_mainPlayerController;
+        connect(player, &PlayerController::playingStateChanged, this, &AudioVisualizer::refreshFrames);
+        connect(player, &PlayerController::inputChanged, this, &AudioVisualizer::refreshFrames);
+    }
     connect(this, &QQuickItem::windowChanged, this, &AudioVisualizer::observeRenderer);
     observeRenderer(window());
+}
+
+AudioVisualizer::~AudioVisualizer()
+{
+    // QQuickItem can emit windowChanged while its base destructor runs.
+    // Stop the render callbacks before the derived state disappears.
+    disconnect(this, nullptr, this, nullptr);
+    if (m_cover)
+        disconnect(m_cover, nullptr, this, nullptr);
+    if (m_observedWindow)
+        m_observedWindow->removeEventFilter(this);
+    disconnect(m_rendererConnection);
+    disconnect(m_invalidationConnection);
+    chooseFrameMode(FrameMode::Off);
 }
 
 void AudioVisualizer::setStyle(int style)
@@ -645,8 +671,7 @@ void AudioVisualizer::setStyle(int style)
         return;
     m_style = style;
     emit styleChanged();
-    updateFrameSource();
-    update();
+    refreshFrames();
 }
 
 void AudioVisualizer::setByHeight(bool on)
@@ -655,7 +680,7 @@ void AudioVisualizer::setByHeight(bool on)
         return;
     m_byHeight = on;
     emit colorChanged();
-    update();
+    refreshFrames();
 }
 
 void AudioVisualizer::setFill(bool fill)
@@ -664,7 +689,7 @@ void AudioVisualizer::setFill(bool fill)
         return;
     m_fill = fill;
     emit fillChanged();
-    update();
+    refreshFrames();
 }
 
 void AudioVisualizer::setBottomRadius(qreal radius)
@@ -673,7 +698,7 @@ void AudioVisualizer::setBottomRadius(qreal radius)
         return;
     m_bottomRadius = radius;
     emit bottomRadiusChanged();
-    update();
+    refreshFrames();
 }
 
 void AudioVisualizer::setColor(const QColor &color)
@@ -682,6 +707,7 @@ void AudioVisualizer::setColor(const QColor &color)
         return;
     m_color = color;
     emit colorChanged();
+    refreshFrames();
 }
 
 QVariantList AudioVisualizer::gradient() const
@@ -705,7 +731,7 @@ void AudioVisualizer::setGradient(const QVariantList &gradient)
         return;
     m_stops = stops;
     emit colorChanged();
-    update();
+    refreshFrames();
 }
 
 QColor AudioVisualizer::tint(qreal t) const
@@ -735,18 +761,48 @@ void AudioVisualizer::setColor2(const QColor &color)
         return;
     m_color2 = color;
     emit colorChanged();
+    refreshFrames();
 }
 
 void AudioVisualizer::setCover(QQuickItem *cover)
 {
     if (cover == m_cover)
         return;
+    if (m_cover)
+        disconnect(m_cover, nullptr, this, nullptr);
     m_cover = cover;
+    if (cover)
+    {
+        connect(cover, &QQuickItem::xChanged, this, &AudioVisualizer::refreshCover);
+        connect(cover, &QQuickItem::yChanged, this, &AudioVisualizer::refreshCover);
+        connect(cover, &QQuickItem::widthChanged, this, &AudioVisualizer::refreshCover);
+        connect(cover, &QQuickItem::heightChanged, this, &AudioVisualizer::refreshCover);
+        connect(cover, &QQuickItem::visibleChanged, this, &AudioVisualizer::refreshCover);
+        connect(cover, &QObject::destroyed, this, &AudioVisualizer::refreshCover);
+        const auto slot = metaObject()->method(metaObject()->indexOfSlot("refreshCover()"));
+        for (auto name : {"paintedWidth", "paintedHeight"})
+        {
+            const int index = cover->metaObject()->indexOfProperty(name);
+            if (index >= 0)
+            {
+                const auto signal = cover->metaObject()->property(index).notifySignal();
+                if (signal.isValid())
+                    QObject::connect(cover, signal, this, slot, Qt::UniqueConnection);
+            }
+        }
+    }
     emit coverChanged();
+    refreshCover();
 }
 
 void AudioVisualizer::observeRenderer(QQuickWindow *win)
 {
+    chooseFrameMode(FrameMode::Off);
+    if (m_observedWindow)
+        m_observedWindow->removeEventFilter(this);
+    m_observedWindow = win;
+    if (win)
+        win->installEventFilter(this);
     disconnect(m_rendererConnection);
     disconnect(m_invalidationConnection);
     ++m_rendererGeneration;
@@ -797,6 +853,7 @@ void AudioVisualizer::observeRenderer(QQuickWindow *win)
         if (generation == m_rendererGeneration)
             m_rendererKnown = false;
     }, Qt::QueuedConnection);
+    refreshFrames();
 }
 
 void AudioVisualizer::updateEconomyRendering()
@@ -806,7 +863,8 @@ void AudioVisualizer::updateEconomyRendering()
     if (m_economyRendering == economy)
         return;
     m_economyRendering = economy;
-    updateFrameSource();
+    chooseFrameMode(FrameMode::Off);
+    refreshFrames();
     emit economyRenderingChanged();
 }
 
@@ -814,79 +872,122 @@ void AudioVisualizer::itemChange(ItemChange change, const ItemChangeData &value)
 {
     QQuickItem::itemChange(change, value);
     if (change == ItemSceneChange || change == ItemVisibleHasChanged)
-        updateFrameSource();
+        refreshFrames();
 }
 
-void AudioVisualizer::updateFrameSource()
+void AudioVisualizer::geometryChange(const QRectF &next, const QRectF &old)
 {
-    disconnect(m_frameConnection);
-    m_kick->stop();
-    QQuickWindow *win = window();
-    if (!win || !isVisible() || m_style == 0)
+    QQuickItem::geometryChange(next, old);
+    refreshFrames();
+}
+
+bool AudioVisualizer::eventFilter(QObject *object, QEvent *event)
+{
+    if (object == m_observedWindow
+            && (event->type() == QEvent::Expose || event->type() == QEvent::WindowStateChange
+                || event->type() == QEvent::Show || event->type() == QEvent::Hide))
+        QMetaObject::invokeMethod(this, &AudioVisualizer::refreshFrames, Qt::QueuedConnection);
+    return QQuickItem::eventFilter(object, event);
+}
+
+bool AudioVisualizer::canDraw() const
+{
+    return window() && window()->isExposed() && window()->visibility() != QWindow::Minimized
+        && isVisible() && m_style != Visualizer::Off && width() > 0 && height() > 0;
+}
+
+void AudioVisualizer::chooseFrameMode(FrameMode mode)
+{
+    if (mode == m_frameMode)
         return;
-    m_lastFrameMs = m_clock.elapsed();
-    m_lastMs = m_lastFrameMs;
-    // A frame-swapped feedback loop would repaint at full speed even when
-    // the visualizer is the only animated item.
-    m_kick->start(m_economyRendering ? 67 : 16);
-    if (!m_economyRendering)
-        m_frameConnection = connect(win, &QQuickWindow::frameSwapped,
-                                    this, &AudioVisualizer::onFrame, Qt::QueuedConnection);
-    update();
+    m_frameMode = mode;
+    disconnect(m_frameConnection);
+    const auto generation = ++m_frameGeneration;
+    m_kick->stop();
+    m_idlePoll->stop();
+    if (mode == FrameMode::Poll)
+        m_idlePoll->start();
+    else if (mode == FrameMode::Animate)
+    {
+        m_lastFrameMs = m_clock.elapsed();
+        m_kicks = 0;
+        m_kick->start(m_economyRendering ? 67 : 16);
+        if (!m_economyRendering)
+            m_frameConnection = connect(window(), &QQuickWindow::frameSwapped,
+                this, [this, generation] {
+                    if (generation == m_frameGeneration)
+                        onFrame();
+                }, Qt::QueuedConnection);
+    }
 }
 
 void AudioVisualizer::onFrame()
 {
-    // A queued frame from the old mode can arrive after disconnecting.
-    if (m_economyRendering || !isVisible() || m_style == 0)
-        return;
     m_lastFrameMs = m_clock.elapsed();
     m_kicks = 0;
-    sample();
-    update();
+    tick();
 }
 
-void AudioVisualizer::sample()
+void AudioVisualizer::refreshCover()
 {
-    Visualizer *settings = Visualizer::instance();
-    if (!settings)
+    refreshFrames();
+}
+
+void AudioVisualizer::refreshFrames()
+{
+    if (!m_kick)
         return;
+    if (m_style == Visualizer::Off)
+        update(); // remove any previously drawn mesh
+    tick(true);
+}
 
-    const qint64 now = m_clock.elapsed();
-    const float dt = float(std::clamp<qint64>(now - m_lastMs, 1, 100));
-    m_lastMs = now;
-
-    /* Where the picture of the cover is drawn now, in this item */
-    m_coverRect = QRectF();
-    if (m_cover && m_cover->isVisible())
+void AudioVisualizer::tick(bool redraw)
+{
+    if (!canDraw())
     {
-        const qreal pw = m_cover->property("paintedWidth").toReal();
-        const qreal ph = m_cover->property("paintedHeight").toReal();
-        if (pw > 0 && ph > 0)
-            m_coverRect = mapRectFromItem(m_cover, QRectF((m_cover->width() - pw) / 2,
-                                                          (m_cover->height() - ph) / 2, pw, ph));
+        chooseFrameMode(FrameMode::Off);
+        return;
     }
 
-    vlc_player_t *player = settings->intf()->p_mainPlayerController->getPlayer();
+    const AudioFrame audio = readFrame();
+    const bool wasAnimating = m_frameMode == FrameMode::Animate;
+    if (!wasAnimating)
+        m_lastMs = m_clock.elapsed() - 16;
+    const bool motion = sample(audio);
+    chooseFrameMode(motion ? FrameMode::Animate : audio.playing ? FrameMode::Poll : FrameMode::Off);
+    // Without audio, a slow poll can detect playback resuming but it
+    // must not request a frame. Paint one final frame as the decay ends.
+    if (redraw || wasAnimating || motion)
+        update();
+}
+
+AudioVisualizer::AudioFrame AudioVisualizer::readFrame() const
+{
+    AudioFrame audio;
+    const auto *settings = Visualizer::instance();
+    if (!settings)
+        return audio;
+    auto *controller = settings->intf()->p_mainPlayerController;
+    if (!controller)
+        return audio;
+
+    vlc_player_t *player = controller->getPlayer();
     vlc_tick_t time;
-    bool playing;
     {
         vlc_player_locker lock{ player };
         time = vlc_player_GetTime(player);
-        playing = vlc_player_GetState(player) == VLC_PLAYER_STATE_PLAYING
-               && !vlc_player_IsPaused(player);
+        audio.playing = vlc_player_GetState(player) == VLC_PLAYER_STATE_PLAYING
+                     && !vlc_player_IsPaused(player);
     }
 
-    float target[TERRIKON_TAP_BANDS] = {};
-    float wave[TERRIKON_TAP_WAVE] = {};
-    float level = 0.f;
-    bool found = false;
-
     terrikon_tap *tap = settings->tap();
-    if (playing && time != VLC_TICK_INVALID)
+    if (audio.playing && time != VLC_TICK_INVALID && tap)
     {
         const vlc_tick_t want = time + VLC_TICK_0;
         vlc_mutex_locker lock{ &tap->lock };
+        if (!tap->count || vlc_tick_now() - tap->last_publish > VLC_TICK_FROM_MS(500))
+            return audio;
         const terrikon_tap_frame *best = nullptr;
         const terrikon_tap_frame *newest = nullptr;
         for (unsigned i = 0; i < tap->count; i++)
@@ -915,17 +1016,44 @@ void AudioVisualizer::sample()
         }
         if (best)
         {
-            std::copy(std::begin(best->bands), std::end(best->bands), target);
-            std::copy(std::begin(best->wave), std::end(best->wave), wave);
-            level = best->level;
-            found = true;
+            audio.data = *best;
+            audio.found = true;
         }
     }
+    return audio;
+}
 
+bool AudioVisualizer::sample(const AudioFrame &audio)
+{
+    const qint64 now = m_clock.elapsed();
+    const float dt = float(std::clamp<qint64>(now - m_lastMs, 1, 100));
+    m_lastMs = now;
+
+    m_coverRect = QRectF();
+    if (m_cover && m_cover->isVisible())
+    {
+        const qreal pw = m_cover->property("paintedWidth").toReal();
+        const qreal ph = m_cover->property("paintedHeight").toReal();
+        if (pw > 0 && ph > 0)
+            m_coverRect = mapRectFromItem(m_cover, QRectF((m_cover->width() - pw) / 2,
+                                                          (m_cover->height() - ph) / 2, pw, ph));
+    }
+
+    const auto &target = audio.data.bands;
+    const auto &wave = audio.data.wave;
+    const float level = audio.data.level;
     const float rise = 1.f - std::pow(.35f, dt / 16.f);
     const float fall = 1.f - std::pow(.82f, dt / 16.f);
     const float echoRise1 = 1.f - std::pow(.93f, dt / 16.f);
     const float echoRise2 = 1.f - std::pow(.97f, dt / 16.f);
+    constexpr float floor = 1.f / 1024.f;
+    bool motion = false;
+    const auto settled = [&motion](float &value, float target = 0.f) {
+        if (std::abs(target) > floor || std::abs(value) > floor)
+            motion = true;
+        else
+            value = 0.f;
+    };
     for (int b = 0; b < TERRIKON_TAP_BANDS; b++)
     {
         float &v = m_bands[b];
@@ -934,16 +1062,29 @@ void AudioVisualizer::sample()
         p = v > p ? v : std::max(v, p - dt * .0005f);
         m_echo1[b] += (v - m_echo1[b]) * echoRise1;
         m_echo2[b] += (v - m_echo2[b]) * echoRise2;
+        settled(v, target[b]);
+        settled(p);
+        settled(m_echo1[b]);
+        settled(m_echo2[b]);
     }
+    const float waveDecay = std::pow(.85f, dt / 16.f);
     for (int i = 0; i < TERRIKON_TAP_WAVE; i++)
-        m_wave[i] = found ? m_wave[i] + (wave[i] - m_wave[i]) * .6f : m_wave[i] * .85f;
-
-    const qreal newLevel = m_level + (level - m_level) * (level > m_level ? .5 : .1);
-    if (std::abs(newLevel - m_level) > 1e-4)
     {
-        m_level = newLevel;
-        emit levelChanged();
+        m_wave[i] = audio.found ? m_wave[i] + (wave[i] - m_wave[i]) * .6f : m_wave[i] * waveDecay;
+        settled(m_wave[i], wave[i]);
     }
+
+    const float levelDecay = 1.f - std::pow(level > m_level ? .5f : .9f, dt / 16.f);
+    float newLevel = float(m_level) + (level - float(m_level)) * levelDecay;
+    settled(newLevel, level);
+    if (newLevel != m_level)
+    {
+        const auto delta = std::abs(newLevel - m_level);
+        m_level = newLevel;
+        if (newLevel == 0.f || delta > 1e-4)
+            emit levelChanged();
+    }
+    return motion;
 }
 
 QSGNode *AudioVisualizer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
