@@ -726,6 +726,7 @@ signals:
     void playerFromPipChanged();
     void waveformStyleChanged();
     void seekThumbnailsChanged();
+    void folderQueuePreferencesReloaded();
     void windowTransparentUnfocusedChanged();
     void windowTransparencyChanged();
     void windowContentTransparencyChanged();

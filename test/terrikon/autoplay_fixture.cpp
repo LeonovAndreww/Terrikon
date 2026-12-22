@@ -1,6 +1,7 @@
 #include "config.h"
 #include <vlc_common.h>
 #include <vlc_interface.h>
+#include <vlc_configuration.h>
 #include <vlc_plugin.h>
 #include <new>
 #include "terrikon/autoplay_policy.hpp"
@@ -41,15 +42,35 @@ static int Open(vlc_object_t *object)
         cbs.on_state_changed = OnState;
         return cbs;
     }();
+    if (getenv("TERRIKON_TEST_SAVE_FOLDER_OFF"))
+    {
+        config_PutInt(terrikon::folderQueueOption, false);
+        if (config_SaveConfigFile(intf) != VLC_SUCCESS)
+        {
+            delete sys;
+            return VLC_EGENERIC;
+        }
+    }
     vlc_playlist_Lock(list);
-    if (getenv("TERRIKON_TEST_FOLDER") && terrikon::canExpandFolderQueue(list, 1))
+    terrikon::FolderQueuePreference preference;
+    preference.setEnabled(var_InheritBool(intf, terrikon::folderQueueOption));
+    const auto revision = preference.revision();
+    if (getenv("TERRIKON_TEST_FOLDER") && preference.accepts(revision)
+        && terrikon::canExpandFolderQueue(list, 1))
     {
         auto *seed = vlc_playlist_Get(list, 0);
         const uint64_t id = vlc_playlist_item_GetId(seed);
         assert(terrikon::isFolderQueueSeed(list, id));
         if (getenv("TERRIKON_TEST_FOLDER_STOP_BEFORE_INSERT"))
             vlc_playlist_SetMediaStoppedAction(list, VLC_PLAYLIST_MEDIA_STOPPED_STOP);
-        if (terrikon::isFolderQueueSeed(list, id))
+        if (getenv("TERRIKON_TEST_FOLDER_OFF_ON"))
+        {
+            preference.setEnabled(false);
+            assert(!preference.accepts(revision));
+            preference.setEnabled(true);
+            assert(preference.accepts(preference.revision()));
+        }
+        if (preference.accepts(revision) && terrikon::isFolderQueueSeed(list, id))
         {
             auto *media = vlc_playlist_item_GetMedia(seed);
             auto *sibling = input_item_Copy(media);
@@ -87,4 +108,5 @@ vlc_module_begin()
     set_description("Terrikon autoplay fixture")
     set_capability("interface", 0)
     set_callbacks(Open, Close)
+    add_bool(terrikon::folderQueueOption, true, "Queue folder", nullptr)
 vlc_module_end()

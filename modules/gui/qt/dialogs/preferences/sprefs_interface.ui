@@ -692,6 +692,16 @@ with no client-side decoration.</string>
         </property>
        </widget>
       </item>
+      <item row="3" column="0" colspan="2">
+       <widget class="PrefsWrapCheckBox" name="queueFolderNeighbors">
+        <property name="text">
+         <string>Queue other files from the same folder</string>
+        </property>
+        <property name="toolTip">
+         <string>When opening one file, queue the other media of the same type from that folder.</string>
+        </property>
+       </widget>
+      </item>
       <item row="4" column="0">
        <widget class="QLabel" name="continuePlaybackLabel">
         <property name="text">
@@ -857,6 +867,7 @@ with no client-side decoration.</string>
   <tabstop>oneInstanceFromFile</tabstop>
   <tabstop>treePlaylist</tabstop>
   <tabstop>playPauseBox</tabstop>
+  <tabstop>queueFolderNeighbors</tabstop>
   <tabstop>continuePlaybackComboBox</tabstop>
   <tabstop>updatesBox</tabstop>
   <tabstop>updatesDays</tabstop>

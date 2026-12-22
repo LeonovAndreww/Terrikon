@@ -31,7 +31,6 @@
 #include "media_folders.hpp"
 #include "explorer_order.hpp"
 #include "folder_tree.hpp"
-#include "folder_queue_policy.hpp"
 #include "media_tools.hpp"
 #include "maininterface/mainctx.hpp"
 
@@ -111,8 +110,14 @@ TerrikonActions::TerrikonActions(qt_intf_t *intf, ClipSelection *clip, MomentMar
     }();
     vlc_playlist_t *playlist = vlc_intf_GetMainPlaylist(m_intf->intf);
     vlc_playlist_Lock(playlist);
+    m_folderQueuePreference.setEnabled(var_InheritBool(m_intf, folderQueueOption));
     m_playlistListener = vlc_playlist_AddListener(playlist, &cbs, this, true);
     vlc_playlist_Unlock(playlist);
+    connect(m_intf->p_mi, &MainCtx::folderQueuePreferencesReloaded, this, [this] {
+        auto *playlist = vlc_intf_GetMainPlaylist(m_intf->intf);
+        vlc_locker<vlc_playlist_t, vlc_playlist_Lock, vlc_playlist_Unlock> lock{playlist};
+        m_folderQueuePreference.setEnabled(var_InheritBool(m_intf, folderQueueOption));
+    });
 }
 
 TerrikonActions::~TerrikonActions()
@@ -132,15 +137,20 @@ void TerrikonActions::onItemsAdded(vlc_playlist_t *playlist, size_t,
                                    vlc_playlist_item_t *const items[], size_t count,
                                    void *data)
 {
-    if (!canExpandFolderQueue(playlist, count) || LibraryAppend::active())
+    auto self = static_cast<TerrikonActions *>(data);
+    const auto revision = self->m_folderQueuePreference.revision();
+    if (!canExpandFolderQueue(playlist, count) || LibraryAppend::active()
+        || !self->m_folderQueuePreference.accepts(revision)
+        || !var_InheritBool(self->m_intf, folderQueueOption))
         return;
     input_item_t *media = vlc_playlist_item_GetMedia(items[0]);
     if (!media || !media->psz_uri || strncmp(media->psz_uri, "file://", 7) != 0)
         return;
     const QString mrl = QString::fromUtf8(media->psz_uri);
     const uint64_t id = vlc_playlist_item_GetId(items[0]);
-    auto self = static_cast<TerrikonActions *>(data);
-    QMetaObject::invokeMethod(self, [self, mrl, id] { self->queueFolderOf(mrl, id); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(self, [self, mrl, id, revision] {
+        self->queueFolderOf(mrl, id, revision);
+    }, Qt::QueuedConnection);
 }
 
 void TerrikonActions::onItemsReset(vlc_playlist_t *playlist, vlc_playlist_item_t *const items[],
@@ -149,8 +159,15 @@ void TerrikonActions::onItemsReset(vlc_playlist_t *playlist, vlc_playlist_item_t
     onItemsAdded(playlist, 0, items, count, data);
 }
 
-void TerrikonActions::queueFolderOf(const QString &mrl, uint64_t id)
+void TerrikonActions::queueFolderOf(const QString &mrl, uint64_t id, uint64_t revision)
 {
+    {
+        auto *playlist = vlc_intf_GetMainPlaylist(m_intf->intf);
+        vlc_locker<vlc_playlist_t, vlc_playlist_Lock, vlc_playlist_Unlock> lock{playlist};
+        if (!m_folderQueuePreference.accepts(revision) || !isFolderQueueSeed(playlist, id)
+            || !var_InheritBool(m_intf, folderQueueOption))
+            return;
+    }
     struct Found { QStringList before, after; };
     /* the folder may be on a drive slow to answer: listed aside */
     offThread(this, [mrl] {
@@ -213,13 +230,14 @@ void TerrikonActions::queueFolderOf(const QString &mrl, uint64_t id)
             (i < at ? found.before : found.after) << url;
         }
         return found;
-    }, [this, mrl, id](const Found &found) {
+    }, [this, mrl, id, revision](const Found &found) {
         if (found.before.isEmpty() && found.after.isEmpty())
             return;
         vlc_playlist_t *playlist = vlc_intf_GetMainPlaylist(m_intf->intf);
         vlc_playlist_Lock(playlist);
         /* still that file alone: nothing else was asked meanwhile */
-        input_item_t *media = isFolderQueueSeed(playlist, id)
+        input_item_t *media = m_folderQueuePreference.accepts(revision)
+            && var_InheritBool(m_intf, folderQueueOption) && isFolderQueueSeed(playlist, id)
             ? vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, 0)) : nullptr;
         if (media && media->psz_uri
             && terrikon::mediaPathIdentity(QUrl(QString::fromUtf8(media->psz_uri))) == terrikon::mediaPathIdentity(QUrl(mrl)))

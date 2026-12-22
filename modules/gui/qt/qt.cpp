@@ -531,6 +531,9 @@ vlc_module_begin ()
     add_bool( "qt-player-reduce-transparency", false, N_("Reduce player transparency"),
         N_("Keep player panels and overlays opaque without changing the selected preset.") )
 
+    add_bool( "qt-queue-folder-neighbors", true, N_("Queue other files from the same folder"),
+        N_("When opening one file, queue the other media of the same type from that folder.") )
+
     add_bool( "qt-show-continue-watching", true, N_("Show Continue Watching on Home"),
         N_("Hide or show the Home section without changing saved history or playback progress.") )
 

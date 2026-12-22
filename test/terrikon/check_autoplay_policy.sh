@@ -22,7 +22,7 @@ run()
 {
     name=$1; want=$2; shift 2
     ret=0
-    timeout 3 "$build/bin/terrikon" --ignore-config --no-auto-preparse \
+    timeout 3 "$build/bin/terrikon" "${TERRIKON_TEST_PROFILE:---ignore-config}" --no-auto-preparse \
         --no-media-library --intf=fixture --aout=adummy --verbose=2 \
         "$@" "$scratch/sample.wav" >"$scratch/$name.log" 2>&1 || ret=$?
     if [ "$ret" != "$want" ] || ! grep -q 'fixture: playing' "$scratch/$name.log"; then
@@ -65,4 +65,14 @@ for scenario in folder-exit folder-stop folder-late-stop; do
 done
 check folder-continue grep -q 'fixture: included neighbouring media' "$scratch/folder-continue.log"
 check folder-continue test "$(grep -c 'using demux module "wav"' "$scratch/folder-continue.log")" -eq 2
+TERRIKON_TEST_FOLDER=1 run folder-disabled 124 --no-qt-queue-folder-neighbors
+TERRIKON_TEST_FOLDER=1 TERRIKON_TEST_FOLDER_OFF_ON=1 run folder-invalidated 124
+mkdir "$scratch/preferences"
+TERRIKON_TEST_PROFILE="--config=$scratch/preferences/vlcrc" TERRIKON_TEST_SAVE_FOLDER_OFF=1 run folder-save 0 --play-and-exit
+TERRIKON_TEST_PROFILE="--config=$scratch/preferences/vlcrc" TERRIKON_TEST_FOLDER=1 run folder-persisted 124
+grep -q '^qt-queue-folder-neighbors=0$' "$scratch/preferences/vlcrc"
+for scenario in folder-disabled folder-invalidated folder-persisted; do
+    check "$scenario" test "$(grep -c 'using demux module "wav"' "$scratch/$scenario.log")" -eq 1
+    check "$scenario" test "$(grep -c 'fixture: included neighbouring media' "$scratch/$scenario.log" || :)" -eq 0
+done
 printf 'exit, stop, menu action, hold, Repeat One and Loop: OK\n'

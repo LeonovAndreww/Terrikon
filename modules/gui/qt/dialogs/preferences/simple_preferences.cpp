@@ -1171,6 +1171,8 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
 
             configGeneric<IntegerListConfigControl>( "qt-auto-raise", ui.autoRaiseLabel, ui.autoRaiseComboBox );
 
+            configBool("qt-queue-folder-neighbors", ui.queueFolderNeighbors);
+
             /* RECENTLY PLAYED options */
 
             const auto hasMedialibrary = p_intf->p_mi->hasMediaLibrary();

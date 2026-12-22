@@ -45035,3 +45035,15 @@ msgstr "Страница выпуска"
 
 msgid "No verified update is available for your Windows package."
 msgstr "Для вашего пакета Windows нет проверенного обновления."
+
+#: modules/gui/qt/qt.cpp modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid "Queue other files from the same folder"
+msgstr "Добавлять в очередь другие файлы из той же папки"
+
+#: modules/gui/qt/qt.cpp modules/gui/qt/dialogs/preferences/sprefs_interface.ui
+msgid ""
+"When opening one file, queue the other media of the same type from that "
+"folder."
+msgstr ""
+"При открытии одного файла добавлять в очередь другие медиафайлы того же "
+"типа из этой папки."

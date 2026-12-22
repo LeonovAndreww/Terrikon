@@ -7,6 +7,30 @@
 namespace terrikon
 {
 
+inline constexpr char folderQueueOption[] = "qt-queue-folder-neighbors";
+
+// Accessed only with the playlist lock held. Re-enabling must not let
+// directory scans submitted before an opt-out insert their old results.
+class FolderQueuePreference
+{
+public:
+    void setEnabled(bool enabled)
+    {
+        if (m_enabled != enabled)
+        {
+            m_enabled = enabled;
+            ++m_revision;
+        }
+    }
+
+    uint64_t revision() const { return m_revision; }
+    bool accepts(uint64_t revision) const { return m_enabled && revision == m_revision; }
+
+private:
+    bool m_enabled = true;
+    uint64_t m_revision = 0;
+};
+
 // The caller holds the playlist lock, both before and after enumeration.
 inline bool canExpandFolderQueue(vlc_playlist_t *playlist, size_t added)
 {

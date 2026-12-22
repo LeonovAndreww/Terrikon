@@ -331,6 +331,7 @@ void exerciseForm(const QString &assets, const QSize &size, bool translated)
     const QList<QWidget *> controls{ui.modernImage, ui.classicImage, ui.skinImage,
                             ui.playerStyleDuplicate, ui.playerStyleEdit, ui.playerStyleImport,
                             ui.playerStyleExport, ui.playerStyleDelete, ui.oneInstanceFromFile,
+                            ui.queueFolderNeighbors,
                             ui.assoButton, choices.front(), choices[1], choices.back()};
     for (QWidget *widget : controls)
     {
@@ -350,6 +351,14 @@ void exerciseForm(const QString &assets, const QSize &size, bool translated)
                           QPoint(28, ui.oneInstanceFromFile->height() - 4));
         assert(ui.oneInstanceFromFile->isChecked() != before);
     }
+
+    scroller->ensureWidgetVisible(ui.queueFolderNeighbors, 0, 0);
+    process();
+    if (translated)
+        ui.queueFolderNeighbors->setText(QStringLiteral("Добавлять в очередь другие файлы из той же папки"));
+    const auto folderBefore = ui.queueFolderNeighbors->isChecked();
+    QTest::mouseClick(ui.queueFolderNeighbors, Qt::LeftButton, Qt::NoModifier, QPoint(8, 8));
+    assert(ui.queueFolderNeighbors->isChecked() != folderBefore);
 
     scroller->verticalScrollBar()->setValue(0);
     prefs::revealGroup(*scroller, *group);

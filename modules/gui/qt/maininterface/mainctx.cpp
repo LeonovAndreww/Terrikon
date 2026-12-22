@@ -864,6 +864,7 @@ void MainCtx::loadFromSettingsImpl(const bool callSignals)
 void MainCtx::reloadPrefs()
 {
     loadPrefs(true);
+    emit folderQueuePreferencesReloaded();
 }
 
 void MainCtx::onInputChanged( bool hasInput )
