@@ -75,7 +75,8 @@ libqt_plugin_la_CXXFLAGS = $(AM_CXXFLAGS) $(QT_CFLAGS) $(CXXFLAGS_qt) -fPIC
 libqt_plugin_la_LIBADD = $(vlc_qt_libs) libqt_smart_clip.la
 
 libqt_smart_clip_la_SOURCES = \
-	terrikon/smart_clip.cpp terrikon/smart_clip.hpp terrikon/smart_clip_h264.hpp
+	terrikon/smart_clip.cpp terrikon/smart_clip.hpp terrikon/smart_clip_h264.hpp \
+	terrikon/clip_audio.hpp
 libqt_smart_clip_la_CXXFLAGS = $(AM_CXXFLAGS) $(QT_CFLAGS) $(CXXFLAGS_qt)
 if HAVE_AVFORMAT
 libqt_smart_clip_la_SOURCES += terrikon/smart_clip_h264.cpp ../../packetizer/h264_nal.c

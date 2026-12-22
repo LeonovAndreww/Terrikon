@@ -28,6 +28,19 @@ int main(int argc, char **argv)
         std::puts(QJsonDocument(reply).toJson(QJsonDocument::Compact).constData());
         return 0;
     }
+    if (params.value(QStringLiteral("measureOnly")).toBool())
+    {
+        QObject::connect(&exporter, &terrikon::ClipExporter::measuredChanged, &app, [&] {
+            if (exporter.measuring() || exporter.measuredBytes() <= 0.)
+                return;
+            const QJsonObject reply{{QStringLiteral("bytes"), exporter.measuredBytes()}};
+            std::puts(QJsonDocument(reply).toJson(QJsonDocument::Compact).constData());
+            app.quit();
+        });
+        QTimer::singleShot(0, &app, [&] { exporter.measure(params); });
+        QTimer::singleShot(30000, &app, [&] { app.exit(4); });
+        return app.exec();
+    }
     auto next = params.value(QStringLiteral("next")).toMap();
     bool complete = false;
     bool progressValid = true;

@@ -76,13 +76,13 @@ public:
         bool haveVideo = false;
         for (auto it = m_streams.cbegin(); it != m_streams.cend(); ++it)
         {
-            if (it.value() == Audio)
+            if (it->type == Audio)
             {
                 if (copiedAudio < 0 || keptAudio.contains(audioRank))
                     sum += m_bytes.value(it.key());
                 ++audioRank;
             }
-            else if (it.value() == Video && !haveVideo)
+            else if (it->type == Video && !haveVideo)
             {
                 sum += m_bytes.value(it.key());
                 haveVideo = true;
@@ -91,8 +91,18 @@ public:
         return sum;
     }
 
+    QList<int> audioChannels() const
+    {
+        QList<int> channels;
+        for (const Stream &stream : m_streams)
+            if (stream.type == Audio)
+                channels << stream.channels;
+        return channels;
+    }
+
 private:
     enum StreamType { Other, Audio, Video };
+    struct Stream { StreamType type; int channels; };
 
     void record(const QByteArray &line)
     {
@@ -100,7 +110,7 @@ private:
         const bool packet = fields.value(0) == "packet";
         if (!packet && fields.value(0) != "stream")
             return;
-        int index = -1;
+        int index = -1, channels = 0;
         double pts = 0.;
         bool dated = false, attached = false;
         qint64 bytes = 0;
@@ -122,6 +132,8 @@ private:
                 type = value == "audio" ? Audio : value == "video" ? Video : Other;
             else if (key == "pts_time")
                 pts = value.toDouble(&dated);
+            else if (key == "channels")
+                channels = value.toInt();
             else if (key == "size")
                 bytes = value.toLongLong();
             else if (key == "disposition:attached_pic")
@@ -134,7 +146,7 @@ private:
             if (m_streams.size() >= 4096 && !m_streams.contains(index))
                 m_failed = true;
             else
-                m_streams.insert(index, attached ? Other : type);
+                m_streams.insert(index, { attached ? Other : type, channels });
         }
         else if (type != Other && dated && std::isfinite(pts) && pts <= m_end && bytes > 0)
         {
@@ -147,7 +159,7 @@ private:
 
     const double m_end;
     QByteArray m_line;
-    QMap<int, StreamType> m_streams;
+    QMap<int, Stream> m_streams;
     QMap<int, double> m_bytes;
     bool m_failed = false;
 };

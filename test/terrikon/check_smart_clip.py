@@ -6,6 +6,7 @@ from fractions import Fraction
 import hashlib
 import json
 import re
+import shutil
 import struct
 import math
 import os
@@ -324,6 +325,95 @@ def check_overlapping_subtitles(runner, workspace, video):
     print("Original and Re-encode use MKV only where subtitle intervals overlap")
 
 
+def check_multichannel_aac(runner, workspace, video):
+    source = workspace / "surround-audio.mkv"
+    args = ["-i", str(video)]
+    for layout, channels in (("stereo", 2), ("5.1", 6), ("7.1", 8)):
+        wave = "|".join(f".18*sin(2*PI*{440 + 31 * c}*t)" for c in range(channels))
+        args += ["-f", "lavfi", "-i", f"aevalsrc={wave}:s=48000:c={layout}:d=5"]
+    ffmpeg(*args, "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:a",
+           "-c:v", "copy", "-c:a", "pcm_s16le", str(source))
+    assert [s["channels"] for s in probe(source, "-select_streams", "a", "-show_streams")["streams"]] == [2, 6, 8]
+
+    # Run the real encoder; record the launched options since AAC can spend
+    # less than its target on a simple signal.
+    tools = workspace / "aac-tools"
+    tools.mkdir()
+    wrapper = tools / "ffmpeg"
+    wrapper.write_text(r"""#!/usr/bin/env python3
+import json
+import os
+import sys
+with open(os.environ["AAC_TEST_LOG"], "a", encoding="utf-8") as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+ffmpeg = os.environ["AAC_TEST_FFMPEG"]
+os.execv(ffmpeg, [ffmpeg, *sys.argv[1:]])
+""")
+    wrapper.chmod(0o755)
+    log = workspace / "aac-commands.jsonl"
+    env = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+           "AAC_TEST_LOG": str(log), "AAC_TEST_FFMPEG": shutil.which("ffmpeg")}
+    tracks = [{"index": 0, "volume": .75}, {"index": 1}, {"index": 2}]
+
+    def rates():
+        for args in (json.loads(line) for line in log.read_text().splitlines()):
+            if "-c:a" in args and args[args.index("-c:a") + 1] == "aac":
+                yield {flag: args[index + 1] for index, flag in enumerate(args)
+                       if flag == "-b:a" or flag.startswith("-b:a:")}
+
+    def check(name, preset, selected, expected_rates, expected_channels, *, mix=False, target=0):
+        log.unlink(missing_ok=True)
+        path = workspace / (name + ".mp4")
+        request = workspace / "aac-request.json"
+        params = {"input": str(source), "output": str(path), "preset": preset, "start": 0.6,
+                  "end": 4.2, "tracks": selected, "merge": mix}
+        if target:
+            params["targetBytes"] = target
+        request.write_text(json.dumps(params), encoding="utf-8")
+        reply = json.loads(command(str(runner), str(request), env=env))
+        assert reply["ok"] and reply["progressValid"], (name, reply)
+        expected = {f"-b:a:{i}": f"{rate}k" for i, rate in enumerate(expected_rates)}
+        actual = list(rates())
+        assert actual and all(options == expected for options in actual), (name, actual, expected)
+        streams = probe(path, "-select_streams", "a", "-show_streams")["streams"]
+        assert [stream["channels"] for stream in streams] == expected_channels, (name, streams)
+        assert all(stream["codec_name"] == "aac" for stream in streams), (name, streams)
+        if target:
+            assert path.stat().st_size <= target, (name, path.stat().st_size, target)
+
+    check("original-aac", "copy", tracks, [160, 480, 640], [2, 6, 8])
+    check("quality-aac", "quality", tracks, [160, 480, 640], [2, 6, 8])
+    check("limited-aac", "size", tracks, [128, 384, 512], [2, 6, 8], target=1_100_000)
+    check("mix-stereo-first", "copy", [tracks[0], tracks[2]], [160], [2], mix=True)
+    check("mix-surround-first", "quality", [tracks[2], tracks[0]], [640], [8], mix=True)
+
+    request = workspace / "measure-aac.json"
+    params = {"input": str(source), "preset": "copy", "start": 0.6, "end": 4.2,
+              "output": str(workspace / "estimated.mp4"), "mediaLength": 8,
+              "tracks": tracks, "measureOnly": True}
+    request.write_text(json.dumps(params), encoding="utf-8")
+    measured = json.loads(command(str(runner), str(request), env=env))["bytes"]
+    assert measured > sum([160, 480, 640]) * 125 * 3.6, measured
+
+    # A size sample must encode the same AAC layout/rates as the final
+    # export even when no audio track itself has been edited.
+    log.unlink(missing_ok=True)
+    params.update(preset="size", targetBytes=1_100_000, tracks=[{"index": i} for i in range(3)])
+    request.write_text(json.dumps(params), encoding="utf-8")
+    measured = json.loads(command(str(runner), str(request), env=env))["bytes"]
+    assert 0 < measured < params["targetBytes"], measured
+    assert list(rates()) == [{"-b:a:0": "128k", "-b:a:1": "384k", "-b:a:2": "512k"}]
+
+    # Quality without gain or mix retains the source audio rather than
+    # converting it solely to apply the bitrate policy.
+    output, copied = export(runner, workspace, source, "copied-surround.mkv", 0.6, 4.2,
+                            preset="quality", tracks=[{"index": 2}])
+    assert copied["ok"]
+    audio = probe(output, "-select_streams", "a", "-show_streams")["streams"][0]
+    assert audio["codec_name"] == "pcm_s16le" and audio["channels"] == 8, audio
+    print("Stereo, 5.1 and 7.1 AAC rates, size budget, mixing layouts and audio copy: passed")
+
+
 def check_delayed_mix(runner, workspace, source_video):
     source = workspace / "delayed-sound.mkv"
     ffmpeg("-i", str(source_video), "-f", "lavfi", "-i", "sine=440:r=48000:d=8",
@@ -589,6 +679,7 @@ def main(runner, workspace):
         check_auxiliary(auxiliary, dst, seconds(1.2), seconds(4.12))
     check_picture_subtitles(runner, workspace, closed)
     check_overlapping_subtitles(runner, workspace, closed)
+    check_multichannel_aac(runner, workspace, closed)
     check_delayed_mix(runner, workspace, closed)
 
     # MPEG-4 Part 2 cannot be cut exactly: Original cuts it at keyframes as
@@ -676,6 +767,10 @@ if __name__ == "__main__":
         closed = workspace / "closed.mp4"
         generate(closed, gop=50)
         check_picture_subtitles(runner, workspace, closed)
+    elif sys.argv[3:] == ["--aac-only"]:
+        closed = workspace / "closed.mp4"
+        generate(closed, gop=50)
+        check_multichannel_aac(runner, workspace, closed)
     elif sys.argv[3:] == ["--overlap-only"]:
         closed = workspace / "closed.mp4"
         generate(closed, gop=50)

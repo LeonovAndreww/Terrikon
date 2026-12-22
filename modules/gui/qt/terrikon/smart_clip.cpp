@@ -6,6 +6,7 @@
  *****************************************************************************/
 
 #include "smart_clip.hpp"
+#include "clip_audio.hpp"
 
 #ifdef TERRIKON_SMART_CLIP_AVFORMAT
 
@@ -606,13 +607,17 @@ StreamSelection prepareAudio(const SmartClip &clip, Input &input, const Cut &cut
     QStringList filters;
     QStringList maps;
     QStringList metadata;
+    QList<int> rates;
     QString mixInputs;
     for (qsizetype i = 0; i < tracks.size(); ++i)
     {
         const auto &track = tracks[i];
-        if (track.index >= source.size())
+        if (track.index < 0 || track.index >= source.size())
             fail(u"The clip has an invalid audio track."_s);
         auto *stream = source[track.index];
+        // The mixer takes its output layout from the first input.
+        if (!mix || i == 0)
+            rates << clipAacKbps(stream->codecpar->ch_layout.nb_channels);
         const auto label = u"[a%1]"_s.arg(i);
         filters << u"[0:%1]atrim=start=%2:end=%3,asetpts=PTS-round((%4)/TB),volume=%5%6%7"_s
                    .arg(stream->index).arg(start, end, originSeconds)
@@ -643,7 +648,7 @@ StreamSelection prepareAudio(const SmartClip &clip, Input &input, const Cut &cut
     args << maps << metadata << u"-t"_s << ffSeconds(length)
          << u"-map_metadata"_s << u"-1"_s << u"-map_chapters"_s << u"-1"_s;
     if (clip.mp4)
-        args << u"-c:a"_s << u"aac"_s << u"-b:a"_s << u"160k"_s << u"-use_editlist"_s << u"1"_s;
+        args << clipAacOptions(rates) << u"-use_editlist"_s << u"1"_s;
     else
         args << u"-c:a"_s << u"flac"_s << u"-compression_level"_s << u"3"_s;
 

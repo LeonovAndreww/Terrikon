@@ -46,6 +46,7 @@
 #include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QDeadlineTimer>
+#include "clip_audio.hpp"
 #include "clip_packets.hpp"
 #include <QMutex>
 #include <QWaitCondition>
@@ -66,6 +67,7 @@
 #include <utility>
 #include <memory>
 #include <limits>
+#include <numeric>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -206,6 +208,42 @@ static std::optional<QByteArray> runClipProbe(const QStringList &args,
         return std::nullopt;
     collect();
     return overflow ? std::nullopt : std::optional<QByteArray>(std::move(output));
+}
+
+static std::optional<QList<int>> probeAudioChannels(const QString &input,
+                                                    const std::atomic_bool *cancelled)
+{
+    const auto result = runClipProbe(
+        { QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-select_streams"),
+          QStringLiteral("a"), QStringLiteral("-show_entries"), QStringLiteral("stream=channels"),
+          QStringLiteral("-of"), QStringLiteral("json"), input }, cancelled);
+    if (!result)
+        return std::nullopt;
+    const auto streams = QJsonDocument::fromJson(*result).object().value(QStringLiteral("streams"));
+    if (!streams.isArray())
+        return std::nullopt;
+    QList<int> channels;
+    for (const auto &stream : streams.toArray())
+        channels << stream.toObject().value(QStringLiteral("channels")).toInt();
+    return channels;
+}
+
+static QList<int> audioRates(const QList<int> &channels, const QList<int> &selected,
+                            bool all, bool mix, bool sizeLimited)
+{
+    QList<int> rates;
+    if (all)
+    {
+        for (int count : channels)
+            rates << clipAacKbps(count, sizeLimited);
+    }
+    else for (int index : selected)
+    {
+        rates << clipAacKbps(channels.value(index), sizeLimited);
+        if (mix) // amix negotiates the layout of the first selected track
+            break;
+    }
+    return rates;
 }
 
 /* Only copied streams constrain the output container. Probe failures
@@ -924,7 +962,8 @@ static bool validClipRange(double start, double end)
 }
 
 ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &passLogPrefix,
-                                       std::shared_ptr<std::atomic_bool> cancelled, bool requireMatroska)
+                                       std::shared_ptr<std::atomic_bool> cancelled, bool requireMatroska,
+                                       PlanUse use)
 {
     Plan p;
     if (cancelled && *cancelled)
@@ -955,6 +994,8 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     const QString preset = params.value(QStringLiteral("preset"), QStringLiteral("copy")).toString();
     const bool vertical = params.value(QStringLiteral("vertical")).toBool();
     const bool sizeLimited = preset == QLatin1String("size");
+    const bool sizeAudio = sizeLimited || use == PlanUse::SizeSample;
+    const bool sample = use == PlanUse::QualitySample || use == PlanUse::SizeSample;
     const bool merge = params.value(QStringLiteral("merge")).toBool();
     const bool smart = preset == QLatin1String("copy") && !vertical;
     const bool copyVideo = !vertical && (smart || preset == QLatin1String("keyframe"));
@@ -1008,7 +1049,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     /* Several audio tracks need Matroska; one fits MP4, which chat apps
      * play inline, unless copied streams are ones MP4 does not take (VP8,
      * Vorbis, PCM...) */
-    const bool audioCopied = !smart && !audioChanged && !sizeLimited && outputTracks > 0;
+    const bool audioCopied = !smart && !audioChanged && !sizeAudio && outputTracks > 0;
     QString output = params.value(QStringLiteral("output")).toString();
     QString extension = QFileInfo(output).suffix().toLower();
     p.automaticContainer = extension.isEmpty();
@@ -1016,7 +1057,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         && (extension == QLatin1String("mp4") || outputTracks <= 1)
         && fitsMp4(input, copyVideo && !smart, audioCopied, allAudio, selectedAudio, cancelled.get());
     QList<SubtitleOverlap> overlaps;
-    if (mp4Capable && !vertical && !sizeLimited)
+    if (mp4Capable && !vertical && !sizeLimited && !sample)
     {
         auto examined = subtitleOverlaps(input, cancelled.get());
         if (cancelled && *cancelled)
@@ -1095,6 +1136,8 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
             return p;
         }
     }
+    if (use == PlanUse::Suggestion)
+        return p;
     if (!passLogPrefix.isEmpty())
     {
         /* Encoding only. A private directory on the output volume
@@ -1126,7 +1169,25 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         return p;
     }
 
-    int audioKbps = 160;
+    const bool encodeAudio = audioChanged || sizeAudio;
+    QList<int> rates;
+    if (encodeAudio && (allAudio || !selectedAudio.isEmpty()))
+    {
+        const auto channels = probeAudioChannels(input, cancelled.get());
+        if (!channels)
+        {
+            p.error = cancelled && *cancelled ? QStringLiteral("Cancelled.")
+                    : QStringLiteral("Could not read the clip audio channels.");
+            return p;
+        }
+        if (std::any_of(selectedAudio.cbegin(), selectedAudio.cend(),
+                        [&](int index) { return index >= channels->size(); }))
+        {
+            p.error = QStringLiteral("The clip has an invalid audio track.");
+            return p;
+        }
+        rates = audioRates(*channels, selectedAudio, allAudio, merge, sizeAudio);
+    }
     int videoKbps = 0;
     if (sizeLimited)
     {
@@ -1141,8 +1202,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
             p.error = QStringLiteral("The clip has an invalid size limit.");
             return p;
         }
-        audioKbps = 128;
-        const double otherKbps = audioKbps * std::max(outputTracks, 0) + 30;
+        const double otherKbps = std::accumulate(rates.cbegin(), rates.cend(), 30);
         const double rate = (target * 8. / 1000. - otherKbps * length) / (length + 1.);
         videoKbps = int(std::clamp(rate, 0., 1000000.));
         /* A second try after the first came out too big */
@@ -1269,11 +1329,10 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         for (const Track &track : tracks)
             audio << QStringLiteral("-map") << QStringLiteral("0:a:%1").arg(track.index);
 
-    if (!audioChanged && !sizeLimited)
-        audio << QStringLiteral("-c:a") << QStringLiteral("copy");
+    if (encodeAudio)
+        audio << clipAacOptions(rates);
     else
-        audio << QStringLiteral("-c:a") << QStringLiteral("aac")
-              << QStringLiteral("-b:a") << QStringLiteral("%1k").arg(audioKbps);
+        audio << QStringLiteral("-c:a") << QStringLiteral("copy");
 
     if (!graph.isEmpty())
         audio = QStringList{ QStringLiteral("-filter_complex"), graph.join(QLatin1Char(';')) } + audio;
@@ -1601,39 +1660,28 @@ void ClipExporter::measure(const QVariantMap &params)
     const bool vertical = params.value(QStringLiteral("vertical")).toBool();
     if ((preset == QLatin1String("copy") || preset == QLatin1String("keyframe")) && !vertical)
     {
-        /* Which audio tracks go in untouched, which get encoded */
-        m_copiedAudio.clear();
-        m_copiedAudioTracks = -1;
-        m_extraAudioBytes = 0.;
-        const QVariantList trackList = params.value(QStringLiteral("tracks")).toList();
-        if (!trackList.isEmpty())
+        const auto tracks = params.value(QStringLiteral("tracks")).toList();
+        m_measuredAudio.clear();
+        m_measureAllAudio = tracks.isEmpty();
+        bool changed = !tracks.isEmpty()
+            && params.value(QStringLiteral("boost"), 1.).toDouble() > 1.001;
+        for (const QVariant &value : tracks)
         {
-            bool changed = params.value(QStringLiteral("merge")).toBool()
-                        || params.value(QStringLiteral("boost"), 1.).toDouble() > 1.001;
-            QList<int> kept;
-            for (const QVariant &value : trackList)
-            {
-                const QVariantMap track = value.toMap();
-                if (!track.value(QStringLiteral("enabled"), true).toBool())
-                    continue;
-                if (std::abs(track.value(QStringLiteral("volume"), 1.).toDouble() - 1.) > 0.001)
-                    changed = true;
-                kept << track.value(QStringLiteral("index")).toInt();
-            }
-            if (changed)
-            {
-                /* Encoded at 160 kbit/s by start(), one track if merged */
-                const int outputs = params.value(QStringLiteral("merge")).toBool() && kept.size() > 1
-                                  ? 1 : kept.size();
-                m_extraAudioBytes = outputs * 160e3 / 8. * length;
-                m_copiedAudioTracks = 0;
-            }
-            else
-            {
-                m_copiedAudio = kept;
-                m_copiedAudioTracks = kept.size();
-            }
+            const QVariantMap track = value.toMap();
+            if (!track.value(QStringLiteral("enabled"), true).toBool())
+                continue;
+            changed |= std::abs(track.value(QStringLiteral("volume"), 1.).toDouble() - 1.) > 0.001;
+            m_measuredAudio << track.value(QStringLiteral("index")).toInt();
         }
+        m_measureMix = params.value(QStringLiteral("merge")).toBool() && m_measuredAudio.size() > 1;
+        const QString extension = QFileInfo(params.value(QStringLiteral("output")).toString()).suffix();
+        const bool mp4 = extension.compare(QLatin1String("mp4"), Qt::CaseInsensitive) == 0
+            || (extension.isEmpty() && !m_measureAllAudio && (m_measureMix || m_measuredAudio.size() <= 1));
+        // Exact MP4 always encodes AAC. For lossless MKV, use the source
+        // audio packet sizes as an approximation instead of AAC rates.
+        m_measureAac = preset == QLatin1String("copy") ? mp4 : changed || m_measureMix;
+        if (!m_measureAac && m_measureMix)
+            m_measuredAudio.resize(1);
 
         /* Packet sizes are an estimate. ffprobe seeks back to a keyframe;
          * Original may also encode some of those packets at a different rate. */
@@ -1645,7 +1693,7 @@ void ClipExporter::measure(const QVariantMap &params)
             QStringLiteral("-read_intervals"),
             QStringLiteral("%1%%2").arg(seconds(start), seconds(end)),
             QStringLiteral("-show_entries"),
-            QStringLiteral("packet=codec_type,stream_index,pts_time,size:stream=index,codec_type:stream_disposition=attached_pic"),
+            QStringLiteral("packet=codec_type,stream_index,pts_time,size:stream=index,codec_type,channels:stream_disposition=attached_pic"),
             QStringLiteral("-of"), QStringLiteral("compact=p=1:nk=0"),
             input,
         });
@@ -1654,13 +1702,21 @@ void ClipExporter::measure(const QVariantMap &params)
         connect(meter, &QProcess::readyReadStandardOutput, this, [meter, packets] {
             packets->add(meter->readAllStandardOutput());
         });
-        connect(meter, &QProcess::finished, this, [this, meter, packets](int code, QProcess::ExitStatus status) {
+        connect(meter, &QProcess::finished, this, [this, meter, packets, length](int code, QProcess::ExitStatus status) {
             packets->add(meter->readAllStandardOutput());
             m_meter = nullptr;
             meter->deleteLater();
-            const double bytes = status == QProcess::NormalExit && code == 0
-                                 ? packets->bytes(m_copiedAudio, m_copiedAudioTracks) : -1.;
-            m_measuredBytes = bytes < 0. ? estimateBytes(m_measureParams) : (bytes + m_extraAudioBytes) * 1.01;
+            const int copied = m_measureAac ? 0 : m_measureAllAudio ? -1 : m_measuredAudio.size();
+            const QList<int> copiedTracks = m_measureAac ? QList<int>{} : m_measuredAudio;
+            double bytes = status == QProcess::NormalExit && code == 0
+                ? packets->bytes(copiedTracks, copied) : -1.;
+            if (bytes >= 0. && m_measureAac)
+            {
+                const auto rates = audioRates(packets->audioChannels(), m_measuredAudio,
+                                              m_measureAllAudio, m_measureMix, false);
+                bytes += std::accumulate(rates.cbegin(), rates.cend(), 0) * 125. * length;
+            }
+            m_measuredBytes = bytes < 0. ? estimateBytes(m_measureParams) : bytes * 1.01;
             emit measuredChanged();
         });
         QTimer::singleShot(30000, meter, [meter] {
@@ -1710,14 +1766,17 @@ void ClipExporter::measureNextSample()
     QVariantMap params = m_measureParams;
     params[QStringLiteral("start")] = start;
     params[QStringLiteral("end")] = start + length;
-    if (params.value(QStringLiteral("preset")).toString() == QLatin1String("size"))
+    const auto use = params.value(QStringLiteral("preset")).toString() == QLatin1String("size")
+        ? PlanUse::SizeSample : PlanUse::QualitySample;
+    if (use == PlanUse::SizeSample)
         params[QStringLiteral("preset")] = QStringLiteral("quality");
     params[QStringLiteral("output")] = QString();
     params[QStringLiteral("temporary")] = false;
     const quint64 request = m_measureRequest;
     m_samplePlanning = true;
     emit measuredChanged();
-    offThread(this, [params] { return plan(params, QString()); }, [this, length, request](const Plan &p) {
+    offThread(this, [params, use] { return plan(params, QString(), {}, false, use); },
+              [this, length, request](const Plan &p) {
         if (request != m_measureRequest)
             return;
         m_samplePlanning = false;
@@ -1767,7 +1826,7 @@ void ClipExporter::measureNextSample()
 
 QString ClipExporter::defaultOutput(const QVariantMap &params) const
 {
-    return plan(params, QString()).output;
+    return plan(params, QString(), {}, false, PlanUse::Suggestion).output;
 }
 
 QString ClipExporter::askSavePath(const QString &suggested) const

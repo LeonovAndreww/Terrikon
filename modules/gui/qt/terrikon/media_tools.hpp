@@ -160,9 +160,11 @@ public:
         QString note;   /* what was done instead of the exact cut */
         QString error;
     };
+    enum class PlanUse { Export, Suggestion, QualitySample, SizeSample };
     /* "cancelled" stops reading the subtitles of a plan no longer wanted */
     static Plan plan(const QVariantMap &params, const QString &passLogPrefix,
-                     std::shared_ptr<std::atomic_bool> cancelled = {}, bool requireMatroska = false);
+                     std::shared_ptr<std::atomic_bool> cancelled = {}, bool requireMatroska = false,
+                     PlanUse use = PlanUse::Export);
     QString publish();
 
 signals:
@@ -233,9 +235,10 @@ private:
     double m_sampledSeconds = 0.;
     double m_sampledBytes = 0.;
     std::shared_ptr<QTemporaryDir> m_meterTmp;
-    int m_copiedAudioTracks = -1; /* -1: all, else how many are copied */
-    QList<int> m_copiedAudio;
-    double m_extraAudioBytes = 0.;
+    QList<int> m_measuredAudio;
+    bool m_measureAllAudio = false;
+    bool m_measureAac = false;
+    bool m_measureMix = false;
 };
 
 /* Peak levels of every audio track of a file, for drawing one waveform

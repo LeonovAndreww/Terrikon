@@ -30,7 +30,7 @@ endif
 if qt6_dep.found()
     smart_clip_deps = [qt6_dep]
     smart_clip_flags = qt_extra_flags
-    smart_clip_sources = ['terrikon/smart_clip.cpp', 'terrikon/smart_clip.hpp', 'terrikon/smart_clip_h264.hpp']
+    smart_clip_sources = ['terrikon/smart_clip.cpp', 'terrikon/smart_clip.hpp', 'terrikon/smart_clip_h264.hpp', 'terrikon/clip_audio.hpp']
     if avformat_dep.found() and avcodec_dep.found() and avutil_dep.found()
         smart_clip_deps += [avformat_dep, avcodec_dep, avutil_dep]
         smart_clip_flags += '-DTERRIKON_SMART_CLIP_AVFORMAT'
