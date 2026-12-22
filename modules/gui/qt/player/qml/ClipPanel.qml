@@ -41,7 +41,8 @@ FocusScope {
     property bool reencodeInexact: false
     property string codec: "h264"
     property bool fitSize: false
-    property int targetMB: 25
+    property int targetMB: 25 // user choice; a shorter range must not replace it
+    readonly property int _effectiveTargetMB: Math.min(targetMB, _originalMB)
     readonly property string _preset: !reencode ? "copy" : (fitSize ? "size" : "quality")
 
     // The clip's audio: starts as the player plays it, then edited here
@@ -96,7 +97,7 @@ FocusScope {
             cropZoom: ClipSelection.cropZoom
         }
         if (_preset === "size")
-            p.targetBytes = targetMB * 1024 * 1024
+            p.targetBytes = _effectiveTargetMB * 1024 * 1024
         for (const key in extra)
             p[key] = extra[key]
         return p
@@ -158,16 +159,11 @@ FocusScope {
         }
     }
 
-    // Size of the clip copied as it is: fitting into more makes no sense,
-    // so the limit follows it down
+    // Bound the active limit by the size of the unmodified range.
     readonly property int _originalMB: {
         void exporter.sourceRevision
         const bytes = exporter.estimateBytes(_params({ preset: "copy", vertical: false }))
         return bytes > 0 ? Math.max(1, Math.ceil(bytes / (1024 * 1024))) : 4000
-    }
-    on_OriginalMBChanged: {
-        if (targetMB > _originalMB)
-            targetMB = _originalMB
     }
 
     ClipExporter {
@@ -519,7 +515,7 @@ FocusScope {
                 Accessible.name: qsTr("Target size (MB)")
                 from: 1
                 to: root._originalMB
-                value: root.targetMB
+                value: root._effectiveTargetMB
                 editable: true
                 enabled: !root._running
                 opacity: root.fitSize ? 1 : 0.6
