@@ -153,6 +153,7 @@ public:
     {
         QList<QStringList> passes; /* ffmpeg arguments of each pass */
         QString output;
+        bool automaticContainer = false;
         QString part;   /* what ffmpeg writes, published when done */
         std::shared_ptr<QTemporaryDir> staging;
         std::optional<SmartClip> smart;
@@ -161,7 +162,7 @@ public:
     };
     /* "cancelled" stops reading the subtitles of a plan no longer wanted */
     static Plan plan(const QVariantMap &params, const QString &passLogPrefix,
-                     std::shared_ptr<std::atomic_bool> cancelled = {});
+                     std::shared_ptr<std::atomic_bool> cancelled = {}, bool requireMatroska = false);
     QString publish();
 
 signals:
@@ -224,6 +225,7 @@ private:
     double m_measuredBytes = 0.;
     double m_bestBytes = 0.; /* full quality, measured, for the size limit */
     QVariantMap m_params;     /* of the clip being made */
+    bool m_requireMatroska = false;
     bool m_retried = false;
     bool m_cancelled = false; /* cancel() asked, whatever ffmpeg did */
     QVariantMap m_measureParams;

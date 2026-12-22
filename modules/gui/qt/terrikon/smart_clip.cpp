@@ -1106,6 +1106,20 @@ QString exportSmartClip(const SmartClip &clip, SmartClipStatus &status)
             unsupported(u"The video has no supported AVC decoder configuration."_s);
 
         const Cut cut = planCut(input, clip, source, status);
+        if (clip.mp4 && !clip.subtitleOverlaps.isEmpty())
+        {
+            // The last picture is kept until the next presentation time,
+            // which can extend beyond the requested end.
+            const auto base = input.video()->time_base;
+            const Tick first = av_rescale_q(cut.start(), base, microseconds) - input.origin();
+            const Tick after = av_rescale_q(cut.end, base, microseconds) - input.origin();
+            if (std::any_of(clip.subtitleOverlaps.cbegin(), clip.subtitleOverlaps.cend(),
+                            [&](const SubtitleOverlap &span) { return span.intersects(first, after); }))
+            {
+                status.requiresMatroska = true;
+                fail(u"Overlapping subtitle cues need an MKV output."_s);
+            }
+        }
         auto combined = source;
         std::optional<Edge> head;
         std::optional<Edge> tail;

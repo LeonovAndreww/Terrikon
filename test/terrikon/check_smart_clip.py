@@ -253,6 +253,77 @@ def check_picture_subtitles(runner, workspace, video):
         assert b"Begins before the cut" in text and b"Ends after the cut" in text
 
 
+def check_overlapping_subtitles(runner, workspace, video):
+    cues = workspace / "overlap.srt"
+    cues.write_text("1\n00:00:00,700 --> 00:00:02,200\nFirst\n\n"
+                    "2\n00:00:01,700 --> 00:00:03,800\nSecond\n\n"
+                    "3\n00:00:05,000 --> 00:00:05,400\nOutside\n", encoding="utf-8")
+    source = workspace / "overlap.mkv"
+    ffmpeg("-i", str(video), "-i", str(cues), "-map", "0:v", "-map", "1:s", "-c", "copy",
+           "-output_ts_offset", "3", str(source))
+    assert probe(source, "-show_entries", "format=start_time")["format"]["start_time"] == "3.000000"
+    assert len(packet_probe(source, "s:0")) == 3
+
+    def run(name, preset, start, end, *, input_path=source, suggest_only=False):
+        path = workspace / name
+        request = workspace / "overlap-request.json"
+        request.write_text(json.dumps({"input": str(input_path), "output": str(path), "preset": preset,
+                                       "start": start, "end": end, "suggestOnly": suggest_only,
+                                       "tracks": [{"index": 0, "enabled": False}]}), encoding="utf-8")
+        reply = json.loads(command(str(runner), str(request)))
+        if suggest_only:
+            return reply["output"]
+        assert reply["progressValid"], reply
+        assert not list(workspace.glob(".terrikon-clip-*"))
+        return reply
+
+    for preset in ("copy", "quality"):
+        reply = run(f"overlap-{preset}", preset, 1.2, 4.12)
+        assert reply["ok"] and Path(reply["output"]).suffix == ".mkv", reply
+        output = Path(reply["output"])
+        cues_out = packet_probe(output, "s:0")
+        spans = [(Fraction(p["pts_time"]), Fraction(p["duration_time"])) for p in cues_out]
+        assert spans == [(seconds(0), seconds(1)), (seconds(.5), seconds(2.1))], (preset, spans)
+        captions = ffmpeg("-i", str(output), "-map", "0:s:0", "-f", "srt", "-")
+        assert b"First" in captions and b"Second" in captions and b"Outside" not in captions
+        if preset == "copy":
+            src_packets = {p["data_hash"] for p in packet_probe(source, "v:0")}
+            assert sum(p["data_hash"] in src_packets for p in packet_probe(output, "v:0")) >= 45
+
+        destination = workspace / f"chosen-{preset}.mp4"
+        destination.write_bytes(b"old output")
+        reply = run(destination.name, preset, 1.2, 4.12)
+        assert not reply["ok"] and "MKV" in reply["error"] and "Overlapping" in reply["error"], reply
+        assert destination.read_bytes() == b"old output"
+        assert not list(workspace.glob(f"chosen-{preset}_*.mp4"))
+
+        reply = run(f"outside-{preset}", preset, 4.8, 5.8)
+        assert reply["ok"] and Path(reply["output"]).suffix == ".mp4", reply
+        subtitles = packet_probe(Path(reply["output"]), "s:0")
+        assert len([p for p in subtitles if int(p["size"]) > 2]) == 1, subtitles
+    assert run("save-as-default", "copy", 1.2, 4.12, suggest_only=True).endswith(".mkv")
+
+    # The last selected frame stays on screen until 1.72, so a cue
+    # beginning at 1.70 survives a requested end of 1.69.
+    clipped = run("frame-tail", "copy", 1.2, 1.69)
+    assert clipped["ok"] and Path(clipped["output"]).suffix == ".mkv", clipped
+    assert len(packet_probe(Path(clipped["output"]), "s:0")) == 2
+    rejected = run("chosen-frame-tail.mp4", "copy", 1.2, 1.69)
+    assert not rejected["ok"] and "Overlapping" in rejected["error"], rejected
+
+    first = workspace / "first-alone.srt"
+    first.write_text("1\n00:00:00,700 --> 00:00:02,200\nFirst\n", encoding="utf-8")
+    second = workspace / "second-alone.srt"
+    second.write_text("1\n00:00:01,700 --> 00:00:03,800\nSecond\n", encoding="utf-8")
+    separate = workspace / "captions-on-separate-tracks.mkv"
+    ffmpeg("-i", str(video), "-i", str(first), "-i", str(second),
+           "-map", "0:v", "-map", "1:s", "-map", "2:s", "-c", "copy", str(separate))
+    reply = run("two-tracks", "copy", 1.2, 4.12, input_path=separate)
+    assert reply["ok"] and Path(reply["output"]).suffix == ".mp4", reply
+    assert len(probe(Path(reply["output"]), "-select_streams", "s", "-show_streams")["streams"]) == 2
+    print("Original and Re-encode use MKV only where subtitle intervals overlap")
+
+
 def check_delayed_mix(runner, workspace, source_video):
     source = workspace / "delayed-sound.mkv"
     ffmpeg("-i", str(source_video), "-f", "lavfi", "-i", "sine=440:r=48000:d=8",
@@ -517,6 +588,7 @@ def main(runner, workspace):
                           tracks=[{"index": 0}, {"index": 1, "enabled": False}])
         check_auxiliary(auxiliary, dst, seconds(1.2), seconds(4.12))
     check_picture_subtitles(runner, workspace, closed)
+    check_overlapping_subtitles(runner, workspace, closed)
     check_delayed_mix(runner, workspace, closed)
 
     # MPEG-4 Part 2 cannot be cut exactly: Original cuts it at keyframes as
@@ -604,6 +676,10 @@ if __name__ == "__main__":
         closed = workspace / "closed.mp4"
         generate(closed, gop=50)
         check_picture_subtitles(runner, workspace, closed)
+    elif sys.argv[3:] == ["--overlap-only"]:
+        closed = workspace / "closed.mp4"
+        generate(closed, gop=50)
+        check_overlapping_subtitles(runner, workspace, closed)
     elif sys.argv[3:] == ["--one-picture-only"]:
         check_one_picture_quality(runner, workspace)
     else:

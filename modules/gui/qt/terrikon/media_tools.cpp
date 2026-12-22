@@ -65,6 +65,7 @@
 #include <algorithm>
 #include <utility>
 #include <memory>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -181,11 +182,30 @@ static std::optional<QByteArray> runClipProbe(const QStringList &args,
     if (ffprobe.isEmpty() || isCancelled())
         return std::nullopt;
 
+    constexpr qsizetype maxOutput = 8 * 1024 * 1024;
+    QByteArray output;
+    bool overflow = false;
     QProcess process;
+    process.setStandardErrorFile(QProcess::nullDevice());
+    const auto collect = [&] {
+        const auto chunk = process.readAllStandardOutput();
+        if (overflow)
+            return;
+        if (chunk.size() > maxOutput - output.size())
+        {
+            overflow = true;
+            if (process.state() != QProcess::NotRunning)
+                process.kill();
+        }
+        else
+            output.append(chunk);
+    };
+    QObject::connect(&process, &QProcess::readyReadStandardOutput, &process, collect);
     process.start(ffprobe, args);
     if (!waitForClipHelper(process, 4000, cancelled))
         return std::nullopt;
-    return process.readAllStandardOutput();
+    collect();
+    return overflow ? std::nullopt : std::optional<QByteArray>(std::move(output));
 }
 
 /* Only copied streams constrain the output container. Probe failures
@@ -264,6 +284,7 @@ static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
 
 struct SubtitleTrack
 {
+    int streamIndex;
     QString codec;
     QString language;
     QString title;
@@ -279,7 +300,7 @@ static std::optional<QVector<SubtitleTrack>> subtitleTracks(const QString &input
     const auto output = runClipProbe(
         { QStringLiteral("-v"), QStringLiteral("error"),
           QStringLiteral("-select_streams"), QStringLiteral("s"),
-          QStringLiteral("-show_entries"), QStringLiteral("stream=codec_name:stream_tags=language,title,handler_name"
+          QStringLiteral("-show_entries"), QStringLiteral("stream=index,codec_name:stream_tags=language,title,handler_name"
                                                          ":stream_disposition=forced,default"),
           QStringLiteral("-of"), QStringLiteral("json"), input }, cancelled);
     if (!output)
@@ -301,7 +322,8 @@ static std::optional<QVector<SubtitleTrack>> subtitleTracks(const QString &input
             if (title == QLatin1String("SubtitleHandler"))
                 title.clear(); /* the muxer's own placeholder, not a name */
         }
-        tracks.push_back({ stream.value(QStringLiteral("codec_name")).toString(),
+        tracks.push_back({ stream.value(QStringLiteral("index")).toInt(-1),
+                           stream.value(QStringLiteral("codec_name")).toString(),
                            tags.value(QStringLiteral("language")).toString(),
                            title,
                            disposition.value(QStringLiteral("forced")).toInt() != 0,
@@ -316,6 +338,87 @@ static bool isTextSubtitle(const QString &codec)
                                       QStringLiteral("ssa"), QStringLiteral("webvtt"), QStringLiteral("mov_text"),
                                       QStringLiteral("text") };
     return text.contains(codec);
+}
+
+// Inspect source packets, before an MP4 subtitle encoder/muxer can shorten
+// overlapping cues. Start at the beginning so a long cue is never lost to a seek.
+static std::optional<QList<SubtitleOverlap>> subtitleOverlaps(const QString &input,
+                                                              const std::atomic_bool *cancelled)
+{
+    const auto tracks = subtitleTracks(input, cancelled);
+    if (!tracks)
+        return std::nullopt;
+
+    QHash<int, QList<SubtitleOverlap>> timing;
+    for (const SubtitleTrack &track : *tracks)
+    {
+        // Ordinary mov_text tracks are already a non-overlapping MP4 timeline.
+        if (isTextSubtitle(track.codec) && track.codec != QLatin1String("mov_text"))
+        {
+            if (track.streamIndex < 0)
+                return std::nullopt;
+            timing.insert(track.streamIndex, {});
+        }
+    }
+    if (timing.isEmpty())
+        return QList<SubtitleOverlap>{};
+
+    const auto data = runClipProbe(
+        { QStringLiteral("-v"), QStringLiteral("error"),
+          QStringLiteral("-select_streams"), QStringLiteral("s"),
+          QStringLiteral("-show_entries"), QStringLiteral("format=start_time:packet=stream_index,pts_time,duration_time"),
+          QStringLiteral("-of"), QStringLiteral("json"), input }, cancelled);
+    if (!data)
+        return std::nullopt;
+    const auto json = QJsonDocument::fromJson(*data);
+    if (!json.isObject())
+        return std::nullopt;
+
+    const auto microseconds = [](const QJsonValue &value) -> std::optional<qint64> {
+        bool ok = false;
+        const double seconds = value.toString().toDouble(&ok);
+        if (!ok || !std::isfinite(seconds) || std::abs(seconds) > 1e12)
+            return std::nullopt;
+        return std::llround(seconds * 1e6);
+    };
+    const auto object = json.object();
+    if (!object.value(QStringLiteral("packets")).isArray())
+        return std::nullopt;
+    const auto format = object.value(QStringLiteral("format")).toObject();
+    const auto origin = microseconds(format.value(QStringLiteral("start_time"))).value_or(0);
+    for (const auto &value : object.value(QStringLiteral("packets")).toArray())
+    {
+        const auto packet = value.toObject();
+        const auto stream = timing.find(packet.value(QStringLiteral("stream_index")).toInt(-1));
+        if (stream == timing.end())
+            continue;
+        const auto pts = microseconds(packet.value(QStringLiteral("pts_time")));
+        const auto duration = microseconds(packet.value(QStringLiteral("duration_time")));
+        if (!pts || !duration || *duration <= 0)
+            return std::nullopt;
+        stream->append({ *pts - origin, *pts - origin + *duration });
+    }
+
+    QList<SubtitleOverlap> overlaps;
+    for (auto &stream : timing)
+    {
+        std::sort(stream.begin(), stream.end(), [](const auto &a, const auto &b) {
+            return a.startUs < b.startUs;
+        });
+        qint64 lastEnd = std::numeric_limits<qint64>::min();
+        for (const SubtitleOverlap &cue : stream)
+        {
+            if (cue.startUs < lastEnd)
+                overlaps.append({ cue.startUs, std::min(cue.endUs, lastEnd) });
+            lastEnd = std::max(lastEnd, cue.endUs);
+        }
+    }
+    return overlaps;
+}
+
+static QString overlappingSubtitlesError()
+{
+    return qtr("Overlapping subtitle cues need an MKV output.");
 }
 
 struct SubtitleCue
@@ -821,7 +924,7 @@ static bool validClipRange(double start, double end)
 }
 
 ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &passLogPrefix,
-                                       std::shared_ptr<std::atomic_bool> cancelled)
+                                       std::shared_ptr<std::atomic_bool> cancelled, bool requireMatroska)
 {
     Plan p;
     if (cancelled && *cancelled)
@@ -908,9 +1011,36 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     const bool audioCopied = !smart && !audioChanged && !sizeLimited && outputTracks > 0;
     QString output = params.value(QStringLiteral("output")).toString();
     QString extension = QFileInfo(output).suffix().toLower();
-    const bool mp4Capable = extension != QLatin1String("mkv")
+    p.automaticContainer = extension.isEmpty();
+    bool mp4Capable = !requireMatroska && extension != QLatin1String("mkv")
         && (extension == QLatin1String("mp4") || outputTracks <= 1)
         && fitsMp4(input, copyVideo && !smart, audioCopied, allAudio, selectedAudio, cancelled.get());
+    QList<SubtitleOverlap> overlaps;
+    if (mp4Capable && !vertical && !sizeLimited)
+    {
+        auto examined = subtitleOverlaps(input, cancelled.get());
+        if (cancelled && *cancelled)
+        {
+            p.error = QStringLiteral("Cancelled.");
+            return p;
+        }
+        if (examined)
+            overlaps = std::move(*examined);
+        const auto firstUs = std::llround(start * 1e6);
+        const auto afterUs = std::llround(end * 1e6);
+        const bool overlap = std::any_of(overlaps.cbegin(), overlaps.cend(),
+            [&](const auto &span) { return span.intersects(firstUs, afterUs); });
+        if (!examined || overlap)
+        {
+            mp4Capable = false;
+            if (extension == QLatin1String("mp4"))
+            {
+                p.error = overlap ? overlappingSubtitlesError()
+                    : qtr("Could not check subtitle timing for MP4. Use an MKV file.");
+                return p;
+            }
+        }
+    }
     if (cancelled && *cancelled)
     {
         p.error = QStringLiteral("Cancelled.");
@@ -982,7 +1112,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     if (smart)
     {
         SmartClip clip{input, p.part, findTool(QStringLiteral("ffmpeg")), start, end,
-                       extension == QLatin1String("mp4"), allAudio, merge, {}};
+                       extension == QLatin1String("mp4"), allAudio, merge, {}, std::move(overlaps)};
         for (const auto &track : tracks)
             clip.tracks.append({track.index, track.volume});
         p.smart = std::move(clip);
@@ -1235,6 +1365,7 @@ bool ClipExporter::start(const QVariantMap &params)
     const bool wasMeasuring = measuring();
     stopMeasuring();
     m_params = planned;
+    m_requireMatroska = false;
     m_retried = false;
     m_cancelled = false;
     m_note.clear();
@@ -1253,7 +1384,9 @@ void ClipExporter::planInBackground(const QVariantMap &params, std::function<voi
     const quint64 start = ++m_starts;
     const QString prefix = m_tmp->filePath(QStringLiteral("x264"));
     const auto cancelled = m_planCancelled = std::make_shared<std::atomic_bool>(false);
-    offThread(this, [params, prefix, cancelled] { return plan(params, prefix, cancelled); },
+    offThread(this, [params, prefix, cancelled, requireMatroska = m_requireMatroska] {
+        return plan(params, prefix, cancelled, requireMatroska);
+    },
               [this, start, apply = std::move(apply), cancelled](Plan p) {
         if (start != m_starts || *cancelled)
             return;
@@ -1288,7 +1421,8 @@ void ClipExporter::started(Plan plan)
         runPass();
     if (running())
     {
-        setProgress(0.);
+        if (!m_requireMatroska)
+            setProgress(0.);
         emit runningChanged();
     }
 }
@@ -1308,9 +1442,20 @@ void ClipExporter::runSmartClip()
         const bool cancelled = m_smart->cancelled;
         const bool unsupported = m_smart->unsupported;
         const bool pictureSubtitlesOmitted = m_smart->pictureSubtitlesOmitted;
+        const bool requiresMatroska = m_smart->requiresMatroska;
         m_smart.reset();
         if (cancelled)
             error = QStringLiteral("Cancelled.");
+        else if (requiresMatroska)
+        {
+            if (m_plan.automaticContainer)
+            {
+                m_requireMatroska = true;
+                planInBackground(m_params, [this](Plan p) { started(std::move(p)); });
+                return;
+            }
+            error = overlappingSubtitlesError();
+        }
         else if (unsupported)
         {
             startFallback();
@@ -1721,6 +1866,8 @@ void ClipExporter::onOutput()
 
 void ClipExporter::updateProgress(double progress)
 {
+    if (m_requireMatroska)
+        progress = std::max(progress, m_progress);
     setProgress(progress);
     /* Time left at the pace so far, once there is a pace to go by */
     const double elapsed = m_elapsed.elapsed() / 1000.;

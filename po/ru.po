@@ -45161,3 +45161,11 @@ msgstr "Громкость: %1"
 #: modules/gui/qt/player/qml/ClipPanel.qml
 msgid "Target size (MB)"
 msgstr "Целевой размер (МБ)"
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "Overlapping subtitle cues need an MKV output."
+msgstr "Для перекрывающихся реплик субтитров нужен файл MKV."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "Could not check subtitle timing for MP4. Use an MKV file."
+msgstr "Не удалось проверить интервалы субтитров для MP4. Используйте файл MKV."

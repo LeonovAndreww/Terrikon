@@ -14,6 +14,17 @@
 
 namespace terrikon {
 
+struct SubtitleOverlap
+{
+    qint64 startUs;
+    qint64 endUs;
+
+    bool intersects(qint64 firstUs, qint64 afterUs) const
+    {
+        return startUs < afterUs && endUs > firstUs;
+    }
+};
+
 struct SmartClip
 {
     struct AudioTrack { int index; double gain; };
@@ -27,6 +38,7 @@ struct SmartClip
     bool allAudio;
     bool mix;
     QList<AudioTrack> tracks;
+    QList<SubtitleOverlap> subtitleOverlaps;
 };
 
 struct SmartClipStatus
@@ -38,6 +50,7 @@ struct SmartClipStatus
     std::atomic_bool unsupported{false};
     // Read by the caller after the worker finishes.
     bool pictureSubtitlesOmitted = false;
+    bool requiresMatroska = false;
 };
 
 // Runs on a worker. The caller owns the private output directory and publishes

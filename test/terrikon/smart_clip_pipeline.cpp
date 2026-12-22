@@ -22,6 +22,12 @@ int main(int argc, char **argv)
         return 2;
     const auto params = QJsonDocument::fromJson(request.readAll()).object().toVariantMap();
     terrikon::ClipExporter exporter;
+    if (params.value(QStringLiteral("suggestOnly")).toBool())
+    {
+        const QJsonObject reply{{QStringLiteral("output"), exporter.defaultOutput(params)}};
+        std::puts(QJsonDocument(reply).toJson(QJsonDocument::Compact).constData());
+        return 0;
+    }
     auto next = params.value(QStringLiteral("next")).toMap();
     bool complete = false;
     bool progressValid = true;
