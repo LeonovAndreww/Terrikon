@@ -45291,3 +45291,7 @@ msgstr "Назад на %1 с"
 #, qt-format
 msgid "Forward %1 s"
 msgstr "Вперёд на %1 с"
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "MP4 subtitle timing could not be checked completely. Some overlaps may not be preserved."
+msgstr "Не удалось полностью проверить интервалы субтитров для MP4. Некоторые перекрытия могут не сохраниться."

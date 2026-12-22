@@ -11,8 +11,13 @@
 #include <QList>
 #include <QString>
 #include <atomic>
+#include <optional>
 
 namespace terrikon {
+
+// Subtitle cues can begin before the clip. Check a real lead-in without
+// reading potentially hours of interleaved video and audio from the start.
+inline constexpr int clipSubtitleSeekPreroll = 90;
 
 struct SubtitleOverlap
 {
@@ -39,6 +44,7 @@ struct SmartClip
     bool mix;
     QList<AudioTrack> tracks;
     QList<SubtitleOverlap> subtitleOverlaps;
+    std::optional<qint64> subtitleCheckedThroughUs;
 };
 
 struct SmartClipStatus
@@ -51,6 +57,7 @@ struct SmartClipStatus
     // Read by the caller after the worker finishes.
     bool pictureSubtitlesOmitted = false;
     bool requiresMatroska = false;
+    bool subtitleTimingUnchecked = false;
 };
 
 // Runs on a worker. The caller owns the private output directory and publishes

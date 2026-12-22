@@ -325,6 +325,79 @@ def check_overlapping_subtitles(runner, workspace, video):
     print("Original and Re-encode use MKV only where subtitle intervals overlap")
 
 
+def check_bounded_subtitle_probe(runner, workspace, video):
+    source = workspace / "long-source.mkv"
+    srt = workspace / "late.srt"
+    srt.write_text("1\n00:10:59,000 --> 00:11:42,000\nLong cue before the cut\n\n"
+                   "2\n00:11:42,000 --> 00:11:44,500\nAdjacent cue\n",
+                   encoding="utf-8")
+    ffmpeg("-stream_loop", "103", "-i", str(video), "-i", str(srt), "-map", "0:v",
+           "-map", "1:s", "-c", "copy", "-output_ts_offset", "3.5", str(source))
+    assert Fraction(probe(source, "-show_entries", "format=start_time")["format"]["start_time"]) == seconds(3.5)
+    tools = workspace / "probe-window-tools"
+    tools.mkdir()
+    helper = tools / "ffprobe"
+    helper.write_text(r"""#!/usr/bin/env python3
+import json
+import os
+import sys
+import time
+if any("packet=stream_index,pts_time,duration_time" in arg for arg in sys.argv):
+    with open(os.environ["LATE_PROBE_LOG"], "a") as log:
+        print(json.dumps(sys.argv[1:]), file=log)
+    if "-read_intervals" not in sys.argv or os.environ.get("LATE_PROBE_TIMEOUT") == "1":
+        time.sleep(60)
+real = os.environ["LATE_PROBE_FFPROBE"]
+os.execv(real, [real, *sys.argv[1:]])
+""")
+    helper.chmod(0o755)
+    log = workspace / "late-probe.log"
+    env = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+           "LATE_PROBE_LOG": str(log), "LATE_PROBE_FFPROBE": shutil.which("ffprobe")}
+    params = {"input": str(source), "output": str(workspace / "late.mp4"), "preset": "copy",
+              "start": 700, "end": 705, "tracks": [{"index": 0, "enabled": False}]}
+    request = workspace / "late-request.json"
+
+    def execute(current, flags):
+        request.write_text(json.dumps(current), encoding="utf-8")
+        return json.loads(command(str(runner), str(request), env=flags))
+
+    before = time.monotonic()
+    reply = execute(params, env)
+    elapsed = time.monotonic() - before
+    assert reply["ok"] and reply["output"].endswith(".mp4"), reply
+    assert "could not be checked completely" in reply["note"], reply
+    args = json.loads(log.read_text().splitlines()[0])
+    first, last = (Fraction(n) for n in args[args.index("-read_intervals") + 1].split("%"))
+    assert 0 < first < seconds(703.5) < seconds(708.5) < last
+    assert last - first <= 105, (first, last)
+    assert elapsed < 4, elapsed
+    output = Path(reply["output"])
+    first_pass = [p for p in packet_probe(output, "s:0") if int(p["size"]) > 2]
+    assert [(Fraction(p["pts_time"]), Fraction(p["duration_time"])) for p in first_pass] == [
+        (seconds(0), seconds(2)), (seconds(2), seconds(2.5))]
+    assert b"Long cue before the cut" in ffmpeg("-i", str(output), "-map", "0:s:0", "-f", "srt", "-")
+
+    # A slow or unavailable overlap analysis is never proof that an MP4
+    # cannot be made. Keep automatic and explicit MP4, but report uncertainty.
+    uncertain = execute({**params, "output": str(workspace / "unknown-auto")},
+                        {**env, "LATE_PROBE_TIMEOUT": "1"})
+    assert uncertain["ok"] and uncertain["output"].endswith(".mp4"), uncertain
+    assert "could not be checked completely" in uncertain["note"], uncertain
+
+    overlaps = workspace / "late-overlap.srt"
+    overlaps.write_text(srt.read_text().replace("00:11:42,000 -->", "00:11:41,000 -->"), encoding="utf-8")
+    overlap_source = workspace / "long-overlap.mkv"
+    ffmpeg("-i", str(source), "-i", str(overlaps), "-map", "0:v", "-map", "1:s",
+           "-c", "copy", str(overlap_source))
+    protected = workspace / "late-overlap.mp4"
+    protected.write_bytes(b"existing clip")
+    reply = execute({**params, "input": str(overlap_source), "output": str(protected)}, env)
+    assert not reply["ok"] and "Overlapping" in reply["error"], reply
+    assert protected.read_bytes() == b"existing clip"
+    print(f"Late subtitle probe searched only {last - first}s of an 832s file; exact MP4 in {elapsed:.2f}s")
+
+
 def check_multichannel_aac(runner, workspace, video):
     source = workspace / "surround-audio.mkv"
     args = ["-i", str(video)]
@@ -679,6 +752,7 @@ def main(runner, workspace):
         check_auxiliary(auxiliary, dst, seconds(1.2), seconds(4.12))
     check_picture_subtitles(runner, workspace, closed)
     check_overlapping_subtitles(runner, workspace, closed)
+    check_bounded_subtitle_probe(runner, workspace, closed)
     check_multichannel_aac(runner, workspace, closed)
     check_delayed_mix(runner, workspace, closed)
 
@@ -767,6 +841,10 @@ if __name__ == "__main__":
         closed = workspace / "closed.mp4"
         generate(closed, gop=50)
         check_picture_subtitles(runner, workspace, closed)
+    elif sys.argv[3:] == ["--bounded-subtitle-probe-only"]:
+        closed = workspace / "closed.mp4"
+        generate(closed, gop=50)
+        check_bounded_subtitle_probe(runner, workspace, closed)
     elif sys.argv[3:] == ["--aac-only"]:
         closed = workspace / "closed.mp4"
         generate(closed, gop=50)
