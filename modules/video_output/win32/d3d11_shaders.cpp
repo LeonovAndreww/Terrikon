@@ -50,6 +50,16 @@ HRESULT D3D11_SetQuadPixelShader(vlc_object_t *o, d3d11_device_t *d3d_dev,
                                 bool sharp,
                                 d3d11_quad_t *quad, d3d_shader_blob pPSBlob[DXGI_MAX_RENDER_TARGET])
 {
+    struct ReleaseBlobs
+    {
+        d3d_shader_blob *blobs;
+        ~ReleaseBlobs()
+        {
+            for (size_t i = 0; i < DXGI_MAX_RENDER_TARGET; ++i)
+                D3D_ShaderBlobRelease(&blobs[i]);
+        }
+    } release{pPSBlob};
+
     D3D11_SAMPLER_DESC sampDesc = { };
     sampDesc.Filter = sharp ? D3D11_FILTER_MIN_MAG_MIP_POINT : D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
     sampDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -78,13 +88,10 @@ HRESULT D3D11_SetQuadPixelShader(vlc_object_t *o, d3d11_device_t *d3d_dev,
                                         pPSBlob[0].buffer, pPSBlob[0].buf_size,
                                         NULL, &quad->d3dpixelShader[0]);
 
-    D3D_ShaderBlobRelease(&pPSBlob[0]);
-
     if (FAILED(hr))
     {
         /* not hidden by the second one succeeding */
         msg_Err(o, "Could not Create the D3d11 Pixel Shader. (hr=0x%lX)", hr);
-        D3D_ShaderBlobRelease(&pPSBlob[1]);
         return hr;
     }
 
@@ -93,8 +100,6 @@ HRESULT D3D11_SetQuadPixelShader(vlc_object_t *o, d3d11_device_t *d3d_dev,
         hr = d3d_dev->d3ddevice->CreatePixelShader(
                                             pPSBlob[1].buffer, pPSBlob[1].buf_size,
                                             NULL, &quad->d3dpixelShader[1]);
-
-        D3D_ShaderBlobRelease(&pPSBlob[1]);
     }
     return hr;
 }
