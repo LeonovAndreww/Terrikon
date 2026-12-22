@@ -3,13 +3,15 @@
 #define TERRIKON_LANGUAGE_WIN32_H
 
 #include "terrikon_language_policy.h"
+#include "terrikon_portable_win32.h"
 
 #include <windows.h>
 
-#define TERRIKON_LOCALE_PATH_CAPACITY 32768
+#define TERRIKON_LOCALE_PATH_CAPACITY TERRIKON_PORTABLE_PATH_CAPACITY
 
 struct terrikon_language_location {
     bool installed;
+    bool portable;
     wchar_t file[TERRIKON_LOCALE_PATH_CAPACITY];
 };
 
@@ -43,6 +45,21 @@ static inline bool terrikon_language_same_executable(const wchar_t *first, const
 static inline void terrikon_locate_language(struct terrikon_language_location *location)
 {
     location->installed = false;
+    location->portable = false;
+    location->file[0] = L'\0';
+    switch (terrikon_PortableProfilePath(location->file, TERRIKON_LOCALE_PATH_CAPACITY))
+    {
+        case TerrikonPortableReady:
+            location->portable = true;
+            if (!terrikon_language_append(location->file, L"\\language"))
+                location->file[0] = L'\0';
+            return;
+        case TerrikonPortableUnavailable:
+            location->file[0] = L'\0';
+            return;
+        case TerrikonPortableAbsent:
+            break;
+    }
     location->file[0] = L'\0';
     wchar_t exe[TERRIKON_LOCALE_PATH_CAPACITY], registered[TERRIKON_LOCALE_PATH_CAPACITY];
     DWORD len = GetModuleFileNameW(NULL, exe, TERRIKON_LOCALE_PATH_CAPACITY);
@@ -56,18 +73,6 @@ static inline void terrikon_locate_language(struct terrikon_language_location *l
         return;
     }
     *name = L'\0';
-    if (terrikon_language_append(location->file, L"\\portable"))
-    {
-        DWORD attributes = GetFileAttributesW(location->file);
-        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
-        {
-            if (!terrikon_language_append(location->file, L"\\language"))
-                location->file[0] = L'\0';
-            return;
-        }
-    }
-    *name = L'\0';
-
     // Match the actual executable written by NSIS, not another installed
     // copy or a manually unpacked ZIP. A portable directory always wins.
     DWORD bytes = sizeof(registered);
@@ -104,6 +109,24 @@ static inline enum terrikon_language_result terrikon_read_win_language(void *opa
             return TerrikonLanguageMissing;
         HANDLE file = CreateFileW(location->file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
                                   NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file == INVALID_HANDLE_VALUE && location->portable)
+        {
+            DWORD error = GetLastError();
+            if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+                return TerrikonLanguageUnreadable;
+            // Older Terrikon alone wrote this language marker. It is safe
+            // to read, but write new choices only in the private profile.
+            wchar_t old[TERRIKON_LOCALE_PATH_CAPACITY];
+            wcscpy(old, location->file);
+            *wcsrchr(old, L'\\') = L'\0';
+            *wcsrchr(old, L'\\') = L'\0';
+            terrikon_language_append(old, L"\\language");
+            const DWORD attrs = GetFileAttributesW(old);
+            if (attrs != INVALID_FILE_ATTRIBUTES &&
+                !(attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+                file = CreateFileW(old, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                   NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        }
         if (file == INVALID_HANDLE_VALUE)
             return TerrikonLanguageMissing;
         char bytes[TERRIKON_LANGUAGE_CAPACITY];

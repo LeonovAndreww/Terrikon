@@ -65,6 +65,7 @@ endif
 		do cp "$(srcdir)/$$file" "$(win32_destdir)/$${file}.txt"; \
 	done
 	cp "$(srcdir)/README.md" "$(win32_destdir)/README.txt"
+	cp "$(srcdir)/extras/package/win32/import-portable-profile.py" "$(win32_destdir)/"
 
 	cp $(srcdir)/share/icons/vlc.ico $(win32_destdir)
 	for plugindir in $(pkglibdir)/plugins/*/; do \

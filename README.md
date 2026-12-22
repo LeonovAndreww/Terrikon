@@ -18,6 +18,29 @@ Windows 10 and 11, 64-bit: take `Terrikon-…-win64-setup.exe` from
 There is also a portable zip. The installed player checks for new releases
 once a day and updates itself; this can be turned off in the settings.
 
+### Upgrading an old Windows portable profile
+
+With a `portable` directory next to `terrikon.exe`, Terrikon keeps its profile
+under `portable/terrikon`, separate from VLC. Existing Terrikon interface
+settings already stored there stay in place.
+
+Before opening the new version, close both players. If you know the old
+`portable/vlcrc` and `portable/ml` belong to your Terrikon copy, run this
+from the new portable application's folder (Python 3.8 or later):
+
+```powershell
+python .\import-portable-profile.py . --confirmed-terrikon
+```
+
+Use `--source PATH` if the old `portable` directory is in a separate backup.
+The tool copies your configuration and library and keeps the original files.
+It does not overwrite a new configuration or library. If the old files may
+belong to VLC or their origin is unclear, leave them alone. Without Python,
+you can instead copy those two known Terrikon entries into
+`portable/terrikon` before first launch, without replacing any existing files.
+Use a cleanly closed copy of the old database, not an active SQLite journal.
+
+
 There are no Linux packages yet; see "Building" below.
 
 VLC 4 itself is not released yet, and Terrikon follows its development

@@ -30,6 +30,7 @@
 #include <shlobj.h>
 
 #include <vlc_charset.h>
+#include <terrikon_portable_win32.h>
 #include "../config/configuration.h"
 
 #include <assert.h>
@@ -52,23 +53,17 @@ static char *config_GetKnownFolder (KNOWNFOLDERID id)
 
 static char *config_GetAppDir (void)
 {
-    /* if portable directory exists, use it */
-    WCHAR path[MAX_PATH];
-    DWORD read = GetModuleFileNameW (NULL, path, ARRAY_SIZE(path));
-    if (read != 0 && read != ARRAY_SIZE(path))
+    // Qt already keeps the product's own INI files in this subdirectory.
+    // Never open the old shared config or media library automatically.
+    wchar_t path[TERRIKON_PORTABLE_PATH_CAPACITY];
+    switch (terrikon_PortableProfilePath(path, ARRAY_SIZE(path)))
     {
-        WCHAR *lastDir = wcsrchr (path, L'\\');
-        if (lastDir)
-        {
-            *lastDir = L'\0';
-            if (wcscat_s(path, ARRAY_SIZE(path), TEXT("\\portable")) == 0)
-            {
-                DWORD attrib = GetFileAttributesW (path);
-                if (attrib != INVALID_FILE_ATTRIBUTES &&
-                        (attrib & FILE_ATTRIBUTE_DIRECTORY))
-                    return FromWide (path);
-            }
-        }
+        case TerrikonPortableReady:
+            return FromWide(path);
+        case TerrikonPortableUnavailable:
+            return NULL;
+        case TerrikonPortableAbsent:
+            break;
     }
 
     char *psz_dir;

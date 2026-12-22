@@ -356,6 +356,15 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
         return result;
     }
 
+    wchar_t portable[TERRIKON_PORTABLE_PATH_CAPACITY];
+    if (terrikon_PortableProfilePath(portable, ARRAY_SIZE(portable)) == TerrikonPortableUnavailable)
+    {
+        MessageBoxW(NULL, L"The portable Terrikon profile is not accessible.",
+                    L"Terrikon", MB_OK | MB_ICONERROR);
+        LocalFree(wargv);
+        return 1;
+    }
+
     char *argv[argc + 4];
     BOOL crash_handling = TRUE;
     int j = 0;
