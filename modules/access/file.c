@@ -53,6 +53,7 @@
 
 #include <vlc_common.h>
 #include "fs.h"
+#include "file_recovery.h"
 #include <vlc_access.h>
 #include <vlc_interrupt.h>
 #include <vlc_dialog.h>
@@ -65,6 +66,8 @@
 typedef struct
 {
     int fd;
+    struct file_identity identity;
+    bool can_recover;
 
     bool b_pace_control;
 } access_sys_t;
@@ -268,6 +271,11 @@ int FileOpen( vlc_object_t *p_this )
     p_access->pf_control = FileControl;
     p_access->p_sys = p_sys;
     p_sys->fd = fd;
+    // Only reopen a named regular file used for playback, not an fd or a
+    // media-library probe. Keep its identity before a drive can disappear.
+    p_sys->can_recover = S_ISREG(st.st_mode) && !p_access->b_preparsing
+        && p_access->psz_filepath != NULL && !strcasecmp(p_access->psz_name, "file")
+        && file_identity_Get(fd, &p_sys->identity);
 
     if (S_ISREG (st.st_mode) || S_ISBLK (st.st_mode))
     {
@@ -331,7 +339,7 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
     int fd = p_sys->fd;
 
     /* where the read starts, to go on from there with the file opened again */
-    const off_t pos = lseek (fd, 0, SEEK_CUR);
+    const off_t pos = p_sys->can_recover ? lseek(fd, 0, SEEK_CUR) : -1;
     ssize_t val = vlc_read_i11e (fd, p_buffer, i_len);
     if (val < 0)
     {
@@ -342,54 +350,86 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
                 return -1;
         }
 
-        msg_Err (p_access, "read error: %s", vlc_strerror_c(errno));
+        const int error = errno;
+        msg_Err(p_access, "read error: %s", vlc_strerror_c(error));
 
-        /* A drive powered down by Windows after a long pause (a USB disk
-         * after 20 minutes) or plugged back in gives errors for a moment:
-         * taken for the end, the player went to the end of the file. The
-         * file is opened again from where it was, for some 10 s (until the
-         * input is stopped), before giving up. */
-        if (p_access->psz_filepath != NULL && pos != (off_t)-1)
+        /* Allow a sleeping or temporarily disconnected drive to return.
+         * Retry only transient errors and only while the same file returns.
+         * The deadline limits retries, not time the OS spends in one call. */
+        if (pos != (off_t)-1 && file_error_CanRetry(error))
         {
-            /* told after a second, so a quick wake-up shows nothing */
             vlc_dialog_id *waiting = NULL;
-            for (int tries = 0; tries < 20; tries++)
+            bool requested_dialog = false, interrupted = false;
+            const vlc_tick_t begin = vlc_tick_now();
+            const vlc_tick_t deadline = begin + VLC_TICK_FROM_SEC(10);
+            while (!vlc_killed())
             {
-                if (tries == 2)
-                    waiting = vlc_dialog_display_progress (p_access, true, 0.f,
+                const vlc_tick_t now = vlc_tick_now();
+                if (now >= deadline)
+                    break;
+                if (!requested_dialog && now - begin >= VLC_TICK_FROM_SEC(1))
+                {
+                    requested_dialog = true;
+                    waiting = vlc_dialog_display_progress(p_access, true, 0.f,
                         _("Cancel"), _("The drive does not answer"),
                         _("Reading the file again as soon as the drive answers..."));
-                if (waiting != NULL && vlc_dialog_is_cancelled (p_access, waiting))
+                }
+                if (waiting != NULL && vlc_dialog_is_cancelled(p_access, waiting))
                     break;
-                if (vlc_msleep_i11e (VLC_TICK_FROM_MS(500)))
+                if (vlc_msleep_i11e(__MIN(deadline - now, VLC_TICK_FROM_MS(500))))
                 {
-                    if (waiting != NULL)
-                        vlc_dialog_release (p_access, waiting);
-                    return -1; /* stopped meanwhile */
+                    interrupted = true;
+                    break;
                 }
-                int nfd = vlc_open (p_access->psz_filepath, O_RDONLY | O_NONBLOCK);
+                if (vlc_tick_now() >= deadline || vlc_killed() ||
+                    (waiting != NULL && vlc_dialog_is_cancelled(p_access, waiting)))
+                    break;
+
+                int nfd = vlc_open(p_access->psz_filepath, O_RDONLY | O_NONBLOCK);
                 if (nfd == -1)
-                    continue;
-                if (lseek (nfd, pos, SEEK_SET) != pos)
                 {
-                    vlc_close (nfd);
+                    if (errno == EINTR)
+                    {
+                        interrupted = true;
+                        break;
+                    }
                     continue;
                 }
-                val = vlc_read_i11e (nfd, p_buffer, i_len);
-                if (val < 0)
+                if (!file_identity_Matches(&p_sys->identity, nfd))
                 {
-                    vlc_close (nfd);
-                    continue;
+                    vlc_close(nfd);
+                    msg_Warn(p_access, "The reopened file could not be identified as the same file");
+                    break;
                 }
-                msg_Warn (p_access, "file read again after %d tries", tries + 1);
+                if (lseek(nfd, pos, SEEK_SET) != pos)
+                {
+                    vlc_close(nfd);
+                    break;
+                }
+                val = vlc_read_i11e(nfd, p_buffer, i_len);
+                if (val <= 0)
+                {
+                    const bool retry = val < 0 && file_error_CanRetry(errno);
+                    interrupted = val < 0 && errno == EINTR;
+                    vlc_close(nfd);
+                    if (retry)
+                        continue;
+                    break;
+                }
+                msg_Info(p_access, "Reading resumed on the same file");
                 if (waiting != NULL)
-                    vlc_dialog_release (p_access, waiting);
-                vlc_close (p_sys->fd);
+                    vlc_dialog_release(p_access, waiting);
+                vlc_close(p_sys->fd);
                 p_sys->fd = nfd;
                 return val;
             }
             if (waiting != NULL)
-                vlc_dialog_release (p_access, waiting);
+                vlc_dialog_release(p_access, waiting);
+            if (interrupted || vlc_killed())
+            {
+                errno = EINTR;
+                return -1;
+            }
         }
         val = 0;
     }
