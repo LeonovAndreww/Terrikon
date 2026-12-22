@@ -44,12 +44,10 @@ Item {
     // Events
     //---------------------------------------------------------------------------------------------
 
-    Component.onCompleted: if (DialogErrorModel.repeatedMessageCount){
-                               hideErrorPopupTimer.restart()
-                               errorPopup.state = "visible"
-                           }
+    Component.onCompleted: updateErrorPopup()
 
     Component.onDestruction: {
+        dismissProgress()
         if (questionDialog.dialogId !== null) {
             vlcDialog.dismiss(questionDialog.dialogId)
             questionDialog.dialogId = null
@@ -62,6 +60,24 @@ Item {
     //---------------------------------------------------------------------------------------------
     // Functions
     //---------------------------------------------------------------------------------------------
+
+    function updateErrorPopup() {
+        if (MainCtx.nativeVideoChild || !DialogErrorModel.repeatedMessageCount) {
+            hideErrorPopupTimer.stop()
+            errorPopup.state = "hidden"
+        } else {
+            hideErrorPopupTimer.restart()
+            errorPopup.state = "visible"
+        }
+    }
+
+    function dismissProgress() {
+        const dialogId = progressDialog.dialogId
+        if (dialogId === null)
+            return
+        progressDialog.dialogId = null
+        vlcDialog.dismiss(dialogId)
+    }
 
     function ask(text, acceptCb, rejectCb, buttons) {
         customDialog.ask(text, acceptCb, rejectCb, buttons)
@@ -103,6 +119,8 @@ Item {
         }
 
         onProgress: (dialogId, title, text, indeterminate, position, cancel) => {
+            if (progressDialog.dialogId !== dialogId)
+                root.dismissProgress()
             progressDialog.dialogId = dialogId
             progressDialog.title = title
             progressDialog.text = text
@@ -131,9 +149,8 @@ Item {
                 loginDialog.dialogId = null
                 dismiss(dialogId)
             } else if (progressDialog.dialogId === dialogId) {
+                root.dismissProgress()
                 progressDialog.close()
-                progressDialog.dialogId = null
-                dismiss(dialogId)
             } else {
                 dismiss(dialogId)
             }
@@ -144,10 +161,12 @@ Item {
     {
         target: DialogErrorModel
 
-        function onCountChanged() {
-            hideErrorPopupTimer.restart()
-            errorPopup.state = "visible"
-        }
+        function onCountChanged() { root.updateErrorPopup() }
+    }
+
+    Connections {
+        target: MainCtx
+        function onNativeVideoChildChanged() { root.updateErrorPopup() }
     }
 
     //---------------------------------------------------------------------------------------------
@@ -416,6 +435,9 @@ Item {
         property bool interderminate: false
         property real position: 0.0
 
+        closePolicy: cancelTxt.length ? T.Popup.CloseOnEscape : T.Popup.NoAutoClose
+        onRejected: root.dismissProgress()
+        onClosed: root.dismissProgress()
         onAboutToHide: restoreFocus()
         rootWindow: root.bgContent
 
@@ -460,8 +482,7 @@ Item {
                     text: progressDialog.cancelTxt
 
                     onClicked: {
-                        vlcDialog.dismiss(progressDialog.dialogId)
-                        progressDialog.dialogId = null
+                        root.dismissProgress()
                         progressDialog.close()
                     }
                 }

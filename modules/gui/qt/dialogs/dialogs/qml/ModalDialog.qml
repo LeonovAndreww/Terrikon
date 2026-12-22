@@ -33,6 +33,8 @@ Dialog {
     focus: true
     modal: true
 
+    NativeVideoModalBlocker { popup: control }
+
 
     anchors.centerIn: T.Overlay.overlay
 

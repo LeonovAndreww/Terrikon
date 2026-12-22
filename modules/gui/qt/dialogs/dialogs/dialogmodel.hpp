@@ -67,7 +67,8 @@ class DialogErrorModel : public QAbstractListModel, public QMLSingleton<DialogEr
 
     Q_PROPERTY(int count READ count NOTIFY countChanged FINAL)
     Q_PROPERTY(QString notificationText READ notificationText NOTIFY countChanged FINAL)
-    Q_PROPERTY(int repeatedMessageCount READ repeatedMessageCount NOTIFY countChanged FINAL)
+    Q_PROPERTY(QString notificationMessage READ notificationMessage NOTIFY countChanged FINAL)
+    Q_PROPERTY(int repeatedMessageCount READ repeatedMessageCount NOTIFY repeatedMessageCountChanged FINAL)
 
 public: // Enums
     enum DialogRoles
@@ -112,10 +113,12 @@ signals:
     void modelChanged();
 
     void countChanged();
+    void repeatedMessageCountChanged();
 
 public: // Properties
     int count() const;
     QString notificationText() const;
+    QString notificationMessage() const;
     int repeatedMessageCount() const;
     Q_INVOKABLE void resetRepeatedMessageCount();
 

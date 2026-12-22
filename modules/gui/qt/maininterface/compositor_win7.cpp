@@ -86,6 +86,10 @@ bool CompositorWin7::init()
 bool CompositorWin7::makeMainInterface(MainCtx* mainCtx, std::function<void (QQuickWindow *)> aboutToShowQuickWindowCallback)
 {
     m_mainCtx = mainCtx;
+    connect(mainCtx, &MainCtx::nativeVideoBlockedChanged, this, [this] {
+        if (m_nativeChild)
+            updateVideoVisibility();
+    });
 
     // Keep the composited video behind the transparent interface. The
     // decoder gets the child HWND, which survives either parent choice.
@@ -442,7 +446,8 @@ void CompositorWin7::updateVideoVisibility()
     m_videoWidget->hide();
     const auto surface = m_videoSurfaceProvider
                        ? m_videoSurfaceProvider->videoSurface() : QPointer<VideoSurface>();
-    if (!visible || !m_videoEnabled || !m_mainCtx->isPlayerView() || !surface
+    if (!visible || !m_videoEnabled || m_mainCtx->nativeVideoBlocked()
+     || !m_mainCtx->isPlayerView() || !surface
      || !surface->isVisible() || surface->window() != m_qmlView.get())
     {
         m_stable->hide();
@@ -564,6 +569,8 @@ bool CompositorWin7::forwardVideoMouseEvent(QEvent *event)
     case QEvent::MouseButtonDblClick:
     case QEvent::MouseMove:
     {
+        if (!m_mainCtx || m_mainCtx->nativeVideoBlocked())
+            return true;
         auto *mouse = static_cast<QMouseEvent *>(event);
         const QPointF scene = m_qmlView->mapFromGlobal(mouse->globalPosition());
         QMouseEvent forwarded(event->type(), scene, scene, mouse->globalPosition(),
@@ -575,6 +582,8 @@ bool CompositorWin7::forwardVideoMouseEvent(QEvent *event)
     }
     case QEvent::Wheel:
     {
+        if (!m_mainCtx || m_mainCtx->nativeVideoBlocked())
+            return true;
         auto *wheel = static_cast<QWheelEvent *>(event);
         const QPointF scene = m_qmlView->mapFromGlobal(wheel->globalPosition());
         QWheelEvent forwarded(scene, wheel->globalPosition(), wheel->pixelDelta(),

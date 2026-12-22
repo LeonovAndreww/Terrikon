@@ -139,6 +139,7 @@ void DialogErrorModel::pushError(const DialogError & error)
 
     qGuiApp->setBadgeNumber(badgeNumber);
 
+    emit repeatedMessageCountChanged();
     emit countChanged();
 }
 
@@ -156,6 +157,11 @@ QString DialogErrorModel::notificationText() const
     return lastNotificationText;
 }
 
+QString DialogErrorModel::notificationMessage() const
+{
+    return m_data.isEmpty() ? QString() : m_data.constLast().text;
+}
+
 int DialogErrorModel::repeatedMessageCount() const
 {
     return repeatedNotificationCount;
@@ -163,7 +169,11 @@ int DialogErrorModel::repeatedMessageCount() const
 
 void DialogErrorModel::resetRepeatedMessageCount()
 {
-   repeatedNotificationCount = 0;
+   if (repeatedNotificationCount != 0)
+   {
+       repeatedNotificationCount = 0;
+       emit repeatedMessageCountChanged();
+   }
 
    // Errors are dismissed, or error dialog is opened.
    assert(qGuiApp);

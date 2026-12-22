@@ -342,6 +342,29 @@ Item {
             }
         }
 
+        // The loaded player can switch back to Home upon a read error.
+        // Reserve space outside the native HWND and either loaded view.
+        NativeVideoErrorStrip {
+            id: nativeVideoError
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            visible: MainCtx.nativeVideoChild && DialogErrorModel.repeatedMessageCount > 0
+
+            color: Qt.rgba(theme.bg.primary.r, theme.bg.primary.g, theme.bg.primary.b, 1)
+            foregroundColor: theme.fg.primary
+            fontPixelSize: VLCStyle.fontSize_normal
+            padding: VLCStyle.margin_small
+            message: (DialogErrorModel.repeatedMessageCount > 1
+                      ? "[" + DialogErrorModel.repeatedMessageCount + "] " : "")
+                     + (DialogErrorModel.notificationMessage || DialogErrorModel.notificationText)
+            onDetailsRequested: {
+                DialogErrorModel.resetRepeatedMessageCount()
+                DialogsProvider.messagesDialog(1)
+            }
+            onDismissRequested: DialogErrorModel.resetRepeatedMessageCount()
+        }
+
         // Keep the notice outside the loaded view, including its native
         // video rectangle on Windows 7 without desktop composition.
         CompatibilityNoticeStrip {
@@ -349,7 +372,7 @@ Item {
 
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: parent.bottom
+            anchors.bottom: nativeVideoError.top
             backgroundColor: theme.bg.primary
             foregroundColor: theme.fg.primary
             dividerColor: theme.accent

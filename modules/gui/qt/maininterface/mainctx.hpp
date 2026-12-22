@@ -27,6 +27,7 @@
 #include "util/singleton.hpp"
 #include "qt.hpp"
 #include "terrikon/compatibility.hpp"
+#include "native_video_modal_guard.hpp"
 
 #include <QtQuick/QQuickView>
 #include <QApplication>
@@ -332,6 +333,11 @@ public:
             emit canShowVideoPIPChanged();
     }
     bool nativeVideoChild() const { return m_nativeVideoChild; }
+    bool nativeVideoBlocked() const { return m_nativeVideoModals.active(); }
+    Q_INVOKABLE void setNativeVideoBlocked(QObject *owner, bool blocked)
+    {
+        m_nativeVideoModals.set(owner, blocked);
+    }
     void setNativeVideoChild(bool enabled)
     {
         if (m_nativeVideoChild == enabled)
@@ -611,6 +617,7 @@ protected:
     bool                 m_hasToolbarMenu = false;
     bool                 m_canShowVideoPIP = false;
     bool                 m_nativeVideoChild = false;
+    NativeVideoModalGuard m_nativeVideoModals{this, [this] { emit nativeVideoBlockedChanged(); }};
     bool                 m_playerFromPip = false;
 
     /* Pinned */
@@ -728,6 +735,7 @@ signals:
     void aboutToTearDown();
     void canShowVideoPIPChanged();
     void nativeVideoChildChanged();
+    void nativeVideoBlockedChanged();
     void playerFromPipChanged();
     void waveformStyleChanged();
     void seekThumbnailsChanged();

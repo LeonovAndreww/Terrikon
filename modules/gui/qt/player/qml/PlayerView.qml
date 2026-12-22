@@ -2045,6 +2045,8 @@ FocusScope {
         focus: true
         modal: true
         dim: false
+
+        NativeVideoModalBlocker { popup: compactDetails }
         closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
 
         onAboutToShow: rootPlayer.lockUnlockAutoHide(true)
