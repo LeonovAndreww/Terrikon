@@ -31,6 +31,7 @@
 #include <assert.h>
 
 #include <vlc_common.h>
+#include <limits.h>
 #include <vlc_plugin.h>
 #include <vlc_vout_display.h>
 
@@ -61,7 +62,8 @@ typedef struct vout_display_sys_t
 {
     struct event_thread_t    *video_wnd;
     bool                     place_changed;
-    bool                     blit_logged;
+    bool                     frame_ready;
+    bool                     blit_logged, blit_ok;
     BOOL                     blit_client_valid;
     RECT                     blit_client;
     vout_display_place_t     blit_place;
@@ -92,41 +94,62 @@ static bool ChangeSize(vout_display_t *vd, HDC hdc)
     return FillRect(hdc, &display, GetStockObject(BLACK_BRUSH)) == 0;
 }
 
-static bool ChangePlace(vout_display_t *vd, HDC hdc)
+static bool ChangePlace(vout_display_t *vd, HDC hdc, const video_format_t *source)
 {
     vout_display_sys_t *sys = vd->sys;
-
-    video_format_t fmt_rot;
-    video_format_ApplyRotation(&fmt_rot, vd->source);
+    const unsigned width = source->i_visible_width, height = source->i_visible_height;
+    if (width == 0 || height == 0 || width > INT_MAX || height > INT_MAX)
+        return true;
 
     BITMAPINFOHEADER *bih = &sys->bmiInfo.bmiHeader;
-    if (bih->biWidth  != (LONG)fmt_rot.i_visible_width ||
-        bih->biHeight != -(LONG)fmt_rot.i_visible_height)
+    if (sys->off_bitmap == NULL || bih->biWidth != (LONG)width || bih->biHeight != -(LONG)height)
     {
+        const unsigned bytes = (bih->biBitCount + 7) / 8;
+        const uint64_t visible = (uint64_t)width * bytes;
+        const uint64_t pitch = (visible + 3) & ~UINT64_C(3);
+        if (pitch > INT_MAX)
+            return true;
+        BITMAPINFO info = sys->bmiInfo;
+        info.bmiHeader.biWidth = width;
+        info.bmiHeader.biHeight = -(LONG)height;
+        void *pixels;
+        HBITMAP bitmap = CreateDIBSection(hdc, &info, DIB_RGB_COLORS, &pixels, NULL, 0);
+        if (bitmap == NULL)
+            return true;
         if (sys->off_bitmap)
             DeleteObject(sys->off_bitmap);
-
-        bih->biWidth     = fmt_rot.i_visible_width;
-        bih->biHeight    = -(LONG)fmt_rot.i_visible_height;
-        void *p_pic_buffer;
-        sys->off_bitmap = CreateDIBSection(hdc,
-                                           &sys->bmiInfo,
-                                           DIB_RGB_COLORS,
-                                           &p_pic_buffer, NULL, 0);
-        if (unlikely(sys->off_bitmap == NULL))
-            return true;
-        sys->pic_buf.p_pixels = p_pic_buffer;
-        sys->pic_buf.i_pixel_pitch = (bih->biBitCount + 7) / 8;
-        sys->pic_buf.i_pitch = sys->pic_buf.i_visible_pitch =
-            fmt_rot.i_visible_width * sys->pic_buf.i_pixel_pitch;
-        sys->pic_buf.i_lines = sys->pic_buf.i_visible_lines =
-            fmt_rot.i_visible_height;
+        sys->off_bitmap = bitmap;
+        sys->bmiInfo = info;
+        sys->pic_buf.p_pixels = pixels;
+        sys->pic_buf.i_pixel_pitch = bytes;
+        sys->pic_buf.i_visible_pitch = visible;
+        sys->pic_buf.i_pitch = pitch;
+        sys->pic_buf.i_lines = sys->pic_buf.i_visible_lines = height;
     }
     const vout_display_place_t *place = vd->place;
     msg_Dbg(vd, "GDI picture destination (client pixels): %d,%d %ux%u; display %ux%u",
             place->x, place->y, place->width, place->height,
             vd->cfg->display.width, vd->cfg->display.height);
     return false;
+}
+
+static bool CopyVisibleRegion(plane_t *dst, const plane_t *src, const video_format_t *crop)
+{
+    if (src->p_pixels == NULL || src->i_pitch <= 0 || src->i_lines <= 0 ||
+        src->i_pixel_pitch != dst->i_pixel_pitch)
+        return false;
+
+    const uint64_t left = (uint64_t)crop->i_x_offset * dst->i_pixel_pitch;
+    const uint64_t right = left + dst->i_visible_pitch;
+    const uint64_t bottom = (uint64_t)crop->i_y_offset + dst->i_visible_lines;
+    if (right > (unsigned)src->i_pitch || bottom > (unsigned)src->i_lines)
+        return false;
+
+    const uint8_t *in = src->p_pixels + (size_t)crop->i_y_offset * src->i_pitch + left;
+    for (int line = 0; line < dst->i_visible_lines; ++line)
+        memcpy(dst->p_pixels + (size_t)line * dst->i_pitch,
+               in + (size_t)line * src->i_pitch, dst->i_visible_pitch);
+    return true;
 }
 
 static void Prepare(vout_display_t *vd, picture_t *picture,
@@ -136,26 +159,29 @@ static void Prepare(vout_display_t *vd, picture_t *picture,
     VLC_UNUSED(subpic);
     VLC_UNUSED(date);
     vout_display_sys_t *sys = vd->sys;
+    sys->frame_ready = false;
 
-    if (sys->place_changed)
+    video_format_t crop;
+    video_format_ApplyRotation(&crop, vd->source);
+    if (crop.i_visible_width > INT_MAX || crop.i_visible_height > INT_MAX)
+        return;
+    if (sys->place_changed || sys->bmiInfo.bmiHeader.biWidth != (LONG)crop.i_visible_width ||
+        sys->bmiInfo.bmiHeader.biHeight != -(LONG)crop.i_visible_height)
     {
-        bool err = false;
         HWND hwnd = CommonVideoHWND(sys->video_wnd);
-        HDC hdc = GetDC(hwnd);
-        err |= ChangeSize(vd, hdc);
-        err |= ChangePlace(vd, hdc);
-        ReleaseDC(hwnd, hdc);
-
-        if (unlikely(err))
+        HDC hdc = hwnd ? GetDC(hwnd) : NULL;
+        if (!hdc)
             return;
-
+        bool err = sys->place_changed && ChangeSize(vd, hdc);
+        err |= ChangePlace(vd, hdc, &crop);
+        ReleaseDC(hwnd, hdc);
+        if (err)
+            return;
         sys->place_changed = false;
     }
 
-    assert((LONG)picture->format.i_visible_width  == sys->bmiInfo.bmiHeader.biWidth &&
-           (LONG)picture->format.i_visible_height == -sys->bmiInfo.bmiHeader.biHeight);
-
-    plane_CopyPixels(&sys->pic_buf, picture->p);
+    // The DIB begins at the visible crop, not the decoded frame origin.
+    sys->frame_ready = CopyVisibleRegion(&sys->pic_buf, picture->p, &crop);
 }
 
 static int SetDisplaySize(vout_display_t *vd, unsigned width, unsigned height)
@@ -230,37 +256,43 @@ static void Display(vout_display_t *vd, picture_t *picture)
 {
     vout_display_sys_t *sys = vd->sys;
     VLC_UNUSED(picture);
+    if (!sys->frame_ready)
+        return;
 
     const HWND hwnd = CommonVideoHWND(sys->video_wnd);
-    HDC hdc = GetDC(hwnd);
+    HDC hdc = hwnd ? GetDC(hwnd) : NULL;
+    if (!hdc)
+        return;
     RECT client = { 0 };
     const BOOL client_valid = GetClientRect(hwnd, &client);
 
-    SelectObject(sys->off_dc, sys->off_bitmap);
-
-    video_format_t fmt_rot;
-    video_format_ApplyRotation(&fmt_rot, vd->source);
+    HGDIOBJ previous = SelectObject(sys->off_dc, sys->off_bitmap);
+    if (!previous || previous == HGDI_ERROR)
+    {
+        ReleaseDC(hwnd, hdc);
+        return;
+    }
+    const unsigned width = sys->bmiInfo.bmiHeader.biWidth;
+    const unsigned height = -sys->bmiInfo.bmiHeader.biHeight;
 
     const vout_display_place_t *place = vd->place;
-    const bool stretched = place->width != fmt_rot.i_visible_width ||
-                           place->height != fmt_rot.i_visible_height;
+    const bool stretched = place->width != width || place->height != height;
     BOOL ok;
     if (stretched) {
         SetStretchBltMode(hdc, COLORONCOLOR);
 
         ok = StretchBlt(hdc, place->x, place->y, place->width, place->height,
-                        sys->off_dc, fmt_rot.i_x_offset, fmt_rot.i_y_offset,
-                        fmt_rot.i_x_offset + fmt_rot.i_visible_width,
-                        fmt_rot.i_y_offset + fmt_rot.i_visible_height, SRCCOPY);
+                        sys->off_dc, 0, 0, width, height, SRCCOPY);
     } else {
         ok = BitBlt(hdc, place->x, place->y, place->width, place->height,
-                    sys->off_dc, fmt_rot.i_x_offset, fmt_rot.i_y_offset, SRCCOPY);
+                    sys->off_dc, 0, 0, SRCCOPY);
     }
 
+    SelectObject(sys->off_dc, previous);
     ReleaseDC(hwnd, hdc);
 
     const vout_display_place_t *last = &sys->blit_place;
-    if (!sys->blit_logged || client_valid != sys->blit_client_valid ||
+    if (!sys->blit_logged || !!ok != sys->blit_ok || client_valid != sys->blit_client_valid ||
         (client_valid && !EqualRect(&client, &sys->blit_client)) ||
         last->x != place->x || last->y != place->y ||
         last->width != place->width || last->height != place->height)
@@ -270,6 +302,7 @@ static void Display(vout_display_t *vd, picture_t *picture)
                 place->height, client.right - client.left, client.bottom - client.top,
                 !!client_valid, !!ok);
         sys->blit_logged = true;
+        sys->blit_ok = !!ok;
         sys->blit_client_valid = client_valid;
         sys->blit_client = client;
         sys->blit_place = *place;
@@ -283,7 +316,10 @@ static int Init(vout_display_t *vd, video_format_t *fmt)
     /* Initialize an offscreen bitmap for direct buffer operations. */
 
     /* */
-    HDC window_dc = GetDC(CommonVideoHWND(sys->video_wnd));
+    HWND hwnd = CommonVideoHWND(sys->video_wnd);
+    HDC window_dc = hwnd ? GetDC(hwnd) : NULL;
+    if (!window_dc)
+        return VLC_EGENERIC;
 
     /* */
     int i_depth = GetDeviceCaps(window_dc, PLANES) *
@@ -329,13 +365,13 @@ static int Init(vout_display_t *vd, video_format_t *fmt)
 
     sys->off_dc = CreateCompatibleDC(window_dc);
 
-    int err = ChangeSize(vd, window_dc);
-    if (err == VLC_SUCCESS)
-        err = ChangePlace(vd, window_dc);
-    if (err != VLC_SUCCESS)
-        DeleteDC(sys->off_dc);
+    video_format_t crop;
+    video_format_ApplyRotation(&crop, vd->source);
+    int err = VLC_EGENERIC;
+    if (sys->off_dc && !ChangeSize(vd, window_dc) && !ChangePlace(vd, window_dc, &crop))
+        err = VLC_SUCCESS;
 
-    ReleaseDC(CommonVideoHWND(sys->video_wnd), window_dc);
+    ReleaseDC(hwnd, window_dc);
 
     return err;
 }
