@@ -1,0 +1,25 @@
+#!/bin/sh
+# Real resolver + yt-dlp format selection; synthetic JSON, no requests.
+set -eu
+repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+src=${RESOLVER_REPO:-$repo}
+qt="$src/modules/gui/qt"
+: "${VLC_BUILD:?set VLC_BUILD to the local VLC build directory}"
+: "${TERRIKON_YTDLP:=$(command -v yt-dlp)}"
+export TERRIKON_YTDLP
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 130' HUP INT TERM
+export TERRIKON_YTDLP_WRAPPER="$scratch/yt-dlp-fixture"
+printf '#!/bin/sh\nexec python3 "%s" "$@"\n' \
+    "$repo/test/terrikon/link_resolution_fixture.py" >"$TERRIKON_YTDLP_WRAPPER"
+chmod +x "$TERRIKON_YTDLP_WRAPPER"
+${CXX:-c++} -std=c++17 -fPIC -Wall -Wextra -Werror -DHAVE_CONFIG_H -I"$VLC_BUILD" -I"$qt" -I"$src/include" \
+    ${QT_CFLAGS:-$(pkg-config --cflags Qt6Widgets)} \
+    "$qt/terrikon/link_resolver.cpp" "$repo/test/terrikon/link_resolution.cpp" \
+    ${QT_LIBS:-$(pkg-config --libs Qt6Widgets)} -o "$scratch/check"
+TERRIKON_RESOLUTION_CASE=landscape "$scratch/check" l1080 split
+TERRIKON_RESOLUTION_CASE=combined "$scratch/check" c1080 combined
+TERRIKON_RESOLUTION_CASE=only "$scratch/check" one combined
+TERRIKON_RESOLUTION_CASE=vertical "$scratch/check" v1080 split
+TERRIKON_RESOLUTION_CASE=over "$scratch/check" small combined

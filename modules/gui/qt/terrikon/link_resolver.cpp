@@ -132,10 +132,12 @@ void resolveLink(QObject *context, const QUrl &url,
 
     auto process = new QProcess(context);
     QPointer<QProcess> guard(process);
-    /* At most 1080p (what a laptop screen shows), video and audio apart
-     * when the site keeps them apart; no playlist, only the item linked */
+    /* Prefer at most 1080 pixels on the short side, even for a portrait
+     * video. If nothing fits, pick the smallest available resolution.
+     * Keep the extractor's preference as a tie-breaker at equal sizes. */
     process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--no-warnings"),
-                            QStringLiteral("-f"), QStringLiteral("bv*[height<=1080]+ba/b[height<=1080]/b"),
+                            QStringLiteral("--format-sort-force"), QStringLiteral("-S"), QStringLiteral("res:1080,ie_pref"),
+                            QStringLiteral("-f"), QStringLiteral("bv*+ba/b"),
                             QStringLiteral("-j"), QStringLiteral("--"), url.toString(QUrl::FullyEncoded) });
 
     auto finished = std::make_shared<bool>(false);
