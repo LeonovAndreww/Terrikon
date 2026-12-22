@@ -75,15 +75,8 @@ Item {
         cursorShape: Qt.ArrowCursor
     }
 
-    // the wheel sets the volume, as on video sites
-    WheelHandler {
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onWheel: (event) => {
-            const step = event.angleDelta.y > 0 ? 0.05 : -0.05
-            Player.volume = Math.max(0, Math.min(1.25, Player.volume + step))
-            if (Player.muted && step > 0)
-                Player.muted = false
-        }
+    PlayerVolumeWheel {
+        unmuteOnIncrease: true
     }
 
     // Dragging the video moves the window; a click plays or pauses
@@ -284,6 +277,7 @@ Item {
                 // the player's own volume control: the same icon, the
                 // percent, the tracks and the boost on hovering the speaker
                 VolumeWidget {
+                    wheelHandledByParent: true
                     sliderWidth: VLCStyle.dp(72, VLCStyle.scale)
                 }
             }

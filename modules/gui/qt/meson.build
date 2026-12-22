@@ -894,6 +894,7 @@ qml_modules += {
        'player/qml/SkipChapterButton.qml',
        'player/qml/HoldSpeedTimer.qml',
        'player/qml/PlayerActionButton.qml',
+       'player/qml/PlayerVolumeWheel.qml',
        'player/qml/SliderBar.qml',
        'player/qml/SubtitleStyleSection.qml',
        'player/qml/TrackWaveforms.qml',

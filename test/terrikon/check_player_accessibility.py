@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["QT_QUICK_BACKEND"] = "software"
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QUrl
-from PySide6.QtGui import QAccessible, QGuiApplication
+from PySide6.QtGui import QAccessible, QGuiApplication, QWheelEvent
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem, QQuickView, QSGRendererInterface
 from PySide6.QtTest import QTest
@@ -72,6 +72,21 @@ def set_up(folder, source):
         property bool muted: false
         property real position: 0.3
         property real volume: 0.5
+        property bool cap: true
+        property int volumeCalls: 0
+        property int lastVolumeSteps: 0
+        function setVolumeUp(steps) {
+            steps = steps === undefined ? 1 : steps
+            volumeCalls++
+            lastVolumeSteps = steps
+            volume = Math.min(cap ? Math.max(1, volume) : 1.25, volume + .05 * steps)
+        }
+        function setVolumeDown(steps) {
+            steps = steps === undefined ? 1 : steps
+            volumeCalls++
+            lastVolumeSteps = -steps
+            volume = Math.max(0, volume - .05 * steps)
+        }
         property var time: ({ toSeconds: function() { return 30 } })
         property var length: ({ toSeconds: function() { return 100 } })
         property int shortJumpSeconds: 7
@@ -124,7 +139,18 @@ def set_up(folder, source):
     (folder / "qmldir").write_text("".join(
         f"singleton {p.stem} 1.0 {p.name}\n" for p in sorted(folder.glob("*.qml"))
         if p.name != "PlayerActionButton.qml"))
-    (folder / "VolumeWidget.qml").write_text("import QtQuick\nItem { property real sliderWidth }\n")
+    (folder / "VolumeWidget.qml").write_text("""
+        import QtQuick
+        Item {
+            property real sliderWidth
+            property bool wheelHandledByParent: false
+            implicitWidth: sliderWidth; implicitHeight: 16
+            MouseArea {
+                anchors.fill: parent
+                onWheel: (event) => { event.accepted = !parent.wheelHandledByParent }
+            }
+        }
+    """)
     widgets = folder / "widgets"
     widgets.mkdir()
     (widgets / "SliderExt.qml").write_text("""
@@ -191,7 +217,19 @@ def set_up(folder, source):
     for filename in ("PipOverlay.qml", "MiniVisualizer.qml"):
         original = source.joinpath(filename).read_text()
         original = re.sub(r"(?m)^import VLC\..*\n", "", original)
+        if filename == "MiniVisualizer.qml" and 'objectName: "miniVolumeHint"' not in original:
+            original = original.replace("id: volumeHint\n", 'id: volumeHint\n            objectName: "miniVolumeHint"\n', 1)
         (folder / filename).write_text(original.replace("import QtQuick\n", 'import QtQuick\nimport "widgets" as Widgets\n', 1))
+
+    if (source / "PlayerVolumeWheel.qml").exists():
+        wheel = (source / "PlayerVolumeWheel.qml").read_text().replace("import VLC.Player\n", "")
+        (folder / "PlayerVolumeWheel.qml").write_text(wheel)
+    (folder / "MiniFixture.qml").write_text("""
+        import QtQuick
+        MiniVisualizer {
+            property QtObject testPlayer: Player
+        }
+    """)
 
     minimal = source.joinpath("MinimalView.qml").read_text()
     key_handler = minimal[minimal.rindex("    Keys.onPressed:") : minimal.rindex("\n}")]
@@ -199,6 +237,7 @@ def set_up(folder, source):
         import QtQuick
         Item {
             id: root
+            property QtObject testPlayer: Player
             property int leakedKeys: MainCtx.hotkeys
             property alias shown: pipOverlay.shown
             property int toggles: MainPlaylistController.toggles
@@ -273,6 +312,51 @@ def test_chips(folder):
     window.close()
 
 
+def wheel_event(window, at, angular=QPoint(), pixels=QPoint(), inverted=False):
+    event = QWheelEvent(QPointF(at), QPointF(window.mapToGlobal(at)), pixels, angular,
+                        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                        Qt.ScrollPhase.NoScrollPhase, inverted)
+    QGuiApplication.sendEvent(window, event)
+
+
+def test_volume(window, state, at, *, mini_hint=None, require_hint=False):
+    state.setProperty("volume", .95)
+    state.setProperty("cap", True)
+    window.requestActivate()
+    QTest.mouseMove(window, at)
+    calls = state.property("volumeCalls")
+    wheel_event(window, at, QPoint(0, 240))
+    if require_hint:
+        assert mini_hint and mini_hint.opacity() == 1 and mini_hint.isVisible(), "Mini volume hint did not show on wheel input"
+        assert any(item.property("text") == "100 %" for item in mini_hint.childItems())
+    assert state.property("volumeCalls") == calls + 1, "Wheel did not use one player volume operation"
+    assert state.property("lastVolumeSteps") == 2
+    assert abs(state.property("volume") - 1) < .001
+
+    wheel_event(window, at, QPoint(120, 0)) # Horizontal scroll must not lower volume.
+    assert state.property("volumeCalls") == calls + 1
+    state.setProperty("cap", False)
+    wheel_event(window, at, QPoint(0, 60))
+    assert state.property("volumeCalls") == calls + 1
+    wheel_event(window, at, QPoint(0, 60))
+    assert state.property("volumeCalls") == calls + 2
+    assert state.property("lastVolumeSteps") == 1 and abs(state.property("volume") - 1.05) < .001
+
+    state.setProperty("cap", True)
+    wheel_event(window, at, QPoint(0, 120))
+    assert state.property("volumeCalls") == calls + 3
+    assert abs(state.property("volume") - 1.05) < .001 # Do not reduce a deliberate boost.
+    wheel_event(window, at, pixels=QPoint(0, -50))
+    assert state.property("volumeCalls") == calls + 4 and state.property("lastVolumeSteps") == -1
+    assert abs(state.property("volume") - 1) < .001
+
+    wheel_event(window, at, QPoint(0, 120), inverted=True)
+    assert state.property("volumeCalls") == calls + 5 and state.property("lastVolumeSteps") == -1
+    if mini_hint:
+        QTest.qWait(950)
+        assert mini_hint.opacity() == 0, "Mini volume hint did not hide"
+
+
 def test_pip(folder):
     window = view(folder, "PipFixture")
     root = window.rootObject()
@@ -309,12 +393,20 @@ def test_pip(folder):
     QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(30, 90))
     assert root.property("toggles") == 2, "Video click stopped working"
     assert root.property("leakedKeys") == 0
+    player = root.property("testPlayer")
+    player.setProperty("muted", True)
+    test_volume(window, player, QPoint(30, 90))
+    assert not player.property("muted")
+    # The embedded slider delegates wheel input to the same parent route.
+    widget = next(item for item in root.findChildren(QQuickItem)
+                  if item.property("sliderWidth") is not None)
+    test_volume(window, player, centre(widget))
     window.close()
 
 
 def test_mini(folder):
     engine = QQmlEngine()
-    component = QQmlComponent(engine, QUrl.fromLocalFile(str(folder / "MiniVisualizer.qml")))
+    component = QQmlComponent(engine, QUrl.fromLocalFile(str(folder / "MiniFixture.qml")))
     mini = component.create()
     assert mini, component.errors()
     assert QTest.qWaitForWindowExposed(mini)
@@ -343,6 +435,8 @@ def test_mini(folder):
     QTest.keyClick(mini, Qt.Key.Key_Right)
     assert position.property("value") > before
     QTest.mouseClick(mini, Qt.MouseButton.LeftButton, pos=centre(previous))
+    test_volume(mini, mini.property("testPlayer"), QPoint(20, 100),
+                mini_hint=mini.findChild(QQuickItem, "miniVolumeHint"), require_hint=True)
     other = QQuickView()
     other.show()
     other.requestActivate()

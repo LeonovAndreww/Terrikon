@@ -32,6 +32,7 @@ T.Pane {
     signal requestLockUnlockAutoHide(bool lock)
 
     property bool paintOnly: false
+    property bool wheelHandledByParent: false
 
     // Terrikon: smaller where room is short (picture in picture)
     property real sliderWidth: VLCStyle.dp(100, VLCStyle.scale)
@@ -374,6 +375,10 @@ T.Pane {
                 }
 
                 onWheel: (wheel) => {
+                    if (root.wheelHandledByParent) {
+                        wheel.accepted = false
+                        return
+                    }
 
                     if ((Math.abs(wheel.pixelDelta.x) % 120 > 0) || (Math.abs(wheel.pixelDelta.y) % 120 > 0)) {
                         let delta = 0

@@ -173,17 +173,13 @@ Window {
 
         HoverHandler { id: hover }
 
-        WheelHandler {
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            onWheel: (event) => {
-                const step = event.angleDelta.y > 0 ? 0.05 : -0.05
-                Player.volume = Math.max(0, Math.min(1.25, Player.volume + step))
-                volumeHint.show()
-            }
+        PlayerVolumeWheel {
+            onAdjusted: volumeHint.show()
         }
 
         Rectangle {
             id: volumeHint
+            objectName: "miniVolumeHint"
             function show() { opacity = 1; volumeHintTimer.restart() }
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
@@ -248,12 +244,6 @@ Window {
             onDoubleClicked: {
                 clickTimer.stop()
                 root._openPlayer()
-            }
-            onWheel: (wheel) => {
-                if (wheel.angleDelta.y > 0)
-                    Player.setVolumeUp()
-                else if (wheel.angleDelta.y < 0)
-                    Player.setVolumeDown()
             }
         }
 
