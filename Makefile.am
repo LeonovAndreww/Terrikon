@@ -13,7 +13,6 @@ EXTRA_DIST = \
 	include/terrikon_language_policy.h \
 	include/terrikon_language_win32.h \
 	include/terrikon_portable_win32.h \
-	extras/package/win32/import-portable-profile.py \
 	buildsystem/cargo-test.py \
 	buildsystem/check_qml_module.py \
 	extras/include/x86/x86inc.asm \

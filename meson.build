@@ -1230,7 +1230,6 @@ subdir('bin')
 # OS specific packaging
 if host_system == 'windows'
     subdir('extras/package/win32')
-    install_data('extras/package/win32/import-portable-profile.py', install_dir : '.')
 endif
 
 # Generate config.h

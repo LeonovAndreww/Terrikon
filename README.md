@@ -24,21 +24,18 @@ With a `portable` directory next to `terrikon.exe`, Terrikon keeps its profile
 under `portable/terrikon`, separate from VLC. Existing Terrikon interface
 settings already stored there stay in place.
 
-Before opening the new version, close both players. If you know the old
-`portable/vlcrc` and `portable/ml` belong to your Terrikon copy, run this
-from the new portable application's folder (Python 3.8 or later):
+Close both Terrikon and VLC before opening the new portable version. If
+Terrikon finds its existing interface settings and no VLC executable next to
+it, it copies the old player settings at startup. Otherwise it asks you to
+confirm where the settings came from. Importing an old media library always
+requires confirmation: the two players used the same location in older
+portable versions. Choose **Yes** only for files from your Terrikon copy.
 
-```powershell
-python .\import-portable-profile.py . --confirmed-terrikon
-```
-
-Use `--source PATH` if the old `portable` directory is in a separate backup.
-The tool copies your configuration and library and keeps the original files.
-It does not overwrite a new configuration or library. If the old files may
-belong to VLC or their origin is unclear, leave them alone. Without Python,
-you can instead copy those two known Terrikon entries into
-`portable/terrikon` before first launch, without replacing any existing files.
-Use a cleanly closed copy of the old database, not an active SQLite journal.
+The import leaves the original files alone and does not replace a new
+configuration or library. If you already started a newer version with an
+empty profile, use a separate copy of the original portable folder for the
+upgrade instead of overwriting your current profile. A media library must
+be closed cleanly without SQLite journal files before it can be imported.
 
 
 There are no Linux packages yet; see "Building" below.

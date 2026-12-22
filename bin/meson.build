@@ -13,7 +13,7 @@ if build_vlc and (host_system != 'darwin' or have_osx) and not have_win_store an
             vlc_deps += dependency('Cocoa', required: true)
         endif
     elif host_system == 'windows'
-        vlc_sources += ['winvlc.c']
+        vlc_sources += ['winvlc.c', 'terrikon_portable_import.c']
         vlc_deps += cc.find_library('ole32', required: true)
     else
         vlc_sources += ['vlc.c', 'override.c']
