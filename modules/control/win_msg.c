@@ -30,11 +30,10 @@
 #include <vlc_plugin.h>
 #include <vlc_interface.h>
 #include <vlc_playlist.h>
-#include <vlc_url.h> // FIXME: move URL generation to calling process
 #include <vlc_input_item.h>
 
 #include <windows.h>
-#include <wctype.h>
+#include "../../src/win32/terrikon_ipc.h"
 
 struct intf_sys_t
 {
@@ -42,50 +41,6 @@ struct intf_sys_t
     HANDLE ready;
     vlc_thread_t thread;
 };
-
-/* The name of the mutex and of the window: one per installation, so that a
- * copy elsewhere (a test, a portable one) is a player of its own.
- * Must be same as in src/win32/specific.c */
-static void ipc_name(wchar_t *name, size_t size)
-{
-    wchar_t exe[MAX_PATH];
-    DWORD len = GetModuleFileNameW(NULL, exe, MAX_PATH);
-    uint32_t hash = 2166136261u; /* FNV-1a of the lower case path */
-    for (DWORD i = 0; i < len; i++)
-    {
-        hash ^= (uint32_t)towlower(exe[i]);
-        hash *= 16777619u;
-    }
-    _snwprintf(name, size, L"Terrikon ipc " TEXT(VERSION) L" %08x", hash);
-    name[size - 1] = L'\0';
-}
-
-/* Must be same as in src/win32/specific.c */
-typedef struct
-{
-    int argc;
-    int enqueue;
-    char data[];
-} vlc_ipc_data_t;
-
-static void add_to_playlist(intf_thread_t *intf, const char *uri,
-                            bool play_now, int options_count,
-                            const char *const *options)
-{
-    vlc_playlist_t *playlist = vlc_intf_GetMainPlaylist(intf);
-
-    input_item_t *media = input_item_New(uri, NULL);
-    if (!media)
-        return;
-    input_item_AddOptions(media, options_count, options, VLC_INPUT_OPTION_TRUSTED);
-
-    vlc_playlist_Lock(playlist);
-    vlc_playlist_AppendOne(playlist, media);
-    if (play_now)
-        vlc_playlist_Start(playlist);
-    vlc_playlist_Unlock(playlist);
-    input_item_Release(media);
-}
 
 /* Brings the player's main window to the front: the biggest visible window
  * of this process that no other owns (the picture in picture one when it
@@ -128,91 +83,97 @@ static void BringToFront(void)
     SetForegroundWindow(search.best);
 }
 
+static bool OpenFiles(intf_thread_t *intf, const COPYDATASTRUCT *message)
+{
+    if (message == NULL || message->dwData != IPC_MESSAGE ||
+        message->lpData == NULL || message->cbData < sizeof(vlc_ipc_data_t) ||
+        message->cbData > IPC_MAX_BYTES)
+        return false;
+
+    const vlc_ipc_data_t *data = message->lpData;
+    const size_t bytes = message->cbData - sizeof(*data);
+    if (GetTickCount64() >= data->deadline)
+        return false;
+    if (data->argc == 0)
+        return bytes == 0;
+    if (data->argc < 0 || (size_t)data->argc > bytes / (sizeof(size_t) + 1))
+        return false;
+
+    const char **args = vlc_alloc(data->argc, sizeof(*args));
+    input_item_t **items = vlc_alloc(data->argc, sizeof(*items));
+    size_t count = 0;
+    bool accepted = false;
+    if (args == NULL || items == NULL)
+        goto out;
+
+    size_t pos = 0;
+    for (int i = 0; i < data->argc; ++i)
+    {
+        size_t length;
+        if (bytes - pos < sizeof(length))
+            goto out;
+        memcpy(&length, &data->data[pos], sizeof(length));
+        pos += sizeof(length);
+        if (length <= 1 || length > bytes - pos ||
+            memchr(&data->data[pos], '\0', length) != &data->data[pos + length - 1])
+            goto out;
+        args[i] = &data->data[pos];
+        pos += length;
+    }
+    if (pos != bytes)
+        goto out;
+
+    for (int i = 0; i < data->argc;)
+    {
+        if (args[i][0] == ':' || strstr(args[i], "://") == NULL)
+            goto out;
+        input_item_t *item = input_item_New(args[i++], NULL);
+        if (item == NULL)
+            goto out;
+        items[count++] = item;
+        const int first = i;
+        while (i < data->argc && args[i][0] == ':')
+            ++i;
+        // Options received from another process are not trusted, even
+        // when it reports the same executable.
+        input_item_AddOptions(item, i - first, args + first, 0);
+    }
+
+    vlc_playlist_t *playlist = vlc_intf_GetMainPlaylist(intf);
+    vlc_playlist_Lock(playlist);
+    if (GetTickCount64() < data->deadline &&
+        vlc_playlist_Append(playlist, items, count) == VLC_SUCCESS)
+    {
+        accepted = true;
+        if (!data->enqueue)
+            vlc_playlist_Start(playlist);
+    }
+    vlc_playlist_Unlock(playlist);
+out:
+    while (count > 0)
+        input_item_Release(items[--count]);
+    free(items);
+    free(args);
+    return accepted;
+}
+
 static LRESULT CALLBACK WMCOPYWNDPROC(HWND hwnd, UINT uMsg,
                                       WPARAM wParam, LPARAM lParam)
 {
-    if( uMsg == WM_QUIT  )
+    if (uMsg == WM_DESTROY)
+        PostQuitMessage(0);
+    else if (uMsg == WM_COPYDATA)
     {
-        PostQuitMessage( 0 );
-    }
-    else if( uMsg == WM_COPYDATA )
-    {
-        COPYDATASTRUCT *pwm_data = (COPYDATASTRUCT*)lParam;
-
-        intf_thread_t *intf = (intf_thread_t *)(uintptr_t)
-            GetWindowLongPtr( hwnd, GWLP_USERDATA );
-        if( intf == NULL )
-            return 0; /* XXX: is this even possible? */
-
-        /* Another start of the player: it comes to the front, with the
-         * files it was given if any */
+        intf_thread_t *intf = (void *)(uintptr_t)GetWindowLongPtr(hwnd, GWLP_USERDATA);
+        if (intf == NULL || !OpenFiles(intf, (const COPYDATASTRUCT *)lParam))
+            return FALSE;
+        // Media and options are now owned by the playlist, not the message.
+        if (InSendMessage())
+            ReplyMessage(TRUE);
         BringToFront();
-
-        /* Add files to the playlist */
-        if( pwm_data->lpData && pwm_data->cbData >= sizeof(vlc_ipc_data_t) )
-        {
-            char **ppsz_argv;
-            vlc_ipc_data_t *p_data = (vlc_ipc_data_t *)pwm_data->lpData;
-            /* any window of the session may send this: nothing is read
-             * beyond the cbData bytes that came */
-            const size_t i_size = pwm_data->cbData - sizeof(vlc_ipc_data_t);
-            size_t i_data = 0;
-            size_t i_len;
-            int i_argc = p_data->argc, i_opt, i_options;
-
-            if( i_argc <= 0 || (size_t)i_argc > i_size / (sizeof(size_t) + 1) )
-                return 0;
-            ppsz_argv = vlc_alloc( i_argc, sizeof(char *) );
-            if( unlikely(ppsz_argv == NULL) )
-                return 0;
-            for( i_opt = 0; i_opt < i_argc; i_opt++ )
-            {
-                if( i_size - i_data < sizeof(size_t) )
-                    break;
-                memcpy( &i_len, &p_data->data[i_data], sizeof(size_t) );
-                i_data += sizeof(size_t);
-                /* a string with its end, all within the message */
-                if( i_len == 0 || i_len > i_size - i_data
-                 || p_data->data[i_data + i_len - 1] != '\0' )
-                    break;
-                ppsz_argv[i_opt] = &p_data->data[i_data];
-                i_data += i_len;
-            }
-            if( i_opt < i_argc )
-            {
-                free( ppsz_argv );
-                return 0;
-            }
-
-            for( i_opt = 0; i_opt < i_argc; i_opt++ )
-            {
-                i_options = 0;
-
-                /* Count the input options */
-                while( i_opt + i_options + 1 < i_argc &&
-                        *ppsz_argv[ i_opt + i_options + 1 ] == ':' )
-                {
-                    i_options++;
-                }
-
-#warning URI conversion must be done in calling process instead!
-                /* FIXME: This breaks relative paths if calling vlc.exe is
-                 * started from a different working directory. */
-                char *psz_URI = NULL;
-                if( strstr( ppsz_argv[i_opt], "://" ) == NULL )
-                    psz_URI = vlc_path2uri( ppsz_argv[i_opt], NULL );
-                add_to_playlist(intf, (psz_URI != NULL) ? psz_URI : ppsz_argv[i_opt],
-                                (i_opt == 0 && !p_data->enqueue), i_options,
-                                (char const **)( i_options ? &ppsz_argv[i_opt+1] : NULL ));
-                i_opt += i_options;
-                free( psz_URI );
-            }
-
-            free( ppsz_argv );
-        }
+        return TRUE;
     }
-
-    return DefWindowProc( hwnd, uMsg, wParam, lParam );
+    return DefWindowProc(hwnd, uMsg, wParam, lParam);
 }
 
 static void *HelperThread(void *data)
@@ -222,10 +183,10 @@ static void *HelperThread(void *data)
 
     vlc_thread_set_name("vlc-ctrl-win");
 
-    wchar_t name[64];
-    ipc_name(name, ARRAY_SIZE(name));
-    HWND ipcwindow =
-        CreateWindow(L"STATIC",                      /* name of window class */
+    wchar_t name[64], exe[MAX_PATH];
+    HWND ipcwindow = NULL;
+    if (terrikon_IpcName(name, ARRAY_SIZE(name), exe))
+        ipcwindow = CreateWindow(L"STATIC",                      /* name of window class */
                   name,                              /* window title bar text */
                   0,                                         /* window style */
                   0,                                 /* default X coordinate */
@@ -237,15 +198,18 @@ static void *HelperThread(void *data)
                   GetModuleHandle(NULL),  /* handle of this program instance */
                   NULL) ;                               /* sent to WM_CREATE */
 
-    SetWindowLongPtr(ipcwindow, GWLP_WNDPROC, (LRESULT)WMCOPYWNDPROC);
-    SetWindowLongPtr(ipcwindow, GWLP_USERDATA, (uintptr_t)data);
+    if (ipcwindow != NULL)
+    {
+        SetWindowLongPtr(ipcwindow, GWLP_WNDPROC, (LONG_PTR)WMCOPYWNDPROC);
+        SetWindowLongPtr(ipcwindow, GWLP_USERDATA, (LONG_PTR)data);
+    }
 
     sys->window = ipcwindow;
     /* Signal the creation of the thread and events queue */
     SetEvent(sys->ready);
 
     MSG message;
-    while (GetMessage(&message, NULL, 0, 0))
+    while (ipcwindow != NULL && GetMessage(&message, NULL, 0, 0) > 0)
     {
         TranslateMessage(&message);
         DispatchMessage(&message);
@@ -266,8 +230,10 @@ static int Open(vlc_object_t *obj)
     /* Run the helper thread */
     sys->ready = CreateEvent(NULL, FALSE, FALSE, NULL);
 
-    if (vlc_clone(&sys->thread, HelperThread, intf))
+    if (sys->ready == NULL || vlc_clone(&sys->thread, HelperThread, intf))
     {
+        if (sys->ready != NULL)
+            CloseHandle(sys->ready);
         free(sys);
         msg_Err(intf, "one instance mode DISABLED "
                  "(IPC helper thread couldn't be created)");
@@ -276,7 +242,12 @@ static int Open(vlc_object_t *obj)
 
     WaitForSingleObject(sys->ready, INFINITE);
     CloseHandle(sys->ready);
-
+    if (sys->window == NULL)
+    {
+        vlc_join(sys->thread, NULL);
+        free(sys);
+        return VLC_EGENERIC;
+    }
     return VLC_SUCCESS;
 }
 
@@ -285,7 +256,7 @@ static void Close(vlc_object_t *obj)
     intf_thread_t *intf = (intf_thread_t *)obj;
     intf_sys_t *sys = intf->p_sys;
 
-    SendMessage(sys->window, WM_QUIT, 0, 0);
+    PostMessage(sys->window, WM_CLOSE, 0, 0);
     vlc_join(sys->thread, NULL);
     free(sys);
 }

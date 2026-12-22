@@ -33,7 +33,7 @@
 #include "../lib/libvlc_internal.h"
 
 #include <winsock2.h>
-#include <wctype.h>
+#include "terrikon_ipc.h"
 
 static int system_InitWSA(int hi, int lo)
 {
@@ -62,30 +62,22 @@ void system_Init(void)
  * system_Configure: check for system specific configuration options.
  *****************************************************************************/
 
-/* The name of the mutex and of the window: one per installation, so that a
- * copy elsewhere (a test, a portable one) is a player of its own.
- * Must be same as in modules/control/win_msg.c */
-static void ipc_name(wchar_t *name, size_t size)
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+static bool same_installation(HWND window, const wchar_t *exe, DWORD *pid)
 {
-    wchar_t exe[MAX_PATH];
-    DWORD len = GetModuleFileNameW(NULL, exe, MAX_PATH);
-    uint32_t hash = 2166136261u; /* FNV-1a of the lower case path */
-    for (DWORD i = 0; i < len; i++)
-    {
-        hash ^= (uint32_t)towlower(exe[i]);
-        hash *= 16777619u;
-    }
-    _snwprintf(name, size, L"Terrikon ipc " TEXT(VERSION) L" %08x", hash);
-    name[size - 1] = L'\0';
+    if (!GetWindowThreadProcessId(window, pid))
+        return false;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, *pid);
+    if (process == NULL)
+        return false;
+    wchar_t path[MAX_PATH];
+    DWORD length = ARRAY_SIZE(path);
+    bool matches = QueryFullProcessImageNameW(process, 0, path, &length)
+        && CompareStringOrdinal(exe, -1, path, -1, TRUE) == CSTR_EQUAL;
+    CloseHandle(process);
+    return matches;
 }
-
-/* Must be same as in modules/control/win_msg.c */
-typedef struct
-{
-    int argc;
-    int enqueue;
-    char data[];
-} vlc_ipc_data_t;
+#endif
 
 void system_Configure( libvlc_int_t *p_this, int i_argc, const char *const ppsz_argv[] )
 {
@@ -104,121 +96,56 @@ void system_Configure( libvlc_int_t *p_this, int i_argc, const char *const ppsz_
      * could no longer be read: the media library dropped them) */
     if( !var_InheritBool( p_this, "terrikon-player" ) && !pass_files )
         return;
+    wchar_t name[64], exe[MAX_PATH];
+    if (!terrikon_IpcName(name, ARRAY_SIZE(name), exe))
+        return;
+
+    // The mutex serializes receiver startup; the receiver window, not a
+    // leaked handle, identifies a running instance.
+    HANDLE mutex = CreateMutex(NULL, FALSE, name);
+    if (mutex == NULL)
+        return;
+    DWORD wait = WaitForSingleObject(mutex, IPC_WAIT_MS);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED)
     {
-        HANDLE hmutex;
-        wchar_t name[64];
-        ipc_name( name, ARRAY_SIZE(name) );
-
-        /* Use a named mutex to check if another instance is already running */
-        if( !( hmutex = CreateMutex( 0, TRUE, name ) ) )
-        {
-            /* Failed for some reason. Just ignore the option and go on as
-             * normal. */
-            msg_Err( p_this, "one instance mode DISABLED "
-                     "(mutex couldn't be created)" );
-            return;
-        }
-
-        if( GetLastError() != ERROR_ALREADY_EXISTS )
-        {
-            libvlc_InternalAddIntf( p_this, "win_msg,none" );
-            /* Initialization done.
-             * Release the mutex to unblock other instances */
-            ReleaseMutex( hmutex );
-        }
-        else if( !pass_files && i_argc > 0 )
-        {
-            /* files for a player of their own */
-            CloseHandle( hmutex );
-        }
-        else
-        {
-            /* Another instance is running */
-
-            HWND ipcwindow;
-
-            /* Wait until the 1st instance is initialized */
-            WaitForSingleObject( hmutex, INFINITE );
-
-            /* Locate the window created by the IPC helper thread of the
-             * 1st instance */
-            if( !( ipcwindow = FindWindow( 0, name ) ) )
-            {
-                msg_Err( p_this, "one instance mode DISABLED "
-                         "(couldn't find 1st instance of program)" );
-                ReleaseMutex( hmutex );
-                return;
-            }
-
-            /* That player may come to the front: this one was started by
-             * the user, it may let another take the foreground. */
-            DWORD first_pid;
-            if( GetWindowThreadProcessId( ipcwindow, &first_pid ) )
-                AllowSetForegroundWindow( first_pid );
-
-            /* We assume that the remaining parameters are filenames
-             * and their input options */
-            if( i_argc == 0 )
-            {
-                /* nothing to open: only show the player */
-                vlc_ipc_data_t show = { .argc = 0, .enqueue = 0 };
-                COPYDATASTRUCT wm_data = {
-                    .dwData = 0, .cbData = sizeof (show), .lpData = &show,
-                };
-                SendMessage( ipcwindow, WM_COPYDATA, 0, (LPARAM)&wm_data );
-            }
-            else
-            {
-                COPYDATASTRUCT wm_data;
-                int i_opt;
-                vlc_ipc_data_t *p_data;
-                size_t i_data = sizeof (*p_data);
-
-                for( i_opt = 0; i_opt < i_argc; i_opt++ )
-                {
-                    i_data += sizeof (size_t);
-                    i_data += strlen( ppsz_argv[ i_opt ] ) + 1;
-                }
-
-                p_data = malloc( i_data );
-                if( unlikely(p_data == NULL) )
-                    i_argc = 0; /* nothing is sent */
-                else
-                {
-                    p_data->argc = i_argc;
-                    p_data->enqueue = var_InheritBool( p_this, "playlist-enqueue" );
-                }
-                i_data = 0;
-                for( i_opt = 0; i_opt < i_argc; i_opt++ )
-                {
-                    size_t i_len = strlen( ppsz_argv[ i_opt ] ) + 1;
-                    memcpy( &p_data->data[i_data], &i_len, sizeof (size_t) );
-                    i_data += sizeof (size_t);
-                    memcpy( &p_data->data[i_data], ppsz_argv[ i_opt ], i_len );
-                    i_data += i_len;
-                }
-                i_data += sizeof (*p_data);
-
-                /* Send our playlist items to the 1st instance */
-                if( p_data != NULL )
-                {
-                    wm_data.dwData = 0;
-                    wm_data.cbData = i_data;
-                    wm_data.lpData = p_data;
-                    SendMessage( ipcwindow, WM_COPYDATA, 0, (LPARAM)&wm_data );
-                    free( p_data );
-                }
-            }
-
-            /* Initialization done.
-             * Release the mutex to unblock other instances */
-            ReleaseMutex( hmutex );
-
-            /* Bye bye */
-            system_End( );
-            exit( 0 );
-        }
+        CloseHandle(mutex);
+        msg_Warn(p_this, "The Terrikon receiver is not ready; opening here");
+        return;
     }
+    HWND window = FindWindowW(L"Static", name);
+    if (window == NULL)
+        libvlc_InternalAddIntf(p_this, "win_msg,none");
+    ReleaseMutex(mutex);
+    CloseHandle(mutex);
+
+    if (window == NULL || (!pass_files && i_argc > 0))
+        return;
+
+    DWORD pid;
+    if (!same_installation(window, exe, &pid) || pid == GetCurrentProcessId())
+        return;
+    AllowSetForegroundWindow(pid);
+
+    size_t size;
+    vlc_ipc_data_t *data = terrikon_IpcArguments(i_argc, ppsz_argv,
+        var_InheritBool(p_this, "playlist-enqueue"), &size);
+    if (data == NULL)
+        return;
+    data->deadline = GetTickCount64() + IPC_WAIT_MS;
+    COPYDATASTRUCT message = { IPC_MESSAGE, (DWORD)size, data };
+    DWORD_PTR accepted = FALSE;
+    LRESULT delivered = SendMessageTimeoutW(window, WM_COPYDATA, 0, (LPARAM)&message,
+                                             SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                                             IPC_WAIT_MS, &accepted);
+    free(data);
+
+    if (!delivered || !accepted)
+    {
+        msg_Warn(p_this, "The Terrikon receiver did not accept the request; opening here");
+        return;
+    }
+    system_End();
+    exit(0);
 #endif
 }
 

@@ -458,7 +458,7 @@ libvlccore_la_SOURCES += \
 	win32/netconf.c \
 	win32/plugin.c \
 	win32/rand.c \
-	win32/specific.c \
+	win32/specific.c win32/terrikon_ipc.h \
 	win32/thread.c \
 	win32/process.c
 if HAVE_WINSTORE
