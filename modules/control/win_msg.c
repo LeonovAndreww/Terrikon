@@ -34,6 +34,7 @@
 
 #include <windows.h>
 #include "../../src/win32/terrikon_ipc.h"
+#include "../../src/win32/terrikon_ipc_playlist.h"
 
 struct intf_sys_t
 {
@@ -141,13 +142,8 @@ static bool OpenFiles(intf_thread_t *intf, const COPYDATASTRUCT *message)
 
     vlc_playlist_t *playlist = vlc_intf_GetMainPlaylist(intf);
     vlc_playlist_Lock(playlist);
-    if (GetTickCount64() < data->deadline &&
-        vlc_playlist_Append(playlist, items, count) == VLC_SUCCESS)
-    {
-        accepted = true;
-        if (!data->enqueue)
-            vlc_playlist_Start(playlist);
-    }
+    if (GetTickCount64() < data->deadline)
+        accepted = terrikon_IpcAppend(playlist, items, count, data->enqueue);
     vlc_playlist_Unlock(playlist);
 out:
     while (count > 0)
