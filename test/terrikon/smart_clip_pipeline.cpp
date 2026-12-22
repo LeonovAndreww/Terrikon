@@ -24,7 +24,9 @@ int main(int argc, char **argv)
     terrikon::ClipExporter exporter;
     if (params.value(QStringLiteral("suggestOnly")).toBool())
     {
-        const QJsonObject reply{{QStringLiteral("output"), exporter.defaultOutput(params)}};
+        const auto plan = terrikon::ClipExporter::plan(params, {}, {}, false,
+            terrikon::ClipExporter::PlanUse::Suggestion);
+        const QJsonObject reply{{QStringLiteral("output"), plan.output}};
         std::puts(QJsonDocument(reply).toJson(QJsonDocument::Compact).constData());
         return 0;
     }

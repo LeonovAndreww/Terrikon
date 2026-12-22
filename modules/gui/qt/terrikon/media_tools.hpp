@@ -35,6 +35,7 @@
 #include <optional>
 #include "smart_clip.hpp"
 
+class QFileDialog;
 class QTemporaryDir;
 
 #include <QCoreApplication>
@@ -84,6 +85,7 @@ class ClipExporter : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool running READ running NOTIFY runningChanged FINAL)
+    Q_PROPERTY(bool saveAsPending READ saveAsPending NOTIFY saveAsPendingChanged FINAL)
     // Set when the last clip could not be cut exactly: what was done instead
     Q_PROPERTY(QString note READ note NOTIFY runningChanged FINAL)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged FINAL)
@@ -130,16 +132,17 @@ public:
      * pieces of the clip are encoded with the same settings and the
      * result is scaled to the whole length. */
     Q_INVOKABLE void measure(const QVariantMap &params);
-    /* Where "params" would be saved by default */
-    Q_INVOKABLE QString defaultOutput(const QVariantMap &params) const;
-    /* Asks where to save, starting from "suggested"; empty if cancelled */
-    Q_INVOKABLE QString askSavePath(const QString &suggested) const;
+    /* Suggests a destination on a worker, then opens a chooser. Only an
+     * accepted path is reported, with the original snapshot of params. */
+    Q_INVOKABLE bool requestSaveAs(const QVariantMap &params);
+    Q_INVOKABLE void cancelSaveAs();
     /* Shows a file in the system file manager, selected where possible */
     Q_INVOKABLE void reveal(const QString &path) const;
     /* Whether the ffmpeg found can encode "h264", "hevc" or "av1" */
     Q_INVOKABLE bool canEncode(const QString &codec) const;
 
     bool running() const { return m_process != nullptr || m_starting || m_smart != nullptr; }
+    bool saveAsPending() const { return m_saveAsCancelled != nullptr; }
     int sourceRevision() const { return m_sourceRevision; }
     double progress() const { return m_progress; }
     double measuredBytes() const { return m_measuredBytes; }
@@ -169,6 +172,9 @@ public:
 
 signals:
     void runningChanged();
+    void saveAsPendingChanged();
+    void saveAsAccepted(const QVariantMap &params);
+    void saveAsFailed(const QString &error);
     void progressChanged();
     void measuredChanged();
     void secondsLeftChanged();
@@ -193,8 +199,11 @@ private:
     void updateProgress(double progress);
     void refreshEncoders();
     void stopMeasuring();
+    void resetSaveAs();
     void measureNextSample();
 
+    QPointer<QFileDialog> m_saveAsDialog;
+    std::shared_ptr<std::atomic_bool> m_saveAsCancelled;
     QProcess *m_process = nullptr;
     std::shared_ptr<SmartClipStatus> m_smart;
     QTimer m_smartPoll;

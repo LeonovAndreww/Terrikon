@@ -55,6 +55,7 @@
 #include <QTextStream>
 #include "waveform_peaks.hpp"
 #include <QUrl>
+#include <QWindow>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -939,6 +940,7 @@ void ClipExporter::refreshEncoders()
 
 ClipExporter::~ClipExporter()
 {
+    resetSaveAs();
     stopMeasuring();
     if (m_smart)
         m_smart->cancelled = true;
@@ -1403,7 +1405,7 @@ static QVariantMap measurementKey(QVariantMap params)
 
 bool ClipExporter::start(const QVariantMap &params)
 {
-    if (running())
+    if (running() || saveAsPending())
         return false;
 
     if (findTool(QStringLiteral("ffmpeg")).isEmpty())
@@ -1824,19 +1826,96 @@ void ClipExporter::measureNextSample()
     });
 }
 
-QString ClipExporter::defaultOutput(const QVariantMap &params) const
+bool ClipExporter::requestSaveAs(const QVariantMap &params)
 {
-    return plan(params, QString(), {}, false, PlanUse::Suggestion).output;
+    if (running() || saveAsPending())
+        return false;
+    const auto cancelled = m_saveAsCancelled = std::make_shared<std::atomic_bool>(false);
+    const QPointer<QWindow> owner = QGuiApplication::focusWindow();
+    const bool hadOwner = !owner.isNull();
+    offThread(this, [params, cancelled] {
+        return plan(params, QString(), cancelled, false, PlanUse::Suggestion);
+    }, [this, params, cancelled, owner, hadOwner](const Plan &suggestion) {
+        if (m_saveAsCancelled != cancelled || *cancelled)
+            return;
+
+        if (hadOwner && !owner)
+        {
+            cancelSaveAs();
+            return;
+        }
+        if (!suggestion.error.isEmpty() || suggestion.output.isEmpty())
+        {
+            const QPointer<ClipExporter> self(this);
+            m_saveAsCancelled.reset();
+            emit saveAsPendingChanged();
+            if (self && !saveAsPending() && !running())
+                emit saveAsFailed(suggestion.error);
+            return;
+        }
+
+        auto *dialog = new QFileDialog(nullptr, qtr("Save clip as"));
+        m_saveAsDialog = dialog;
+        const QString mp4 = QStringLiteral("MP4 (*.mp4)");
+        const QString mkv = QStringLiteral("MKV (*.mkv)");
+        const QString suffix = QFileInfo(suggestion.output).suffix();
+        dialog->setAcceptMode(QFileDialog::AcceptSave);
+        dialog->setOption(QFileDialog::DontConfirmOverwrite);
+        dialog->setNameFilters({mp4, mkv});
+        dialog->selectNameFilter(suffix == QLatin1String("mkv") ? mkv : mp4);
+        dialog->setDefaultSuffix(suffix);
+        dialog->selectFile(suggestion.output);
+        if (owner)
+        {
+            // The main view is a QQuickWindow, not a QWidget parent.
+            dialog->winId();
+            if (auto *window = dialog->windowHandle())
+                window->setTransientParent(owner);
+        }
+        connect(dialog, &QFileDialog::filterSelected, dialog, [dialog, mkv](const QString &filter) {
+            dialog->setDefaultSuffix(filter == mkv ? QStringLiteral("mkv") : QStringLiteral("mp4"));
+        });
+        connect(dialog, &QFileDialog::finished, this, [this, dialog, params, cancelled](int result) {
+            if (m_saveAsCancelled != cancelled || *cancelled)
+                return;
+            const QString selected = result == QDialog::Accepted ? dialog->selectedFiles().value(0) : QString();
+            m_saveAsDialog = nullptr;
+            m_saveAsCancelled.reset();
+            dialog->deleteLater();
+            const QPointer<ClipExporter> self(this);
+            emit saveAsPendingChanged();
+            if (self && !saveAsPending() && !running() && !selected.isEmpty())
+            {
+                QVariantMap snapshot = params;
+                snapshot.insert(QStringLiteral("output"), selected);
+                emit saveAsAccepted(snapshot);
+            }
+        });
+        dialog->open();
+    });
+    emit saveAsPendingChanged();
+    return true;
 }
 
-QString ClipExporter::askSavePath(const QString &suggested) const
+void ClipExporter::resetSaveAs()
 {
-    const QString extension = QFileInfo(suggested).suffix();
-    const QString filter = extension.isEmpty()
-        ? QString()
-        : QStringLiteral("%1 (*.%2)").arg(extension.toUpper(), extension);
-    return QFileDialog::getSaveFileName(nullptr, qtr("Save clip as"), suggested, filter,
-                                        nullptr, QFileDialog::DontConfirmOverwrite);
+    if (m_saveAsCancelled)
+        *std::exchange(m_saveAsCancelled, {}) = true;
+    if (auto *dialog = m_saveAsDialog.data())
+    {
+        m_saveAsDialog = nullptr;
+        dialog->disconnect(this);
+        dialog->reject();
+        dialog->deleteLater();
+    }
+}
+
+void ClipExporter::cancelSaveAs()
+{
+    if (!saveAsPending())
+        return;
+    resetSaveAs();
+    emit saveAsPendingChanged();
 }
 
 void ClipExporter::reveal(const QString &path) const

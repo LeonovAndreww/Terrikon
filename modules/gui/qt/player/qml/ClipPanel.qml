@@ -110,6 +110,8 @@ FocusScope {
     }
 
     function _start(params) {
+        if (_running || exporter.saveAsPending)
+            return
         _resultPath = ""
         _error = ""
         _resultCopied = !!params.copyToClipboard && !!params.temporary
@@ -123,11 +125,9 @@ FocusScope {
     }
 
     function saveAs() {
-        const params = _params({})
-        const path = exporter.askSavePath(exporter.defaultOutput(params))
-        if (path !== "") {
-            params.output = path
-            _start(params)
+        if (!_running && !exporter.saveAsPending) {
+            _error = ""
+            exporter.requestSaveAs(_params({}))
         }
     }
 
@@ -139,7 +139,14 @@ FocusScope {
     // packets of the file are summed when copying, a few pieces are
     // encoded when re-encoding
     readonly property var _measureKey: JSON.stringify(_params({}))
-    on_MeasureKeyChanged: measureTimer.restart()
+    on_MeasureKeyChanged: {
+        exporter?.cancelSaveAs()
+        measureTimer.restart()
+    }
+    onVisibleChanged: {
+        if (!visible)
+            exporter?.cancelSaveAs()
+    }
     Component.onCompleted: measureTimer.restart()
 
     Timer {
@@ -166,6 +173,9 @@ FocusScope {
     ClipExporter {
         id: exporter
 
+        onSaveAsAccepted: (params) => root._start(params)
+        onSaveAsFailed: (error) => { root._error = error }
+
         onFinished: (ok, output, error) => {
             root._resultPath = ok ? output : ""
             root._error = ok ? "" : error
@@ -176,8 +186,10 @@ FocusScope {
         target: ClipSelection
 
         function onActiveChanged() {
-            if (!ClipSelection.active)
+            if (!ClipSelection.active) {
+                exporter.cancelSaveAs()
                 return
+            }
             root.tracks = Player.audioTracks.trackStates()
             root.boost = Math.max(1, Player.volume)
             root._resultPath = ""
@@ -198,6 +210,8 @@ FocusScope {
     Connections {
         target: Player
         enabled: ClipSelection.active && !root._running
+
+        function onInputChanged() { exporter.cancelSaveAs() }
 
         function onPositionChanged() {
             const now = root._currentSeconds()
@@ -530,22 +544,26 @@ FocusScope {
 
             Widgets.ButtonExt {
                 visible: !root._running
+                enabled: !exporter.saveAsPending
                 text: qsTr("Copy")
                 onClicked: root.copy()
             }
             Widgets.ButtonExt {
                 visible: !root._running
+                enabled: !exporter.saveAsPending
                 text: qsTr("Save as…")
                 onClicked: root.saveAs()
             }
             Widgets.ActionButtonPrimary {
                 visible: !root._running
+                enabled: !exporter.saveAsPending
                 text: qsTr("Save") + TerrikonActions.hint("clip-export")
                 onClicked: root.save()
             }
 
             Widgets.ProgressBarExt {
-                visible: root._running
+                visible: root._running || exporter.saveAsPending
+                indeterminate: exporter.saveAsPending
                 background: null   // its own square of the window colour showed on the panel
                 Layout.preferredWidth: VLCStyle.dp(160, VLCStyle.scale)
                 from: 0
@@ -568,9 +586,14 @@ FocusScope {
                 font.pixelSize: VLCStyle.fontSize_normal
             }
             Widgets.ButtonExt {
-                visible: root._running
+                visible: root._running || exporter.saveAsPending
                 text: qsTr("Cancel")
-                onClicked: exporter.cancel()
+                onClicked: {
+                    if (exporter.saveAsPending)
+                        exporter.cancelSaveAs()
+                    else
+                        exporter.cancel()
+                }
             }
         }
 

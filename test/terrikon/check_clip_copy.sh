@@ -32,10 +32,10 @@ else
 fi
 
 if [[ "$mode" != --run-only ]]; then
-    for test in clip_copy_pipeline smart_clip_pipeline; do
+    for test in clip_copy_pipeline smart_clip_pipeline clip_save_as; do
         c++ -std=c++17 -fPIC -Wall -Wextra -Werror -I"$repo/modules/gui/qt" \
-            $(pkg-config --cflags Qt6Widgets) "$repo/test/terrikon/$test.cpp" "${deps[@]}" \
-            -L"$libcore" -lvlccore $(pkg-config --libs Qt6Widgets libavformat libavcodec libavutil) \
+            $(pkg-config --cflags Qt6Widgets Qt6Test) "$repo/test/terrikon/$test.cpp" "${deps[@]}" \
+            -L"$libcore" -lvlccore $(pkg-config --libs Qt6Widgets Qt6Test libavformat libavcodec libavutil) \
             -ldl -pthread -o "$scratch/$test"
     done
     if [[ "$mode" == --compile-only ]]; then
@@ -49,4 +49,5 @@ ffmpeg -v error -f lavfi -i testsrc2=size=160x90:rate=10:d=5 \
     -f lavfi -i sine=440:d=5 -f lavfi -i sine=880:d=5 \
     -map 0:v -map 1:a -map 2:a -c:v mpeg4 -c:a:0 pcm_s16le -c:a:1 aac "$scratch/mixed.mkv"
 "$scratch/clip_copy_pipeline" "$scratch/mixed.mkv" "$scratch"
+QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" "$scratch/clip_save_as" "$scratch/mixed.mkv"
 python3 "$repo/test/terrikon/check_smart_clip.py" "$scratch/smart_clip_pipeline" "$scratch"
