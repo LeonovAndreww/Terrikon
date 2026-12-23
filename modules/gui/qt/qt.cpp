@@ -542,7 +542,7 @@ vlc_module_begin ()
     add_bool( "qt-use-scroll-handler", true, SCROLL_HANDLER_TEXT, SCROLL_HANDLER_LONGTEXT )
     for (const auto &aid : terrikon::playerAids)
     {
-        add_bool(aid.option, true, aid.name, nullptr)
+        add_bool(aid.option, true, aid.name, aid.description)
     }
 
     add_bool( "qt-verbose", false, VERBOSE_TEXT, VERBOSE_LONGTEXT )
@@ -1703,6 +1703,7 @@ static void *ThreadCleanup( qt_intf_t *p_intf, CleanupReason cleanupReason )
     }
 
     terrikon::closeMediaTasks();
+    terrikon::VideoPreview::beginShutdown(p_intf);
     if (auto *dialogModel = VLCDialogModel::getInstance())
         dialogModel->shutdown();
 

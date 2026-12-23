@@ -70,6 +70,8 @@ public:
     ~VideoPreview() override;
 
     static void setInterface(qt_intf_t *intf);
+    static void setHoverEnabled(bool enabled);
+    static void beginShutdown(qt_intf_t *intf);
     static void shutdown(qt_intf_t *intf);
     /* Where the preview of a media was left (seconds), 0 if none; take
      * forgets it (opening the media starts there once). Any thread. */
@@ -116,13 +118,14 @@ private:
     void start();
     void stop();
     void poll();
-    Q_INVOKABLE void frameReady();
+    Q_INVOKABLE void frameReady(quint64 generation);
 
     QUrl m_source;
     double m_startTime = 0.;
     vlc_player_t *m_player = nullptr;
     vlc_object_t *m_owner = nullptr;
     std::shared_ptr<PreviewFrames> m_frames;
+    quint64 m_generation = 0;
     QTimer m_poll, m_retry;
     double m_position = 0., m_time = 0., m_length = 0.;
     bool m_hasFrame = false;

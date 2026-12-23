@@ -210,7 +210,8 @@ Widgets.GridItem {
         Timer {
             id: previewDelay
             property bool armed: false
-            readonly property bool wanted: root.hovered && model.isVideo !== false && !!model.mrl
+            readonly property bool enabled: MainCtx.playerAids.hoverVideoPreviews !== false
+            readonly property bool wanted: enabled && root.hovered && model.isVideo !== false && !!model.mrl
             onWantedChanged: if (!wanted) armed = false
             // repeats so that firing does not end the binding of running
             interval: 500
@@ -227,7 +228,7 @@ Widgets.GridItem {
             id: previewLoader
             anchors.fill: parent
             // kept while fading out
-            active: previewDelay.armed || parent._previewVisible
+            active: previewDelay.enabled && (previewDelay.armed || parent._previewVisible)
             sourceComponent: Item {
                 id: preview
 

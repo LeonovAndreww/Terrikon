@@ -748,26 +748,34 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             ui.setupUi( panel );
             panel_label->setText( qtr("Interface Settings") );
             prefs::reflowInterface(ui, *panel);
-            {
-                auto *group = new QGroupBox(qtr("Gestures and hints"), panel);
+            const auto addAids = [&](const QString &title, bool library) {
+                auto *group = new QGroupBox(title, panel);
                 auto *layout = new QVBoxLayout(group);
                 for (const auto &aid : terrikon::playerAids)
                 {
+                    if (aid.library != library)
+                        continue;
                     auto *box = new PrefsWrapCheckBox(qtr(aid.name), group);
+                    if (aid.description)
+                        box->setToolTip(qtr(aid.description));
                     layout->addWidget(box);
                     configBool(aid.option, box);
                     m_aidOptions.append({aid.option, box});
                 }
-                auto *volume = new PrefsWrapCheckBox(qtr("Stop volume steps at 100%"), group);
-                layout->addWidget(volume);
-                configBool(terrikon::volumeStepCap, volume);
-                m_aidOptions.append({terrikon::volumeStepCap, volume});
+                if (!library)
+                {
+                    auto *volume = new PrefsWrapCheckBox(qtr("Stop volume steps at 100%"), group);
+                    layout->addWidget(volume);
+                    configBool(terrikon::volumeStepCap, volume);
+                    m_aidOptions.append({terrikon::volumeStepCap, volume});
+                }
                 if (auto *panelLayout = qobject_cast<QBoxLayout *>(panel->layout()))
                     panelLayout->insertWidget(panelLayout->count() - 1, group);
                 else if (panel->layout())
                     panel->layout()->addWidget(group);
-            }
-
+            };
+            addAids(qtr("Gestures and hints"), false);
+            addAids(qtr("Playback and library aids"), true);
 
             if (auto *diagnostics = terrikon::Diagnostics::instance())
             {

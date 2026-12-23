@@ -26,6 +26,7 @@
 #include "qt.hpp"
 
 #include <vlc_common.h>
+#include <vlc_cxx_helpers.hpp>
 #include <vlc_player.h>
 #include <vlc_input_item.h>
 #include <vlc_variables.h>
@@ -35,11 +36,13 @@
 #include <QHash>
 #include <QImage>
 #include <QQuickWindow>
+#include <QPointer>
 #include <QSGSimpleTextureNode>
 #include <QSettings>
 #include <QSet>
 
 #include <algorithm>
+#include <atomic>
 #ifdef _WIN32
 # include <windows.h>
 #endif
@@ -47,6 +50,7 @@
 #include <mutex>
 #include <future>
 #include <vector>
+#include <utility>
 
 namespace terrikon {
 
@@ -57,6 +61,11 @@ qt_intf_t *VideoPreview::s_intf = nullptr;
 static QSet<VideoPreview *> s_items;
 static std::vector<std::future<void>> s_stopping;
 static unsigned s_players = 0;
+static qt_intf_t *s_stoppingInterface = nullptr;
+static std::atomic_bool s_hoverEnabled{true};
+static std::mutex s_resumeLock;
+static QHash<QString, double> s_resume;
+static constexpr qsizetype maxResumeEntries = 256;
 
 static void reapPreviews()
 {
@@ -75,6 +84,7 @@ struct PreviewFrames
     QImage shown;       /* a copy of the last complete frame */
     bool fresh = false;
     VideoPreview *item = nullptr; /* cleared when the item goes */
+    quint64 generation = 0;
 };
 
 static const unsigned maxWidth = 640;
@@ -116,7 +126,8 @@ static void displayFrame(void *opaque, void *)
     frames->shown = frames->writing.copy();
     frames->fresh = true;
     if (frames->item)
-        QMetaObject::invokeMethod(frames->item, "frameReady", Qt::QueuedConnection);
+        QMetaObject::invokeMethod(frames->item, "frameReady", Qt::QueuedConnection,
+                                  Q_ARG(quint64, frames->generation));
 }
 
 void VideoPreview::setInterface(qt_intf_t *intf)
@@ -124,26 +135,50 @@ void VideoPreview::setInterface(qt_intf_t *intf)
     s_intf = intf;
 }
 
-void VideoPreview::shutdown(qt_intf_t *intf)
+void VideoPreview::setHoverEnabled(bool enabled)
 {
-    if (s_intf != intf)
+    if (s_hoverEnabled.exchange(enabled) == enabled || enabled)
         return;
-    s_intf = nullptr; // the QML engine can still own items, but must not start players
+    {
+        std::lock_guard<std::mutex> lock(s_resumeLock);
+        s_resume.clear();
+    }
+    const auto items = s_items;
+    for (VideoPreview *item : items)
+        if (s_items.contains(item) && !item->m_backdrop)
+            item->stop();
+}
+
+void VideoPreview::beginShutdown(qt_intf_t *intf)
+{
+    if (s_intf != intf || !intf)
+        return;
+    s_intf = nullptr;
+    s_stoppingInterface = intf;
     const auto items = s_items;
     for (VideoPreview *item : items)
         if (s_items.contains(item))
             item->stop();
+}
+
+void VideoPreview::shutdown(qt_intf_t *intf)
+{
+    beginShutdown(intf);
+    if (s_stoppingInterface != intf || !intf)
+        return;
+    // Retiring players still own libVLC objects. Do not let a slow input
+    // outlive their interface or discard their frame callback storage.
     for (auto &job : s_stopping)
         job.wait();
     s_stopping.clear();
+    s_stoppingInterface = nullptr;
 }
-
-static std::mutex s_resumeLock;
-static QHash<QString, double> s_resume;
 
 double VideoPreview::resumeTime(const QString &mrl, bool take)
 {
     std::lock_guard<std::mutex> lock(s_resumeLock);
+    if (!s_hoverEnabled)
+        return 0.;
     const double t = s_resume.value(mrl, 0.);
     if (take)
         s_resume.remove(mrl);
@@ -219,23 +254,31 @@ void VideoPreview::setSource(const QUrl &source)
 {
     if (source == m_source)
         return;
+    const QPointer<VideoPreview> self(this);
+    const auto stoppedGeneration = m_generation + 1;
     stop();
+    if (!self || m_generation != stoppedGeneration)
+        return; // A notification during stop changed the source again.
     m_source = source;
     m_startTime = 0.;
+    m_position = m_time = m_length = 0.;
     m_problemAsked = false;
-    if (!m_problem.isEmpty())
-    {
-        m_problem.clear();
-        emit problemChanged();
-    }
+    const bool hadProblem = !m_problem.isEmpty();
+    m_problem.clear();
+
     if (!m_source.isEmpty())
         start();
+    const auto generation = m_generation;
     emit sourceChanged();
+    if (self && m_generation == generation)
+        emit progressChanged();
+    if (self && m_generation == generation && hadProblem)
+        emit problemChanged();
 }
 
 void VideoPreview::start()
 {
-    if (!s_intf)
+    if (m_player || !s_intf || (!m_backdrop && !s_hoverEnabled))
         return;
     reapPreviews();
     if (s_players + s_stopping.size() >= 8)
@@ -259,6 +302,7 @@ void VideoPreview::start()
     owner->no_interact = true;
     m_frames = std::make_shared<PreviewFrames>();
     m_frames->item = this;
+    m_frames->generation = ++m_generation;
     var_Create(owner, "vout", VLC_VAR_STRING);
     var_SetString(owner, "vout", "vmem");
     var_Create(owner, "vmem-setup", VLC_VAR_ADDRESS);
@@ -350,22 +394,30 @@ void VideoPreview::start()
 
 void VideoPreview::stop()
 {
+    ++m_generation;
     m_retry.stop();
     m_poll.stop();
-    if (m_player)
+    if (m_player && !m_backdrop && s_hoverEnabled && m_hasFrame)
     {
-        /* where it was left: the next preview and opening it go on there;
-         * near either end, nothing to go on from */
-        poll();
-        if (!m_backdrop)
+        // Take the position without running poll(), which can start I/O
+        // to diagnose a failed preview just as it is being torn down.
+        vlc_tick_t time, length;
         {
-            std::lock_guard<std::mutex> lock(s_resumeLock);
-            const QString key = keyOf(m_source);
-            if (m_time > 1. && (m_length <= 0. || m_time < m_length - 2.))
-                s_resume.insert(key, m_time);
-            else
-                s_resume.remove(key);
+            vlc_locker<vlc_player_t, vlc_player_Lock, vlc_player_Unlock> lock{m_player};
+            time = vlc_player_GetTime(m_player);
+            length = vlc_player_GetLength(m_player);
         }
+        std::lock_guard<std::mutex> lock(s_resumeLock);
+        const QString key = keyOf(m_source);
+        if (time > VLC_TICK_FROM_SEC(1) &&
+            (length <= 0 || time < length - VLC_TICK_FROM_SEC(2)))
+        {
+            if (s_resume.size() >= maxResumeEntries && !s_resume.contains(key))
+                s_resume.erase(s_resume.begin());
+            s_resume.insert(key, secf_from_vlc_tick(time));
+        }
+        else
+            s_resume.remove(key);
     }
     if (m_frames)
     {
@@ -402,12 +454,10 @@ void VideoPreview::stop()
         }
     }
     m_frames.reset();
-    if (m_hasFrame)
-    {
-        m_hasFrame = false;
-        emit hasFrameChanged();
-    }
+    const bool hadFrame = std::exchange(m_hasFrame, false);
     update();
+    if (hadFrame)
+        emit hasFrameChanged();
 }
 
 void VideoPreview::seek(double position)
@@ -554,8 +604,11 @@ void VideoPreview::poll()
         /* the drive may not answer for a while: asked aside */
         m_problemAsked = true;
         const QUrl source = m_source;
+        const auto generation = m_generation;
         offThread(this, [source, failed] { return diagnose(source, failed); },
-                  [this](const QString &problem) {
+                  [this, generation](const QString &problem) {
+            if (generation != m_generation || !m_player || m_hasFrame)
+                return;
             m_problem = problem;
             emit problemChanged();
         });
@@ -567,14 +620,14 @@ void VideoPreview::poll()
     emit progressChanged();
 }
 
-void VideoPreview::frameReady()
+void VideoPreview::frameReady(quint64 generation)
 {
-    if (!m_hasFrame)
-    {
-        m_hasFrame = true;
-        emit hasFrameChanged();
-    }
+    if (generation != m_generation || !m_player || !m_frames)
+        return;
+    const bool hadFrame = std::exchange(m_hasFrame, true);
     update();
+    if (!hadFrame)
+        emit hasFrameChanged();
 }
 
 QSGNode *VideoPreview::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)

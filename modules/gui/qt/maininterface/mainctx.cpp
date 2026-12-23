@@ -36,6 +36,7 @@
 #include <QJSEngine>
 
 #include "mainctx.hpp"
+#include "terrikon/video_preview.hpp"
 #include "terrikon/player_aids.hpp"
 #include "mainctx_submodels.hpp"
 #include "medialibrary/mlhelper.hpp"
@@ -787,6 +788,7 @@ void MainCtx::loadPrefs(const bool callSignals)
     if (m_playerAids != aids)
     {
         m_playerAids = std::move(aids);
+        terrikon::VideoPreview::setHoverEnabled(m_playerAids.value(QStringLiteral("hoverVideoPreviews")).toBool());
         if (callSignals)
             emit playerAidsChanged();
     }

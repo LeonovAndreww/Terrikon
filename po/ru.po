@@ -31817,6 +31817,18 @@ msgstr "Выбранный медиафайл больше не доступен
 msgid "Too many media tasks are running. Try again shortly."
 msgstr "Слишком много задач выполняется одновременно. Повторите попытку чуть позже."
 
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Preview videos when hovering in the library"
+msgstr "Показывать предпросмотр видео при наведении в медиатеке"
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Play a small preview in a video tile. Disabling it does not affect seek thumbnails or normal playback."
+msgstr "Воспроизводить видео в миниатюре. Отключение не влияет на кадры над шкалой перемотки и обычное воспроизведение."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Playback and library aids"
+msgstr "Дополнения для воспроизведения и медиатеки"
+
 #~ msgid "Select \"Advanced Options\" to see all options."
 #~ msgstr "Нажмите «Дополнительные параметры», чтобы увидеть все опции."
 

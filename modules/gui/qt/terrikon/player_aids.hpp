@@ -10,6 +10,8 @@ struct PlayerAid
     const char *property;
     const char *option;
     const char *name;
+    const char *description = nullptr;
+    bool library = false;
 };
 
 inline constexpr PlayerAid playerAids[] = {
@@ -22,6 +24,8 @@ inline constexpr PlayerAid playerAids[] = {
     {"middleScroll", "qt-middle-button-scroll", N_("Scroll lists with the middle mouse button")},
     {"chapterSkip", "qt-chapter-skip-card", N_("Suggest skipping marked chapters")},
     {"escapeBack", "qt-escape-back-to-library", N_("Leave the player with Escape")},
+    {"hoverVideoPreviews", "qt-hover-video-previews", N_("Preview videos when hovering in the library"),
+     N_("Play a small preview in a video tile. Disabling it does not affect seek thumbnails or normal playback."), true},
 };
 
 inline constexpr char volumeStepCap[] = "terrikon-volume-step-cap";
