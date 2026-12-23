@@ -24,6 +24,7 @@
 #include "mlthreadpool.hpp"
 #include "mlqmltypes.hpp"
 #include "util/singleton.hpp"
+#include "terrikon/queue_selection.hpp"
 
 namespace vlc {
 namespace playlist {
@@ -65,10 +66,6 @@ public:
      * it, in the order of the file manager, so next and previous go through
      * the folder. Falls back to the video alone when not a local file. */
     Q_INVOKABLE void playWithFolder(const MLItemId &itemId);
-    /* Terrikon: the queue becomes these items, playing from the one at
-     * start: a song clicked in a list (an artist, an album, all the songs)
-     * comes with the list, so next and previous go through it */
-    Q_INVOKABLE void playFrom(const QVariantList &itemIdList, int start);
     /* Terrikon: whether a folder is in the media library, as a folder of
      * its own or inside one; answers with folderLookedUp() */
     Q_INVOKABLE void lookUpFolder(const QUrl &url);
@@ -197,6 +194,14 @@ signals:
     void folderLookedUp(const QUrl &url, bool found, const MLItemId &id, const QString &title);
 
 private:
+    using PlayToken = terrikon::LibraryPlayIntent::Token;
+    PlayToken beginPlaybackSelection() { return m_playIntent.begin(); }
+    void playFrom(const QVariantList &itemIdList, int start, PlayToken selection);
+    void addAndPlay(const QVariantList &itemIdList, const QStringList &options, PlayToken selection);
+    void playbackSelectionUnavailable(PlayToken selection);
+    terrikon::LibraryPlayIntent m_playIntent;
+    friend class MLBaseModel;
+
     static void onMediaLibraryEvent( void* data, const vlc_ml_event_t* event );
 
 private:

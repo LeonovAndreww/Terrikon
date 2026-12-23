@@ -17,7 +17,7 @@
  *****************************************************************************/
 
 #include "medialib.hpp"
-#include "terrikon/queue_selection.hpp"
+#include "dialogs/dialogs/dialogmodel.hpp"
 #include "mlhelper.hpp"
 #include "playlist/playlist_controller.hpp"
 #include "util/shared_input_item.hpp"
@@ -199,28 +199,25 @@ void MediaLib::addToPlaylist(const QVariantList& itemIdList, const QStringList &
 
 // A specific item has been asked to be played,
 // so it's added to the playlist and played
-void MediaLib::addAndPlay(const MLItemId & itemId, const QStringList &options )
+void MediaLib::addAndPlay(const MLItemId &itemId, const QStringList &options)
 {
-    struct Context {
-        QVector<vlc::playlist::Media> medias;
-    };
-    runOnMLThread<Context>(this,
-    //ML thread
-    [itemId, options]
-    (vlc_medialibrary_t* ml, Context& ctx)
-    {
-        convertMLItemToPlaylistMedias(ml, itemId, options, ctx.medias);
-    },
-    //UI thread
-    [this](quint64, Context& ctx){
-        if (!ctx.medias.empty())
-        {
-            terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
-            m_playlistController->append(ctx.medias, true);
-        }
-    });
+    addAndPlay(QVariantList{QVariant::fromValue(itemId)}, options);
+}
 
+namespace {
+bool selectedMediaExists(const QUrl &url)
+{
+    return url.isValid() && !url.isEmpty()
+        && (!url.isLocalFile() || QFileInfo(url.toLocalFile()).isFile());
+}
+}
 
+void MediaLib::playbackSelectionUnavailable(PlayToken selection)
+{
+    if (!m_playIntent.accepts(selection))
+        return;
+    if (auto *errors = DialogErrorModel::getInstance())
+        errors->pushError(qtr("Playback failed"), qtr("The selected media is no longer available."));
 }
 
 void MediaLib::lookUpFolder(const QUrl &url)
@@ -264,9 +261,10 @@ void MediaLib::lookUpFolder(const QUrl &url)
 
 void MediaLib::playWithFolder(const MLItemId &itemId)
 {
+    const auto selection = beginPlaybackSelection();
     struct Context {
         QVector<vlc::playlist::Media> medias;
-        int start = 0;
+        std::optional<int> start;
     };
     runOnMLThread<Context>(this,
     //ML thread: the folder may be on a slow network drive
@@ -274,23 +272,46 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
     (vlc_medialibrary_t* ml, Context& ctx)
     {
         SharedInputItem clicked(vlc_ml_get_input_item(ml, itemId.id), false);
-        if (!clicked)
+        if (!clicked || !clicked->psz_uri)
+            return;
+        const QUrl url(QString::fromUtf8(clicked->psz_uri));
+        if (!selectedMediaExists(url))
             return;
         /* watched a while in its preview: it opens there */
         QStringList clickedOptions;
         if (const double at = terrikon::VideoPreview::resumeTime(
                 QUrl::fromPercentEncoding(QByteArray(clicked->psz_uri)), true); at > 0.)
             clickedOptions << QStringLiteral(":start-time=%1").arg(at, 0, 'f', 2);
-        const QUrl url(QString::fromUtf8(clicked->psz_uri));
         if (!url.isLocalFile())
         {
+            ctx.start = 0;
             ctx.medias.push_back(vlc::playlist::Media(clicked.get(), clickedOptions));
             return;
         }
         const QFileInfo file(url.toLocalFile());
+        QString selectedPath = file.absoluteFilePath();
         const QStringList patterns = QString::fromLatin1(EXTENSIONS_VIDEO).split(QLatin1Char(';'),
                                                                                Qt::SkipEmptyParts);
         QFileInfoList siblings = file.dir().entryInfoList(patterns, QDir::Files | QDir::Readable);
+        // The directory scan may have taken a while on a removable drive.
+        if (!selectedMediaExists(url))
+            return;
+        const auto isSelected = [&selectedPath](const QFileInfo &entry) {
+            return entry.absoluteFilePath() == selectedPath;
+        };
+        if (std::none_of(siblings.begin(), siblings.end(), isSelected))
+        {
+#ifdef _WIN32
+            // Prefer an exact name even on case-sensitive Windows folders.
+            const auto folded = std::find_if(siblings.cbegin(), siblings.cend(), [&selectedPath](const QFileInfo &entry) {
+                return entry.absoluteFilePath().compare(selectedPath, Qt::CaseInsensitive) == 0;
+            });
+            if (folded != siblings.cend())
+                selectedPath = folded->absoluteFilePath();
+            else
+#endif
+                siblings.push_back(file); // The media library supports other extensions.
+        }
         QCollator collator;
         collator.setNumericMode(true);
         collator.setCaseSensitivity(Qt::CaseInsensitive);
@@ -299,7 +320,7 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
         });
         for (const QFileInfo &sibling : siblings)
         {
-            if (sibling.absoluteFilePath() == file.absoluteFilePath())
+            if (!ctx.start && isSelected(sibling))
             {
                 ctx.start = ctx.medias.size();
                 ctx.medias.push_back(vlc::playlist::Media(clicked.get(), clickedOptions));
@@ -310,22 +331,27 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
                 ctx.medias.push_back(vlc::playlist::Media(mrl, sibling.completeBaseName(), {}));
             }
         }
-        if (ctx.medias.isEmpty())
-            ctx.medias.push_back(vlc::playlist::Media(clicked.get(), clickedOptions));
     },
     //UI thread
-    [this](quint64, Context& ctx){
-        if (ctx.medias.empty())
+    [this, selection](quint64, Context& ctx){
+        if (!m_playIntent.accepts(selection))
             return;
+        if (!ctx.start)
+        {
+            playbackSelectionUnavailable(selection);
+            return;
+        }
         m_playlistController->clear();
         terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
         m_playlistController->append(ctx.medias, false);
-        m_playlistController->goTo(ctx.start, true);
+        m_playlistController->goTo(*ctx.start, true);
     });
 }
 
-void MediaLib::playFrom(const QVariantList &itemIdList, int start)
+void MediaLib::playFrom(const QVariantList &itemIdList, int start, PlayToken selection)
 {
+    if (!m_playIntent.accepts(selection))
+        return;
     struct Context {
         QVector<vlc::playlist::Media> medias;
         std::optional<int> start;
@@ -338,10 +364,18 @@ void MediaLib::playFrom(const QVariantList &itemIdList, int start)
                 if (itemIdList[i].canConvert<MLItemId>())
                     convertMLItemToPlaylistMedias(ml, itemIdList[i].value<MLItemId>(), {}, out);
             });
+        if (ctx.start && itemIdList[start].value<MLItemId>().type == VLC_ML_PARENT_UNKNOWN
+            && !selectedMediaExists(QUrl(qfu(ctx.medias[*ctx.start].raw()->psz_uri))))
+            ctx.start.reset();
     },
-    [this](quint64, Context& ctx){
-        if (!ctx.start)
+    [this, selection](quint64, Context& ctx){
+        if (!m_playIntent.accepts(selection))
             return;
+        if (!ctx.start)
+        {
+            playbackSelectionUnavailable(selection);
+            return;
+        }
         m_playlistController->clear();
         terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
         m_playlistController->append(ctx.medias, false);
@@ -351,6 +385,7 @@ void MediaLib::playFrom(const QVariantList &itemIdList, int start)
 
 void MediaLib::addAndPlay(const QString& mrl, const QStringList &options)
 {
+    beginPlaybackSelection();
     vlc::playlist::Media media{ mrl, mrl, options };
     terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
     m_playlistController->append( QVector<vlc::playlist::Media>{media}, true );
@@ -358,6 +393,7 @@ void MediaLib::addAndPlay(const QString& mrl, const QStringList &options)
 
 void MediaLib::addAndPlay(const QUrl& mrl, const QStringList &options)
 {
+    beginPlaybackSelection();
     vlc::playlist::Media media{ mrl.toString(QUrl::FullyEncoded), mrl.fileName(), options };
     terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
     m_playlistController->append( QVector<vlc::playlist::Media>{media}, true );
@@ -366,6 +402,15 @@ void MediaLib::addAndPlay(const QUrl& mrl, const QStringList &options)
 
 void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &options)
 {
+    if (itemIdList.isEmpty())
+        return;
+    addAndPlay(itemIdList, options, beginPlaybackSelection());
+}
+
+void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &options, PlayToken selection)
+{
+    if (!m_playIntent.accepts(selection))
+        return;
     struct Context {
         QVector<vlc::playlist::Media> medias;
     };
@@ -375,14 +420,23 @@ void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &opt
     (vlc_medialibrary_t* ml, Context& ctx)
     {
         convertQVariantListToPlaylistMedias(ml, itemIdList, options, ctx.medias);
+        if (itemIdList.size() == 1 && itemIdList.front().canConvert<MLItemId>()
+            && itemIdList.front().value<MLItemId>().type == VLC_ML_PARENT_UNKNOWN
+            && !ctx.medias.isEmpty()
+            && !selectedMediaExists(QUrl(qfu(ctx.medias.front().raw()->psz_uri))))
+            ctx.medias.clear();
     },
     //UI thread
-    [this](quint64, Context& ctx){
-        if (!ctx.medias.empty())
+    [this, selection](quint64, Context& ctx){
+        if (!m_playIntent.accepts(selection))
+            return;
+        if (ctx.medias.empty())
         {
-            terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
-            m_playlistController->append(ctx.medias, true);
+            playbackSelectionUnavailable(selection);
+            return;
         }
+        terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
+        m_playlistController->append(ctx.medias, true);
     });
 }
 

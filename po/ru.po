@@ -31805,6 +31805,14 @@ msgstr "Проверять при запуске, не вышла ли нова�
 msgid "Estimated finish: %1"
 msgstr "Окончание примерно в %1"
 
+#: modules/gui/qt/medialibrary/medialib.cpp
+msgid "Playback failed"
+msgstr "Не удалось начать воспроизведение"
+
+#: modules/gui/qt/medialibrary/medialib.cpp
+msgid "The selected media is no longer available."
+msgstr "Выбранный медиафайл больше не доступен."
+
 #~ msgid "Select \"Advanced Options\" to see all options."
 #~ msgstr "Нажмите «Дополнительные параметры», чтобы увидеть все опции."
 

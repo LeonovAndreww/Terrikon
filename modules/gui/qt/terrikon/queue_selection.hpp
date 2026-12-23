@@ -22,9 +22,24 @@
 #define TERRIKON_QUEUE_SELECTION_HPP
 
 #include <limits>
+#include <cstdint>
 #include <optional>
 
 namespace terrikon {
+
+// The click, not completion of a lookup, decides which selection wins.
+// Only the GUI thread issues or checks these tokens.
+class LibraryPlayIntent
+{
+public:
+    using Token = std::uint64_t;
+    Token begin() { return ++m_generation; }
+    bool accepts(Token token) const { return token != 0 && token == m_generation; }
+
+private:
+    Token m_generation = 0;
+};
+
 
 // Append in list order, but only return a playable start if the selected row
 // itself contributed an entry. An empty group must never fall through to a

@@ -5,6 +5,14 @@
 
 int main()
 {
+    terrikon::LibraryPlayIntent intent;
+    const auto slowFolder = intent.begin();
+    const auto quickTrack = intent.begin();
+    assert(intent.accepts(quickTrack));
+    assert(!intent.accepts(slowFolder));
+    terrikon::LibraryPlayIntent otherLibrary;
+    assert(!otherLibrary.accepts(quickTrack));
+
     using Groups = std::vector<std::vector<int>>;
     const auto resolve = [](const Groups &groups, int selected, std::vector<int> &out) {
         return terrikon::appendSelectedQueue(static_cast<int>(groups.size()), selected, out,

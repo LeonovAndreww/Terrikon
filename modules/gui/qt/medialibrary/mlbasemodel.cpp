@@ -32,6 +32,7 @@
 #include "util/base_model_p.hpp"
 #include "util/asynctask.hpp"
 
+#include <QPointer>
 #include <QQmlEngine>
 #include <QTimer>
 
@@ -350,12 +351,16 @@ QVariant MLBaseModel::data(const QModelIndex &index, int role) const
 
 void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &options)
 {
+    if (!m_mediaLib || list.isEmpty())
+        return;
+    const QPointer<MediaLib> library(m_mediaLib);
+    const auto selection = library->beginPlaybackSelection();
     QVector<int> indx;
     std::transform(list.begin(), list.end(), std::back_inserter(indx), std::mem_fn(&QModelIndex::row));
 
-    ItemCallback play = [this, options](quint64, std::vector<std::unique_ptr<MLItem>> &items)
+    ItemCallback play = [this, library, selection, options](quint64, std::vector<std::unique_ptr<MLItem>> &items)
     {
-        if (!m_mediaLib)
+        if (!library || m_mediaLib != library)
             return;
 
         QVariantList ids;
@@ -363,7 +368,7 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
                        , std::back_inserter(ids)
                        , [](const std::unique_ptr<MLItem> &item) { return item ? QVariant::fromValue(item->getId()) : QVariant {}; });
 
-        m_mediaLib->addAndPlay(ids, options);
+        library->addAndPlay(ids, options, selection);
     };
 
     loadItems(indx, play);
@@ -372,21 +377,26 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
 void MLBaseModel::playFrom(int row)
 {
     const int count = rowCount();
-    if (row < 0 || row >= count)
+    if (!m_mediaLib || row < 0 || row >= count)
         return;
+    const QPointer<MediaLib> library(m_mediaLib);
+    const auto selection = library->beginPlaybackSelection();
     // Capture what was displayed before a fresh positional query can see a
     // different row. A cache miss cannot safely identify the user's selection.
     const auto *selected = itemCache(row);
     if (!selected || !selected->getId().isValid())
+    {
+        library->playbackSelectionUnavailable(selection);
         return;
+    }
 
     QVector<int> indx(count);
     std::iota(indx.begin(), indx.end(), 0);
 
-    ItemCallback play = [this, row, expected = selected->getId()](quint64,
+    ItemCallback play = [this, library, selection, row, expected = selected->getId()](quint64,
                                                                  std::vector<std::unique_ptr<MLItem>> &items)
     {
-        if (!m_mediaLib)
+        if (!library || m_mediaLib != library)
             return;
 
         QVariantList ids;
@@ -398,7 +408,9 @@ void MLBaseModel::playFrom(int row)
             },
             [](const MLItemId &id) { return QVariant::fromValue(id); });
         if (start)
-            m_mediaLib->playFrom(ids, *start);
+            library->playFrom(ids, *start, selection);
+        else
+            library->playbackSelectionUnavailable(selection);
     };
 
     loadItems(indx, play);
