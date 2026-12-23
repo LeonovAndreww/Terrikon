@@ -54,9 +54,12 @@ Var 32bitPath
 ;;;;;;;;;;;;;;;;;;;;;;;;;
 
 Name "${PRODUCT_NAME}"
-@HAVE_WIN64_FALSE@                   OutFile ..\Terrikon-${VERSION}-win32-${PACKAGE_VARIANT}-setup.exe
-@HAVE_WIN64_TRUE@ @HAVE_ARM64_FALSE@ OutFile ..\Terrikon-${VERSION}-win64-${PACKAGE_VARIANT}-setup.exe
-@HAVE_WIN64_TRUE@ @HAVE_ARM64_TRUE@  OutFile ..\Terrikon-${VERSION}-winarm64-${PACKAGE_VARIANT}-setup.exe
+@HAVE_WIN64_FALSE@                   !define TERRIKON_SETUP_ARCH "win32"
+@HAVE_WIN64_TRUE@ @HAVE_ARM64_FALSE@ !define TERRIKON_SETUP_ARCH "win64"
+@HAVE_WIN64_TRUE@ @HAVE_ARM64_TRUE@  !define TERRIKON_SETUP_ARCH "winarm64"
+
+!define TERRIKON_SETUP_BASE "Terrikon-${VERSION}-${TERRIKON_SETUP_ARCH}"
+OutFile ..\${TERRIKON_SETUP_BASE}-${PACKAGE_VARIANT}-setup.exe
 
 @HAVE_WIN64_FALSE@                   CPU "x86"
 @HAVE_WIN64_TRUE@ @HAVE_ARM64_FALSE@ CPU "amd64"
@@ -541,6 +544,8 @@ WinOk:
     StrCmpS $0 "${PACKAGE_VARIANT}" UpdateVariantOK UpdateVariantMismatch
 
   UpdateVariantUnreadable:
+    ; A failed lookup, including a wrong registry type, is not a known profile.
+    StrCpy $0 ""
 !if "${PACKAGE_VARIANT}" == "normal"
 !ifdef TERRIKON_X64_INSTALLER
     ; Released .1-.7 x64 setups were normal and did not stamp the variant.
@@ -562,7 +567,23 @@ WinOk:
 !endif
 !endif
   UpdateVariantMismatch:
+    StrCmpS $0 "normal" UpdateVariantKnown
+    StrCmpS $0 "legacy" UpdateVariantKnown
     MessageBox MB_OK|MB_ICONSTOP "$(MessageBox_UpdateVariantMismatch)" /SD IDOK
+    Goto UpdateVariantReject
+
+  UpdateVariantKnown:
+    StrCpy $1 "${TERRIKON_SETUP_BASE}-$0-setup.exe"
+!if "${PACKAGE_VARIANT}" == "legacy"
+    ${IfNot} ${AtLeastWin10}
+      ; A stamped normal setup cannot be used on this Windows version.
+      MessageBox MB_OK|MB_ICONSTOP "$(MessageBox_UpdateVariantMismatchOlderWindows)" /SD IDOK
+      Goto UpdateVariantReject
+    ${EndIf}
+!endif
+    MessageBox MB_OK|MB_ICONSTOP "$(MessageBox_UpdateVariantMismatchKnown)" /SD IDOK
+
+  UpdateVariantReject:
     SetErrorLevel 2
     Abort
   UpdateVariantOK:

@@ -82,4 +82,6 @@ ${LangFileString} MessageBox_CloseBeforeSetup "Close any running Terrikon window
 ${LangFileString} MessageBox_UpdateTargetUnavailable "No older registered Terrikon installation was found. Download the installer and open it manually."
 
 ${LangFileString} MessageBox_NormalWindows "This installer requires Windows 10 or newer. Use the legacy installer for this version of Windows."
-${LangFileString} MessageBox_UpdateVariantMismatch "This update does not match your installed Terrikon package. Open the matching installer manually."
+${LangFileString} MessageBox_UpdateVariantMismatch "The installed Terrikon package (normal or legacy) could not be identified. Automatic update was stopped. Choose a package for your Windows version and run its installer manually."
+${LangFileString} MessageBox_UpdateVariantMismatchKnown "Installed Terrikon package: $0. This installer: ${PACKAGE_VARIANT}.$\n$\nDownload and open $1 to update."
+${LangFileString} MessageBox_UpdateVariantMismatchOlderWindows "Installed Terrikon package: $0. This installer: ${PACKAGE_VARIANT}.$\n$\nThe matching file ($1) requires Windows 10 or later. To switch to legacy on this Windows version, open this legacy installer manually."

@@ -62,4 +62,6 @@ ${LangFileString} MessageBox_CloseBeforeSetup "Закройте все окна 
 ${LangFileString} MessageBox_UpdateTargetUnavailable "Установленная более старая версия Terrikon не найдена. Скачайте установщик и запустите его вручную."
 
 ${LangFileString} MessageBox_NormalWindows "Для этого установщика нужна Windows 10 или новее. Используйте установщик для старых версий Windows."
-${LangFileString} MessageBox_UpdateVariantMismatch "Обновление не соответствует установленному пакету Terrikon. Запустите подходящий установщик вручную."
+${LangFileString} MessageBox_UpdateVariantMismatch "Не удалось определить тип установленного пакета Terrikon (normal или legacy). Автообновление остановлено. Выберите пакет для вашей версии Windows и запустите установщик вручную."
+${LangFileString} MessageBox_UpdateVariantMismatchKnown "Установленный пакет Terrikon: $0. Этот установщик: ${PACKAGE_VARIANT}.$\n$\nДля обновления скачайте и запустите $1."
+${LangFileString} MessageBox_UpdateVariantMismatchOlderWindows "Установленный пакет Terrikon: $0. Этот установщик: ${PACKAGE_VARIANT}.$\n$\nПодходящий файл ($1) требует Windows 10 или новее. Чтобы перейти на legacy на этой версии Windows, запустите этот установщик вручную."
