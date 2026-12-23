@@ -1,0 +1,69 @@
+#!/bin/sh
+# Validate the archive itself, independently of the Windows build toolchain.
+set -eu
+repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+pack="$repo/extras/package/win32/package-portable.sh"
+stage="$scratch/setup stage"
+mkdir -p "$stage/plugins/access" "$stage/plugins/gui" "$stage/portable" "$stage/NSIS"
+touch "$stage/terrikon.exe" "$stage/spad-setup.exe" "$stage/vlc-cache-gen.exe" \
+    "$stage/plugins/access/file.dll" "$stage/plugins/gui/libqt_plugin.dll" "$stage/NSIS/helper.dll"
+printf 'not a portable distributable profile\n' >"$stage/portable/vlcrc"
+printf 'old cache\n' >"$stage/plugins/plugins.dat"
+
+wrapper="$scratch/cache wrapper"
+cat >"$wrapper" <<'WRAPPER'
+#!/bin/sh
+set -eu
+test "$1" = ./vlc-cache-gen.exe && test "$2" = plugins
+test -f plugins/access/file.dll
+test ! -e plugins/plugins.dat
+test ! -e spad-setup.exe
+printf 'fresh cache for gui/libqt_plugin.dll\n' >plugins/plugins.dat
+WRAPPER
+chmod +x "$wrapper"
+
+for profile in normal legacy; do
+    output="$scratch/Terrikon-4.0.0-terrikon.8-win64-$profile-portable.zip"
+    VLC_EXE_WRAPPER="$wrapper" TERRIKON_PORTABLE_CACHE=required \
+        sh "$pack" "$stage" "$output" 4.0.0-terrikon.8 cross
+    python3 - "$output" <<'PY'
+from sys import argv
+from zipfile import ZipFile
+
+root = "Terrikon-4.0.0-terrikon.8/"
+with ZipFile(argv[1]) as archive:
+    entries = set(archive.namelist())
+    assert all(n.startswith(root) for n in entries)
+    assert root + "terrikon.exe" in entries
+    assert root + "portable/" in entries
+    assert not any(n.startswith(root + "portable/") and n != root + "portable/" for n in entries)
+    assert root + "spad-setup.exe" not in entries
+    assert root + "NSIS/" not in entries
+    assert archive.read(root + "plugins/plugins.dat") == b"fresh cache for gui/libqt_plugin.dll\n"
+PY
+done
+
+# A generator that reports success but didn't produce a cache is not enough.
+printf '#!/bin/sh\nexit 0\n' >"$wrapper"
+cp "$output" "$scratch/original.zip"
+if VLC_EXE_WRAPPER="$wrapper" TERRIKON_PORTABLE_CACHE=required \
+    sh "$pack" "$stage" "$output" 4.0.0-terrikon.8 cross; then
+    echo "A required cache was missing but packaging succeeded" >&2
+    exit 1
+fi
+cmp "$output" "$scratch/original.zip"
+
+VLC_EXE_WRAPPER="$wrapper" TERRIKON_PORTABLE_CACHE=auto \
+    sh "$pack" "$stage" "$output" 4.0.0-terrikon.8 cross
+python3 - "$output" <<'PY'
+from sys import argv
+from zipfile import ZipFile
+
+with ZipFile(argv[1]) as archive:
+    assert not any(n.endswith("/plugins.dat") for n in archive.namelist())
+PY
+
+test -f "$stage/spad-setup.exe" && test -f "$stage/portable/vlcrc"
+test "$(cat "$stage/plugins/plugins.dat")" = 'old cache'

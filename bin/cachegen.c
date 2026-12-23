@@ -79,10 +79,12 @@ int main (int argc, char *argv[])
         if (setenv ("VLC_PLUGIN_PATH", path, 1))
             abort ();
 
-        const char *vlc_argv[4];
+        const char *vlc_argv[6];
         int vlc_argc = 0;
 
         vlc_argv[vlc_argc++] = "--quiet";
+        vlc_argv[vlc_argc++] = "--ignore-config";
+        vlc_argv[vlc_argc++] = "--no-media-library";
         vlc_argv[vlc_argc++] = "--reset-plugins-cache";
         vlc_argv[vlc_argc++] = "--"; /* end of options */
         vlc_argv[vlc_argc] = NULL;

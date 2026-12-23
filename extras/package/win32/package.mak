@@ -16,14 +16,19 @@ build-npapi: package-win-install
 endif
 
 if HAVE_ARM64
-WINVERSION=vlc-$(VERSION)-winarm64
+WINPORTABLEARCH=winarm64
 else
 if HAVE_WIN64
-WINVERSION=vlc-$(VERSION)-win64
+WINPORTABLEARCH=win64
 else
-WINVERSION=vlc-$(VERSION)-win32
+WINPORTABLEARCH=win32
 endif
 endif
+
+WINVERSION=vlc-$(VERSION)-$(WINPORTABLEARCH)
+TERRIKON_PACKAGE_VERSION ?= $(VERSION)
+TERRIKON_PORTABLE_ZIP = Terrikon-$(TERRIKON_PACKAGE_VERSION)-$(WINPORTABLEARCH)-@TERRIKON_PACKAGE_VARIANT@-portable.zip
+TERRIKON_NSIS_VERSION = $(if $(filter-out $(VERSION),$(TERRIKON_PACKAGE_VERSION)),-DTERRIKON_VERSION=$(TERRIKON_PACKAGE_VERSION))
 
 package-win-install:
 	$(MAKE) install
@@ -150,15 +155,16 @@ if HAVE_MAKENSIS
 package-win32-exe: package-win32-src $(win32_destdir)/NSIS/nsProcess.dll extras/package/win32/NSIS/vlc.win32.nsi
 # Create package
 	$(MAKENSIS) "$(win32_destdir)/spad.nsi"
-	$(MAKENSIS) "$(win32_destdir)/vlc.win32.nsi"
+	$(MAKENSIS) $(TERRIKON_NSIS_VERSION) "$(win32_destdir)/vlc.win32.nsi"
 else
 package-win32-exe:
 	@echo "makensis require to build NSIS installer not found or too old"; exit 1;
 endif
 
 package-win32-zip: package-win-strip
-	rm -f -- $(WINVERSION).zip
-	zip -r -9 $(WINVERSION).zip vlc-$(VERSION) --exclude \*.nsi \*NSIS\* \*languages\* \*sdk\* \*helpers\* spad\*
+	$(SHELL) "$(srcdir)/extras/package/win32/package-portable.sh" \
+	    "$(win32_destdir)" "$(TERRIKON_PORTABLE_ZIP)" "$(TERRIKON_PACKAGE_VERSION)" \
+	    $(if $(filter $(host),$(build)),native,cross)
 
 package-win32-debug-zip: package-win-common
 	rm -f -- $(WINVERSION)-debug.zip
@@ -194,6 +200,7 @@ EXTRA_DIST += \
 	extras/package/win32/libvlc.dll.manifest.in \
 	extras/package/win32/libvlccore.dll.manifest.in \
 	extras/package/win32/configure.sh \
+	extras/package/win32/package-portable.sh \
 	extras/package/win32/NSIS/vlc.win32.nsi.in \
 	extras/package/win32/NSIS/spad.nsi.in \
 	extras/package/win32/NSIS/vlc_branding.bmp \

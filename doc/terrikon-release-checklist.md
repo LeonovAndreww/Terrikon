@@ -51,6 +51,15 @@ between test and release if the source or bundled dependencies changed.
   (Autotools) or `-Dterrikon-package-variant=normal|legacy` (Meson).
   Use separate build/staging directories. Keep the profile in the
   generated setup; do not relabel a finished package.
+- Set `TERRIKON_PACKAGE_VERSION` before packaging (or
+  `-Dterrikon-package-version` with a direct Meson build) to name the
+  setup and ZIP together. This does not change the updater's compiled
+  release number. The ZIP root is `Terrikon-<version>/`, with an empty
+  `portable/` marker;
+  it never packages a profile from the staging directory. x64 release
+  builds require a working target `vlc-cache-gen.exe` via Wine or a
+  compatible `VLC_EXE_WRAPPER`. Set `TERRIKON_PORTABLE_CACHE=auto` only
+  if a package without a prebuilt cache is acceptable.
 - Publish x64 setup assets as `Terrikon-<version>-win64-normal-setup.exe`
   and `Terrikon-<version>-win64-legacy-setup.exe`. List exact names in
   `SHA256SUMS.txt` and sign the installers as usual. Name the portable

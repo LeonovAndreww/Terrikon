@@ -46,6 +46,10 @@ OPTIONS:
                      g: GPLv3 (default)
                      l: LGPLv3 + ad-clauses
                      a: LGPLv2 + ad-clauses
+
+ENVIRONMENT:
+   TERRIKON_PACKAGE_VERSION     Version for the Windows setup and portable ZIP
+   TERRIKON_PORTABLE_CACHE      auto|required|off (x64 releases require a cache)
 EOF
 }
 
@@ -136,6 +140,10 @@ if [ "x$1" != "x" ]; then
     usage
     exit 1
 fi
+
+case "${TERRIKON_PACKAGE_VERSION:-}" in
+    .*|*.|*[!A-Za-z0-9._+-]*) echo "Invalid TERRIKON_PACKAGE_VERSION" >&2; exit 1 ;;
+esac
 
 if [ "$WIN7_PACKAGE" = "yes" ]; then
     case "$ARCH" in
@@ -246,10 +254,17 @@ else
 fi
 HOST="$(cc -dumpmachine)"
 HOST_ARCH="${HOST%%-*}"
-if [ "$HOST_ARCH" = "$ARCH" ]; then
-    VLC_EXE_WRAPPER="wine"
-elif [ "$HOST_ARCH" = "x86_64" ] && [ "$ARCH" = "i686" ]; then
-    VLC_EXE_WRAPPER="wine"
+if [ -z "$VLC_EXE_WRAPPER" ]; then
+    if [ "$HOST_ARCH" = "$ARCH" ]; then
+        VLC_EXE_WRAPPER="wine"
+    elif [ "$HOST_ARCH" = "x86_64" ] && [ "$ARCH" = "i686" ]; then
+        VLC_EXE_WRAPPER="wine"
+    fi
+fi
+export VLC_EXE_WRAPPER
+if [ "$INSTALLER" = r ] && [ "$ARCH" = x86_64 ] && [ -z "$WINSTORE" ]; then
+    : "${TERRIKON_PORTABLE_CACHE:=required}"
+    export TERRIKON_PORTABLE_CACHE
 fi
 
 cd ../../
@@ -678,7 +693,7 @@ if [ -n "$BUILD_MESON" ]; then
     fi
     printf 'windres = '"'"'%s'"'"'\n' "$(command -v ${TRIPLET}-windres)" >&3
     if [ -n "$VLC_EXE_WRAPPER" ]; then
-        printf 'exe_wrapper = '"'"'%s'"'"'\n' "$(command -v ${VLC_EXE_WRAPPER})" >&3
+        printf 'exe_wrapper = '"'"'%s'"'"'\n' "$(command -v "$VLC_EXE_WRAPPER")" >&3
     fi
     printf 'cmake = '"'"'%s'"'"'\n' "$(command -v cmake)" >&3
     if [ -z "$DISABLEGUI" ]; then
@@ -717,6 +732,7 @@ if [ -n "$BUILD_MESON" ]; then
     meson setup ${BUILD_PATH}/$SHORTARCH-meson \
         -Dc_args="${VLC_CFLAGS}" -Dc_link_args="${VLC_LDFLAGS}" -Dcpp_args="${VLC_CXXFLAGS}" -Dcpp_link_args="${VLC_LDFLAGS}" \
         -Dcmake_prefix_path="$CONTRIB_DIR" \
+        -Dterrikon-package-version="${TERRIKON_PACKAGE_VERSION:-}" \
         $MCONFIGFLAGS \
         --cross-file ${BUILD_PATH}/$SHORTARCH-meson/crossfile.meson \
         --cross-file "$CONTRIB_DIR/share/meson/cross/contrib.ini"
@@ -731,6 +747,7 @@ if [ -n "$BUILD_MESON" ]; then
         ninja -C ${BUILD_PATH}/$SHORTARCH-meson package-win32-7zip
 
         if [ -z "$WINSTORE" ]; then
+            ninja -C ${BUILD_PATH}/$SHORTARCH-meson package-win32-zip
             # generate .exe installer
             ninja -C ${BUILD_PATH}/$SHORTARCH-meson package-win32-exe
             # generate .msi installer
@@ -742,6 +759,7 @@ if [ -n "$BUILD_MESON" ]; then
         ninja -C ${BUILD_PATH}/$SHORTARCH-meson package-win32-7zip
 
         if [ -z "$WINSTORE" ]; then
+            ninja -C ${BUILD_PATH}/$SHORTARCH-meson package-win32-zip
             # generate .exe installer
             ninja -C ${BUILD_PATH}/$SHORTARCH-meson package-win32-exe
             # generate .msi installer

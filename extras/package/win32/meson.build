@@ -21,6 +21,22 @@ else
     endif
 endif
 
+win_package_version = get_option('terrikon-package-version')
+if win_package_version == ''
+    win_package_version = vlc_version
+endif
+win_package_variant = get_option('terrikon-package-variant')
+if not have_win_store and find_program('zip', required: false).found()
+    portable_zip = 'Terrikon-' + win_package_version + '-' + winstaller_suffix + '-' + win_package_variant + '-portable.zip'
+    package_win32_zip = custom_target(
+        output: portable_zip,
+        command: [find_program('sh'), files('package-portable.sh'), prefix_path, '@OUTPUT@',
+                  win_package_version, meson.is_cross_build() ? 'cross' : 'native'],
+        console: true,
+    )
+    alias_target('package-win32-zip', package_win32_zip)
+endif
+
 if get_option('nsis').disable_auto_if(
     host_system != 'windows' or have_win_store).allowed()
     subdir('NSIS')

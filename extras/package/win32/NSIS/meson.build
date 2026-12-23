@@ -95,9 +95,9 @@ if makensis.found()
         console: true)
 
     vlc_nsis = custom_target(
-        command: [makensis, nsi_script_dir / 'vlc.win32.nsi'],
+        command: [makensis, '-DTERRIKON_VERSION=' + win_package_version, nsi_script_dir / 'vlc.win32.nsi'],
         input: vlc_nsi,
-        output: 'Terrikon-' + vlc_version + '-' + (have_win64 ? winstaller_suffix : 'win32')
+        output: 'Terrikon-' + win_package_version + '-' + (have_win64 ? winstaller_suffix : 'win32')
             + '-' + get_option('terrikon-package-variant') + '-setup.exe',
         build_by_default: false,
         console: true,

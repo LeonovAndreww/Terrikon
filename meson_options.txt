@@ -68,6 +68,9 @@ option('winstore_app',
 option('terrikon-package-variant', type: 'combo', choices: ['normal', 'legacy'],
     value: 'normal', description: 'Terrikon Windows installer and update channel')
 
+option('terrikon-package-version', type: 'string', value: '',
+    description: 'Version override for the Windows setup and portable ZIP')
+
 option('update-check',
     type : 'feature',
     value : 'disabled',
