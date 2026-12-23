@@ -32,7 +32,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QPointer>
 #include <QProcess>
 #include <QTimer>
 
@@ -131,15 +130,6 @@ void resolveLink(QObject *context, const QUrl &url,
     }
 
     auto process = new QProcess(context);
-    QPointer<QProcess> guard(process);
-    /* Prefer at most 1080 pixels on the short side, even for a portrait
-     * video. If nothing fits, pick the smallest available resolution.
-     * Keep the extractor's preference as a tie-breaker at equal sizes. */
-    process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--no-warnings"),
-                            QStringLiteral("--format-sort-force"), QStringLiteral("-S"), QStringLiteral("res:1080,ie_pref"),
-                            QStringLiteral("-f"), QStringLiteral("bv*+ba/b"),
-                            QStringLiteral("-j"), QStringLiteral("--"), url.toString(QUrl::FullyEncoded) });
-
     auto finished = std::make_shared<bool>(false);
     auto finish = [process, done, finished](const ResolvedLink &link) {
         if (*finished)
@@ -167,7 +157,7 @@ void resolveLink(QObject *context, const QUrl &url,
         ResolvedLink link;
         link.error = QStringLiteral("yt-dlp could not be started.");
         finish(link);
-    });
+    }, Qt::QueuedConnection);
     /* A site that does not answer: the link goes to VLC as it is */
     QTimer::singleShot(30000, process, [process, finish] {
         process->kill();
@@ -175,6 +165,16 @@ void resolveLink(QObject *context, const QUrl &url,
         link.error = QStringLiteral("yt-dlp took too long.");
         finish(link);
     });
+
+    // A failed start can be reported inside start() on Windows. Install
+    // all handlers first, and deliver that reply after start() returns.
+    /* Prefer at most 1080 pixels on the short side, even for a portrait
+     * video. If nothing fits, pick the smallest available resolution.
+     * Keep the extractor's preference as a tie-breaker at equal sizes. */
+    process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--no-warnings"),
+                            QStringLiteral("--format-sort-force"), QStringLiteral("-S"), QStringLiteral("res:1080,ie_pref"),
+                            QStringLiteral("-f"), QStringLiteral("bv*+ba/b"),
+                            QStringLiteral("-j"), QStringLiteral("--"), url.toString(QUrl::FullyEncoded) });
 }
 
 }
