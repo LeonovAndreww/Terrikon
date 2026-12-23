@@ -428,6 +428,19 @@ Item {
             }
         }
 
+        // Keep the core dialog host alive while the content view changes.
+        Dialogs {
+            z: 10
+            bgContent: viewLoader.item
+            compactMode: CompactPlayer.active
+            anchors {
+                left: viewLoader.left
+                right: viewLoader.right
+                bottom: viewLoader.bottom
+                bottomMargin: viewLoader.item?.dialogBottomInset ?? 0
+            }
+        }
+
         Loader {
             asynchronous: true
             source: "qrc:///qt/qml/VLC/Menus/GlobalShortcuts.qml"

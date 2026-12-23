@@ -13,5 +13,4 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -fPIC -I"$qt" -I"$scratch" \
     $cflags "$repo/test/terrikon/native_video_dialogs.cpp" $libs -o "$scratch/test"
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$scratch/test" \
     "$qt/dialogs/dialogs/qml/NativeVideoModalBlocker.qml" \
-    "$qt/maininterface/qml/NativeVideoErrorStrip.qml" \
-    "$qt/dialogs/dialogs/qml/Dialogs.qml"
+    "$qt/maininterface/qml/NativeVideoErrorStrip.qml"

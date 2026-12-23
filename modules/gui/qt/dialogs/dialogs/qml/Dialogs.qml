@@ -33,6 +33,13 @@ Item {
     //---------------------------------------------------------------------------------------------
 
     property Item bgContent: null
+    property bool compactMode: false
+    readonly property Item popupParent: compactMode ? compactWindow.contentItem : root
+    readonly property real popupWidth: Math.min(popupParent.width - 2 * VLCStyle.margin_large,
+                                                VLCStyle.dp(440, VLCStyle.scale))
+    property bool _showCompact: false
+    property ModalDialog _popup: null
+    property var _request: ({})
 
     //---------------------------------------------------------------------------------------------
     // Signal
@@ -44,22 +51,12 @@ Item {
     // Events
     //---------------------------------------------------------------------------------------------
 
-    Component.onCompleted: updateErrorPopup()
+    onCompactModeChanged: _showCompact = compactMode && _popup !== null
 
-    Component.onDestruction: {
-        dismissProgress()
-        if (questionDialog.dialogId !== null) {
-            vlcDialog.dismiss(questionDialog.dialogId)
-            questionDialog.dialogId = null
-        } if (loginDialog.dialogId !== null) {
-            vlcDialog.dismiss(loginDialog.dialogId)
-            loginDialog.dialogId = null
-        }
+    Component.onCompleted: {
+        updateErrorPopup()
+        showCurrent()
     }
-
-    //---------------------------------------------------------------------------------------------
-    // Functions
-    //---------------------------------------------------------------------------------------------
 
     function updateErrorPopup() {
         if (MainCtx.nativeVideoChild || !DialogErrorModel.repeatedMessageCount) {
@@ -71,90 +68,83 @@ Item {
         }
     }
 
-    function dismissProgress() {
-        const dialogId = progressDialog.dialogId
-        if (dialogId === null)
-            return
-        progressDialog.dialogId = null
-        vlcDialog.dismiss(dialogId)
+    function showCurrent() {
+        const request = VLCDialogModel.current
+        const next = request.kind === VLCDialogModel.Login ? loginDialog
+                   : request.kind === VLCDialogModel.Question ? questionDialog
+                   : request.kind === VLCDialogModel.Progress ? progressDialog : null
+        const previous = _popup
+        const changed = _request.token !== request.token
+        _popup = next
+        if (previous && previous !== next)
+            previous.close()
+        _request = request
+
+        if (next === loginDialog && changed) {
+            username.text = request.defaultUser
+            password.clear()
+            savePassword.checked = false
+        } else if (next !== loginDialog && previous === loginDialog) {
+            username.clear()
+            password.clear()
+            savePassword.checked = false
+        }
+        if (next) {
+            if (compactMode)
+                _showCompact = true
+            if (!next.visible)
+                next.open()
+        }
+    }
+
+    function popupHiding(popup) {
+        if (popup !== _popup)
+            return // Transition between dialogs, not a user dismissal.
+        const token = _request.token
+        if (token)
+            Qt.callLater(root.dismiss, token)
+    }
+
+    function dismiss(token) {
+        VLCDialogModel.dismiss(token)
     }
 
     function ask(text, acceptCb, rejectCb, buttons) {
         customDialog.ask(text, acceptCb, rejectCb, buttons)
     }
 
-    //---------------------------------------------------------------------------------------------
-    // Connections
-    //---------------------------------------------------------------------------------------------
+    // A user-resized PiP can be shorter than the progress buttons. Use a
+    // transient modal window instead of clipping the popup to the video.
+    Window {
+        id: compactWindow
+        transientParent: root.Window.window
+        flags: Qt.Dialog | Qt.WindowTitleHint | Qt.WindowCloseButtonHint
+        modality: Qt.WindowModal
+        visible: root.compactMode && root._showCompact && !!transientParent?.visible
+        title: root._request.title ?? ""
+        color: compactTheme.bg.primary
+        width: VLCStyle.dp(360, VLCStyle.scale)
+        height: Math.max(VLCStyle.dp(180, VLCStyle.scale),
+                         (root._popup?.implicitHeight ?? 0) + 2 * VLCStyle.margin_large)
 
-    VLCDialog
-    {
-        id: vlcDialog
-
-        Component.onCompleted: {
-            VLCDialogModel.provider = vlcDialog
+        ColorContext {
+            id: compactTheme
+            palette: VLCStyle.palette
+            colorSet: ColorContext.Window
         }
 
-        Component.onDestruction: {
-            // Only clear the provider if we are still the current one.
-            if (VLCDialogModel.provider === vlcDialog)
-                VLCDialogModel.provider = null
-        }
-
-        onLogin: (dialogId, title, text, defaultUsername, askStore) => {
-            loginDialog.dialogId = dialogId
-            loginDialog.title = title
-            loginDialog.defaultUsername = defaultUsername
-            loginDialog.open()
-        }
-
-        onQuestion: (dialogId, title, text, type, cancel, action1, action2) => {
-            questionDialog.dialogId = dialogId
-            questionDialog.title = title
-            questionDialog.text = text
-            questionDialog.cancelTxt = cancel
-            questionDialog.action1Txt = action1
-            questionDialog.action2Txt = action2
-            questionDialog.open()
-        }
-
-        onProgress: (dialogId, title, text, indeterminate, position, cancel) => {
-            if (progressDialog.dialogId !== dialogId)
-                root.dismissProgress()
-            progressDialog.dialogId = dialogId
-            progressDialog.title = title
-            progressDialog.text = text
-            progressDialog.cancelTxt = cancel
-            progressDialog.position = position
-            progressDialog.interderminate = indeterminate
-            progressDialog.open()
-        }
-
-        onProgressUpdated: (dialogId, position, text) => {
-            if (progressDialog.dialogId !== dialogId) {
-                console.warn("progress event on an inexisting dialog")
+        onClosing: event => {
+            if (!root._request.token)
                 return
-            }
-            progressDialog.text = text
-            progressDialog.position = position
+            event.accepted = false
+            if (root._request.kind !== VLCDialogModel.Progress || root._request.cancel)
+                root.dismiss(root._request.token)
         }
+    }
 
-        onCancelled: (dialogId) => {
-            if (questionDialog.dialogId === dialogId) {
-                questionDialog.close()
-                questionDialog.dialogId = null
-                dismiss(dialogId)
-            } else if (loginDialog.dialogId === dialogId)  {
-                loginDialog.close()
-                loginDialog.dialogId = null
-                dismiss(dialogId)
-            } else if (progressDialog.dialogId === dialogId) {
-                root.dismissProgress()
-                progressDialog.close()
-            } else {
-                dismiss(dialogId)
-            }
-        }
+    Connections {
+        target: VLCDialogModel
+        function onCurrentChanged() { root.showCurrent() }
     }
 
     Connections
@@ -297,16 +287,28 @@ Item {
     ModalDialog {
         id: loginDialog
 
-        //use var here as DialogId is a QGadget and passed by value
-        property var dialogId: null
-        property string defaultUsername: ""
-
-        onAboutToHide: restoreFocus()
+        objectName: "coreLoginDialog"
+        title: root._request.title ?? ""
+        width: Math.max(1, root.popupWidth)
+        parent: root.popupParent
+        popupType: T.Popup.Item
         rootWindow: root.bgContent
+        onAboutToHide: root.popupHiding(loginDialog)
+        onClosed: if (root._popup === null) root._showCompact = false
 
         contentItem: GridLayout {
             columns: 2
 
+            Text {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                text: root._request.text ?? ""
+                visible: text.length > 0
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: loginDialog.colorContext.fg.primary
+                font.pixelSize: VLCStyle.fontSize_normal
+            }
             Text {
                 text: qsTr("User")
                 color: loginDialog.colorContext.fg.primary
@@ -317,7 +319,6 @@ Item {
                 id: username
 
                 focus: true
-                text: loginDialog.defaultUsername
 
                 Layout.fillWidth:true
 
@@ -340,18 +341,20 @@ Item {
                 Layout.fillWidth:true
 
                 Navigation.upItem: username
-                Navigation.downItem: savePassword
+                Navigation.downItem: savePassword.visible ? savePassword : loginButtons
                 Keys.priority: Keys.AfterItem
                 Keys.onPressed: (event) => Navigation.defaultKeyAction(event)
             }
 
             Text {
                 text: qsTr("Save password")
+                visible: savePassword.visible
                 color: loginDialog.colorContext.fg.primary
                 font.pixelSize: VLCStyle.fontSize_normal
             }
             Widgets.CheckBoxExt {
                 id: savePassword
+                visible: root._request.askStore ?? false
 
                 Navigation.upItem: password
                 Navigation.downItem: loginButtons
@@ -380,15 +383,12 @@ Item {
                         Layout.fillWidth: true
                         text: qsTr("cancel")
 
-                        Navigation.upItem: savePassword
+                        Navigation.upItem: savePassword.visible ? savePassword : password
                         Navigation.rightItem: loginOk
                         Keys.priority: Keys.AfterItem
                         Keys.onPressed: (event) => Navigation.defaultKeyAction(event)
 
-                        onClicked: {
-                            loginDialog.reject()
-                            loginDialog.close()
-                        }
+                        onClicked: root.dismiss(root._request.token)
                     }
 
                     Widgets.TextToolButton {
@@ -397,48 +397,33 @@ Item {
                         text: qsTr("Ok")
                         focus: true
 
-                        Navigation.upItem: savePassword
+                        Navigation.upItem: savePassword.visible ? savePassword : password
                         Navigation.leftItem: loginCancel
                         Keys.priority: Keys.AfterItem
                         Keys.onPressed: (event) => Navigation.defaultKeyAction(event)
 
-                        onClicked: {
-                            loginDialog.accept()
-                            loginDialog.close()
-                        }
+                        onClicked: VLCDialogModel.replyLogin(root._request.token, username.text,
+                                                             password.text, savePassword.checked)
                     }
                 }
             }
         }
 
-        onAccepted: {
-            if (loginDialog.dialogId !== null) {
-                vlcDialog.post_login(loginDialog.dialogId, username.text, password.text, savePassword.checked)
-                loginDialog.dialogId = null
-            }
-        }
-        onRejected: {
-            if (loginDialog.dialogId !== null) {
-                vlcDialog.dismiss(loginDialog.dialogId)
-                loginDialog.dialogId = null
-            }
-        }
     }
 
     ModalDialog {
         id: progressDialog
 
-        property var dialogId: null
+        objectName: "coreProgressDialog"
+        readonly property string cancelTxt: root._request.cancel ?? ""
 
-        property string text : ""
-        property string cancelTxt: ""
-        property bool interderminate: false
-        property real position: 0.0
-
+        title: root._request.title ?? ""
+        width: Math.max(1, root.popupWidth)
+        parent: root.popupParent
+        popupType: T.Popup.Item
         closePolicy: cancelTxt.length ? T.Popup.CloseOnEscape : T.Popup.NoAutoClose
-        onRejected: root.dismissProgress()
-        onClosed: root.dismissProgress()
-        onAboutToHide: restoreFocus()
+        onAboutToHide: root.popupHiding(progressDialog)
+        onClosed: if (root._popup === null) root._showCompact = false
         rootWindow: root.bgContent
 
         contentItem:  ColumnLayout {
@@ -447,8 +432,10 @@ Item {
                 focus: false
                 font.pixelSize: VLCStyle.fontSize_normal
                 color: progressDialog.colorContext.fg.primary
-                text: progressDialog.text
-                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+                text: root._request.text ?? ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
             }
 
             Widgets.ProgressBarExt {
@@ -457,8 +444,8 @@ Item {
                 from: 0.0
                 to: 1.0
 
-                indeterminate: progressDialog.interderminate
-                value: progressDialog.position
+                indeterminate: root._request.indeterminate ?? false
+                value: root._request.position ?? 0
             }
         }
 
@@ -480,11 +467,8 @@ Item {
                     focus: true
                     visible: text !== ""
                     text: progressDialog.cancelTxt
-
-                    onClicked: {
-                        root.dismissProgress()
-                        progressDialog.close()
-                    }
+                    objectName: "coreProgressCancel"
+                    onClicked: root.dismiss(root._request.token)
                 }
             }
         }
@@ -493,23 +477,22 @@ Item {
     ModalDialog {
         id: questionDialog
 
-        //use var here as DialogId is a QGadget and passed by value
-        property var dialogId: null
-        property alias text: content.text
-        property alias cancelTxt: cancel.text
-        property alias action1Txt: action1.text
-        property alias action2Txt: action2.text
-
+        objectName: "coreQuestionDialog"
+        title: root._request.title ?? ""
+        width: Math.max(1, root.popupWidth)
+        parent: root.popupParent
+        popupType: T.Popup.Item
         rootWindow: root.bgContent
-
-        onAboutToHide: restoreFocus()
+        onAboutToHide: root.popupHiding(questionDialog)
+        onClosed: if (root._popup === null) root._showCompact = false
 
         contentItem: Text {
-            id: content
             focus: false
+            text: root._request.text ?? ""
+            textFormat: Text.PlainText
             font.pixelSize: VLCStyle.fontSize_normal
             color: questionDialog.colorContext.fg.primary
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
         }
 
         footer: FocusScope {
@@ -532,7 +515,8 @@ Item {
                         id: cancel
 
                         focus: true
-                        visible: cancel.text !== ""
+                        text: root._request.cancel ?? ""
+                        visible: text !== ""
 
                         Layout.fillWidth: true
 
@@ -540,17 +524,14 @@ Item {
                         Keys.priority: Keys.AfterItem
                         Keys.onPressed: (event) => Navigation.defaultKeyAction(event)
 
-                        onClicked: {
-                            vlcDialog.dismiss(questionDialog.dialogId)
-                            questionDialog.dialogId = null
-                            questionDialog.close()
-                        }
+                        onClicked: root.dismiss(root._request.token)
                     }
 
                     Widgets.TextToolButton {
                         id: action1
 
-                        visible: action1.text !== ""
+                        text: root._request.action1 ?? ""
+                        visible: text !== ""
 
                         Layout.fillWidth: true
 
@@ -559,16 +540,13 @@ Item {
                         Keys.priority: Keys.AfterItem
                         Keys.onPressed: (event) => Navigation.defaultKeyAction(event)
 
-                        onClicked: {
-                            vlcDialog.post_action1(questionDialog.dialogId)
-                            questionDialog.dialogId = null
-                            questionDialog.close()
-                        }
+                        onClicked: VLCDialogModel.replyQuestion(root._request.token, 1)
                     }
 
                     Widgets.TextToolButton {
                         id: action2
-                        visible: action2.text !== ""
+                        text: root._request.action2 ?? ""
+                        visible: text !== ""
 
                         Layout.fillWidth: true
 
@@ -576,11 +554,7 @@ Item {
                         Keys.priority: Keys.AfterItem
                         Keys.onPressed: (event) => Navigation.defaultKeyAction(event)
 
-                        onClicked: {
-                            vlcDialog.post_action2(questionDialog.dialogId)
-                            questionDialog.dialogId = null
-                            questionDialog.close()
-                        }
+                        onClicked: VLCDialogModel.replyQuestion(root._request.token, 2)
                     }
                 }
             }

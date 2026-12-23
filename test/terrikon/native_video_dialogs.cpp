@@ -3,9 +3,6 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEvent>
-#include <QFile>
-#include <QJSEngine>
-#include <QRegularExpression>
 #include <QGuiApplication>
 #include <QPointer>
 #include <QQmlComponent>
@@ -47,36 +44,10 @@ static void waitUntil(const char *description, Predicate ready)
         qFatal("%s", description);
 }
 
-static void checkProgressDismiss(const char *filename)
-{
-    QFile file(QString::fromUtf8(filename));
-    assert(file.open(QIODevice::ReadOnly));
-    const auto function = QRegularExpression(
-        QStringLiteral(R"(function dismissProgress\(\) \{[^}]+\})"))
-        .match(QString::fromUtf8(file.readAll()));
-    assert(function.hasMatch());
-
-    QJSEngine js;
-    const auto result = js.evaluate(function.captured() + QStringLiteral(R"(
-var progressDialog = { dialogId: 17 };
-var calls = 0;
-var vlcDialog = { dismiss: function(id) {
-    if (id !== 17 || progressDialog.dialogId !== null)
-        throw new Error("progress must clear its id before dismissal");
-    calls++;
-} };
-dismissProgress();
-dismissProgress();
-calls;
-)"));
-    assert(!result.isError() && result.toInt() == 1);
-}
-
 int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
-    assert(argc == 4);
-    checkProgressDismiss(argv[3]);
+    assert(argc == 3);
     Context ctx;
     QQmlEngine engine;
     qmlRegisterSingletonInstance("VLC.MainInterface", 1, 0, "MainCtx", &ctx);

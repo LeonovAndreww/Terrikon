@@ -1629,7 +1629,6 @@ if qt6_dep.found()
         vlc_tests += {
             'name': 'test_qt_dialog_model',
             'sources': files(
-                'tests/vlc_stub_modules.cpp',
                 'tests/test_vlc_dialog_model.cpp',
                 'dialogs/dialogs/dialogmodel.hpp',
                 'dialogs/dialogs/dialogmodel.cpp'

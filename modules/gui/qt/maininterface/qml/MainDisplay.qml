@@ -29,6 +29,7 @@ import VLC.Dialogs
 
 FocusScope {
     id: g_mainDisplay
+    readonly property real dialogBottomInset: miniPlayer.visible ? miniPlayer.height : 0
 
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Main display")
@@ -1098,17 +1099,6 @@ FocusScope {
                         playerPip.y = playerPip.dragYMax
                 }
             }
-        }
-    }
-
-    Dialogs {
-        z: 10
-        bgContent: g_mainDisplay
-
-        anchors {
-            bottom: miniPlayer.visible ? miniPlayer.top : parent.bottom
-            left: parent.left
-            right: parent.right
         }
     }
 

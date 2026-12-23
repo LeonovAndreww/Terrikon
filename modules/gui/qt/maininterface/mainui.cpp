@@ -300,10 +300,8 @@ void MainUI::registerQMLTypes()
         const int versionMinor = 0;
 
         // @uri VLC.Dialogs
-        qmlRegisterTypesAndRevisions<VLCDialog>( uri, versionMajor );
         assert(VLCDialogModel::getInstance());
         qmlRegisterTypesAndRevisions<VLCDialogModel>(uri, versionMajor);
-        qmlRegisterTypesAndRevisions<DialogId>( uri, versionMajor );
         assert(DialogsProvider::getInstance());
         qmlRegisterTypesAndRevisions<DialogsProvider>(uri, versionMajor);
         assert(DialogErrorModel::getInstance());

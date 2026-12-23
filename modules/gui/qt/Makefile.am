@@ -2225,7 +2225,6 @@ TESTS += test_thread_runner
 # test_vlc_dialog_model
 
 test_vlc_dialog_model_SOURCES = \
-	tests/vlc_stub_modules.cpp tests/vlc_stub_modules.hpp \
 	tests/test_vlc_dialog_model.cpp \
 	dialogs/dialogs/dialogmodel.cpp
 

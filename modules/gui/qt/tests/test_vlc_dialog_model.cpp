@@ -15,355 +15,214 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
  *****************************************************************************/
-#include "vlc_stub_modules.hpp"
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif
+
+#include "dialogs/dialogs/dialogmodel.hpp"
+#include "../../../../lib/libvlc_internal.h"
 
 #include <QTest>
 #include <QSignalSpy>
 #include <QThreadPool>
-#include "dialogs/dialogs/dialogmodel.hpp"
-#include <vlc_cxx_helpers.hpp>
+#include <atomic>
+#include <memory>
 
-#include "../util/renderer_manager.hpp"
+using namespace Qt::StringLiterals;
 
 class TestVLCDialogModel : public QObject
 {
     Q_OBJECT
 
-    enum UserAnswer {
-        Dismiss,
-        PostLogin,
-        PostAction1,
-        PostAction2
+    struct Result {
+        std::atomic<bool> ready = false;
+        int action = -1;
+        vlc_dialog_id *id = nullptr;
+        QString username;
+        QString password;
+        bool store = false;
     };
 
+    libvlc_instance_t *m_libvlc = nullptr;
+    vlc_object_t *m_object = nullptr;
+    VLCDialogModel *m_model = nullptr;
+    QThreadPool m_pool;
+
+    QVariant field(const QString &key) const { return m_model->current().value(key); }
+    QString token() const { return field(u"token"_s).toString(); }
+
+    auto question(const QByteArray &title)
+    {
+        auto result = std::make_shared<Result>();
+        m_pool.start([object = m_object, result, title] {
+            result->action = vlc_dialog_wait_question(object, VLC_DIALOG_QUESTION_WARNING,
+                "Cancel", "Yes", "No", title.constData(), "Question text");
+            result->ready = true;
+        });
+        return result;
+    }
+
+    vlc_dialog_id *progress(const char *title)
+    {
+        return vlc_dialog_display_progress(m_object, false, 0.f, "Cancel", title, "Waiting");
+    }
+
 private slots:
-    void initTestCase() {
-        m_env = std::make_unique<VLCTestingEnv>();
-        QVERIFY(m_env->init());
-        m_intf = m_env->intf;
+    void initTestCase()
+    {
+        const char *args[] = {"--no-media-library", "--no-plugins-cache"};
+        m_libvlc = libvlc_new(ARRAY_SIZE(args), args);
+        QVERIFY(m_libvlc);
+        m_object = VLC_OBJECT(m_libvlc->p_libvlc_int);
     }
 
-    void cleanupTestCase() {
-        m_intf = nullptr;
-        m_env.reset();
+    void cleanupTestCase()
+    {
+        if (m_libvlc)
+            libvlc_release(m_libvlc);
     }
 
-    void init() {
-        VLCDialogModel::createInstance(m_intf);
-        m_dialog = new VLCDialog();
-        m_loginSpy = std::make_unique<QSignalSpy>(m_dialog, &VLCDialog::login);
-        m_questionSpy = std::make_unique<QSignalSpy>(m_dialog, &VLCDialog::question);
-        m_progressSpy = std::make_unique<QSignalSpy>(m_dialog, &VLCDialog::progress);
-        m_progressUpdatedSpy = std::make_unique<QSignalSpy>(m_dialog, &VLCDialog::progressUpdated);
-        m_canceledSpy = std::make_unique<QSignalSpy>(m_dialog, &VLCDialog::cancelled);
+    void init()
+    {
+        m_model = VLCDialogModel::createInstance(m_object);
     }
 
-    void cleanup() {
-        m_loginSpy.reset();
-        m_questionSpy.reset();
-        m_progressSpy.reset();
-        m_progressUpdatedSpy.reset();
-        m_canceledSpy.reset();
-        VLCDialogModel* model = VLCDialogModel::getInstance();
-        if (model) {
-            model->setProvider(nullptr);
-            VLCDialogModel::killInstance();
-        }
-        delete m_dialog;
-    }
-
-    void testLogin_data() {
-        QTest::addColumn<UserAnswer>("userReply");
-        QTest::addColumn<int>("expectedReply");
-
-        QTest::newRow("login") << PostLogin << 1;
-        QTest::newRow("dismiss") << Dismiss << 0;
-        QTest::newRow("wrongAnswer") << PostAction1 << VLC_EGENERIC;
-    }
-
-    //failed state when no renderer manager is found
-    void testLogin() {
-        QFETCH(UserAnswer, userReply);
-        QFETCH(int, expectedReply);
-
-        QObject::connect(m_dialog, &VLCDialog::login, this, [&](
-            DialogId dialogId, const QString & title,
-            const QString & text, const QString & defaultUsername,
-            bool){
-
-            QCOMPARE(defaultUsername, "default username");
-            QCOMPARE(title, "login title");
-            QCOMPARE(text, "login message");
-
-            switch(userReply)
-            {
-            case Dismiss:
-                m_dialog->dismiss(dialogId);
-                break;
-            case PostLogin:
-                m_dialog->post_login(dialogId, "username", "hunter2", false);
-                break;
-            case PostAction1:
-            default:
-                //bad behavior
-                m_dialog->post_action1(dialogId);
-                break;
-
-            }
-        });
-
-        VLCDialogModel::getInstance()->setProvider(m_dialog);
-
-        std::atomic<bool> replied = false;
-        int reply = -1;
-        QString repliedUsername;
-        QString repliedPassword;
-        bool repliedStore = true;
-        QThreadPool::globalInstance()->start([&](){
-            char* username = nullptr;
-            char* password = nullptr;
-            reply = vlc_dialog_wait_login(m_intf, &username, &password, &repliedStore,
-                                  "default username", "login title",
-                                  "login message");
-            if (reply == 1) {
-                repliedUsername = username;
-                repliedPassword = password;
-                free(username);
-                free(password);
-            }
-
-            replied = true;
-        });
-
-        QVERIFY(QTest::qWaitFor([&replied](){ return replied == true; }));
-        if (expectedReply == VLC_EGENERIC)
-            QCOMPARE_LT(reply, 0);
-        else
-            QCOMPARE(reply, expectedReply);
-
-        if (reply == 1) {
-            QCOMPARE(repliedUsername, "username");
-            QCOMPARE(repliedPassword, "hunter2");
-            QCOMPARE(repliedStore, false);
-        }
-
-        QCOMPARE(m_questionSpy->count(), 0);
-        QCOMPARE(m_progressSpy->count(), 0);
-        QCOMPARE(m_progressUpdatedSpy->count(), 0);
-        QCOMPARE(m_canceledSpy->count(), 0);
-    }
-
-    void testQuestion_data() {
-        QTest::addColumn<UserAnswer>("userReply");
-        QTest::addColumn<int>("expectedReply");
-
-        QTest::newRow("action1") << PostAction1 << 1;
-        QTest::newRow("action2") << PostAction2 << 2;
-        QTest::newRow("dismiss") << Dismiss << 0;
-        QTest::newRow("wrongAnswer") << PostLogin << VLC_EGENERIC;
-    }
-
-    //failed state when no renderer manager is found
-    void testQuestion() {
-        QFETCH(UserAnswer, userReply);
-        QFETCH(int, expectedReply);
-
-        QObject::connect(m_dialog, &VLCDialog::question, this,
-                         [&](DialogId dialogId, const QString& title,
-                            const QString& text, VLCDialog::QuestionType type,
-                            const QString& cancel, const QString& action1, const QString& action2){
-
-            QCOMPARE(action1, "action1 txt");
-            QCOMPARE(action2, "action2 txt");
-            QCOMPARE(cancel, "cancel txt");
-            QCOMPARE(title, "title");
-            QCOMPARE(text, "message");
-            QCOMPARE(type, VLCDialog::QuestionType::QUESTION_WARNING);
-
-            switch(userReply)
-            {
-            case PostAction1:
-                m_dialog->post_action1(dialogId);
-                break;
-            case PostAction2:
-                m_dialog->post_action2(dialogId);
-                break;
-            case Dismiss:
-                m_dialog->dismiss(dialogId);
-                break;
-            case PostLogin:
-                m_dialog->post_login(dialogId, "not", "expected"); //user answer the type
-                break;
-            }
-        });
-
-        VLCDialogModel::getInstance()->setProvider(m_dialog);
-
-        std::atomic<bool> replied = false;
-        int reply = -1;
-        QThreadPool::globalInstance()->start([&](){
-            reply = vlc_dialog_wait_question(m_intf, VLC_DIALOG_QUESTION_WARNING,
-                                             "cancel txt", "action1 txt",
-                                             "action2 txt", "title", "message");
-            replied = true;
-        });
-        QVERIFY(QTest::qWaitFor([&replied](){ return replied == true; }));
-        if (expectedReply == VLC_EGENERIC)
-            QCOMPARE_LT(reply, 0);
-        else
-            QCOMPARE(reply, expectedReply);
-
-        QCOMPARE(m_loginSpy->count(), 0);
-        QCOMPARE(m_progressSpy->count(), 0);
-        QCOMPARE(m_progressUpdatedSpy->count(), 0);
-        QCOMPARE(m_canceledSpy->count(), 0);
-    }
-
-    //failed state when no renderer manager is found
-    void testProgress() {
-        QObject::connect(m_dialog, &VLCDialog::progress, this,
-                         [&](DialogId, const QString& title, const QString& text,
-                                bool b_indeterminate, float f_position, const QString& cancel){
-
-            //QCOMPARE performs is fuzzy for floats
-            QCOMPARE(b_indeterminate, false);
-            QCOMPARE(f_position, 0.f);
-            QCOMPARE(cancel, "cancel txt");
-            QCOMPARE(title, "title");
-            QCOMPARE(text, "message");
-        });
-
-        QObject::connect(m_dialog, &VLCDialog::progressUpdated, this,
-                         [&](DialogId, float f_position, const QString& text){
-
-            //QCOMPARE performs is fuzzy for floats
-            QCOMPARE(f_position, 0.3f);
-            QCOMPARE(text, "updated text");
-        });
-
-        VLCDialogModel::getInstance()->setProvider(m_dialog);
-
-        std::atomic<bool> replied = false;
-        vlc_dialog_id* dialogId;
-        QThreadPool::globalInstance()->start([&](){
-            dialogId = vlc_dialog_display_progress(m_intf,
-                                                   false, 0.f,
-                                                   "cancel txt", "title", "message");
-            replied = true;
-        });
-        QVERIFY(QTest::qWaitFor([&replied](){ return replied == true; }));
-        QVERIFY(dialogId != nullptr);
-
-        replied = false;
-        int reply;
-        QThreadPool::globalInstance()->start([&](){
-            reply = vlc_dialog_update_progress_text(m_intf, dialogId, 0.3f, "updated text");
-            replied = true;
-        });
-        QVERIFY(QTest::qWaitFor([&replied](){ return replied == true; }));
-        QCOMPARE(reply, VLC_SUCCESS);
-        QCOMPARE(m_canceledSpy->count(), 0);
-
-        replied = false;
-        QThreadPool::globalInstance()->start([&](){
-            vlc_dialog_release(m_intf, dialogId);
-            replied = true;
-        });
-        QVERIFY(QTest::qWaitFor([&replied](){ return replied == true; }));
-        QCOMPARE(m_canceledSpy->count(), 1);
-
-        QCOMPARE(m_loginSpy->count(), 0);
-        QCOMPARE(m_questionSpy->count(), 0);
-    }
-
-    void testLateBinding() {
-        QObject::connect(m_dialog, &VLCDialog::question, this,
-                         [&](DialogId dialogId, const QString& ,
-                             const QString& , VLCDialog::QuestionType ,
-                             const QString& , const QString& , const QString& ){
-            m_dialog->post_action1(dialogId);
-        });
-
-        std::atomic<bool> replied = false;
-        int reply = -1;
-        QThreadPool::globalInstance()->start([&](){
-            reply = vlc_dialog_wait_question(m_intf, VLC_DIALOG_QUESTION_WARNING,
-                                             "cancel txt", "action1 txt",
-                                             "action2 txt", "title", "message");
-            replied = true;
-        });
-        //wait for the question to be asked
-        //the dialog should block until VLCDialog is provided
-        QTest::qWait(20);
-
-        //set the dialog afterwards
-        VLCDialogModel::getInstance()->setProvider(m_dialog);
-
-        QVERIFY(QTest::qWaitFor([&replied](){ return replied == true; }));
-        //user replied with Action1
-        QCOMPARE(reply, 1);
-
-        QCOMPARE(m_loginSpy->count(), 0);
-        QCOMPARE(m_progressSpy->count(), 0);
-        QCOMPARE(m_progressUpdatedSpy->count(), 0);
-        QCOMPARE(m_canceledSpy->count(), 0);
-    }
-
-    void testModelDestruction() {
-        std::atomic<bool> replied = false;
-        int reply = -1;
-        QThreadPool::globalInstance()->start([&](){
-            reply = vlc_dialog_wait_question(m_intf, VLC_DIALOG_QUESTION_WARNING,
-                                             "cancel txt", "action1 txt",
-                                             "action2 txt", "title", "message");
-            replied = true;
-        });
-        //wait for the question to be asked
-        //the dialog should block until VLCDialog is provided
-        QTest::qWait(20);
-
+    void cleanup()
+    {
         VLCDialogModel::killInstance();
-
-        QVERIFY(QTest::qWaitFor([&replied](){ return replied == true; }));
-
-        QCOMPARE(reply, 0);
+        QVERIFY(m_pool.waitForDone(2000));
     }
 
-    void testSameThreadWithoutDialog()
+    void testProgressBeforeView()
     {
-        int reply = vlc_dialog_wait_question(m_intf, VLC_DIALOG_QUESTION_WARNING,
-                                             "cancel txt", "action1 txt",
-                                             "action2 txt", "title", "message");
-        QCOMPARE(reply, 0);
-    }
-
-    void testSameThreadWithDialog()
-    {
-        QObject::connect(m_dialog, &VLCDialog::question, this,
-                         [&](DialogId dialogId, const QString& ,
-                             const QString& , VLCDialog::QuestionType ,
-                             const QString& , const QString& , const QString& ){
-            m_dialog->post_action1(dialogId);
+        auto result = std::make_shared<Result>();
+        m_pool.start([object = m_object, result] {
+            result->id = vlc_dialog_display_progress(object, false, 0.f, "Cancel", "Disk", "Waiting");
+            result->ready = true;
         });
-        VLCDialogModel::getInstance()->setProvider(m_dialog);
 
-        int reply = vlc_dialog_wait_question(m_intf, VLC_DIALOG_QUESTION_WARNING,
-                                             "cancel txt", "action1 txt",
-                                             "action2 txt", "title", "message");
-        QCOMPARE(reply, 1);
+        // No QML provider is needed to receive or complete a request.
+        QTRY_VERIFY(result->ready);
+        QVERIFY(result->id);
+        QTRY_COMPARE(field(u"title"_s).toString(), u"Disk"_s);
+        m_model->dismiss(token());
+        QVERIFY(vlc_dialog_is_cancelled(m_object, result->id));
+        vlc_dialog_release(m_object, result->id);
+        QVERIFY(token().isEmpty());
     }
 
-private:
-    std::unique_ptr<VLCTestingEnv> m_env;
-    qt_intf_t* m_intf = nullptr;
+    void testProgressQueue()
+    {
+        auto *disk = progress("Drive recovery");
+        auto *cache = progress("Building cache");
+        QVERIFY(disk && cache);
+        QTRY_COMPARE(field(u"title"_s).toString(), u"Drive recovery"_s);
+        const auto diskToken = token();
+        QCOMPARE(vlc_dialog_update_progress_text(m_object, cache, 0.25f, "Scanning"), 0);
+        QVERIFY(!vlc_dialog_is_cancelled(m_object, disk));
+        m_model->dismiss(diskToken);
+        QVERIFY(vlc_dialog_is_cancelled(m_object, disk));
+        vlc_dialog_release(m_object, disk);
+        QTRY_COMPARE(field(u"title"_s).toString(), u"Building cache"_s);
+        QTRY_COMPARE(field(u"text"_s).toString(), u"Scanning"_s);
+        QCOMPARE(field(u"position"_s).toFloat(), 0.25f);
 
-    VLCDialog* m_dialog = nullptr;
+        // The old button's token cannot dismiss the next request.
+        m_model->dismiss(diskToken);
+        QVERIFY(!vlc_dialog_is_cancelled(m_object, cache));
+        const auto cacheToken = token();
 
-    std::unique_ptr<QSignalSpy> m_loginSpy;
-    std::unique_ptr<QSignalSpy> m_questionSpy;
-    std::unique_ptr<QSignalSpy> m_progressSpy;
-    std::unique_ptr<QSignalSpy> m_progressUpdatedSpy;
-    std::unique_ptr<QSignalSpy> m_canceledSpy;
+        // The producer finishes while its progress dialog is still on screen.
+        vlc_dialog_release(m_object, cache);
+        m_model->dismiss(cacheToken);
+        QCoreApplication::processEvents();
+        QVERIFY(token().isEmpty());
+    }
+
+    void testQuestionPreemptsProgress()
+    {
+        auto *disk = progress("Drive recovery");
+        QVERIFY(disk);
+        QTRY_COMPARE(field(u"kind"_s).toInt(), int(VLCDialogModel::Progress));
+        const auto progressToken = token();
+        auto first = question("First question");
+        QTRY_COMPARE(field(u"title"_s).toString(), u"First question"_s);
+        const auto firstToken = token();
+        auto second = question("Second question");
+        QCOMPARE(field(u"text"_s).toString(), u"Question text"_s);
+        QCOMPARE(field(u"action1"_s).toString(), u"Yes"_s);
+        QCOMPARE(field(u"type"_s).toInt(), int(VLC_DIALOG_QUESTION_WARNING));
+        m_model->replyQuestion(firstToken, 2);
+        QTRY_VERIFY(first->ready);
+        QCOMPARE(first->action, 2);
+        QTRY_COMPARE(field(u"title"_s).toString(), u"Second question"_s);
+        m_model->replyQuestion(firstToken, 2);
+        m_model->replyQuestion(token(), 1);
+        QTRY_VERIFY(second->ready);
+        QCOMPARE(second->action, 1);
+        QCOMPARE(token(), progressToken);
+        QVERIFY(!vlc_dialog_is_cancelled(m_object, disk));
+        vlc_dialog_release(m_object, disk);
+        QTRY_VERIFY(token().isEmpty());
+    }
+
+    void testLogin()
+    {
+        auto result = std::make_shared<Result>();
+        m_pool.start([object = m_object, result] {
+            char *user = nullptr, *password = nullptr;
+            result->action = vlc_dialog_wait_login(object, &user, &password, &result->store,
+                                                   "Default User", "Login", "Please log in");
+            result->username = QString::fromUtf8(user);
+            result->password = QString::fromUtf8(password);
+            free(user);
+            free(password);
+            result->ready = true;
+        });
+        QTRY_COMPARE(field(u"title"_s).toString(), u"Login"_s);
+        QCOMPARE(field(u"kind"_s).toInt(), int(VLCDialogModel::Login));
+        QCOMPARE(field(u"askStore"_s).toBool(), true);
+        QCOMPARE(field(u"defaultUser"_s).toString(), u"Default User"_s);
+        m_model->replyLogin(token(), u"test user"_s, u"test text"_s, false);
+        QTRY_VERIFY(result->ready);
+        QCOMPARE(result->action, 1);
+        QCOMPARE(result->username, u"test user"_s);
+        QCOMPARE(result->password, u"test text"_s);
+        QVERIFY(!result->store);
+    }
+
+    void testCompleteBeforeUiDelivery()
+    {
+        auto *disk = progress("Short operation");
+        QVERIFY(disk);
+        vlc_dialog_release(m_object, disk);
+        QSignalSpy shown(m_model, &VLCDialogModel::currentChanged);
+        QCoreApplication::processEvents();
+        QCOMPARE(shown.count(), 0);
+        QVERIFY(token().isEmpty());
+    }
+
+    void testShutdown()
+    {
+        auto result = question("Closing question");
+        QTRY_COMPARE(field(u"title"_s).toString(), u"Closing question"_s);
+        auto *progressOnClose = progress("Closing progress");
+        QVERIFY(progressOnClose);
+        m_model->shutdown();
+        m_model->shutdown();
+        QTRY_VERIFY(result->ready);
+        QCOMPARE(result->action, 0);
+        QVERIFY(vlc_dialog_is_cancelled(m_object, progressOnClose));
+        vlc_dialog_release(m_object, progressOnClose);
+        QVERIFY(token().isEmpty());
+    }
+
+    void testSameThread()
+    {
+        const int reply = vlc_dialog_wait_question(m_object, VLC_DIALOG_QUESTION_WARNING,
+                                                   "Cancel", "Yes", nullptr, "Title", "Message");
+        QCOMPARE(reply, 0);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestVLCDialogModel)

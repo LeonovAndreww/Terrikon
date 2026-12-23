@@ -885,11 +885,9 @@ static inline void registerMetaTypes()
     qRegisterMetaType<NetworkTreeItem>();
     qRegisterMetaType<Playlist>();
     qRegisterMetaType<PlaylistItem>();
-    qRegisterMetaType<DialogId>();
     qRegisterMetaType<MLItemId>();
     qRegisterMetaType<QVector<MLItemId>>();
     qRegisterMetaType<QList<QQmlError>>();
-    qRegisterMetaType<VLCDialog::QuestionType>();
 }
 
 static void *Thread( void *obj )
@@ -1437,7 +1435,7 @@ static void *Thread( void *obj )
     app.setDesktopFileName( PACKAGE );
 
     DialogErrorModel::createInstance( p_intf );
-    VLCDialogModel::createInstance( p_intf );
+    VLCDialogModel::createInstance(VLC_OBJECT(p_intf));
     MediaSourceCache::createInstance();
 
     /* Initialize the Dialog Provider and the Main Input Manager */
@@ -1701,6 +1699,9 @@ static void *ThreadCleanup( qt_intf_t *p_intf, CleanupReason cleanupReason )
         else
             open_state = OPEN_STATE_INIT;
     }
+
+    if (auto *dialogModel = VLCDialogModel::getInstance())
+        dialogModel->shutdown();
 
     if ( p_intf->p_compositor )
     {

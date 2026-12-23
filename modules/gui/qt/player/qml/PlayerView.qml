@@ -34,6 +34,8 @@ import VLC.Menus
 
 FocusScope {
     id: rootPlayer
+    readonly property real dialogBottomInset: !controlBar.visible ? 0
+        : rootPlayer.height - controlBar.y - (rootPlayer._controlsUnderVideo ? 0 : VLCStyle.margin_large)
 
     // Properties
 
@@ -2337,20 +2339,6 @@ FocusScope {
                     }
                 }
             }
-        }
-    }
-
-    Dialogs {
-        z: 10
-        bgContent: rootPlayer
-
-        anchors {
-            bottom: controlBar.visible ? controlBar.top : rootPlayer.bottom
-            left: parent.left
-            right: parent.right
-
-            bottomMargin: (rootPlayer._controlsUnderVideo || !controlBar.visible)
-                          ? 0 : - VLCStyle.margin_large
         }
     }
 

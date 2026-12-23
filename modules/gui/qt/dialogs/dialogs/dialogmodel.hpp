@@ -33,30 +33,11 @@
 #include <QAbstractListModel>
 #include <QQmlEngine>
 #include <QMutex>
-#include <QWaitCondition>
+#include <QHash>
+#include <QVariantMap>
 
 #include "qt.hpp"
 #include "util/singleton.hpp"
-
-Q_MOC_INCLUDE("maininterface/mainctx.hpp")
-
-class DialogId
-{
-    Q_GADGET
-    QML_VALUE_TYPE(dialogId)
-
-public:
-    DialogId(vlc_dialog_id * id = nullptr) : m_id(id) {}
-
-public: // Operators
-    bool operator ==(const DialogId & other) const
-    {
-        return m_id == other.m_id;
-    }
-
-public: // Variables
-    vlc_dialog_id * m_id;
-};
 
 
 class DialogErrorModel : public QAbstractListModel, public QMLSingleton<DialogErrorModel>
@@ -128,89 +109,60 @@ private: // Variables
 
 };
 
-/**
- * this class expose vlc_dialog events and allow to reply
- * to use it, instantiate the object, connect the signals then
- * register it in VLCDialogModel
- */
-class VLCDialog: public QObject
-{
-    Q_OBJECT
-    QML_ELEMENT
-
-public:
-    enum QuestionType {
-        QUESTION_NORMAL = VLC_DIALOG_QUESTION_NORMAL,
-        QUESTION_WARNING = VLC_DIALOG_QUESTION_WARNING,
-        QUESTION_CRITICAL = VLC_DIALOG_QUESTION_CRITICAL
-    };
-    Q_ENUM(QuestionType)
-
-signals:
-    //dialog user actions
-    Q_INVOKABLE void post_login(DialogId dialogId, const QString & username,
-                    const QString & password, bool store = false);
-
-    Q_INVOKABLE void post_action1(DialogId dialogId);
-    Q_INVOKABLE void post_action2(DialogId dialogId);
-
-    Q_INVOKABLE void dismiss(DialogId dialogId);
-
-    //dialog request
-
-    void login(DialogId dialogId, const QString & title,
-               const QString & text, const QString & defaultUsername,
-               bool b_ask_store);
-
-    void question(DialogId dialogId, const QString & title, const QString & text, VLCDialog::QuestionType type,
-                  const QString & cancel, const QString & action1, const QString & action2);
-
-    void progress(DialogId dialogId, const QString & title, const QString & text,
-                  bool b_indeterminate, float f_position, const QString & cancel);
-
-    void progressUpdated(DialogId dialogId, float f_value, const QString & text);
-
-    void cancelled(DialogId dialogId);
-};
-
-/**
- * This class listen to vlc_dialog_t events and forward them to VLCDialog
- */
+// Own the core callback's reference to each dialog until answered, cancelled
+// or shut down. Changing QML views does not change this ownership.
 class VLCDialogModel : public QObject, public QMLSingleton<VLCDialogModel>
 {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
 
-    Q_PROPERTY(VLCDialog* provider READ getProvider WRITE setProvider NOTIFY providerChanged FINAL)
-
-private:
-    explicit VLCDialogModel(qt_intf_t* intf, QObject *parent = nullptr);
-    ~VLCDialogModel();
+    Q_PROPERTY(QVariantMap current READ current NOTIFY currentChanged FINAL)
 
 public:
-    VLCDialog* getProvider() const;
-    void setProvider(VLCDialog*);
+    enum Kind { Login, Question, Progress };
+    Q_ENUM(Kind)
 
-public:
-    //block dialog until m_provider is available the call the callback on it
-    void dialogCallback(vlc_dialog_id*, std::function<void(VLCDialog* provider)>);
+    QVariantMap current() const;
+    Q_INVOKABLE void replyLogin(const QString &token, const QString &user,
+                                const QString &password, bool store);
+    Q_INVOKABLE void replyQuestion(const QString &token, int action);
+    Q_INVOKABLE void dismiss(const QString &token);
+    void shutdown();
 
 signals:
-    void providerChanged();
+    void currentChanged();
 
 private:
-    qt_intf_t* m_intf = nullptr;
-    QMutex  m_lock;
-    //waiting for the provider to be set
-    QWaitCondition m_providerWait;
+    explicit VLCDialogModel(vlc_object_t *intf, QObject *parent = nullptr);
+    ~VLCDialogModel();
 
-    //during destruction, waiting for dialogCallback to finish
-    QWaitCondition m_pendingDialogCond;
-    unsigned m_pendingDialog = 0;
+    void enqueue(vlc_dialog_id *, Kind, QVariantMap);
+    void updateProgress(vlc_dialog_id *, float, QString);
+    void cancel(vlc_dialog_id *);
+    vlc_dialog_id *takeReply(vlc_dialog_id *, quint64 serial, bool &cancelled);
+    void remove(quint64 serial);
+    void finish(const QString &token, int action, const QString &user = {},
+                const QString &password = {}, bool store = false);
 
-    VLCDialog* m_provider = nullptr;
-    bool m_shuttingDown = false;
+    struct Reply {
+        quint64 serial = 0;
+        bool cancelled = false;
+    };
+    struct Request {
+        vlc_dialog_id *id;
+        quint64 serial;
+        Kind kind;
+        QVariantMap fields;
+    };
+    vlc_object_t *m_intf;
+    QMutex m_lock;
+    // Modified by callbacks and the Qt thread; no QML object is accessed here.
+    QHash<vlc_dialog_id *, Reply> m_replies;
+    quint64 m_serial = 0;
+    // Presentation queue, accessed only from the Qt thread.
+    QList<Request> m_queue;
+    bool m_stopped = false;
 
     friend class QMLSingleton<VLCDialogModel>;
 };

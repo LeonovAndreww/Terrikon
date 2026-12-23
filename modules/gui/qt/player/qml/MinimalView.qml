@@ -18,6 +18,7 @@
 import QtQuick
 
 import VLC.MainInterface
+import VLC.Dialogs
 import VLC.Widgets as Widgets
 import VLC.Player
 import VLC.Style
@@ -75,7 +76,8 @@ FocusScope {
 
             onTriggered: {
                 // Cursor hides when toggleControlBarButton is not visible
-                videoSurface.forceActiveFocus()
+                if (!VLCDialogModel.current.token)
+                    videoSurface.forceActiveFocus()
                 videoSurface.cursorShape = Qt.BlankCursor
                 root._csdOnVideo = false
             }
