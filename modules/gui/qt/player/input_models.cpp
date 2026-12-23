@@ -118,7 +118,7 @@ void TrackListModel::addSilentTracks()
     }
 
     // Wait for the selection events for the newly activated silent tracks.
-    if (m_settings && !m_applied)
+    if (m_rememberEnabled && m_settings && !m_applied)
         m_rememberTimer.start(400);
 }
 
@@ -130,9 +130,20 @@ void TrackListModel::remember(QSettings *settings, const QString &key)
         setMultiSelect(m_settings->value(m_settingsKey + QStringLiteral("-several"), false).toBool());
 }
 
+void TrackListModel::setRememberEnabled(bool enabled)
+{
+    if (m_rememberEnabled == enabled)
+        return;
+    m_rememberEnabled = enabled;
+    m_rememberTimer.stop();
+    // Changing this option should not change the mix of the open media.
+    if (!m_data.isEmpty())
+        m_applied = true;
+}
+
 void TrackListModel::saveEnabled() const
 {
-    if (!m_settings || !m_multiSelect)
+    if (!m_rememberEnabled || !m_settings || !m_multiSelect)
         return;
     QStringList titles;
     for (const Data &track : m_data)
@@ -147,7 +158,7 @@ void TrackListModel::saveEnabled() const
  * tracks ("Game", "Mic"), other media are left as the player chose */
 void TrackListModel::applyRemembered()
 {
-    if (!m_settings || !m_multiSelect || m_applied || !m_player || m_data.isEmpty())
+    if (!m_rememberEnabled || !m_settings || !m_multiSelect || m_applied || !m_player || m_data.isEmpty())
         return;
     const QStringList titles = m_settings->value(m_settingsKey + QStringLiteral("-on")).toStringList();
     const QVariantMap volumes = m_settings->value(m_settingsKey + QStringLiteral("-volumes")).toMap();
@@ -260,7 +271,7 @@ bool TrackListModel::setData(const QModelIndex &index, const QVariant &value, in
         m_rememberTimer.stop();
         emit dataChanged(index, index, { VolumeRole });
         /* As the tracks on: by name, for the next media with the same */
-        if (m_settings && m_multiSelect && !m_data[row].m_title.isEmpty())
+        if (m_rememberEnabled && m_settings && m_multiSelect && !m_data[row].m_title.isEmpty())
         {
             const QString key = m_settingsKey + QStringLiteral("-volumes");
             QVariantMap volumes = m_settings->value(key).toMap();

@@ -1264,6 +1264,7 @@ PlayerControllerPrivate::PlayerControllerPrivate(PlayerController *playercontrol
 
     /* Terrikon: the tracks of game recordings stay as chosen */
     m_audioTracks.remember( p_intf->mainSettings, QStringLiteral("Terrikon/audio-tracks") );
+    m_audioTracks.setRememberEnabled(var_InheritBool(p_intf, "qt-remember-audio-tracks"));
 }
 
 void PlayerControllerPrivate::addSMPTETimer()

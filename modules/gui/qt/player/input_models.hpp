@@ -102,6 +102,7 @@ public:
      * the tracks switched on in "settings" under "key", and switches the
      * tracks of the same names on in the next media */
     void remember(QSettings *settings, const QString &key);
+    void setRememberEnabled(bool enabled);
 
 public slots:
     void setMultiSelect(bool multiSelect);
@@ -149,6 +150,7 @@ private:
     /* The remembered tracks are applied once per media, not over the
      * user's own choice */
     bool m_applied = false;
+    bool m_rememberEnabled = true;
     /* subtitles: the row last shown, and the media's first track done */
     int m_lastShown = 0;
     bool m_autoDone = false;

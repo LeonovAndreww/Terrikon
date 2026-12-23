@@ -789,6 +789,8 @@ void MainCtx::loadPrefs(const bool callSignals)
     {
         m_playerAids = std::move(aids);
         terrikon::VideoPreview::setHoverEnabled(m_playerAids.value(QStringLiteral("hoverVideoPreviews")).toBool());
+        if (auto *player = p_intf->p_mainPlayerController)
+            player->getAudioTracks()->setRememberEnabled(m_playerAids.value(QStringLiteral("rememberAudioTracks")).toBool());
         if (callSignals)
             emit playerAidsChanged();
     }

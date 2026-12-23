@@ -26,6 +26,8 @@ inline constexpr PlayerAid playerAids[] = {
     {"escapeBack", "qt-escape-back-to-library", N_("Leave the player with Escape")},
     {"folderDropChooser", "qt-folder-drop-chooser", N_("Ask what to do with dropped folders"),
      N_("Offer to open dropped folders in the media library instead of playing them directly."), true},
+    {"rememberAudioTracks", "qt-remember-audio-tracks", N_("Remember audio tracks and gains by name"),
+     N_("Use the saved mix for new media with matching tracks. Changing this does not affect the current mix."), true},
     {"visualizerAnalysis", "qt-visualizer-audio-analysis", N_("Analyze audio for the visualizer"),
      N_("Turn off audio analysis without changing the sound or hiding its cover art."), true},
     {"hoverVideoPreviews", "qt-hover-video-previews", N_("Preview videos when hovering in the library"),

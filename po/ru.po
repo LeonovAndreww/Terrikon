@@ -45331,3 +45331,9 @@ msgstr "Спрашивать, что делать с перетащенными 
 
 msgid "Offer to open dropped folders in the media library instead of playing them directly."
 msgstr "Предлагать открыть перетащенные папки в медиатеке вместо прямого воспроизведения."
+
+msgid "Remember audio tracks and gains by name"
+msgstr "Запоминать звуковые дорожки и их громкость по названию"
+
+msgid "Use the saved mix for new media with matching tracks. Changing this does not affect the current mix."
+msgstr "Применять сохранённый микс к новым файлам с совпадающими названиями дорожек. Настройка не меняет текущий микс."

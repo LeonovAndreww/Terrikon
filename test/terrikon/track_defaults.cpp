@@ -152,5 +152,39 @@ int main(int argc, char **argv)
     audio.updateTrackSelection(&mic, true);
     wait(450);
     assert(game.gain == 0.f && mic.gain == 0.6f);
+
+    // Turning off saved mixes keeps the live multi-track controls working.
+    audio.clear();
+    game.gain = mic.gain = 1.f;
+    micTrack.selected = false;
+    gains.setValue("audio-volumes", QVariantMap{{"Mic", 0.6f}});
+    audio.updateTracks(VLC_PLAYER_LIST_ADDED, &gameTrack);
+    audio.updateTracks(VLC_PLAYER_LIST_ADDED, &micTrack);
+    wait(600);
+    audio.updateTrackSelection(&mic, true);
+    assert(game.gain == 1.f && mic.gain == 0.f);
+    audio.setRememberEnabled(false);
+    wait(450);
+    assert(game.gain == 1.f && mic.gain == 0.f);
+    assert(audio.setData(audio.index(1), 1.5f, TrackListModel::VolumeRole));
+    assert(gains.value("audio-volumes").toMap().value("Mic").toFloat() == 0.6f);
+    assert(audio.setData(audio.index(1), true, Qt::CheckStateRole));
+    assert(mic.gain == 1.5f);
+
+    audio.setRememberEnabled(true);
+    wait(450);
+    assert(game.gain == 1.f && mic.gain == 1.5f);
+    assert(gains.value("audio-volumes").toMap().value("Mic").toFloat() == 0.6f);
+    assert(gains.value("audio-on").toStringList() == QStringList{"Mic"});
+
+    audio.clear();
+    game.gain = mic.gain = 1.f;
+    micTrack.selected = false;
+    audio.updateTracks(VLC_PLAYER_LIST_ADDED, &gameTrack);
+    audio.updateTracks(VLC_PLAYER_LIST_ADDED, &micTrack);
+    wait(600);
+    audio.updateTrackSelection(&mic, true);
+    wait(450);
+    assert(game.gain == 0.f && mic.gain == 0.6f);
     qInfo("Track defaults: normal and stale subtitle requests, manual Off and audio gain priority");
 }
