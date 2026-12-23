@@ -129,12 +129,19 @@ vlc_media_tree_ClearChildren(input_item_node_t *root)
     root->i_children = 0;
 }
 
+struct media_tree_preparse {
+    vlc_media_tree_t *tree;
+    void (*ended)(int, void *);
+    void *data;
+};
+
 static void
 media_subtree_changed(vlc_preparser_req *req, input_item_node_t *node,
                       void *userdata)
 {
     input_item_t *media = vlc_preparser_req_GetItem(req);
-    vlc_media_tree_t *tree = userdata;
+    const struct media_tree_preparse *parse = userdata;
+    vlc_media_tree_t *tree = parse->tree;
 
     vlc_media_tree_Lock(tree);
     input_item_node_t *subtree_root;
@@ -142,8 +149,8 @@ media_subtree_changed(vlc_preparser_req *req, input_item_node_t *node,
     bool found = vlc_media_tree_FindNodeByMedia(&tree->root, media,
                                                 &subtree_root, NULL);
     if (!found) {
-        /* the node probably failed to be allocated */
         vlc_media_tree_Unlock(tree);
+        input_item_node_Delete(node);
         return;
     }
 
@@ -163,20 +170,22 @@ static void
 media_subtree_preparse_ended(vlc_preparser_req *req, int status, void *user_data)
 {
     input_item_t *media = vlc_preparser_req_GetItem(req);
-    vlc_media_tree_t *tree = user_data;
+    struct media_tree_preparse *parse = user_data;
+    vlc_media_tree_t *tree = parse->tree;
 
     vlc_media_tree_Lock(tree);
     input_item_node_t *subtree_root;
-    /* TODO retrieve the node without traversing the tree */
     bool found = vlc_media_tree_FindNodeByMedia(&tree->root, media,
                                                 &subtree_root, NULL);
-    if (!found) {
-        /* the node probably failed to be allocated */
-        vlc_media_tree_Unlock(tree);
-        return;
-    }
-    vlc_media_tree_Notify(tree, on_preparse_end, subtree_root, status);
+    if (found)
+        vlc_media_tree_Notify(tree, on_preparse_end, subtree_root, status);
     vlc_media_tree_Unlock(tree);
+
+    if (parse->ended)
+        parse->ended(!found && status == VLC_SUCCESS ? VLC_EGENERIC : status,
+                     parse->data);
+    vlc_media_tree_Release(tree);
+    free(parse);
 }
 
 static inline void
@@ -333,27 +342,41 @@ vlc_preparser_req *
 vlc_media_tree_Preparse(vlc_media_tree_t *tree, vlc_preparser_t *parser,
                         input_item_t *media)
 {
+    return vlc_media_tree_PreparseWithCompletion(tree, parser, media, NULL, NULL);
+}
+
+vlc_preparser_req *
+vlc_media_tree_PreparseWithCompletion(vlc_media_tree_t *tree,
+                                     vlc_preparser_t *parser, input_item_t *media,
+                                     void (*ended)(int, void *), void *data)
+{
 #ifdef TEST_MEDIA_SOURCE
     VLC_UNUSED(tree);
     VLC_UNUSED(parser);
     VLC_UNUSED(media);
+    VLC_UNUSED(ended);
+    VLC_UNUSED(data);
     VLC_UNUSED(preparser_callbacks);
     return NULL;
 #else
+    struct media_tree_preparse *parse = malloc(sizeof(*parse));
+    if (parse == NULL)
+        return NULL;
+    *parse = (struct media_tree_preparse){ tree, ended, data };
+    vlc_media_tree_Hold(tree);
+
     vlc_preparser_req *req =
         vlc_preparser_req_NewParse(parser, media, VLC_PREPARSER_TYPE_PARSE |
                                    VLC_PREPARSER_OPTION_INTERACT |
                                    VLC_PREPARSER_OPTION_SUBITEMS,
-                                   &preparser_callbacks, tree);
-    if (req == NULL)
-        return NULL;
+                                   &preparser_callbacks, parse);
+    if (req != NULL && vlc_preparser_Submit(parser, req) == VLC_SUCCESS)
+        return req;
 
-    if (vlc_preparser_Submit(parser, req) != VLC_SUCCESS)
-    {
+    if (req != NULL)
         vlc_preparser_req_Release(req);
-        return NULL;
-    }
-
-    return req;
+    vlc_media_tree_Release(tree);
+    free(parse);
+    return NULL;
 #endif
 }

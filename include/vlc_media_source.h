@@ -247,6 +247,19 @@ vlc_media_tree_Preparse(vlc_media_tree_t *tree, vlc_preparser_t *parser,
                         input_item_t *media);
 
 /**
+ * Preparse a tree item and notify the caller on termination of this request.
+ *
+ * A successful submission retains the tree and calls `ended` exactly once,
+ * including on cancellation or when the item has been removed. No callback
+ * is made if the function returns NULL. As with a preparser callback, it
+ * may run on any thread; the tree lock is not held when it is invoked.
+ */
+VLC_API vlc_preparser_req *
+vlc_media_tree_PreparseWithCompletion(vlc_media_tree_t *tree,
+                                    vlc_preparser_t *parser, input_item_t *media,
+                                    void (*ended)(int status, void *data), void *data);
+
+/**
  * Media source.
  *
  * A media source is associated to a "service discovery". It stores the

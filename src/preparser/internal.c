@@ -246,12 +246,11 @@ OnParserSubtreeAdded(input_item_t *item, input_item_node_t *subtree,
     struct vlc_preparser_req *req = req_;
     struct vlc_preparser_req_owner *req_owner = preparser_req_get_owner(req);
 
-    if (atomic_load(&req_owner->interrupted))
-        return;
-
-    if (req_owner->cbs.parser->on_subtree_added)
+    if (!atomic_load(&req_owner->interrupted) && req_owner->cbs.parser->on_subtree_added)
         req_owner->cbs.parser->on_subtree_added(req, subtree,
                                                 req_owner->userdata);
+    else
+        input_item_node_Delete(subtree);
 }
 
 static void
