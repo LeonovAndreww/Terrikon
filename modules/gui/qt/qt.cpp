@@ -93,6 +93,7 @@ extern "C" char **environ;
 #include "style/defaultthemeproviders.hpp"
 #include "dialogs/extensions/extensions_manager.hpp" /* Extensions manager */
 #include "dialogs/help/help.hpp"     /* Launch Update */
+#include "terrikon/media_task_limit.hpp"
 #include "terrikon/window_theme.hpp"
 #include "terrikon/video_preview.hpp"
 #include "terrikon/autoscroll.hpp"
@@ -1434,6 +1435,7 @@ static void *Thread( void *obj )
 
     app.setDesktopFileName( PACKAGE );
 
+    terrikon::openMediaTasks();
     DialogErrorModel::createInstance( p_intf );
     VLCDialogModel::createInstance(VLC_OBJECT(p_intf));
     MediaSourceCache::createInstance();
@@ -1700,6 +1702,7 @@ static void *ThreadCleanup( qt_intf_t *p_intf, CleanupReason cleanupReason )
             open_state = OPEN_STATE_INIT;
     }
 
+    terrikon::closeMediaTasks();
     if (auto *dialogModel = VLCDialogModel::getInstance())
         dialogModel->shutdown();
 

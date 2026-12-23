@@ -609,6 +609,8 @@ void Components::install(const QString &id)
                 completeInstall(id, job, error);
             });
             tar->start();
+        }, MediaTaskLane::User, [this, id, job] {
+            completeInstall(id, job, mediaTasksBusyText());
         });
     });
     curl->start();

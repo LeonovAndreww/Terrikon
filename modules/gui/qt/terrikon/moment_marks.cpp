@@ -83,7 +83,7 @@ void MomentMarks::loadUrl(const QUrl &url)
     offThread(this, [path] { return marksFileFor(path); }, [this, path](const QString &file) {
         if (path == m_wanted)
             loadFile(file);
-    });
+    }, MediaTaskLane::Playback);
 }
 
 void MomentMarks::loadFile(const QString &file)

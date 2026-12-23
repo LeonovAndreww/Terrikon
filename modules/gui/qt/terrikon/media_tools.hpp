@@ -41,6 +41,7 @@ class QTemporaryDir;
 #include <QCoreApplication>
 #include <QPointer>
 #include "worker_reply.hpp"
+#include "media_task_limit.hpp"
 #include <QHash>
 #include <thread>
 
@@ -65,18 +66,29 @@ void keepPluginLoaded();
  * answer, this says no. */
 bool writableSoon(const QString &file, const QString &folder);
 
-/* Runs work() on a thread of its own, then done(result) back on the
- * interface thread if context still exists. For anything that looks at a
- * media file: on a network drive that does not answer, that takes as long
- * as Windows waits for it, and the window would stop responding. */
-template<class Work, class Done>
-void offThread(QObject *context, Work work, Done done)
+QString mediaTasksBusyText();
+void showMediaTasksBusy();
+
+// No queued backlog behind a stopped drive. A declined job receives its
+// own GUI completion; an automatic probe can use an empty result instead.
+// Workers must not capture QObject or libVLC owner pointers.
+template<class Work, class Done, class Busy>
+void offThread(QObject *context, Work work, Done done, MediaTaskLane lane, Busy onBusy)
 {
     auto *receiver = new WorkerReply(context);
-    keepPluginLoaded();
-    std::thread([inbox = receiver->inbox(), work, done]() mutable {
-        inbox->post(work(), done);
-    }).detach();
+    auto inbox = receiver->inbox();
+    if (!launchMediaTask(lane, [inbox, work = std::move(work), done]() mutable {
+            if (inbox->isOpen())
+                inbox->post(work(), done);
+        }))
+        inbox->post(false, [onBusy = std::move(onBusy)](bool) { onBusy(); });
+}
+
+template<class Work, class Done>
+void offThread(QObject *context, Work work, Done done, MediaTaskLane lane = MediaTaskLane::Background)
+{
+    using Result = decltype(work());
+    offThread(context, std::move(work), done, lane, [done] { done(Result{}); });
 }
 
 /* Cuts a clip out of a local file, optionally re-mixing its audio tracks,

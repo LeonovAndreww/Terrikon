@@ -388,6 +388,12 @@ void LyricsFinder::find(bool all)
         }
         else
             choose(0); // Found when the lyrics are in
+    }, MediaTaskLane::User, [this, cancel] {
+        if (cancel != m_cancel)
+            return;
+        m_cancel.reset();
+        setState(Failed);
+        showMediaTasksBusy();
     });
 }
 
@@ -437,6 +443,9 @@ void LyricsFinder::loadFile()
     }, [this, playing](const QString &lrc) {
         if (playing == m_playing && !lrc.isEmpty())
             use(lrc);
+    }, MediaTaskLane::User, [this, playing] {
+        if (playing == m_playing)
+            showMediaTasksBusy();
     });
 }
 

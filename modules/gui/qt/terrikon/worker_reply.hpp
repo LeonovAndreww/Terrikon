@@ -37,6 +37,12 @@ public:
     class Inbox
     {
     public:
+        bool isOpen()
+        {
+            std::lock_guard<std::mutex> lock(m_lock);
+            return m_receiver != nullptr;
+        }
+
         template<class Result, class Done>
         void post(Result result, Done done)
         {

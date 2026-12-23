@@ -261,7 +261,7 @@ void MediaFolders::classifyDrop(const QVariantList &urls)
         return folders;
     }, [this, urls](const QVariantList &folders) {
         emit dropClassified(urls, folders);
-    });
+    }, MediaTaskLane::Drop, [] { showMediaTasksBusy(); });
 }
 
 int MediaFolders::askDropAction() const

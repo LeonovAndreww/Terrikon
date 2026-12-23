@@ -25,6 +25,7 @@
 #include "media_tools.hpp"
 #include "clip_publish.hpp"
 #include "components.hpp"
+#include "dialogs/dialogs/dialogmodel.hpp"
 
 #include <vlc_configuration.h>
 
@@ -72,6 +73,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <system_error>
 #include <cmath>
 #if defined(__linux__)
 # include <sys/vfs.h>
@@ -880,17 +882,68 @@ void keepPluginLoaded()
 
 namespace {
 
+const MediaTaskLimit &mediaTaskLimit()
+{
+    static const MediaTaskLimit limit;
+    return limit;
+}
+
+}
+
+void openMediaTasks()
+{
+    mediaTaskLimit().open();
+}
+
+void closeMediaTasks()
+{
+    mediaTaskLimit().close();
+}
+
+bool launchMediaTask(MediaTaskLane lane, std::function<void()> work)
+{
+    auto permit = mediaTaskLimit().acquire(lane);
+    if (!permit)
+        return false;
+
+    keepPluginLoaded();
+    try
+    {
+        std::thread([permit = std::move(permit), work = std::move(work)] {
+            if (permit.canStart())
+                work();
+        }).detach();
+    }
+    catch (const std::system_error &)
+    {
+        return false;
+    }
+    return true;
+}
+
+QString mediaTasksBusyText()
+{
+    return qtr("Too many media tasks are running. Try again shortly.");
+}
+
+void showMediaTasksBusy()
+{
+    if (auto *errors = DialogErrorModel::getInstance())
+        errors->pushError(mediaTasksBusyText(), {});
+}
+
+namespace {
+
 /* What writableSoon() knows and is waiting for; shared with its threads,
  * which may outlive everything else here */
 struct WritableState
 {
     struct Answer { bool writable; qint64 at; };
-    struct Asked { QString drive; qint64 at; };
     QMutex lock;
     QWaitCondition answered;
     QElapsedTimer clock;
     QHash<QString, Answer> known;
-    QHash<QString, Asked> asked;
+    QHash<QString, QString> asked;
     WritableState() { clock.start(); }
 };
 
@@ -928,13 +981,12 @@ bool writableSoon(const QString &file, const QString &folder)
         return false;
     /* a drive that keeps a question waiting is not asked more: each
      * question is a thread that stays for as long as Windows tries */
-    for (const WritableState::Asked &other : std::as_const(state->asked))
-        if (other.drive == drive && now - other.at >= WAIT_MS)
+    for (const auto &busyDrive : std::as_const(state->asked))
+        if (busyDrive == drive)
             return false;
 
-    state->asked.insert(file, { drive, now });
-    keepPluginLoaded();
-    std::thread([s = state, file, folder] {
+    state->asked.insert(file, drive);
+    if (!launchMediaTask(MediaTaskLane::Background, [s = state, file, folder] {
         const bool writable = (QFile::permissions(file) & QFileDevice::WriteUser)
                            && (QFile::permissions(folder) & QFileDevice::WriteUser);
         QMutexLocker locker(&s->lock);
@@ -943,7 +995,11 @@ bool writableSoon(const QString &file, const QString &folder)
         s->known.insert(file, { writable, s->clock.elapsed() });
         s->asked.remove(file);
         s->answered.wakeAll();
-    }).detach();
+    }))
+    {
+        state->asked.remove(file);
+        return false;
+    }
 
     const QDeadlineTimer deadline(WAIT_MS);
     while (state->asked.contains(file))
@@ -1466,7 +1522,7 @@ qint64 ClipExporter::sourceSize(const QString &path) const
         emit self->sourceChanged();
         if (self->m_measureWaiting)
             self->measure(self->m_measureParams);
-    });
+    }, MediaTaskLane::Playback);
     return -1;
 }
 
@@ -1520,15 +1576,19 @@ void ClipExporter::planInBackground(const QVariantMap &params, std::function<voi
     const quint64 start = ++m_starts;
     const QString prefix = m_tmp->filePath(QStringLiteral("x264"));
     const auto cancelled = m_planCancelled = std::make_shared<std::atomic_bool>(false);
-    offThread(this, [params, prefix, cancelled, requireMatroska = m_requireMatroska] {
-        return plan(params, prefix, cancelled, requireMatroska);
-    },
-              [this, start, apply = std::move(apply), cancelled](Plan p) {
+    const auto complete = [this, start, apply = std::move(apply), cancelled](Plan p) {
         if (start != m_starts || *cancelled)
             return;
         m_planCancelled.reset();
         m_starting = false;
         apply(std::move(p));
+    };
+    offThread(this, [params, prefix, cancelled, requireMatroska = m_requireMatroska] {
+        return plan(params, prefix, cancelled, requireMatroska);
+    }, complete, MediaTaskLane::Clip, [complete] {
+        Plan failure;
+        failure.error = mediaTasksBusyText();
+        complete(std::move(failure));
     });
 }
 
@@ -1569,11 +1629,7 @@ void ClipExporter::runSmartClip()
     m_overLimitBytes = 0;
     m_elapsed.start();
     m_smartPoll.start();
-    offThread(this, [clip = *m_plan.smart, staging = m_plan.staging, status = m_smart]() mutable {
-        const auto error = exportSmartClip(clip, *status);
-        staging.reset();
-        return error;
-    }, [this](QString error) {
+    const auto complete = [this](QString error) {
         m_smartPoll.stop();
         const bool cancelled = m_smart->cancelled;
         const bool unsupported = m_smart->unsupported;
@@ -1609,6 +1665,13 @@ void ClipExporter::runSmartClip()
                 appendClipNote(m_note, pictureSubtitlesOmittedNote());
         }
         finish(error.isEmpty(), error);
+    };
+    offThread(this, [clip = *m_plan.smart, staging = m_plan.staging, status = m_smart]() mutable {
+        const auto error = exportSmartClip(clip, *status);
+        staging.reset();
+        return error;
+    }, complete, MediaTaskLane::Clip, [complete] {
+        complete(mediaTasksBusyText());
     });
 }
 
@@ -1914,9 +1977,7 @@ bool ClipExporter::requestSaveAs(const QVariantMap &params)
     const auto cancelled = m_saveAsCancelled = std::make_shared<std::atomic_bool>(false);
     const QPointer<QWindow> owner = QGuiApplication::focusWindow();
     const bool hadOwner = !owner.isNull();
-    offThread(this, [params, cancelled] {
-        return plan(params, QString(), cancelled, false, PlanUse::Suggestion);
-    }, [this, params, cancelled, owner, hadOwner](const Plan &suggestion) {
+    const auto complete = [this, params, cancelled, owner, hadOwner](const Plan &suggestion) {
         if (m_saveAsCancelled != cancelled || *cancelled)
             return;
 
@@ -1973,6 +2034,13 @@ bool ClipExporter::requestSaveAs(const QVariantMap &params)
             }
         });
         dialog->open();
+    };
+    offThread(this, [params, cancelled] {
+        return plan(params, QString(), cancelled, false, PlanUse::Suggestion);
+    }, complete, MediaTaskLane::User, [complete] {
+        Plan failure;
+        failure.error = mediaTasksBusyText();
+        complete(failure);
     });
     emit saveAsPendingChanged();
     return true;
@@ -2354,7 +2422,7 @@ void WaveformLoader::load(const QString &path)
         }
         m_cacheDir = dir;
         probe();
-    });
+    }, MediaTaskLane::Playback);
 }
 
 void WaveformLoader::probe()
@@ -2387,6 +2455,7 @@ void WaveformLoader::probe()
             if (load != m_loads)
                 return;
             m_tracks = tracks;
+            m_tracks.resize(count); // An unavailable cache is equivalent to no cached tracks.
             m_loaded = QVector<bool>(count, false);
             for (int track = 0; track < count; ++track)
                 m_loaded[track] = !m_tracks[track].isEmpty();
@@ -2402,7 +2471,7 @@ void WaveformLoader::probe()
                         return;
                 }
             decodeNext();
-        });
+        }, MediaTaskLane::Playback);
     });
     auto *probeProcess = m_process;
     QTimer::singleShot(15000, probeProcess, [probeProcess] {
@@ -2626,11 +2695,11 @@ void ThumbnailStrip::load(const QString &path)
                                       slowToReadThrough(path) ? QStringLiteral("1") : QString() };
               },
               [this, load](const QStringList &r) {
-        if (load != m_loads)
+        if (load != m_loads || r.isEmpty())
             return;
         m_slow = !r.value(1).isEmpty();
         loadFrom(r.value(0));
-    });
+    }, MediaTaskLane::Playback);
 }
 
 static QString quickDir(const QString &cacheDir)

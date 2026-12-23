@@ -31813,6 +31813,10 @@ msgstr "Не удалось начать воспроизведение"
 msgid "The selected media is no longer available."
 msgstr "Выбранный медиафайл больше не доступен."
 
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "Too many media tasks are running. Try again shortly."
+msgstr "Слишком много задач выполняется одновременно. Повторите попытку чуть позже."
+
 #~ msgid "Select \"Advanced Options\" to see all options."
 #~ msgstr "Нажмите «Дополнительные параметры», чтобы увидеть все опции."
 
