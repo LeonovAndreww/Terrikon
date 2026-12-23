@@ -248,6 +248,9 @@ Item {
         }
 
         DropArea {
+            id: dropArea
+            readonly property bool chooseFolderAction: MainCtx.mediaLibraryAvailable
+                                                       && MainCtx.playerAids.folderDropChooser !== false
             anchors.fill: parent
             z: -1
 
@@ -298,20 +301,29 @@ Item {
                     // (MediaFolders.dropClassified), so a drive that does not
                     // answer cannot freeze it
                     drop.accept()
-                    MediaFolders.classifyDrop(urls)
+                    if (dropArea.chooseFolderAction)
+                        MediaFolders.classifyDrop(urls)
+                    else
+                        MainPlaylistController.append(urls, true)
                 }
             }
 
             Connections {
                 target: MediaFolders
                 function onDropClassified(urls, folders) {
-                    if (folders.length === 0 || !dropFolders.item) {
+                    if (!dropArea.chooseFolderAction || folders.length === 0 || !dropFolders.item) {
                         MainPlaylistController.append(urls, true)
                         return
                     }
                     // The menu runs its own loop: not inside the signal
                     Qt.callLater(() => {
+                        if (!dropArea.chooseFolderAction || !dropFolders.item) {
+                            MainPlaylistController.append(urls, true)
+                            return
+                        }
                         const action = MediaFolders.askDropAction()
+                        if (action === 1 && (!dropArea.chooseFolderAction || !dropFolders.item))
+                            return
                         const isDir = new Set(folders.map(String))
                         if (action === 1)
                             // a folder already in the library (or inside one

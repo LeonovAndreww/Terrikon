@@ -45325,3 +45325,9 @@ msgstr "Анализировать звук для визуализатора"
 
 msgid "Turn off audio analysis without changing the sound or hiding its cover art."
 msgstr "Отключить анализ звука, не меняя звучание и не скрывая обложку."
+
+msgid "Ask what to do with dropped folders"
+msgstr "Спрашивать, что делать с перетащенными папками"
+
+msgid "Offer to open dropped folders in the media library instead of playing them directly."
+msgstr "Предлагать открыть перетащенные папки в медиатеке вместо прямого воспроизведения."
