@@ -28,6 +28,8 @@ inline constexpr PlayerAid playerAids[] = {
      N_("Offer to open dropped folders in the media library instead of playing them directly."), true},
     {"rememberAudioTracks", "qt-remember-audio-tracks", N_("Remember audio tracks and gains by name"),
      N_("Use the saved mix for new media with matching tracks. Changing this does not affect the current mix."), true},
+    {"autoLocalLyrics", "qt-auto-local-lyrics", N_("Load local and saved lyrics automatically"),
+     N_("Look for an LRC file next to the media or in saved lyrics. Manual lyric loading still works."), true},
     {"visualizerAnalysis", "qt-visualizer-audio-analysis", N_("Analyze audio for the visualizer"),
      N_("Turn off audio analysis without changing the sound or hiding its cover art."), true},
     {"hoverVideoPreviews", "qt-hover-video-previews", N_("Preview videos when hovering in the library"),

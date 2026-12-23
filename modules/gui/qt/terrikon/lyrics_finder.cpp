@@ -23,6 +23,7 @@
 #include "lyrics_query.hpp"
 #include "media_tools.hpp"
 #include "player/player_controller.hpp"
+#include "maininterface/mainctx.hpp"
 
 #include <QCryptographicHash>
 #include <QCursor>
@@ -154,20 +155,55 @@ QString lyricsOf(const QJsonObject &o)
 LyricsFinder::LyricsFinder(qt_intf_t *intf, QObject *parent)
     : QObject(parent), m_intf(intf)
 {
-    PlayerController *player = intf->p_mainPlayerController;
-    auto *later = new QTimer(this);
-    later->setSingleShot(true);
-    later->setInterval(300);
-    connect(later, &QTimer::timeout, this, &LyricsFinder::lookLocally);
-    connect(player, &PlayerController::inputChanged, this, [this, later] {
-        ++m_playing;
-        cancelSearch();
-        setState(Idle);
-        m_lookedAt.clear(); // played again: looked at again
-        m_candidates.clear();
-        later->start();
-    });
-    connect(player, &PlayerController::currentMetaChanged, later, qOverload<>(&QTimer::start));
+    m_localDelay.setSingleShot(true);
+    m_localDelay.setInterval(300);
+    connect(&m_localDelay, &QTimer::timeout, this, &LyricsFinder::lookLocally);
+    if (auto *player = intf->p_mainPlayerController)
+    {
+        connect(player, &PlayerController::inputChanged, this, [this] {
+            ++m_playing;
+            cancelLocalLookup();
+            cancelSearch();
+            m_lookedAt.clear(); // played again: looked at again
+            m_candidates.clear();
+            if (m_autoLocal)
+                m_localDelay.start();
+            setState(Idle);
+        });
+        connect(player, &PlayerController::currentMetaChanged, this, [this] {
+            if (m_autoLocal)
+                m_localDelay.start();
+        });
+    }
+    if (auto *ctx = intf->p_mi)
+    {
+        const auto load = [this, ctx] {
+            updateAutoLocal(ctx->playerAids().value(QStringLiteral("autoLocalLyrics"), true).toBool());
+        };
+        connect(ctx, &MainCtx::playerAidsChanged, this, load);
+        load();
+    }
+    else
+        updateAutoLocal(var_InheritBool(intf, "qt-auto-local-lyrics"));
+}
+
+void LyricsFinder::cancelLocalLookup()
+{
+    m_localDelay.stop();
+    if (m_localCancel)
+        *m_localCancel = true;
+    m_localCancel.reset();
+}
+
+void LyricsFinder::updateAutoLocal(bool enabled)
+{
+    if (m_autoLocal == enabled)
+        return;
+    m_autoLocal = enabled;
+    cancelLocalLookup();
+    m_lookedAt.clear();
+    if (enabled)
+        m_localDelay.start();
 }
 
 void LyricsFinder::setState(State state)
@@ -206,6 +242,8 @@ void LyricsFinder::apply(const QString &url, const QByteArray &raw)
 void LyricsFinder::lookLocally()
 {
     PlayerController *player = m_intf->p_mainPlayerController;
+    if (!m_autoLocal || !player)
+        return;
     const Song song = current();
     if (song.url.isEmpty() || player->hasLyrics())
         return;
@@ -213,6 +251,8 @@ void LyricsFinder::lookLocally()
     if (looked == m_lookedAt)
         return;
     m_lookedAt = looked;
+    cancelLocalLookup();
+    const auto cancel = m_localCancel = std::make_shared<std::atomic_bool>(false);
 
     const QUrl url(song.url);
     const QString sidecar = url.isLocalFile()
@@ -221,9 +261,11 @@ void LyricsFinder::lookLocally()
         : QString();
     const QString kept = cacheFile(song.key);
     /* next to the file: maybe on a drive slow to answer */
-    offThread(this, [sidecar, kept] {
+    offThread(this, [sidecar, kept, cancel] {
         for (const QString &path : { sidecar, kept })
         {
+            if (*cancel)
+                break;
             if (path.isEmpty())
                 continue;
             QFile file(path);
@@ -231,14 +273,18 @@ void LyricsFinder::lookLocally()
                 return fromLrc(QString::fromUtf8(file.readAll()));
         }
         return QByteArray();
-    }, [this, song, playing = m_playing](const QByteArray &raw) {
-        if (playing == m_playing)
+    }, [this, cancel, song, playing = m_playing](const QByteArray &raw) {
+        if (*cancel || !m_autoLocal || playing != m_playing || !m_intf->p_mainPlayerController)
+            return;
+        const Song now = current();
+        if (now.key == song.key && now.url == song.url)
             apply(song.url, raw);
     });
 }
 
 LyricsFinder::~LyricsFinder()
 {
+    cancelLocalLookup();
     cancelSearch();
 }
 

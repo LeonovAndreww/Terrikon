@@ -45337,3 +45337,9 @@ msgstr "Запоминать звуковые дорожки и их громк�
 
 msgid "Use the saved mix for new media with matching tracks. Changing this does not affect the current mix."
 msgstr "Применять сохранённый микс к новым файлам с совпадающими названиями дорожек. Настройка не меняет текущий микс."
+
+msgid "Load local and saved lyrics automatically"
+msgstr "Автоматически загружать локальные и сохранённые тексты песен"
+
+msgid "Look for an LRC file next to the media or in saved lyrics. Manual lyric loading still works."
+msgstr "Искать файл LRC рядом с медиафайлом или в сохранённых текстах. Ручная загрузка по-прежнему доступна."

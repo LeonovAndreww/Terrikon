@@ -21,6 +21,7 @@
 #include <QObject>
 #include <QString>
 #include <QByteArray>
+#include <QTimer>
 
 #include "qt.hpp"
 
@@ -73,6 +74,8 @@ private:
     QList<Candidate> m_candidates;
     Song current() const;
     void lookLocally();
+    void updateAutoLocal(bool enabled);
+    void cancelLocalLookup();
     void setState(State state);
     void apply(const QString &url, const QByteArray &raw);
 
@@ -82,6 +85,9 @@ private:
     qt_intf_t *m_intf;
     State m_state = Idle;
     QString m_lookedAt;
+    QTimer m_localDelay;
+    bool m_autoLocal = true;
+    std::shared_ptr<std::atomic_bool> m_localCancel;
     /* which playing an answer belongs to: the same song played again after
      * another is another playing, a late answer of the first is dropped */
     unsigned m_playing = 0;
