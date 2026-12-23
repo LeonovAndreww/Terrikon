@@ -45319,3 +45319,9 @@ msgstr "Вперёд на %1 с"
 #: modules/gui/qt/terrikon/media_tools.cpp
 msgid "Some subtitle timing could not be verified."
 msgstr "Не удалось проверить время некоторых реплик субтитров."
+
+msgid "Analyze audio for the visualizer"
+msgstr "Анализировать звук для визуализатора"
+
+msgid "Turn off audio analysis without changing the sound or hiding its cover art."
+msgstr "Отключить анализ звука, не меняя звучание и не скрывая обложку."

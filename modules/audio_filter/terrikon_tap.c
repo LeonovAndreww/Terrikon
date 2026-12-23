@@ -53,6 +53,7 @@ typedef struct
     struct terrikon_tap *tap;
     unsigned channels;
     unsigned rate;
+    uint64_t generation;
 
     float history[WINDOW_SIZE];         /* a ring of mono samples */
     unsigned pos;                       /* where the next one goes */
@@ -169,17 +170,33 @@ static void Publish(filter_sys_t *sys, vlc_tick_t ts)
 
     struct terrikon_tap *tap = sys->tap;
     vlc_mutex_lock(&tap->lock);
-    tap->ring[tap->head] = *frame;
-    tap->last_publish = vlc_tick_now();
-    tap->head = (tap->head + 1) % TERRIKON_TAP_RING;
-    if (tap->count < TERRIKON_TAP_RING)
-        tap->count++;
+    if (tap->enabled && tap->generation == sys->generation)
+    {
+        tap->ring[tap->head] = *frame;
+        tap->last_publish = vlc_tick_now();
+        tap->head = (tap->head + 1) % TERRIKON_TAP_RING;
+        if (tap->count < TERRIKON_TAP_RING)
+            tap->count++;
+    }
     vlc_mutex_unlock(&tap->lock);
 }
 
 static block_t *Process(filter_t *filter, block_t *block)
 {
     filter_sys_t *sys = filter->p_sys;
+    struct terrikon_tap *tap = sys->tap;
+    vlc_mutex_lock(&tap->lock);
+    const bool enabled = tap->enabled;
+    const uint64_t generation = tap->generation;
+    vlc_mutex_unlock(&tap->lock);
+    if (!enabled)
+        return block;
+    if (sys->generation != generation)
+    {
+        sys->generation = generation;
+        sys->pos = sys->filled = sys->since_frame = 0;
+    }
+
     const float *in = (const float *)block->p_buffer;
     const unsigned channels = sys->channels;
     const double gain = 1. / channels;
@@ -225,7 +242,8 @@ static void Flush(filter_t *filter)
     sys->pos = sys->filled = sys->since_frame = 0;
 
     vlc_mutex_lock(&sys->tap->lock);
-    sys->tap->count = 0;
+    if (sys->tap->generation == sys->generation)
+        sys->tap->count = 0;
     vlc_mutex_unlock(&sys->tap->lock);
 }
 
@@ -299,6 +317,7 @@ static void Close(filter_t *filter)
     filter_sys_t *sys = filter->p_sys;
 
     vlc_mutex_lock(&sys->tap->lock);
-    sys->tap->count = 0;
+    if (sys->tap->generation == sys->generation)
+        sys->tap->count = 0;
     vlc_mutex_unlock(&sys->tap->lock);
 }

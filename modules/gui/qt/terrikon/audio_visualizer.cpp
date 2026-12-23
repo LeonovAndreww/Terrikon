@@ -27,6 +27,7 @@
 #include <QGuiApplication>
 #include <QScreen>
 #include "player/player_controller.hpp"
+#include "maininterface/mainctx.hpp"
 
 
 #include <QQuickWindow>
@@ -105,14 +106,42 @@ Visualizer::Visualizer(qt_intf_t *intf, QObject *parent)
     const QColor custom2(m_intf->mainSettings->value(QString::fromLatin1(customColor2Key)).toString());
     if (custom2.isValid())
         m_customColor2 = custom2;
-    connect(m_intf->p_mainPlayerController, &PlayerController::currentMetaChanged,
-            this, &Visualizer::readCoverColor);
-    readCoverColor();
+    if (auto *player = m_intf->p_mainPlayerController)
+    {
+        connect(player, &PlayerController::currentMetaChanged, this, &Visualizer::readCoverColor);
+        readCoverColor();
+        // The audio output may only come with the first playback.
+        connect(player, &PlayerController::playingStateChanged, this, &Visualizer::listen);
+    }
 
-    /* The audio output may only come with the first playback */
-    connect(m_intf->p_mainPlayerController, &PlayerController::playingStateChanged,
-            this, [this]() { if (!m_listening) listen(); });
-    listen();
+    if (auto *ctx = m_intf->p_mi)
+    {
+        const auto load = [this, ctx] {
+            setAnalysisEnabled(ctx->playerAids().value(QStringLiteral("visualizerAnalysis"), true).toBool());
+        };
+        connect(ctx, &MainCtx::playerAidsChanged, this, load);
+        load();
+    }
+    else
+        setAnalysisEnabled(var_InheritBool(m_intf, "qt-visualizer-audio-analysis"));
+}
+
+Visualizer::~Visualizer()
+{
+    terrikon_tap_SetEnabled(m_tap, false);
+    if (s_instance == this)
+        s_instance = nullptr;
+}
+
+void Visualizer::setAnalysisEnabled(bool enabled)
+{
+    if (m_analysisEnabled == enabled)
+        return;
+    m_analysisEnabled = enabled;
+    terrikon_tap_SetEnabled(m_tap, enabled);
+    if (enabled)
+        listen();
+    emit analysisEnabledChanged();
 }
 
 void Visualizer::setSoftBlur(int mode)
@@ -177,7 +206,6 @@ void Visualizer::setStyle(int style)
         return;
     m_style = style;
     m_intf->mainSettings->setValue(QString::fromLatin1(m_forVideo ? videoStyleKey : styleKey), style);
-    listen();
     emit styleChanged();
 }
 
@@ -216,7 +244,6 @@ void Visualizer::setMiniWindow(bool on)
         return;
     m_miniWindow = on;
     m_intf->mainSettings->setValue(QString::fromLatin1(miniKey), on);
-    listen();
     emit miniWindowChanged();
 }
 
@@ -450,15 +477,10 @@ QStringList Visualizer::backgroundNames() const
 
 void Visualizer::listen()
 {
-    /* Always on: putting the tap in or out restarts the audio output's
-     * filters, which stopped the music for a moment at each change of
-     * style. Idle, it only copies the samples it is given. */
-    const bool want = true;
-    if (m_listening)
-        return;
-    vlc_player_t *player = m_intf->p_mainPlayerController->getPlayer();
-    if (vlc_player_aout_EnableFilter(player, tapFilter, want) == 0)
-        m_listening = want;
+    // Removing it would restart the filter chain and interrupt the sound.
+    // Once installed, an inactive tap instead passes blocks through.
+    if (m_analysisEnabled && m_intf->p_mainPlayerController)
+        vlc_player_aout_EnableFilter(m_intf->p_mainPlayerController->getPlayer(), tapFilter, true);
 }
 
 /* Triangles with a colour at each corner, colours premultiplied */
@@ -642,6 +664,7 @@ AudioVisualizer::AudioVisualizer(QQuickItem *parent)
     {
         connect(settings, &Visualizer::economyModeChanged, this, &AudioVisualizer::updateEconomyRendering);
         connect(settings, &Visualizer::echoesChanged, this, &AudioVisualizer::refreshFrames);
+        connect(settings, &Visualizer::analysisEnabledChanged, this, &AudioVisualizer::refreshFrames);
         connect(settings, &Visualizer::colorsChanged, this, &AudioVisualizer::refreshFrames);
         auto *player = settings->intf()->p_mainPlayerController;
         connect(player, &PlayerController::playingStateChanged, this, &AudioVisualizer::refreshFrames);
@@ -966,7 +989,7 @@ AudioVisualizer::AudioFrame AudioVisualizer::readFrame() const
 {
     AudioFrame audio;
     const auto *settings = Visualizer::instance();
-    if (!settings)
+    if (!settings || !settings->analysisEnabled())
         return audio;
     auto *controller = settings->intf()->p_mainPlayerController;
     if (!controller)
@@ -986,7 +1009,7 @@ AudioVisualizer::AudioFrame AudioVisualizer::readFrame() const
     {
         const vlc_tick_t want = time + VLC_TICK_0;
         vlc_mutex_locker lock{ &tap->lock };
-        if (!tap->count || vlc_tick_now() - tap->last_publish > VLC_TICK_FROM_MS(500))
+        if (!tap->enabled || !tap->count || vlc_tick_now() - tap->last_publish > VLC_TICK_FROM_MS(500))
             return audio;
         const terrikon_tap_frame *best = nullptr;
         const terrikon_tap_frame *newest = nullptr;

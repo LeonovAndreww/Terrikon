@@ -72,6 +72,20 @@ int main(void)
     aout_FormatPrepare(&filter->fmt_in.audio);
     filter->fmt_out.audio = filter->fmt_in.audio;
     assert(Open(VLC_OBJECT(filter)) == VLC_SUCCESS);
+    filter_sys_t *sys = filter->p_sys;
+    feed(filter, false);
+    assert(tap.count == 0 && sys->filled == 0);
+    terrikon_tap_SetEnabled(&tap, true);
+    feed(filter, false);
+    inspect(&tap);
+    terrikon_tap_SetEnabled(&tap, false);
+    assert(tap.count == 0);
+    const unsigned pos = sys->pos, filled = sys->filled;
+    feed(filter, true);
+    assert(tap.count == 0 && sys->pos == pos && sys->filled == filled);
+    terrikon_tap_SetEnabled(&tap, true);
+    Publish(sys, VLC_TICK_0); // An audio block from before the last disable.
+    assert(tap.count == 0);
     feed(filter, false);
     inspect(&tap);
     Flush(filter);

@@ -45,10 +45,25 @@ struct terrikon_tap_frame
 struct terrikon_tap
 {
     vlc_mutex_t lock;
+    bool enabled;
+    uint64_t generation;
     unsigned head;                       /* the next frame written */
     unsigned count;
     vlc_tick_t last_publish;             /* wall clock; not media timestamps */
     struct terrikon_tap_frame ring[TERRIKON_TAP_RING];
 };
+
+static inline void terrikon_tap_SetEnabled(struct terrikon_tap *tap, bool enabled)
+{
+    vlc_mutex_lock(&tap->lock);
+    if (tap->enabled != enabled)
+    {
+        tap->enabled = enabled;
+        ++tap->generation;
+        tap->head = tap->count = 0;
+        tap->last_publish = VLC_TICK_INVALID;
+    }
+    vlc_mutex_unlock(&tap->lock);
+}
 
 #endif

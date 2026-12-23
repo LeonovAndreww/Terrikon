@@ -43,11 +43,12 @@ struct terrikon_tap;
 namespace terrikon {
 
 /* Which visualizer and which background, kept between runs. While a style
- * is chosen, the tap filter listens to the audio. */
+ * is chosen, the tap provides audio analysis when enabled. */
 class Visualizer : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(int style READ style WRITE setStyle NOTIFY styleChanged FINAL)
+    Q_PROPERTY(bool analysisEnabled READ analysisEnabled NOTIFY analysisEnabledChanged FINAL)
     Q_PROPERTY(int background READ background WRITE setBackground NOTIFY backgroundChanged FINAL)
     Q_PROPERTY(bool economyMode READ economyMode WRITE setEconomyMode NOTIFY economyModeChanged FINAL)
     Q_PROPERTY(QStringList styleNames READ styleNames CONSTANT FINAL)
@@ -131,7 +132,9 @@ public:
     Q_ENUM(Background)
 
     explicit Visualizer(qt_intf_t *intf, QObject *parent = nullptr);
-    ~Visualizer() override { if (s_instance == this) s_instance = nullptr; }
+    ~Visualizer() override;
+
+    bool analysisEnabled() const { return m_analysisEnabled; }
 
     static Visualizer *instance() { return s_instance; }
 
@@ -193,6 +196,7 @@ public:
     terrikon_tap *tap() const { return m_tap; }
 
 signals:
+    void analysisEnabledChanged();
     void echoesChanged();
     void roundCoverChanged();
     void placeChanged();
@@ -220,6 +224,7 @@ private:
     bool m_onTimeLine = true;
     qreal m_bottomGap = 0;
     void listen();
+    void setAnalysisEnabled(bool enabled);
     void readCoverColor();
     void applyCoverPalette(CoverPalette palette);
 
@@ -229,7 +234,7 @@ private:
     int m_style = Off;
     int m_background = BlurredCover;
     bool m_economyMode = false;
-    bool m_listening = false;
+    bool m_analysisEnabled = false;
     bool m_miniWindow = false;
     QPoint m_miniPosition;
     bool m_hasMiniPosition = false;
