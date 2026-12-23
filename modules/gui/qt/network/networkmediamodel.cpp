@@ -161,30 +161,26 @@ public:
         if (node != m_treeItem.media)
             return;
 
-        for (auto p_item : itemsList)
+        bool changed = false;
+        for (const auto &item : itemsList)
         {
-            QUrl itemUri = QUrl::fromEncoded(p_item->psz_uri);
-            // the items are kept by their uri: two of them may share a name
-            auto it = m_items.find(QString(p_item->psz_uri));
+            // Display names are not unique, even within one protocol.
+            const auto it = m_items.find(QString::fromUtf8(item->psz_uri));
             if (it == m_items.end())
-                it = std::find_if(
-                m_items.begin(), m_items.end(),
-                [&](const NetworkMediaItemPtr& i) {
-                    return QString::compare( qfu(p_item->psz_name), i->name, Qt::CaseInsensitive ) == 0 &&
-                           itemUri.scheme() == i->mainMrl.scheme();
-                });
-            if ( it == m_items.end() )
                 continue;
 
             if (m_MLMedias && (*it)->media.valid())
                 m_MLMedias->remove((*it)->media.getId());
 
-            m_items.erase( it );
+            m_items.erase(it);
+            changed = true;
         }
 
-        // notify updates
-        ++m_revision;
-        invalidateCache();
+        if (changed)
+        {
+            ++m_revision;
+            invalidateCache();
+        }
     }
 
     void refreshMediaList(
