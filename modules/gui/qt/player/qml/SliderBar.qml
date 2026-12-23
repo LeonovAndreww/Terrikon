@@ -280,13 +280,17 @@ T.ProgressBar {
     // bar, saying so (and when) under the pointer; a click goes back there
     Item {
         id: lastMark
+        readonly property bool _showMarker: MainCtx.playerAids.lastPlaybackMarker !== false
         readonly property real _last: {
+            if (!_showMarker)
+                return -1
             void Player.playingState
             void Player.url
             void Player.canRestorePlayback
             return Player.lastPosition()
         }
-        visible: _last > 0.005 && _last < 0.98
+        visible: _showMarker && _last > 0.005 && _last < 0.98
+        enabled: visible
         x: _last * control.width - width / 2
         y: control.barHeight / 2 - height / 2
         z: 1

@@ -45343,3 +45343,9 @@ msgstr "Автоматически загружать локальные и со
 
 msgid "Look for an LRC file next to the media or in saved lyrics. Manual lyric loading still works."
 msgstr "Искать файл LRC рядом с медиафайлом или в сохранённых текстах. Ручная загрузка по-прежнему доступна."
+
+msgid "Show the last playback position on the time bar"
+msgstr "Показывать прошлую позицию на шкале воспроизведения"
+
+msgid "Show a clickable marker for where you stopped. This does not change automatic resume."
+msgstr "Показывать метку, по которой можно вернуться к месту остановки. Настройка не меняет автоматическое продолжение."
