@@ -35,6 +35,12 @@ TrackListModel::TrackListModel(vlc_player_t *player, QObject *parent)
     : QAbstractListModel(parent)
     , m_player(player)
 {
+    m_subtitleDefaultTimer.setSingleShot(true);
+    m_silentTracksTimer.setSingleShot(true);
+    m_rememberTimer.setSingleShot(true);
+    connect(&m_subtitleDefaultTimer, &QTimer::timeout, this, &TrackListModel::showByDefault);
+    connect(&m_silentTracksTimer, &QTimer::timeout, this, &TrackListModel::addSilentTracks);
+    connect(&m_rememberTimer, &QTimer::timeout, this, &TrackListModel::applyRemembered);
 }
 
 Qt::ItemFlags TrackListModel::flags(const QModelIndex &) const
@@ -61,23 +67,59 @@ QVariant TrackListModel::data(const QModelIndex &index, int role) const
     return QVariant{};
 }
 
+bool TrackListModel::tracksAreCurrentLocked() const
+{
+    // The VLC input can already have changed while the Qt track events are
+    // still queued. Match the live ES objects, not the URL or numeric IDs.
+    return !m_data.isEmpty() && std::all_of(m_data.cbegin(), m_data.cend(), [this](const Data &track) {
+        return track.m_id && vlc_player_GetTrack(m_player, track.m_id.get());
+    });
+}
+
+void TrackListModel::scheduleTrackDefaults()
+{
+    if (m_data.isEmpty())
+        return;
+    const auto category = vlc_es_id_GetCat(m_data.constFirst().m_id.get());
+    if (category == SPU_ES && !m_autoDone)
+        m_subtitleDefaultTimer.start(300);
+    if (category == AUDIO_ES && m_multiSelect)
+    {
+        m_rememberTimer.stop();
+        m_silentTracksTimer.start(500);
+    }
+}
+
+void TrackListModel::resetTrackDefaults()
+{
+    m_subtitleDefaultTimer.stop();
+    m_silentTracksTimer.stop();
+    m_rememberTimer.stop();
+    m_applied = false;
+    m_autoDone = false;
+    m_lastShown = 0;
+}
+
 void TrackListModel::addSilentTracks()
 {
-    if (!m_multiSelect)
-        return;
-    const bool playing = std::any_of(m_data.cbegin(), m_data.cend(), [](const Data &track) {
-        return track.m_selected && !track.m_muted;
-    });
-    if (!playing)
+    if (!m_multiSelect || !m_player)
         return;
     {
-        vlc_player_locker lock{ m_player };
+        vlc_player_locker lock{m_player};
+        if (!tracksAreCurrentLocked())
+            return;
+        const bool playing = std::any_of(m_data.cbegin(), m_data.cend(), [this](const Data &track) {
+            return !track.m_muted && vlc_player_GetTrack(m_player, track.m_id.get())->selected;
+        });
+        if (!playing)
+            return;
         for (int i = 0; i < getCount(); i++)
             selectMuted(i);
     }
-    /* Once the player has said which tracks it now plays */
+
+    // Wait for the selection events for the newly activated silent tracks.
     if (m_settings && !m_applied)
-        QTimer::singleShot(400, this, &TrackListModel::applyRemembered);
+        m_rememberTimer.start(400);
 }
 
 void TrackListModel::remember(QSettings *settings, const QString &key)
@@ -105,36 +147,60 @@ void TrackListModel::saveEnabled() const
  * tracks ("Game", "Mic"), other media are left as the player chose */
 void TrackListModel::applyRemembered()
 {
-    if (!m_settings || !m_multiSelect || m_applied || m_data.isEmpty())
+    if (!m_settings || !m_multiSelect || m_applied || !m_player || m_data.isEmpty())
         return;
     const QStringList titles = m_settings->value(m_settingsKey + QStringLiteral("-on")).toStringList();
     const QVariantMap volumes = m_settings->value(m_settingsKey + QStringLiteral("-volumes")).toMap();
     const bool matches = std::any_of(m_data.cbegin(), m_data.cend(), [&](const Data &track) {
         return titles.contains(track.m_title);
     });
-    m_applied = true;
-    QSettings *settings = m_settings;
-    m_settings = nullptr; /* not saved back while applying */
-    for (int i = 0; i < m_data.size(); ++i)
+    bool changed = false;
     {
-        /* the volume of a track of that name, the last one set */
-        const auto volume = volumes.constFind(m_data[i].m_title);
-        if (volume != volumes.constEnd() && m_data[i].m_selected)
-            setData(index(i), *volume, VolumeRole);
-        if (!matches)
-            continue;
-        const bool want = titles.contains(m_data[i].m_title);
-        const bool on = m_data[i].m_selected && !m_data[i].m_muted;
-        if (want != on && m_data[i].m_selected)
-            setData(index(i), want, Qt::CheckStateRole);
+        vlc_player_locker lock{m_player};
+        if (!tracksAreCurrentLocked())
+            return;
+
+        m_applied = true;
+        for (auto &track : m_data)
+        {
+            auto *id = track.m_id.get();
+            if (!vlc_player_GetTrack(m_player, id)->selected)
+                continue;
+
+            const auto volume = volumes.constFind(track.m_title);
+            bool converted = false;
+            const float gain = volume == volumes.constEnd() ? 0.f : volume->toFloat(&converted);
+            const bool restoreGain = converted && std::isfinite(gain);
+            const bool muted = matches ? !titles.contains(track.m_title) : track.m_muted;
+            const float targetGain = restoreGain ? std::clamp(gain, 0.f, 2.f) : track.m_volume;
+            if (track.m_muted != muted || (restoreGain && !muted))
+            {
+                if (vlc_player_SetEsIdVolume(m_player, id, muted ? 0.f : targetGain) != VLC_SUCCESS)
+                    continue;
+                track.m_muted = muted;
+                changed = true;
+            }
+            if (restoreGain)
+            {
+                track.m_volume = targetGain;
+                changed = true;
+            }
+        }
     }
-    m_settings = settings;
+    if (changed)
+    {
+        emit dataChanged(index(0), index(getCount() - 1), {VolumeRole, Qt::CheckStateRole});
+        emit selectionChanged();
+    }
 }
 
 void TrackListModel::selectMuted(int row)
 {
     Data &track = m_data[row];
     if (track.m_selected || vlc_es_id_GetCat(track.m_id.get()) != AUDIO_ES)
+        return;
+    const auto *live = vlc_player_GetTrack(m_player, track.m_id.get());
+    if (!live || live->selected)
         return;
     track.m_muted = true;
     vlc_player_SetEsIdVolume(m_player, track.m_id.get(), 0.f);
@@ -183,11 +249,15 @@ bool TrackListModel::setData(const QModelIndex &index, const QVariant &value, in
             m_data[row].m_volume = std::clamp(volume, 0.f, 2.f);
         else
         {
+            if (!m_player)
+                return false;
             vlc_player_locker lock{ m_player };
             if (vlc_player_SetEsIdVolume(m_player, m_data[row].m_id.get(), volume) != VLC_SUCCESS)
                 return false;
             m_data[row].m_volume = vlc_player_GetEsIdVolume(m_player, m_data[row].m_id.get());
         }
+        m_applied = true;
+        m_rememberTimer.stop();
         emit dataChanged(index, index, { VolumeRole });
         /* As the tracks on: by name, for the next media with the same */
         if (m_settings && m_multiSelect && !m_data[row].m_title.isEmpty())
@@ -201,14 +271,28 @@ bool TrackListModel::setData(const QModelIndex &index, const QVariant &value, in
     }
     if ( role != Qt::CheckStateRole )
         return false;
-    if (!value.canConvert<bool>())
+    if (!m_player || !value.canConvert<bool>())
         return false;
     bool select = value.toBool();
     vlc_player_locker lock{ m_player };
 
     Data &track = m_data[row];
-    const bool audio = vlc_es_id_GetCat(track.m_id.get()) == AUDIO_ES;
-    if (m_multiSelect && audio && track.m_selected)
+    const auto *live = track.m_id ? vlc_player_GetTrack(m_player, track.m_id.get()) : nullptr;
+    if (!live)
+        return false;
+    const auto category = vlc_es_id_GetCat(track.m_id.get());
+    const bool audio = category == AUDIO_ES;
+    if (audio)
+    {
+        m_applied = true;
+        m_rememberTimer.stop();
+    }
+    else if (category == SPU_ES)
+    {
+        m_autoDone = true;
+        m_subtitleDefaultTimer.stop();
+    }
+    if (m_multiSelect && audio && live->selected)
     {
         /* Several at once: an audio track keeps playing, only its volume
          * goes to zero and back */
@@ -240,17 +324,24 @@ void TrackListModel::updateTracks(vlc_player_list_action action, const vlc_playe
     switch (action) {
     case VLC_PLAYER_LIST_ADDED:
     {
+        if (m_player && !m_data.isEmpty())
+        {
+            vlc_player_locker lock{m_player};
+            // A new input can add tracks before the view observes every
+            // removal from the old one. Keep per-input manual choices only
+            // if at least one of the existing ES objects is still current.
+            if (vlc_player_GetTrack(m_player, track_info->es_id)
+                && std::none_of(m_data.cbegin(), m_data.cend(), [this](const Data &track) {
+                    return track.m_id && vlc_player_GetTrack(m_player, track.m_id.get());
+                }))
+                resetTrackDefaults();
+        }
         beginInsertRows({}, m_data.size(), m_data.size());
         m_data.append(Data{ track_info });
         endInsertRows();
         emit countChanged();
         emit selectionChanged();
-        if (vlc_es_id_GetCat(track_info->es_id) == SPU_ES && !m_autoDone)
-            /* once the player has picked its own (or none) */
-            QTimer::singleShot(300, this, &TrackListModel::showByDefault);
-        if (m_multiSelect)
-            /* Once the player has picked the track it plays */
-            QTimer::singleShot(500, this, &TrackListModel::addSilentTracks);
+        scheduleTrackDefaults();
         break;
     }
     case VLC_PLAYER_LIST_REMOVED:
@@ -265,13 +356,10 @@ void TrackListModel::updateTracks(vlc_player_list_action action, const vlc_playe
         beginRemoveRows({}, pos, pos);
         m_data.erase(it);
         endRemoveRows();
-        /* All gone: the next media gets the remembered tracks again */
         if (m_data.isEmpty())
-        {
-            m_applied = false;
-            m_autoDone = false;
-            m_lastShown = 0;
-        }
+            resetTrackDefaults();
+        else
+            scheduleTrackDefaults();
         emit countChanged();
         emit selectionChanged();
         break;
@@ -338,38 +426,63 @@ bool TrackListModel::anySelected() const
 
 void TrackListModel::showByDefault()
 {
-    if (m_autoDone || m_data.isEmpty())
+    if (m_autoDone || m_data.isEmpty() || !m_player)
         return;
+    const bool show = subtitleSettings().value(QStringLiteral("Subtitles/shown"), false).toBool();
+    vlc_player_locker lock{m_player};
+    if (!tracksAreCurrentLocked())
+        return;
+
     m_autoDone = true;
-    if (anySelected() || !subtitleSettings().value(QStringLiteral("Subtitles/shown"), false).toBool())
+    if (show && std::none_of(m_data.cbegin(), m_data.cend(), [this](const Data &track) {
+            return vlc_player_GetTrack(m_player, track.m_id.get())->selected;
+        }))
+        vlc_player_SelectEsId(m_player, m_data.constFirst().m_id.get(), VLC_PLAYER_SELECT_EXCLUSIVE);
+}
+
+void TrackListModel::setSubtitlesShown(bool show, bool persist)
+{
+    if (m_data.isEmpty() || !m_player)
         return;
-    vlc_player_locker lock{ m_player };
-    vlc_player_SelectEsId(m_player, m_data[0].m_id.get(), VLC_PLAYER_SELECT_EXCLUSIVE);
+    {
+        vlc_player_locker lock{m_player};
+        if (!tracksAreCurrentLocked() || vlc_es_id_GetCat(m_data.constFirst().m_id.get()) != SPU_ES)
+            return;
+
+        m_autoDone = true;
+        m_subtitleDefaultTimer.stop();
+        if (show)
+        {
+            const int row = (m_lastShown >= 0 && m_lastShown < m_data.size()) ? m_lastShown : 0;
+            vlc_player_SelectEsId(m_player, m_data[row].m_id.get(), VLC_PLAYER_SELECT_EXCLUSIVE);
+        }
+        else
+            vlc_player_UnselectTrackCategory(m_player, SPU_ES);
+    }
+    if (persist)
+        subtitleSettings().setValue(QStringLiteral("Subtitles/shown"), show);
 }
 
 void TrackListModel::toggleShown()
 {
-    if (m_data.isEmpty())
-        return;
-    const bool show = !anySelected();
-    subtitleSettings().setValue(QStringLiteral("Subtitles/shown"), show);
-    vlc_player_locker lock{ m_player };
-    if (!show)
-    {
-        vlc_player_UnselectTrackCategory(m_player, vlc_es_id_GetCat(m_data[0].m_id.get()));
-        return;
-    }
-    const int row = (m_lastShown >= 0 && m_lastShown < m_data.size()) ? m_lastShown : 0;
-    vlc_player_SelectEsId(m_player, m_data[row].m_id.get(), VLC_PLAYER_SELECT_EXCLUSIVE);
+    setSubtitlesShown(!anySelected(), true);
+}
+
+void TrackListModel::turnOff()
+{
+    setSubtitlesShown(false, false);
 }
 
 void TrackListModel::clear()
 {
-    m_applied = false;
+    resetTrackDefaults();
+    if (m_data.isEmpty())
+        return;
     beginRemoveRows({}, 0, m_data.size() - 1);
     m_data.clear();
     endRemoveRows();
     emit countChanged();
+    emit selectionChanged();
 }
 
 QHash<int, QByteArray> TrackListModel::roleNames() const
@@ -386,6 +499,10 @@ void TrackListModel::setMultiSelect(bool multiSelect)
         return;
 
     m_multiSelect = multiSelect;
+    if (!m_data.isEmpty())
+        m_applied = true;
+    m_silentTracksTimer.stop();
+    m_rememberTimer.stop();
     if ( m_multiSelect )
     {
         /* Every audio track plays from now on, the ones not wanted

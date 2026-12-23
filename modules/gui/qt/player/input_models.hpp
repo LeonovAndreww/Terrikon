@@ -30,6 +30,7 @@
 #include <vlc_cxx_helpers.hpp>
 #include <QAbstractListModel>
 #include <QList>
+#include <QTimer>
 #include <QQmlEngine>
 
 /**
@@ -95,6 +96,7 @@ public:
      * button of video sites; the choice holds for the next media too:
      * subtitles come on by themselves while it is "on" */
     Q_INVOKABLE void toggleShown();
+    Q_INVOKABLE void turnOff();
 
     /* Terrikon, audio: keeps the "several tracks" mode and the names of
      * the tracks switched on in "settings" under "key", and switches the
@@ -135,6 +137,13 @@ private:
 
     void saveEnabled() const;
     void applyRemembered();
+    void scheduleTrackDefaults();
+    void resetTrackDefaults();
+    bool tracksAreCurrentLocked() const;
+    void setSubtitlesShown(bool show, bool persist);
+    QTimer m_subtitleDefaultTimer;
+    QTimer m_silentTracksTimer;
+    QTimer m_rememberTimer;
     QSettings *m_settings = nullptr;
     QString m_settingsKey;
     /* The remembered tracks are applied once per media, not over the

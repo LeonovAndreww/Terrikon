@@ -91,12 +91,6 @@ T.Popup {
         return on.length === 0 ? qsTr("Off") : on.map(t => t.title).join(", ")
     }
 
-    function _switchOff(model) {
-        for (const t of model.trackStates())
-            if (t.enabled)
-                model.setData(model.index(t.row, 0), false, Qt.CheckStateRole)
-    }
-
     property int _revision: 0
     Connections { target: Player.subtitleTracks; function onDataChanged() { root._revision++ } }
     Connections { target: Player.audioTracks; function onDataChanged() { root._revision++ } }
@@ -314,7 +308,7 @@ T.Popup {
             Row {
                 text: qsTr("Off")
                 checkMark: root._selected(Player.subtitleTracks, root._revision) === qsTr("Off")
-                onClicked: root._switchOff(Player.subtitleTracks)
+                onClicked: Player.subtitleTracks.turnOff()
             }
 
             Repeater {
