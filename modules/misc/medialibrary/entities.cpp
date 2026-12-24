@@ -312,7 +312,8 @@ bool Convert( const medialibrary::IFile* input, vlc_ml_file_t& output )
         if( !strdup_helper( input->mrl(), output.psz_mrl ) )
             return false;
     }
-    catch ( const medialibrary::fs::errors::DeviceRemoved& )
+    /* Absent, or on a share while network discovery is off */
+    catch ( const medialibrary::fs::errors::Exception& )
     {
         output.psz_mrl = nullptr;
         output.b_present = false;
@@ -524,7 +525,7 @@ bool Convert( const medialibrary::IFolder* input, vlc_ml_folder_t& output )
 
         output.b_present = true;
     }
-    catch ( const medialibrary::fs::errors::DeviceRemoved& )
+    catch ( const medialibrary::fs::errors::Exception& )
     {
         output.psz_mrl = nullptr;
 
@@ -559,7 +560,7 @@ input_item_t* MediaToInputItem( const medialibrary::IMedia* media )
     {
         mrl = (*it)->mrl();
     }
-    catch ( const medialibrary::fs::errors::DeviceRemoved& ex )
+    catch ( const medialibrary::fs::errors::Exception& ex )
     {
         return nullptr;
     }
