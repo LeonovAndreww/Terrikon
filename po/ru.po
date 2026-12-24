@@ -45394,3 +45394,184 @@ msgstr "Не удалось сбросить кеш созданных мини�
 
 msgid "Could not create a temporary folder for the clip."
 msgstr "Не удалось создать временную папку для клипа."
+
+#: modules/gui/qt/player/qml/ClipPanel.qml
+msgid "The crop preview needs desktop composition. You can still adjust the exported crop here."
+msgstr "Для предпросмотра кадрирования нужна композиция рабочего стола. Кадр клипа можно настроить и здесь."
+
+#: modules/gui/qt/qt.cpp
+msgid "Use blurred artwork behind player popovers and effects on the music page. Turn this off to use solid player menus instead."
+msgstr "Показывать размытую обложку под всплывающими меню плеера и эффектами на странице музыки. Если выключить, меню плеера станут сплошными."
+
+#: modules/gui/qt/qt.cpp
+msgid "Use software interface rendering on Windows 7 without desktop composition"
+msgstr "Рисовать интерфейс программно в Windows 7 без композиции рабочего стола"
+
+#: modules/gui/qt/qt.cpp
+msgid "Do not write automatic hang dumps under Wine"
+msgstr "Не создавать дампы зависаний автоматически в Wine"
+
+#: modules/gui/qt/qt.cpp
+msgid "Avoid the Qt regular-expression JIT thread shutdown crash"
+msgstr "Предотвращать сбой JIT регулярных выражений Qt при завершении потока"
+
+#: modules/gui/qt/qt.cpp
+msgid "Use EGL to avoid opaque video overlays on X11"
+msgstr "Использовать EGL, чтобы интерфейс не закрывал видео в X11"
+
+#: modules/gui/qt/qt.cpp
+msgid "Player transparency"
+msgstr "Прозрачность плеера"
+
+#: modules/gui/qt/qt.cpp
+msgid "Amount of the preset's transparency to use (0: opaque)."
+msgstr "Какую долю прозрачности выбранного стиля применять, в процентах (0 — непрозрачно)."
+
+#: modules/gui/qt/qt.cpp
+msgid "Keep player panels and overlays opaque without changing the selected preset."
+msgstr "Делать панели и сообщения плеера непрозрачными, не меняя выбранный стиль."
+
+#: modules/gui/qt/qt.cpp
+msgid "Embed video without desktop composition"
+msgstr "Встраивать видео без композиции рабочего стола"
+
+#: modules/gui/qt/qt.cpp
+msgid "Use a native child window for video in the Win7 compositor when desktop composition is off."
+msgstr "В Windows 7 с отключённой композицией рабочего стола выводить видео в дочернее окно Windows."
+
+#: modules/gui/qt/terrikon/components.cpp
+msgid "Automatic component downloads and updates require Windows 10 or later. Put a compatible copy in the Terrikon tools folder or on PATH."
+msgstr "Автоматически скачивать и обновлять компоненты можно только в Windows 10 и новее. Положите подходящую версию в папку инструментов Terrikon или в папку из переменной PATH."
+
+#: modules/gui/qt/terrikon/components.cpp
+msgid "Automatic download requires the Windows system tool %1. Install a compatible copy of %2 in the Terrikon tools folder or on PATH."
+msgstr "Для автоматического скачивания нужна системная программа Windows %1. Положите подходящую версию %2 в папку инструментов Terrikon или в папку из переменной PATH."
+
+#: modules/gui/qt/terrikon/components.cpp
+msgid "Install this component using your distribution's package manager."
+msgstr "Установите этот компонент через менеджер пакетов вашего дистрибутива."
+
+#: modules/gui/qt/terrikon/components.cpp
+msgid "This component is being changed by another Terrikon instance."
+msgstr "Этот компонент сейчас изменяет другая копия Terrikon."
+
+#: modules/gui/qt/terrikon/components.cpp
+msgid "The downloaded component did not match its SHA-256 checksum."
+msgstr "Контрольная сумма SHA-256 скачанного компонента не совпала."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "Some styled subtitles could not be read and were left out."
+msgstr "Не удалось прочитать некоторые субтитры с оформлением, они не включены в клип."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "MP4 does not keep ASS subtitle styling. Use MKV to keep it."
+msgstr "MP4 не сохраняет оформление субтитров ASS. Чтобы сохранить его, выберите MKV."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "Subtitle animations that began before the cut may restart in the clip."
+msgstr "Анимация субтитров, начавшаяся раньше клипа, может запуститься в нём заново."
+
+#: modules/gui/qt/terrikon/moment_marks.cpp
+msgid "The bookmarks could not be saved. No changes were made."
+msgstr "Не удалось сохранить закладки. Ничего не изменено."
+
+#: modules/gui/qt/util/model_recovery_agent.hpp
+msgid "The play queue could not be restored. The saved copy was kept."
+msgstr "Не удалось восстановить очередь воспроизведения. Сохранённая копия осталась на месте."
+
+#: modules/misc/medialibrary/medialibrary.cpp
+msgid "Forget the history of deleted files"
+msgstr "Забывать историю удалённых файлов"
+
+#: modules/misc/medialibrary/medialibrary.cpp
+msgid "When the library is updated, remove files that were opened directly and have been deleted since from the history. Files on other drives than that of the system or the home folder are kept, as such a drive may only be away."
+msgstr "При обновлении медиатеки убирать из истории файлы, которые были открыты напрямую и с тех пор удалены. Файлы на других дисках, кроме системного и диска с домашней папкой, остаются: такой диск может быть просто отключён."
+
+#: src/libvlc-module.c
+msgid "Pause while a slow source catches up"
+msgstr "Ставить на паузу, если источник не успевает"
+
+#: src/libvlc-module.c
+msgid "When reading falls behind and the caching reserve runs out, pause the sound and the picture until enough data is read, instead of dropping what comes late."
+msgstr "Если данные поступают слишком медленно и запас в буфере закончился, приостанавливать звук и изображение, пока не прочитается достаточно данных, а не пропускать опоздавшее."
+
+#: src/libvlc-module.c
+msgid "Bring the running player to the front"
+msgstr "Показывать уже запущенный плеер"
+
+#: src/libvlc-module.c
+msgid "Starting the player without a file shows the one already running instead of opening a second one."
+msgstr "При запуске без файла показывать уже открытый плеер, а не открывать второй."
+
+#: src/libvlc-module.c
+msgid "Avoid the VirtualBox OpenGL driver on Windows 7"
+msgstr "Не использовать драйвер OpenGL VirtualBox в Windows 7"
+
+#: src/libvlc-module.c
+msgid "Automatically use Windows GDI when VBoxGL is registered for the video window. Disabling this may crash the player."
+msgstr "Автоматически выводить видео через Windows GDI, если для окна видео назначен драйвер VBoxGL. Если отключить, плеер может аварийно завершиться."
+
+#: modules/gui/qt/maininterface/qml/SideNavigationPane.qml
+msgid "Update found!"
+msgstr "Есть обновление"
+
+#: modules/gui/qt/maininterface/qml/SideNavigationPane.qml
+msgid "Update error!"
+msgstr "Ошибка обновления"
+
+#: modules/gui/qt/maininterface/qml/SideNavigationPane.qml
+msgid "Dismiss the update button"
+msgstr "Скрыть кнопку обновления"
+
+#: modules/gui/qt/qt.cpp
+msgid "Define the colors of the legacy volume slider"
+msgstr "Цвета старого регулятора громкости"
+
+#: modules/misc/medialibrary/medialibrary.cpp
+msgid "Discover network shares"
+msgstr "Искать сетевые папки"
+
+#: src/libvlc-module.c
+msgid "Fade-in duration (ms)"
+msgstr "Длительность появления (мс)"
+
+#: src/libvlc-module.c
+msgid "Fade-out duration (ms)"
+msgstr "Длительность затухания (мс)"
+
+#: src/libvlc-module.c
+msgid "Sub-pictures display area"
+msgstr "Область вывода субтитров и наложений"
+
+#: src/libvlc-module.c
+msgid "Area to use to position and scale sub-pictures."
+msgstr "Область, относительно которой располагаются и масштабируются субтитры и наложения."
+
+#: src/libvlc-module.c
+msgid "Inside Video"
+msgstr "Внутри видео"
+
+#: src/libvlc-module.c
+msgid "In Full Window"
+msgstr "Во всём окне"
+
+#: src/libvlc-module.c
+msgid "Inside Cropped Video"
+msgstr "Внутри обрезанного видео"
+
+#: src/player/player.c
+#, c-format
+msgid "Chapter %zu"
+msgstr "Глава %zu"
+
+#: modules/gui/qt/qt.cpp
+msgid "Define the colors of the legacy volume slider\nBy specifying the 12 numbers separated by a ';'\nDefault is '255;255;255;20;226;20;255;176;15;235;30;20'\nAn alternative can be '30;30;50;40;40;100;50;50;160;150;150;255'"
+msgstr "Цвета старого регулятора громкости.\nУкажите 12 чисел через «;».\nПо умолчанию: '255;255;255;20;226;20;255;176;15;235;30;20'\nДругой вариант: '30;30;50;40;40;100;50;50;160;150;150;255'"
+
+#: src/libvlc-module.c
+msgid "Fade the video in from black over 0 to 10000 ms. The default of 0 ms disables fade-in."
+msgstr "Плавно проявлять видео из чёрного за 0–10000 мс. 0 мс (по умолчанию) отключает появление."
+
+#: src/libvlc-module.c
+msgid "Fade the last picture out to black over 0 to 10000 ms. The default of 0 ms disables fade-out."
+msgstr "Плавно гасить последний кадр до чёрного за 0–10000 мс. 0 мс (по умолчанию) отключает затухание."
