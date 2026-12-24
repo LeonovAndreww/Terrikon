@@ -29,7 +29,7 @@ export LD_LIBRARY_PATH="$player${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export VLC_PLUGIN_PATH="$player/plugins"
 cd "$MEDIA"
 failed=0
-for name in video.mp4 video.mkv sound.mp4 sound.mkv; do
+for name in video.mp4 video.mkv sound.mp4 sound.mkv "video.mkv start-time"; do
     echo "$name: $(${RUNNER:-} "$player/frame_back.exe" ${name%% *} 6000 ${name#"${name%% *}"} \
         2>"$scratch/errors" || :)" >"$scratch/result"
     cat "$scratch/result"
