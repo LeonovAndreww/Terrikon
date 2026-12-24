@@ -17,13 +17,14 @@ namespace terrikon
 {
 
 // The caller holds the playlist/player lock.
-inline void applyAutoplayPolicy(vlc_playlist_t *playlist, bool enabled, bool requestedPause)
+inline void applyAutoplayPolicy(vlc_playlist_t *playlist, bool enabled, bool requestedPause,
+                                bool policyEnabled = true)
 {
     const bool repeatCurrent = vlc_playlist_GetPlaybackRepeat(playlist) == VLC_PLAYLIST_PLAYBACK_REPEAT_CURRENT
                             && vlc_playlist_GetCurrentIndex(playlist) != -1;
     const bool goOn = enabled && (repeatCurrent || vlc_playlist_HasNext(playlist));
     const bool allowHold = vlc_playlist_GetMediaStoppedAction(playlist) == VLC_PLAYLIST_MEDIA_STOPPED_CONTINUE;
-    vlc_player_SetPlayAndPause(vlc_playlist_GetPlayer(playlist), allowHold && (requestedPause || !goOn));
+    vlc_player_SetPlayAndPause(vlc_playlist_GetPlayer(playlist), allowHold && (requestedPause || (policyEnabled && !goOn)));
 }
 
 }
