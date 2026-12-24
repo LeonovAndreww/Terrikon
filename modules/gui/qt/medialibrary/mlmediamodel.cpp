@@ -151,6 +151,8 @@ void MLMediaModel::moveFileToTrash(MLItemId id, QString mrl, QString name)
             }
         },
         [](quint64, Ctx &ctx) {
+            if (ctx.result == terrikon::MediaTrashResult::Cancelled)
+                return;
             auto *errors = DialogErrorModel::getInstance();
             if (!errors)
                 return;
@@ -160,6 +162,9 @@ void MLMediaModel::moveFileToTrash(MLItemId id, QString mrl, QString name)
             else if (ctx.result == terrikon::MediaTrashResult::Failed)
                 errors->pushError(qtr("Move File to Trash"),
                                   qtr("Could not confirm that the selected file was moved to the trash."));
+            else if (ctx.result == terrikon::MediaTrashResult::NotMoved)
+                errors->pushError(qtr("Move File to Trash"),
+                                  qtr("The file is still at its original location. The move to the trash was not confirmed."));
             else if (ctx.result == terrikon::MediaTrashResult::GoneUnconfirmed)
                 errors->pushError(qtr("Move File to Trash"),
                                   qtr("The file is no longer at its original location, but Windows did not confirm that it was moved to the trash."));

@@ -12,11 +12,17 @@ start = source.index("enum class MediaTrashResult")
 end = source.rindex("\n}\n")
 body = source[start:end]
 new = "class RecycleSink" in body
+distinct_outcomes = "Cancelled, NotMoved" in body
+model = (root / "modules/gui/qt/medialibrary/mlmediamodel.cpp").read_text()
+begin = model.index("        [](quint64, Ctx &ctx) {", model.index("void MLMediaModel::moveFileToTrash"))
+end = model.index("\n        });", begin)
+deliver = model[begin:end] + "\n        }"
 # The original QFile route is mocked too; no actual file is touched.
 body = body.replace("QFile file(path)", "FakeFile file(path)").replace(
     "!QFileInfo(path).isFile()", "!true")
 program = r'''
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 #include <QDir>
 #include <QDebug>
@@ -33,7 +39,11 @@ using HWND=void*;
 using LPCWSTR=const wchar_t*;
 using REFIID=int;
 using BOOL=int;
-constexpr int S_OK=0,E_ABORT=-1,E_POINTER=-2,E_NOINTERFACE=-3;
+constexpr int S_OK=0,E_ABORT=-1,E_POINTER=-2,E_NOINTERFACE=-3,E_FAIL=-4;
+constexpr HRESULT COPYENGINE_E_USER_CANCELLED=static_cast<HRESULT>(0x80270000u);
+constexpr HRESULT COPYENGINE_S_USER_IGNORED=0x00270005;
+constexpr DWORD ERROR_CANCELLED=1223;
+constexpr HRESULT HRESULT_FROM_WIN32(DWORD code){return static_cast<HRESULT>(0x80070000u|code);}
 constexpr bool SUCCEEDED(HRESULT x){return x>=0;}
 constexpr bool FAILED(HRESULT x){return x<0;}
 constexpr int IID_IUnknown=1,IID_IFileOperationProgressSink=2,IID_IShellItem=3,
@@ -47,7 +57,8 @@ constexpr DWORD TSF_DELETE_RECYCLE_IF_POSSIBLE=0x80, SFGAO_FILESYSTEM=0x40000000
 static struct Scenario {
     bool win8=true, flagsOk=true, ownerOk=true, preRecycle=true, newItem=true,
         gone=true, aborted=false, operationOk=true, postOk=true, directory=false;
-    bool performed=false, refusedPre=false, legacy=false;
+    bool performed=false, refusedPre=false, legacy=false, postCalled=true, blockAsCancel=false;
+    HRESULT performCode=S_OK, postCode=S_OK, finishCode=S_OK, abortQuery=S_OK;
     DWORD flags=0;
     HWND owner=nullptr;
     DWORD attributeError=ERROR_FILE_NOT_FOUND;
@@ -103,14 +114,16 @@ struct IFileOperation {
             scenario.refusedPre=true;
             scenario.gone=false;
             scenario.aborted=true;
-            return E_ABORT;
+            return scenario.blockAsCancel?COPYENGINE_E_USER_CANCELLED:E_ABORT;
         }
         IShellItem recycled;
-        sink->PostDeleteItem(flags,item,scenario.postOk?S_OK:E_ABORT,
-                             scenario.newItem?&recycled:nullptr);
-        return scenario.operationOk?S_OK:E_ABORT;
+        if (scenario.postCalled)
+            sink->PostDeleteItem(flags,item,scenario.postOk?scenario.postCode:E_ABORT,
+                                 scenario.newItem?&recycled:nullptr);
+        sink->FinishOperations(scenario.finishCode);
+        return scenario.operationOk?scenario.performCode:E_ABORT;
     }
-    HRESULT GetAnyOperationsAborted(BOOL *out){*out=scenario.aborted;return S_OK;}
+    HRESULT GetAnyOperationsAborted(BOOL *out){*out=scenario.aborted;return scenario.abortQuery;}
 };
 HRESULT SHCreateItemFromParsingName(LPCWSTR,void*,REFIID,void **out){
     *out=new IShellItem;return S_OK;
@@ -134,6 +147,22 @@ void require(bool value,const char *message){
     if(!value){qCritical("%s",message);std::exit(1);}
 }
 using terrikon::MediaTrashResult;
+struct Ctx { MediaTrashResult result; bool reloadFailed=false; };
+#define qtr QStringLiteral
+struct DialogErrorModel {
+    QStringList messages;
+    static DialogErrorModel *getInstance(){static DialogErrorModel model;return &model;}
+    void pushError(const QString&,const QString &text){messages.append(text);}
+};
+const auto deliver = @DELIVER@;
+QStringList delivered(MediaTrashResult result, bool reloadFailed=false)
+{
+    auto &messages=DialogErrorModel::getInstance()->messages;
+    messages.clear();
+    Ctx ctx{result,reloadFailed};
+    deliver(0,ctx);
+    return messages;
+}
 MediaTrashResult run(quintptr owner=123){
     // Direct mock source path, never present on an actual filesystem.
     return @CALL@;
@@ -157,10 +186,32 @@ int main(){
     require(run(0)==MediaTrashResult::Failed&&!scenario.performed,"missing owner ran operation");
     scenario={};
     require(run(124)==MediaTrashResult::Failed&&!scenario.performed,"different owner ran operation");
+    // User cancelled the native warning; PerformOperations can still return success.
+    scenario={};scenario.gone=false;scenario.aborted=true;scenario.postCalled=false;
+    require(run()==@CANCELLED@,"clean aborted operation reported as failure");
+    require(delivered(@CANCELLED@).isEmpty(),"cancel displayed a failure dialog");
+    scenario={};scenario.gone=false;scenario.newItem=false;scenario.postCode=COPYENGINE_S_USER_IGNORED;
+    require(run()==@CANCELLED@,"explicit No reported as failure");
+    scenario={};scenario.gone=false;scenario.newItem=false;scenario.performCode=COPYENGINE_E_USER_CANCELLED;
+    require(run()==@CANCELLED@,"explicit perform cancellation reported as failure");
+    scenario={};scenario.gone=false;scenario.newItem=false;scenario.postCode=HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    require(run()==@CANCELLED@,"explicit item cancellation reported as failure");
+    scenario={};scenario.gone=false;scenario.newItem=false;scenario.finishCode=COPYENGINE_E_USER_CANCELLED;
+    require(run()==@CANCELLED@,"explicit finish cancellation reported as failure");
+    // A failure cannot be hidden by a generic aborted flag.
+    scenario={};scenario.gone=false;scenario.newItem=false;scenario.aborted=true;scenario.performCode=E_FAIL;
+    require(run()==@NOTMOVED@,"real failure treated as cancellation");
+    scenario={};scenario.gone=false;scenario.newItem=false;scenario.postCode=COPYENGINE_E_USER_CANCELLED;scenario.finishCode=E_FAIL;
+    require(run()==@NOTMOVED@,"non-cancellation finish error hidden");
+    scenario={};scenario.gone=false;scenario.newItem=false;scenario.aborted=true;scenario.abortQuery=E_FAIL;
+    require(run()==@NOTMOVED@,"failed aborted query treated as cancellation");
+    scenario={};scenario.preRecycle=false;scenario.blockAsCancel=true;
+    require(run()==@NOTMOVED@&&scenario.refusedPre,"safety block treated as cancellation");
+    require(delivered(@NOTMOVED@).join(" ").contains("still at its original location"),"known source message missing");
     scenario={};scenario.preRecycle=false;
-    require(run()==MediaTrashResult::Failed&&scenario.refusedPre,"allowed non-recycle delete");
+    require(run()==@NOTMOVED@&&scenario.refusedPre,"allowed non-recycle delete");
     scenario={};scenario.directory=true;
-    require(run()==MediaTrashResult::Failed&&scenario.refusedPre,"allowed folder delete");
+    require(run()==@NOTMOVED@&&scenario.refusedPre,"allowed folder delete");
     scenario={};scenario.newItem=false;
     require(run()==@UNCONFIRMED@,"no new item was described as recycled");
     scenario={};scenario.aborted=true;
@@ -168,13 +219,20 @@ int main(){
     scenario={};scenario.postOk=false;
     require(run()==@UNCONFIRMED@,"failed post callback described as recycled");
     scenario={};scenario.gone=false;
-    require(run()==MediaTrashResult::Failed,"source still present described as recycled");
+    require(run()==@NOTMOVED@,"source still present described as recycled");
     scenario={};scenario.attributeError=5;
     require(run()==MediaTrashResult::Failed,"access denied described as absent");
+    scenario={};scenario.attributeError=5;scenario.performCode=COPYENGINE_E_USER_CANCELLED;
+    require(run()==MediaTrashResult::Failed,"unknown source state treated as cancellation");
+    scenario={};scenario.newItem=false;scenario.performCode=COPYENGINE_E_USER_CANCELLED;
+    require(run()==@UNCONFIRMED@,"cancellation hid unconfirmed disappearance");
+    require(delivered(@UNCONFIRMED@).join(" ").contains("no longer at its original location"),"unconfirmed disappearance message missing");
     qInfo("Mock Shell recycle contract passed; no real file operations");
 }
 '''
-program = program.replace("@BODY@", body)
+program = program.replace("@BODY@", body).replace("@DELIVER@", deliver)
+program = program.replace("@CANCELLED@", "MediaTrashResult::Cancelled" if distinct_outcomes else "static_cast<MediaTrashResult>(4)")
+program = program.replace("@NOTMOVED@", "MediaTrashResult::NotMoved" if distinct_outcomes else "static_cast<MediaTrashResult>(5)")
 program = program.replace("@CALL@", 'terrikon::moveToWindowsTrash(QStringLiteral("C:/fixture.mkv"), owner)' if new else 'terrikon::moveConfirmedMediaToTrash(QStringLiteral("file:///fixture.mkv"), QStringLiteral("file:///fixture.mkv"))')
 program = program.replace("@UNCONFIRMED@", "MediaTrashResult::GoneUnconfirmed" if new else "MediaTrashResult::Failed")
 def flags(name, kind):

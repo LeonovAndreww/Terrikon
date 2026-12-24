@@ -22,12 +22,13 @@
 # include <shlobj.h>
 # include <shobjidl.h>
 # include <shellapi.h>
+# include <sherrors.h>
 # include <atomic>
 #endif
 
 namespace terrikon {
 
-enum class MediaTrashResult { Changed, Failed, Moved, GoneUnconfirmed };
+enum class MediaTrashResult { Changed, Failed, Moved, GoneUnconfirmed, Cancelled, NotMoved };
 
 inline QString trashableMediaPath(const QString &mrl)
 {
@@ -78,15 +79,15 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE StartOperations() override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE FinishOperations(HRESULT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE FinishOperations(HRESULT result) override { finishResult = result; return S_OK; }
     // Only the single requested file should be operated on.
-    HRESULT STDMETHODCALLTYPE PreRenameItem(DWORD, IShellItem *, LPCWSTR) override { return E_ABORT; }
+    HRESULT STDMETHODCALLTYPE PreRenameItem(DWORD, IShellItem *, LPCWSTR) override { return reject(); }
     HRESULT STDMETHODCALLTYPE PostRenameItem(DWORD, IShellItem *, LPCWSTR, HRESULT, IShellItem *) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE PreMoveItem(DWORD, IShellItem *, IShellItem *, LPCWSTR) override { return E_ABORT; }
+    HRESULT STDMETHODCALLTYPE PreMoveItem(DWORD, IShellItem *, IShellItem *, LPCWSTR) override { return reject(); }
     HRESULT STDMETHODCALLTYPE PostMoveItem(DWORD, IShellItem *, IShellItem *, LPCWSTR, HRESULT, IShellItem *) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE PreCopyItem(DWORD, IShellItem *, IShellItem *, LPCWSTR) override { return E_ABORT; }
+    HRESULT STDMETHODCALLTYPE PreCopyItem(DWORD, IShellItem *, IShellItem *, LPCWSTR) override { return reject(); }
     HRESULT STDMETHODCALLTYPE PostCopyItem(DWORD, IShellItem *, IShellItem *, LPCWSTR, HRESULT, IShellItem *) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE PreNewItem(DWORD, IShellItem *, LPCWSTR) override { return E_ABORT; }
+    HRESULT STDMETHODCALLTYPE PreNewItem(DWORD, IShellItem *, LPCWSTR) override { return reject(); }
     HRESULT STDMETHODCALLTYPE PostNewItem(DWORD, IShellItem *, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem *) override { return S_OK; }
 
     HRESULT STDMETHODCALLTYPE PreDeleteItem(DWORD flags, IShellItem *item) override
@@ -95,13 +96,14 @@ public:
         if (!(flags & TSF_DELETE_RECYCLE_IF_POSSIBLE) || !item
             || FAILED(item->GetAttributes(SFGAO_FILESYSTEM | SFGAO_FOLDER, &attributes))
             || !(attributes & SFGAO_FILESYSTEM) || (attributes & SFGAO_FOLDER))
-            return E_ABORT;
+            return reject();
         return S_OK;
     }
 
     HRESULT STDMETHODCALLTYPE PostDeleteItem(DWORD, IShellItem *, HRESULT result, IShellItem *recycled) override
     {
         // The documented new item is null for a permanent deletion.
+        postResult = result;
         confirmed = SUCCEEDED(result) && recycled != nullptr;
         return S_OK;
     }
@@ -111,8 +113,16 @@ public:
     HRESULT STDMETHODCALLTYPE ResumeTimer() override { return S_OK; }
 
     bool confirmed = false;
+    bool blocked = false;
+    HRESULT postResult = S_OK;
+    HRESULT finishResult = S_OK;
 
 private:
+    HRESULT reject()
+    {
+        blocked = true;
+        return E_ABORT;
+    }
     std::atomic<ULONG> m_refs{1};
 };
 } // namespace trash_detail
@@ -165,9 +175,35 @@ inline MediaTrashResult moveToWindowsTrash(const QString &path, quintptr owner)
     const DWORD source = GetFileAttributesW(filepath);
     const DWORD error = source == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
     const bool gone = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
-    if (gone && SUCCEEDED(result) && SUCCEEDED(abortResult) && !aborted && sink->confirmed)
-        return MediaTrashResult::Moved;
-    return gone ? MediaTrashResult::GoneUnconfirmed : MediaTrashResult::Failed;
+    if (gone)
+    {
+        if (SUCCEEDED(result) && SUCCEEDED(abortResult) && !aborted && sink->confirmed && !sink->blocked)
+            return MediaTrashResult::Moved;
+        return MediaTrashResult::GoneUnconfirmed;
+    }
+    if (source == INVALID_FILE_ATTRIBUTES)
+        return MediaTrashResult::Failed; // unknown, not proof of cancellation
+
+    const auto userCancelled = [](HRESULT hr) {
+        return hr == COPYENGINE_E_USER_CANCELLED || hr == COPYENGINE_S_USER_IGNORED
+            || hr == HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    };
+    const auto compatibleWithCancel = [userCancelled](HRESULT hr) {
+        return SUCCEEDED(hr) || hr == E_ABORT || userCancelled(hr);
+    };
+    const bool explicitCancel = (userCancelled(result) || userCancelled(sink->postResult)
+                              || userCancelled(sink->finishResult))
+                             && compatibleWithCancel(result)
+                             && compatibleWithCancel(sink->postResult)
+                             && compatibleWithCancel(sink->finishResult);
+    // Shell may return S_OK on a cancelled operation. An aborted operation
+    // without an error can be stopped by the user or the system; it needs
+    // no error dialog, but must not mask our own safety rejection.
+    const bool cleanStop = SUCCEEDED(result) && SUCCEEDED(abortResult) && aborted
+                         && SUCCEEDED(sink->postResult) && SUCCEEDED(sink->finishResult);
+    if (!sink->blocked && !sink->confirmed && (explicitCancel || cleanStop))
+        return MediaTrashResult::Cancelled;
+    return MediaTrashResult::NotMoved;
 }
 #endif
 
