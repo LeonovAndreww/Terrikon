@@ -274,18 +274,16 @@ test "$status" = 0 || fail "exit code $status"
 version 8
 
 echo 'The folder of another program is refused'
-# Only the registered folder can be changed without the pages.
 other="$WINEPREFIX/drive_c/Other"
 mkdir "$other"
-other_folder()
+install_other() # as a first installation, into the folder given with /D
 {
-    run reg add 'HKLM\Software\Terrikon' /reg:64 /f /v InstallDir /d 'C:\Other'
-    run reg delete 'HKLM\Software\Terrikon' /reg:64 /f /v Version
+    run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
+    run "$scratch/normal.exe" /S '/D=C:\Other'
 }
-other_folder
 echo vlc >"$other/libvlc.dll"
 echo vlc >"$other/uninstall.exe"
-run "$scratch/normal.exe" /S
+install_other
 test "$status" = 2 || fail "exit code $status"
 test "$(cat "$other/libvlc.dll" "$other/uninstall.exe" | uniq)" = vlc || fail 'its files were replaced'
 test "$(ls "$other" | wc -l)" = 2 || fail 'files were added'
@@ -296,8 +294,7 @@ for file in terrikon.exe uninstall.log; do
     mkdir "$other"
     printf ';Terrikon setup files\r\n' >"$other/$file"
     echo old >"$other/libvlc.dll"
-    other_folder
-    run "$scratch/normal.exe" /S
+    install_other
     test "$status" = 0 || fail "exit code $status"
     grep -q '^new' "$other/libvlc.dll" || fail 'the folder was not repaired'
 done
@@ -309,10 +306,35 @@ while test -e "$other/README.txt" -o -e "$other/uninstall.exe" && test $i -lt 40
 test -e "$other/libvlc.dll" && test -e "$other/uninstall.log" || fail 'the log was not kept'
 release
 wait
-other_folder
-run "$scratch/normal.exe" /S
+install_other
 test "$status" = 0 || fail "exit code $status"
 run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
+
+echo 'The folder given with /D is used for a first installation only'
+rm -rf "$other" "$app"
+install_other
+test "$status" = 0 || fail "exit code $status"
+test -e "$other/uninstall.exe" && test ! -e "$app" || fail 'the folder was not used'
+run reg query 'HKLM\Software\Terrikon' /reg:64 /v InstallDir
+grep -q 'C:\\Other' "$scratch/run.log" || fail 'the folder was not registered'
+echo old >"$other/README.txt"
+echo old >"$other/libvlc.dll"
+hold 'C:\Other\libvlc.dll'
+install_other
+test "$status" = 2 || fail "exit code $status"
+grep -q '^old' "$other/README.txt" || fail 'files were replaced'
+release
+wait
+install_other
+for arguments in /S /update; do
+    run reg add 'HKLM\Software\Terrikon' /reg:64 /f /v Version /d 4.0.0-terrikon.7
+    run "$scratch/normal.exe" "$arguments" '/D=C:\Third'
+    test "$status" = 0 || fail "exit code $status"
+    test ! -e "$WINEPREFIX/drive_c/Third" || fail 'a second copy was installed'
+    version 8
+done
+run "$other/uninstall.exe" /S
+wineserver -w
 
 echo 'A refused update is shown, also to clients that pass /S'
 old_installation

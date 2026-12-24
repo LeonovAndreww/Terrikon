@@ -501,9 +501,12 @@ ${Endif}
     Quit
   ${EndIf}
 !endif
-ReadRegStr "$INSTDIR" HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
-StrCmp "$INSTDIR" "" 0 WinOk
-StrCpy "$INSTDIR" "${DEFAULT_FOLDER}"
+; An existing installation stays in its folder. Otherwise $INSTDIR is already
+; the folder given with /D, or the default one.
+ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
+${If} $0 != ""
+  StrCpy $INSTDIR $0
+${EndIf}
 Goto WinOk
 
 WinTooOld:

@@ -241,7 +241,11 @@ FunctionEnd
 Function CheckBeforeSetup
   StrCpy $R3 0
   Call OpenOldLog
-  IfErrors space
+  ${If} ${Errors} ; not registered, but the files may be there
+    ClearErrors
+    FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
+    IfErrors space
+  ${EndIf}
   loop:
     Call NextInstalledFile
     StrCmp $R0 "" end
