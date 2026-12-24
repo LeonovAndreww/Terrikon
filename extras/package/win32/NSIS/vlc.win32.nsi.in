@@ -155,6 +155,8 @@ RequestExecutionLevel admin
 !include helpers\install.nsh
 !include helpers\utils.nsh
 
+!system 'sh helpers/setup-files.sh NSIS/files.ini' = 0
+
 ;;;;;;;;;;;;;;;;;;;;;;
 ; Installer sections ;
 ; The CORE of the    ;
@@ -168,6 +170,9 @@ ${MementoSection} "$(Name_Section01)" SEC01
 
   DetailPrint "$(Detail_CheckProcesses)"
   Call CheckRunningProcesses
+
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\files.ini" "NSIS\files.ini"
 
   ; Remove 32 bit version first
   !ifdef VLC_64BIT_INSTALLER
@@ -191,27 +196,10 @@ ${MementoSection} "$(Name_Section01)" SEC01
 
 skip_uninstall32_cleanup:
 
-  ; Remove previous version first, if this is update
-  ${If} $ReinstallType == "1"
-    FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
-    UninstallLoop:
-      ClearErrors
-      FileRead $UninstallLog $R0
-      IfErrors UninstallEnd
-      Push $R0
-      Call TrimNewLines
-      Pop $R0
-      Delete "$INSTDIR\$R0"
-      Goto UninstallLoop
-    UninstallEnd:
-    FileClose $UninstallLog
-    Delete "$INSTDIR\uninstall.log"
-    Delete "$INSTDIR\uninstall.exe"
-    Push "\"
-    Call RemoveEmptyDirs
-  ${EndIf}
-
-  !insertmacro OpenUninstallLog
+  ; Also when components are changed or the other package variant is installed:
+  ; plugins that this package does not have must not stay.
+  Call RemoveOldFiles
+  Call RecordFiles
 
   ; VLC.exe, libvlc.dll
   !insertmacro InstallFile terrikon.exe
@@ -231,7 +219,7 @@ skip_uninstall32_cleanup:
 @BUILD_SKINS_TRUE@   !insertmacro InstallFolder skins
 @BUILD_LUA_TRUE@     !insertmacro InstallFolder lua
 
-  ; Generate the cache and add it to uninstall.log
+  ; Generate the cache
   nsExec::Exec '"$INSTDIR\vlc-cache-gen.exe" "$INSTDIR\plugins"'
   Pop $R0
   ${If} $PerformUpdate == 1
@@ -239,18 +227,10 @@ skip_uninstall32_cleanup:
     SetErrorLevel 2
     Quit
   ${EndIf}
-  FindFirst $0 $1 "$INSTDIR\plugins\*.dat"
-  FileWrite $UninstallLog "plugins\$1$\r$\n"
-  FindClose $0
-
 
   ; URLs
   WriteIniStr "$INSTDIR\${PRODUCT_GROUP} Website.url" "InternetShortcut" "URL" "${PRODUCT_WEB_SITE}"
-  FileWrite $UninstallLog "${PRODUCT_GROUP} Website.url$\r$\n"
   WriteIniStr "$INSTDIR\Documentation.url" "InternetShortcut" "URL" "${PRODUCT_WEB_SITE}#readme"
-  FileWrite $UninstallLog "Documentation.url$\r$\n"
-
-  !insertmacro CloseUninstallLog
 
   ; Add VLC to "recommended programs" for the following extensions
   WriteRegStr HKCR Applications\terrikon.exe "" ""
@@ -295,9 +275,7 @@ ${MementoSection} "$(Name_Section04)" SEC04
   SectionIn 1 3
 
   SetOutPath "$INSTDIR"
-  !insertmacro OpenUninstallLog
   !insertmacro InstallFile axvlc.dll
-  !insertmacro CloseUninstallLog
 @HAVE_WIN64_FALSE@ RegDLL "$INSTDIR\axvlc.dll"
 @HAVE_WIN64_TRUE@  ExecWait '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\axvlc.dll"'
 ${MementoSectionEnd}
@@ -813,6 +791,7 @@ Section "un.$(Name_Section91)" SEC91
   ; Start menu folder of older installers
   RMDir /r "$SMPROGRAMS\${PRODUCT_PUBLISHER}"
 
+  StrCpy $R2 0
   FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
   UninstallLoop:
     ClearErrors
@@ -821,6 +800,12 @@ Section "un.$(Name_Section91)" SEC91
     Push $R0
     Call un.TrimNewLines
     Pop $R0
+    ${If} $R0 == "${LOG_BEGIN}"
+      StrCpy $R2 1
+    ${ElseIf} $R0 == "${LOG_END}"
+      StrCpy $R2 0
+    ${EndIf}
+    StrCmp $R2 1 0 UninstallLoop
     Delete "$INSTDIR\$R0"
     Goto UninstallLoop
   UninstallEnd:
