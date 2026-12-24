@@ -96,7 +96,7 @@ const std::vector<SettingInfo> &settingsTable()
     {"qt-panel-opacity", "qt-panel-opacity", P::PanelOpacity, Save,
      N_("How solid the menus of the player, the queue and the clip panel are."), nullptr, 0, "20"},
     {"qt-back-to-pip", "qt-back-to-pip", P::LeaveToPip, Save,
-     N_("The video goes on in a small view when you go back to the library. When off, it stops.")},
+     N_("The video goes on in a small view when you go back to the library. When off, it is paused.")},
     {"qt-pip-rounded", "qt-pip-rounded", P::RoundedPip, Next,
      N_("Rounds the corners of the small window that stays on top. Windows 10 always draws them square.")},
 

@@ -189,8 +189,13 @@ SettingsPreviewPanel::SettingsPreviewPanel(SettingsPageModel *model, terrikon::S
     m_layout->addLayout(words, 0);
 
     connect(m_reset, &QPushButton::clicked, this, [this] {
-        if (m_current >= 0)
-            m_model->reset(m_current);
+        if (m_current < 0)
+            return;
+        // The button is disabled now, and would pass the focus on to
+        // whatever comes after the page.
+        if (m_reset->hasFocus())
+            m_model->control(m_current)->setFocus();
+        m_model->reset(m_current);
     });
     connect(m_model, &SettingsPageModel::valueChanged, this, &SettingsPreviewPanel::refresh);
     if (m_pictures)
@@ -259,7 +264,7 @@ void SettingsPreviewPanel::refresh()
     m_text->setText(m_model->text(row));
     m_applies->setText(m_model->appliesText(row));
     QFont font = m_text->font();
-    font.setBold(m_model->info(row).applies == SettingApplies::Restart);
+    font.setBold(m_model->applies(row) == SettingApplies::Restart);
     m_applies->setFont(font);
     m_default->setText(qtr("Default: %1").arg(m_model->valueText(row, m_model->defaultValue(row))));
     m_reset->setEnabled(m_model->control(row)->isEnabled() && !m_model->isDefault(row));
