@@ -69,7 +69,30 @@ static QStringList headerOptions(const QJsonObject &headers)
     return options;
 }
 
-static ResolvedLink parse(const QByteArray &json)
+static bool sameSource(const QUrl &original, const QString &candidate)
+{
+    const QUrl resolved(candidate, QUrl::StrictMode);
+    // Compare the fully encoded request, without dropping query, fragment
+    // or normalizing path segments. Invalid URLs never count as equal.
+    return original.isValid() && !original.isEmpty() && resolved.isValid()
+        && !resolved.isEmpty() && original.toEncoded() == resolved.toEncoded();
+}
+
+static bool directGeneric(const QJsonObject &info, const QUrl &original,
+                          const QString &stream, bool separateAudio)
+{
+    if (original.isEmpty() || separateAudio)
+        return false;
+    const QString suffix = QFileInfo(original.path()).suffix().toLower();
+    const QString protocol = info.value(QStringLiteral("protocol")).toString();
+    const bool directManifest = (protocol == QLatin1String("m3u8") ||
+                                 protocol == QLatin1String("m3u8_native")) &&
+        sameSource(original, info.value(QStringLiteral("manifest_url")).toString());
+    return sameSource(original, stream) || suffix == QLatin1String("m3u") ||
+        suffix == QLatin1String("m3u8") || directManifest;
+}
+
+static ResolvedLink parse(const QByteArray &json, const QUrl &original)
 {
     ResolvedLink link;
     const QJsonObject info = QJsonDocument::fromJson(json).object();
@@ -78,14 +101,8 @@ static ResolvedLink parse(const QByteArray &json)
         link.error = QStringLiteral("yt-dlp gave nothing to play.");
         return link;
     }
-    // Generic also recognizes IPTV and direct HTTP streams. It is not a
-    // site-specific extractor; let VLC open the original item unchanged.
-    if (info.value(QStringLiteral("extractor")).toString().compare(QLatin1String("generic"), Qt::CaseInsensitive) == 0
-        || info.value(QStringLiteral("extractor_key")).toString().compare(QLatin1String("Generic"), Qt::CaseInsensitive) == 0)
-    {
-        link.passthrough = true;
-        return link;
-    }
+    const bool generic = info.value(QStringLiteral("extractor")).toString().compare(QLatin1String("generic"), Qt::CaseInsensitive) == 0
+        || info.value(QStringLiteral("extractor_key")).toString().compare(QLatin1String("Generic"), Qt::CaseInsensitive) == 0;
     link.title = info.value(QStringLiteral("title")).toString();
 
     /* A video and an audio stream to put together, or one with both */
@@ -115,6 +132,14 @@ static ResolvedLink parse(const QByteArray &json)
     {
         link.mrl = info.value(QStringLiteral("url")).toString();
         link.options = headerOptions(info.value(QStringLiteral("http_headers")).toObject());
+    }
+    // Generic is also an embedded-media extractor. Only direct input
+    // or a playlist at the original source should be kept unchanged.
+    if (generic && directGeneric(info, original, link.mrl, formats.size() >= 2))
+    {
+        link = {};
+        link.passthrough = true;
+        return link;
     }
     if (link.mrl.isEmpty())
         link.error = QStringLiteral("yt-dlp found no stream.");
@@ -147,7 +172,7 @@ void resolveLink(QObject *context, const QUrl &url,
         done(link);
     };
     QObject::connect(process, &QProcess::finished, context,
-                     [process, finish](int code, QProcess::ExitStatus status) {
+                     [process, finish, url](int code, QProcess::ExitStatus status) {
         ResolvedLink link;
         if (status != QProcess::NormalExit || code != 0)
         {
@@ -156,7 +181,7 @@ void resolveLink(QObject *context, const QUrl &url,
                 link.error = QStringLiteral("yt-dlp failed.");
         }
         else
-            link = parse(process->readAllStandardOutput());
+            link = parse(process->readAllStandardOutput(), url);
         finish(link);
     });
     QObject::connect(process, &QProcess::errorOccurred, context, [finish](QProcess::ProcessError error) {
