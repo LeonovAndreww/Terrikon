@@ -191,14 +191,30 @@ static inline bool file_error_CanRetry(file_read_error_t error, bool remote)
     {
         case EIO:
         case ENODEV:
+        case ENXIO:
 #ifdef ESTALE
         case ESTALE:
 #endif
         case ETIMEDOUT:
+        case ENOTCONN:
+        case ECONNRESET:
+        case ECONNABORTED:
+        case ENETDOWN:
+        case ENETUNREACH:
+        case EHOSTUNREACH:
+#ifdef EHOSTDOWN
+        case EHOSTDOWN:
+#endif
             return true;
         default:
             return false;
     }
+}
+
+// EIO may as well be one bad sector: the demuxer can go on with the rest.
+static inline bool file_error_IsFileLost(file_read_error_t error, bool remote)
+{
+    return error != EIO && file_error_CanRetry(error, remote);
 }
 
 #endif /* _WIN32 */
