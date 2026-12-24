@@ -1235,9 +1235,11 @@ static bool EsOutReserveIsLow(es_out_sys_t *p_sys, vlc_tick_t now)
 {
     /* When the last data was due to be read; it is played later by the
      * whole delay */
+    const vlc_tick_t delay = p_sys->i_pts_delay + p_sys->i_pts_jitter
+                           + p_sys->i_tracks_pts_delay;
+    /* The delay is an amount of data: how long it lasts depends on the rate */
     const vlc_tick_t due = input_clock_GetWakeup( p_sys->p_pgrm->p_input_clock )
-                         + p_sys->i_pts_delay + p_sys->i_pts_jitter
-                         + p_sys->i_tracks_pts_delay;
+                         + (vlc_tick_t)(delay / p_sys->rate);
     return due - now < STALL_RESERVE_MIN;
 }
 

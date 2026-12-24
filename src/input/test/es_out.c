@@ -791,6 +791,46 @@ static void test_stall(bool enabled, bool restart)
     can_pace_control = false;
 }
 
+/* The outputs are paused shortly before they run dry, at any speed */
+static void test_stall_rate(float rate)
+{
+    can_pace_control = true;
+
+    struct test_ctx ctx;
+    test_ctx_Init(&ctx, rate, VLC_TICK_FROM_SEC(1));
+    struct vlc_input_es_out *out = ctx.out;
+
+    es_out_id_t *audio_track = AddAudioTrack(out);
+    SendBlock(out, audio_track);
+
+    const vlc_tick_t last = VLC_TICK_0 + VLC_TICK_FROM_SEC(2);
+    for (vlc_tick_t pcr = VLC_TICK_0; pcr <= last; pcr += VLC_TICK_FROM_MS(100))
+        es_out_SetPCR(&out->out, pcr);
+
+    struct vlc_input_decoder_t *dec =
+        vlc_list_first_entry_or_null(&opened_decoders,
+                                     struct vlc_input_decoder_t, node);
+    assert(dec != NULL && dec->started);
+
+    vlc_clock_Lock(dec->clock);
+    const vlc_tick_t dry = vlc_clock_ConvertToSystem(dec->clock, vlc_tick_now(),
+                                                     last, rate, NULL);
+    vlc_clock_Unlock(dec->clock);
+    assert(dry > vlc_tick_now() + VLC_TICK_FROM_MS(600));
+
+    input_thread_private_t *priv = input_priv(ctx.input);
+    atomic_store(&priv->demux_start, vlc_tick_now());
+    vlc_tick_wait(dry - VLC_TICK_FROM_MS(500));
+    assert(!atomic_load(&dec->paused));
+    vlc_tick_wait(dry);
+    assert(atomic_load(&dec->paused));
+    atomic_store(&priv->demux_start, VLC_TICK_INVALID);
+
+    es_out_Del(&out->out, audio_track);
+    test_ctx_Destroy(&ctx);
+    can_pace_control = false;
+}
+
 int main(void)
 {
     test_playback();
@@ -807,5 +847,8 @@ int main(void)
     test_stall(true, false);
     test_stall(true, true);
     test_stall(false, false);
+    test_stall_rate(.5f);
+    test_stall_rate(1.f);
+    test_stall_rate(2.f);
     return 0;
 }
