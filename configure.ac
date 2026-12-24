@@ -5351,7 +5351,7 @@ AC_CONFIG_FILES([
 
 AM_COND_IF([KDE_SOLID], [
   AC_CONFIG_FILES([
-    share/org.videolan.vlc.appdata.xml.in
+    share/io.github.leonovandreww.terrikon.metainfo.xml.in
   ])
 ])
 

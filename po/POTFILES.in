@@ -1425,7 +1425,7 @@ share/lua/http/mobile.html
 share/lua/http/mobile_browse.html
 share/lua/http/mobile_equalizer.html
 share/lua/http/mobile_view.html
-share/org.videolan.vlc.appdata.xml.in.in
+share/io.github.leonovandreww.terrikon.metainfo.xml.in.in
 
 
 # qt .ui files

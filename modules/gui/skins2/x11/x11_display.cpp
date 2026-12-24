@@ -210,8 +210,8 @@ X11Display::X11Display( intf_thread_t *pIntf ): SkinObject( pIntf ),
 
         // initialize WM_CLASS
         XClassHint classhint;
-        classhint.res_name = (char*) "vlc";
-        classhint.res_class = (char*) "Vlc";
+        classhint.res_name = (char*) "terrikon";
+        classhint.res_class = (char*) "Terrikon";
         XSetClassHint( m_pDisplay, m_mainWindow, &classhint );
 
         // Receive WM_DELETE_WINDOW

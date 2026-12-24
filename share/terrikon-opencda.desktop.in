@@ -1,10 +1,9 @@
 [Desktop Entry]
 Version=1.0
-Name=VLC media player (Audio CD)
-Name[fr]=Lecteur multimédia VLC (CD Audio)
+Name=Terrikon (Audio CD)
 NoDisplay=true
 Exec=@bindir@/terrikon --started-from-file cdda://%f
-Icon=vlc
+Icon=terrikon
 Terminal=false
 Type=Application
 MimeType=x-content/audio-cdda

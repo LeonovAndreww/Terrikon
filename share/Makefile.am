@@ -55,13 +55,13 @@ LUA_MODULES_PKGDATA = \
 
 desktopdir = $(datadir)/applications
 if KDE_SOLID
-desktop_DATA = vlc.desktop vlc-openbd.desktop vlc-opendvd.desktop vlc-openvcd.desktop vlc-opencda.desktop
+desktop_DATA = terrikon.desktop terrikon-openbd.desktop terrikon-opendvd.desktop terrikon-openvcd.desktop terrikon-opencda.desktop
 appdatadir = $(datarootdir)/metainfo
-appdata_DATA = org.videolan.vlc.appdata.xml
+appdata_DATA = io.github.leonovandreww.terrikon.metainfo.xml
 endif
 
-EXTRA_DIST += vlc.desktop.in vlc.desktop.mimetypes
-EXTRA_DIST += vlc-openbd.desktop.in vlc-opendvd.desktop.in vlc-openvcd.desktop.in vlc-opencda.desktop.in
+EXTRA_DIST += terrikon.desktop.in vlc.desktop.mimetypes
+EXTRA_DIST += terrikon-openbd.desktop.in terrikon-opendvd.desktop.in terrikon-openvcd.desktop.in terrikon-opencda.desktop.in
 CLEANFILES += $(desktop_DATA) $(appdata_DATA)
 
 %.desktop: %.desktop.in $(top_builddir)/config.status
@@ -72,7 +72,7 @@ CLEANFILES += $(desktop_DATA) $(appdata_DATA)
 	$(AM_V_at)$(DESKTOP_FILE_VALIDATE) tmp-$@
 	$(AM_V_at)mv -f tmp-$@ $@
 
-org.videolan.vlc.appdata.xml: org.videolan.vlc.appdata.xml.in
+io.github.leonovandreww.terrikon.metainfo.xml: io.github.leonovandreww.terrikon.metainfo.xml.in
 	$(AM_V_GEN)$(MSGFMT) --xml --template "$<" -d "$(top_srcdir)/po" \
 			-o "$@.tmp" || \
 		cp $< $@.tmp
@@ -84,24 +84,28 @@ icons32dir = $(iconsdatadir)/32x32/apps
 icons48dir = $(iconsdatadir)/48x48/apps
 icons128dir = $(iconsdatadir)/128x128/apps
 icons256dir = $(iconsdatadir)/256x256/apps
+iconsscalabledir = $(iconsdatadir)/scalable/apps
 
 if !HAVE_WIN32
 dist_pkgdata_DATA = icons/vlc.ico
-dist_icons16_DATA = icons/16x16/vlc.png icons/16x16/vlc.xpm
-dist_icons32_DATA = icons/32x32/vlc.png icons/32x32/vlc.xpm \
-			icons/32x32/vlc-xmas.xpm \
-			icons/32x32/vlc-aprilfools.xpm
-dist_icons48_DATA = icons/48x48/vlc.png icons/48x48/vlc-xmas.png \
-			icons/48x48/vlc-aprilfools.png
-dist_icons128_DATA = icons/128x128/vlc.png icons/128x128/vlc-xmas.png \
-                     icons/128x128/vlc-kb.png \
-                     icons/128x128/vlc-aprilfools.png
-dist_icons256_DATA = icons/256x256/vlc.png
+# The sources keep their inherited names: the interfaces embed them
+icons16_DATA = icons/16x16/terrikon.png
+icons32_DATA = icons/32x32/terrikon.png
+icons48_DATA = icons/48x48/terrikon.png
+icons128_DATA = icons/128x128/terrikon.png
+icons256_DATA = icons/256x256/terrikon.png
+dist_iconsscalable_DATA = icons/terrikon.svg
+CLEANFILES += $(icons16_DATA) $(icons32_DATA) $(icons48_DATA) \
+	$(icons128_DATA) $(icons256_DATA)
 
-nobase_dist_pkgdata_SCRIPTS = \
-	utils/audio-vlc-default.sh \
-	utils/video-vlc-default.sh \
-	$(NULL)
+icons/16x16/terrikon.png: icons/16x16/vlc.png
+icons/32x32/terrikon.png: icons/32x32/vlc.png
+icons/48x48/terrikon.png: icons/48x48/vlc.png
+icons/128x128/terrikon.png: icons/128x128/vlc.png
+icons/256x256/terrikon.png: icons/256x256/vlc.png
+$(icons16_DATA) $(icons32_DATA) $(icons48_DATA) $(icons128_DATA) $(icons256_DATA):
+	$(AM_V_at)$(MKDIR_P) "$(@D)"
+	$(AM_V_GEN)cp -f "$<" "$@"
 endif
 
 EXTRA_DIST += \
@@ -122,7 +126,16 @@ soliddata_DATA = $(DIST_solid)
 endif
 
 DIST_icons = \
-	vlc512x512.png
+	vlc512x512.png \
+	icons/16x16/vlc.png icons/16x16/vlc.xpm \
+	icons/32x32/vlc.png icons/32x32/vlc.xpm \
+	icons/32x32/vlc-xmas.xpm icons/32x32/vlc-aprilfools.xpm \
+	icons/48x48/vlc.png icons/48x48/vlc-xmas.png \
+	icons/48x48/vlc-aprilfools.png \
+	icons/128x128/vlc.png icons/128x128/vlc-xmas.png \
+	icons/128x128/vlc-kb.png icons/128x128/vlc-aprilfools.png \
+	icons/256x256/vlc.png \
+	utils/audio-vlc-default.sh utils/video-vlc-default.sh
 
 DIST_skins2 = \
 	skins2/fonts/FreeSans.ttf \
@@ -277,10 +290,10 @@ EXTRA_DIST += \
 	$(NULL)
 
 DIST_solid = \
-	solid/vlc-openbd.desktop \
-	solid/vlc-opencda.desktop \
-	solid/vlc-opendvd.desktop \
-	solid/vlc-openvcd.desktop
+	solid/terrikon-openbd.desktop \
+	solid/terrikon-opencda.desktop \
+	solid/terrikon-opendvd.desktop \
+	solid/terrikon-openvcd.desktop
 
 EXTRA_DIST += \
         hrtfs/dodeca_and_7channel_3DSL_HRTF.sofa
