@@ -144,40 +144,69 @@ def library_test(source):
     #include <QStringList>
     #include <QVariant>
     #include <algorithm>
+    #include <cassert>
     #include <memory>
     #include <vector>
 
     struct Id { int id; bool isValid() const { return id != 0; } };
     Q_DECLARE_METATYPE(Id)
+    using MLItemId = Id;
 
     namespace fixture {
     struct QModelIndex {
         const void *sourceModel;
-        int row() const { return 0; }
+        int position = 0;
+        int row() const { return position; }
         bool isValid() const { return sourceModel != nullptr; }
         const void *model() const { return sourceModel; }
     };
     using QModelIndexList = QList<QModelIndex>;
     struct MLItem { int id; Id getId() const { return {id}; } };
     struct MediaLib : public QObject {
-        int selected = 0;
-        int beginPlaybackSelection() { return 1; }
-        void playbackSelectionUnavailable(int) { selected = -1; }
-        void addAndPlay(const QVariantList &ids, const QStringList &, int)
-        { selected = ids.first().value<Id>().id; }
+        int selected = 0, generation = 0;
+        QVariantList played;
+        int beginPlaybackSelection() { return ++generation; }
+        bool acceptsPlaybackSelection(int token) const { return token == generation; }
+        void playbackSelectionUnavailable(int token) { if (acceptsPlaybackSelection(token)) selected = -1; }
+        void addAndPlay(const QVariantList &ids, const QStringList &, int token)
+        {
+            if (!acceptsPlaybackSelection(token)) return;
+            selected = ids.first().value<Id>().id;
+            played = ids;
+        }
     };
     class MLBaseModel {
     public:
         MediaLib *m_mediaLib;
         MLItem displayed{1};
-        const MLItem *itemCache(int row) const { return row == 0 ? &displayed : nullptr; }
-        void addAndPlay(const QModelIndexList &list, const QStringList &options);
-        using ItemCallback = std::function<void(quint64, std::vector<std::unique_ptr<MLItem>> &)>;
-        void loadItems(const QVector<int> &, ItemCallback callback)
+        bool hideFirst = false;
+        std::vector<MLItem> cache;
+        explicit MLBaseModel(MediaLib *lib) : m_mediaLib(lib)
         {
-            // A DB update removed the first row while the view still shows it.
+            for (int i = 1; i < 100; ++i) cache.push_back({i + 1});
+        }
+        const MLItem *itemCache(int row) const
+        {
+            if (row == 0) return hideFirst ? nullptr : &displayed;
+            return row > 0 && row < 100 ? &cache[row - 1] : nullptr;
+        }
+        void addAndPlay(const QModelIndexList &list, const QStringList &options, const QVariant &selectedIdentity = {});
+        using ItemCallback = std::function<void(quint64, std::vector<std::unique_ptr<MLItem>> &)>;
+        ItemCallback pending;
+        QVector<int> pendingRows;
+        void loadItems(const QVector<int> &rows, ItemCallback callback)
+        {
+            pendingRows = rows;
+            pending = std::move(callback);
+        }
+        void complete(int missingRow = -1)
+        {
+            if (!pending) return;
             std::vector<std::unique_ptr<MLItem>> fresh;
-            fresh.push_back(std::make_unique<MLItem>(MLItem{2}));
+            for (int row : pendingRows)
+                fresh.push_back(row == missingRow ? nullptr : std::make_unique<MLItem>(MLItem{row + 1}));
+            auto callback = std::move(pending);
+            pending = {};
             callback(1, fresh);
         }
     };
@@ -189,18 +218,63 @@ def library_test(source):
     {
         QCoreApplication app(argc, argv);
         fixture::MediaLib library;
-        fixture::MLBaseModel model{&library};
+        fixture::MLBaseModel model(&library);
         model.addAndPlay({{&model}}, {});
         if (library.selected != 1)
         {
             qCritical("Selection was not the displayed ID (got %d)", library.selected);
             return 1;
         }
-        model.displayed.id = 0;
+
+        // Home New Music/Favorites "play following tracks" and Ctrl+A Enter:
+        // the model has 300 rows but the view only loaded the first chunk.
+        fixture::QModelIndexList all;
+        for (int row = 0; row < 300; ++row) all.push_back({&model, row});
+        model.addAndPlay(all, {});
+        assert(model.pendingRows.size() == 200 && model.pendingRows.front() == 100);
+        model.displayed.id = 999; // do not replace the captured selected ID
+        model.complete();
+        assert(library.selected == 1 && library.played.size() == 300);
+        for (int row = 0; row < 300; ++row)
+            assert(library.played[row].value<Id>().id == row + 1);
+
+        // A nonselected row may be gone; the selected identity still starts.
+        model.displayed.id = 1;
+        model.addAndPlay(all, {});
+        model.complete(250);
+        assert(library.selected == 1 && library.played.size() == 299);
+        assert(library.played[249].value<Id>().id == 250);
+        assert(library.played[250].value<Id>().id == 252);
+
+        // Ctrl+A can start outside the active cache window.
+        model.hideFirst = true;
+        model.addAndPlay(all, {});
+        assert(model.pendingRows.size() == 201 && model.pendingRows.front() == 0);
+        model.complete();
+        assert(library.selected == 1 && library.played.size() == 300);
+        model.addAndPlay(all, {});
+        model.complete(0);
+        assert(library.selected == -1); // never start a neighboring row
+        // Double-click's visible delegate ID wins even if row zero has shifted.
+        model.hideFirst = false;
+        model.displayed.id = 999;
+        model.addAndPlay(all, {}, QVariant::fromValue(Id{1}));
+        model.complete();
+        assert(library.selected == 1);
+        model.displayed.id = 1;
+
+        // A later explicit play selection supersedes the old async lookup.
+        model.addAndPlay(all, {});
+        model.displayed.id = 42;
         model.addAndPlay({{&model}}, {});
+        model.complete();
+        assert(library.selected == 42 && library.played.size() == 1);
+
+        model.displayed.id = 0;
+        model.addAndPlay(all, {});
         if (library.selected != -1)
             return 2;
-        qInfo("ML action uses the displayed stable ID and rejects an unavailable row");
+        qInfo("ML action loads unseen rows, retains displayed selected identity, and rejects missing selection");
     }
     ''')
 

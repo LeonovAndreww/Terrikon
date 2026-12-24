@@ -436,7 +436,7 @@ void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &opt
 
 void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &options, PlayToken selection)
 {
-    if (!acceptsPlaybackSelection(selection))
+    if (itemIdList.isEmpty() || !acceptsPlaybackSelection(selection))
         return;
     struct Context {
         QVector<vlc::playlist::Media> medias;
@@ -446,12 +446,20 @@ void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &opt
     [itemIdList, options]
     (vlc_medialibrary_t* ml, Context& ctx)
     {
-        convertQVariantListToPlaylistMedias(ml, itemIdList, options, ctx.medias);
-        if (itemIdList.size() == 1 && itemIdList.front().canConvert<MLItemId>()
-            && itemIdList.front().value<MLItemId>().type == VLC_ML_PARENT_UNKNOWN
-            && !ctx.medias.isEmpty()
+        // The first identity is the selected item. If it disappeared,
+        // do not start a later item that happens to resolve successfully.
+        const auto &selected = itemIdList.front();
+        convertQVariantListToPlaylistMedias(ml, {selected}, options, ctx.medias);
+        if (ctx.medias.isEmpty())
+            return;
+        if (selected.canConvert<MLItemId>()
+            && selected.value<MLItemId>().type == VLC_ML_PARENT_UNKNOWN
             && !selectedMediaExists(QUrl(qfu(ctx.medias.front().raw()->psz_uri))))
+        {
             ctx.medias.clear();
+            return;
+        }
+        convertQVariantListToPlaylistMedias(ml, itemIdList.mid(1), options, ctx.medias);
     },
     //UI thread
     [this, selection](quint64, Context& ctx){

@@ -95,7 +95,7 @@ MainViewLoader {
             const indexes = []
             for (let i = index; i < root.model.count; ++i)
                 indexes.push(root.model.index(i, 0))
-            root.model.addAndPlay(indexes)
+            root.model.addAndPlay(indexes, [], model.id)
         } else {
             MediaLib.addAndPlay(model.id)
         }

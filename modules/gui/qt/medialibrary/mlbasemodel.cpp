@@ -349,7 +349,8 @@ QVariant MLBaseModel::data(const QModelIndex &index, int role) const
     return {};
 }
 
-void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &options)
+void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &options,
+                             const QVariant &selectedIdentity)
 {
     if (!m_mediaLib || list.isEmpty())
         return;
@@ -357,17 +358,74 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
     const auto selection = library->beginPlaybackSelection();
     QVariantList ids;
     ids.reserve(list.size());
-    for (const auto &index : list)
+    QVector<int> uncachedRows;
+    QVector<qsizetype> uncachedPositions;
+    for (qsizetype i = 0; i < list.size(); ++i)
     {
-        const auto *item = index.isValid() && index.model() == this ? itemCache(index.row()) : nullptr;
-        if (!item || !item->getId().isValid())
+        const auto &index = list[i];
+        if (!index.isValid() || index.model() != this)
+        {
+            if (i == 0)
+            {
+                library->playbackSelectionUnavailable(selection);
+                return;
+            }
+            continue;
+        }
+        // A delegate knows its own ID even if its cache chunk was evicted.
+        // Keep it rather than reading a potentially shifted positional row.
+        if (i == 0 && selectedIdentity.isValid())
+        {
+            if (!selectedIdentity.canConvert<MLItemId>() || !selectedIdentity.value<MLItemId>().isValid())
+            {
+                library->playbackSelectionUnavailable(selection);
+                return;
+            }
+            ids.push_back(selectedIdentity);
+        }
+        else if (const auto *item = itemCache(index.row()))
+        {
+            if (item->getId().isValid())
+                ids.push_back(QVariant::fromValue(item->getId()));
+            else if (i == 0)
+            {
+                library->playbackSelectionUnavailable(selection);
+                return;
+            }
+        }
+        else
+        {
+            // Resolve unseen rows from the same loader/query on the worker.
+            // This also covers bulk selection started while scrolled down.
+            uncachedRows.push_back(index.row());
+            uncachedPositions.push_back(ids.size());
+            ids.push_back(QVariant{});
+        }
+    }
+    if (uncachedRows.isEmpty())
+    {
+        library->addAndPlay(ids, options, selection);
+        return;
+    }
+
+    loadItems(uncachedRows, [this, library, selection, options,
+                             ids = std::move(ids), uncachedPositions](quint64,
+                                std::vector<std::unique_ptr<MLItem>> &items) mutable {
+        if (!library || m_mediaLib != library || !library->acceptsPlaybackSelection(selection))
+            return;
+        for (size_t i = 0; i < items.size() && i < size_t(uncachedPositions.size()); ++i)
+            if (items[i] && items[i]->getId().isValid())
+                ids[uncachedPositions[i]] = QVariant::fromValue(items[i]->getId());
+        if (ids.isEmpty() || !ids.front().isValid())
         {
             library->playbackSelectionUnavailable(selection);
             return;
         }
-        ids.push_back(QVariant::fromValue(item->getId()));
-    }
-    library->addAndPlay(ids, options, selection);
+        ids.erase(std::remove_if(ids.begin(), ids.end(), [](const QVariant &id) {
+            return !id.isValid();
+        }), ids.end());
+        library->addAndPlay(ids, options, selection);
+    });
 }
 
 void MLBaseModel::playFrom(int row)
