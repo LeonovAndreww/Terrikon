@@ -31752,6 +31752,10 @@ msgstr "Отмечено %1"
 msgid "Mark removed"
 msgstr "Отметка удалена"
 
+#: modules/gui/qt/terrikon/terrikon_actions.cpp
+msgid "Could not change the mark."
+msgstr "Не удалось изменить отметку."
+
 
 #: modules/gui/qt/dialogs/help/help.cpp
 msgid "Could not reach GitHub."

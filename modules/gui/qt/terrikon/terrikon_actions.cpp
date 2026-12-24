@@ -410,9 +410,13 @@ void TerrikonActions::run(int action)
         {
             const int before = m_marks->count();
             const double now = nowSeconds();
-            m_marks->toggle(now);
-            emit osd(m_marks->count() > before ? qtr("Marked %1").arg(m_clip->formatTime(now))
-                                               : qtr("Mark removed"));
+            // toggle() reports whether the change was committed, not
+            // whether a mark was added or removed.
+            if (!m_marks->toggle(now))
+                emit osd(qtr("Could not change the mark."));
+            else
+                emit osd(m_marks->count() > before ? qtr("Marked %1").arg(m_clip->formatTime(now))
+                                                   : qtr("Mark removed"));
         }
         break;
     case ACTIONID_MARK_NEXT:
