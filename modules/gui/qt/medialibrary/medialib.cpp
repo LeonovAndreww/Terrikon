@@ -393,7 +393,11 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
 
 void MediaLib::playFrom(const QVariantList &itemIdList, int start, PlayToken selection)
 {
-    if (!acceptsPlaybackSelection(selection))
+    // A queue edit revokes replacement, not the explicit play itself.
+    // Keep that original click and demote it rather than issuing a new token.
+    auto appendSelection = selection;
+    appendSelection.replacesQueue = false;
+    if (!acceptsPlaybackSelection(appendSelection))
         return;
     struct Context {
         QVector<vlc::playlist::Media> medias;
@@ -411,16 +415,19 @@ void MediaLib::playFrom(const QVariantList &itemIdList, int start, PlayToken sel
             && !selectedMediaExists(QUrl(qfu(ctx.medias[*ctx.start].raw()->psz_uri))))
             ctx.start.reset();
     },
-    [this, selection](quint64, Context& ctx){
-        if (!acceptsPlaybackSelection(selection))
+    [this, selection, appendSelection](quint64, Context& ctx){
+        if (!acceptsPlaybackSelection(appendSelection))
             return;
         if (!ctx.start)
         {
-            playbackSelectionUnavailable(selection);
+            playbackSelectionUnavailable(appendSelection);
             return;
         }
         terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
-        m_playlistController->replaceAndPlay(ctx.medias, *ctx.start, selection);
+        if (acceptsPlaybackSelection(selection))
+            m_playlistController->replaceAndPlay(ctx.medias, *ctx.start, selection);
+        else
+            m_playlistController->appendForSelection({ctx.medias[*ctx.start]}, appendSelection);
     });
 }
 
