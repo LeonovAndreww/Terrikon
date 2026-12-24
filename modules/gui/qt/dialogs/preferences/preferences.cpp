@@ -39,6 +39,7 @@
 #include "maininterface/mainctx.hpp"
 #include "terrikon/settings_preview.hpp"
 
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QGroupBox>
 #include <QRadioButton>
@@ -485,6 +486,57 @@ void PrefsDialog::reset()
 
     if( ret == QMessageBox::Ok )
     {
+        // Discard the controls before resetting the configuration. Their
+        // drafts (including live slider previews) no longer apply, and
+        // Cancel must never restore the pre-reset values.
+        const int view = stack->currentIndex();
+        int category = SPrefsDefaultCat;
+        for (int i = 0; i < SPrefsMax; ++i)
+        {
+            if (simple_panels[i] && simple_panels_stack->currentWidget() == simple_panels[i])
+                category = i;
+        }
+        for (auto *&panel : simple_panels)
+        {
+            if (!panel)
+                continue;
+            panel->discardLiveEdits();
+            simple_panels_stack->removeWidget(panel);
+            delete panel;
+            panel = nullptr;
+        }
+
+        // The other views also keep drafts of config values. Recreate
+        // them lazily from the reset config instead of saving stale edits.
+        if (advanced_tree)
+        {
+            disconnect(advanced_tree, nullptr, this, nullptr);
+            delete advanced_tree;
+            advanced_tree = nullptr;
+            delete tree_filter;
+            tree_filter = nullptr;
+            delete current_filter;
+            current_filter = nullptr;
+            while (auto *panel = advanced_panels_stack->widget(0))
+            {
+                advanced_panels_stack->removeWidget(panel);
+                delete panel;
+            }
+        }
+        if (expert_table)
+        {
+            auto *model = expert_table->myModel();
+            delete expert_table;
+            expert_table = nullptr;
+            delete model;
+            delete expert_table_filter;
+            expert_table_filter = nullptr;
+            delete expert_table_filter_modified;
+            expert_table_filter_modified = nullptr;
+            expert_text->clear();
+            expert_longtext->clear();
+        }
+
         config_ResetAll();
         config_SaveConfigFile( p_intf );
         getSettings()->clear();
@@ -495,16 +547,28 @@ void PrefsDialog::reset()
             p_intf->p_mi->reloadPrefs();
             p_intf->p_mi->reloadFromSettings();
         }
-        if (simple_panels[SPrefsInterface])
-            simple_panels[SPrefsInterface]->resetAppearanceControls();
 
 #ifdef _WIN32
         if (!terrikon::saveWindowsLanguage(QStringLiteral("auto")))
             QMessageBox::warning(this, qtr("Language"), qtr("The interface language could not be saved."));
-        else if (simple_panels[SPrefsInterface])
-            simple_panels[SPrefsInterface]->resetLanguageControl();
+#else
+        // As with the normal style control, defer the style change until the
+        // dialog has finished handling the click.
+        QMetaObject::invokeMethod(qApp, [] {
+            QApplication::setStyle(qApp->property("initialStyle").toString());
+        }, Qt::QueuedConnection);
 #endif
 
+        // Recreate the same visible category from the new baseline, so
+        // subsequent edits still have ordinary Cancel semantics.
+        if (simple_tree)
+            simple_tree->switchPanel(category);
+        if (view == ADVANCED)
+            setAdvanced();
+        else if (view == EXPERT)
+            setExpert();
+        else
+            setSimple();
     }
 }
 

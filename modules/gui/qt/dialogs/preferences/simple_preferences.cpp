@@ -1681,32 +1681,11 @@ void SPrefsPanel::updatePlayerStyleControls()
     }
 }
 
-void SPrefsPanel::resetAppearanceControls()
+void SPrefsPanel::discardLiveEdits()
 {
-    for (const auto &[option, control] : m_compatibilityOptions)
-        control->setCurrentIndex(config_GetInt(option) ? 0 : 1);
-    for (const auto &[option, control] : m_aidOptions)
-        control->setChecked(config_GetInt(option) != 0);
-
-    if (number != SPrefsInterface || !p_intf->p_mi)
-        return;
-    auto &ui = m_interfaceUI;
-    {
-        const QSignalBlocker presetBlocker(ui.playerStyleList);
-        const QSignalBlocker valueBlocker(ui.playerTransparencySpin);
-        const QSignalBlocker blurBlocker(ui.playerBlurCheck);
-        const QSignalBlocker reduceBlocker(ui.playerReduceTransparencyCheck);
-        const auto *ctx = p_intf->p_mi;
-        populatePlayerStyles(ctx->playerSurfacePreset());
-        ui.playerTransparencySpin->setValue(ctx->playerTransparency());
-        ui.playerBlurCheck->setChecked(config_GetInt("qt-glass-effects"));
-        ui.playerReduceTransparencyCheck->setChecked(ctx->playerReduceTransparency());
-        ui.colorSchemeComboBox->setCurrentIndex(ctx->getColorScheme()->currentIndex());
-        setAccentControls(ctx->accentColor());
-    }
-    m_accentEdited = false;
-    m_hasAppearanceDraft = false;
-    updateAppearancePreview();
+    // A confirmed global reset replaces the old baseline. Do not write
+    // the values from before opening Preferences back during destruction.
+    m_resetters.clear();
 }
 
 SPrefsPanel::~SPrefsPanel()
@@ -1970,13 +1949,6 @@ void SPrefsPanel::configML()
 }
 
 #ifdef _WIN32
-void SPrefsPanel::resetLanguageControl()
-{
-    const QSignalBlocker block(m_interfaceUI.langCombo);
-    m_interfaceUI.langCombo->setCurrentIndex(0);
-    m_languageChanged = false;
-}
-
 void SPrefsPanel::assoDialog()
 {
     using namespace terrikon::associations;

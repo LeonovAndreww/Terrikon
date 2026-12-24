@@ -94,11 +94,8 @@ public:
     SPrefsPanel( qt_intf_t *, QWidget *, int );
     virtual ~SPrefsPanel();
     void apply();
-    void resetAppearanceControls();
+    void discardLiveEdits();
     void revealCompatibility();
-#ifdef _WIN32
-    void resetLanguageControl();
-#endif
 
 protected:
     void showEvent(QShowEvent *) override;

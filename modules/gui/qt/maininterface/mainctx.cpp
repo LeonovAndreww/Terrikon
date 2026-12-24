@@ -777,6 +777,14 @@ void MainCtx::loadPrefs(const bool callSignals)
     {
         emit waveformStyleChanged();
         emit seekThumbnailsChanged();
+        // These properties read the config directly rather than a cached
+        // member. Reset (and advanced preferences) bypass their setters.
+        emit windowTransparentUnfocusedChanged();
+        emit windowTransparencyChanged();
+        emit windowContentTransparencyChanged();
+        emit windowBlurChanged(); // includes windowBlurType
+        emit overlayOpacityChanged();
+        emit panelOpacityChanged();
     }
 
     loadFromVLCOption(m_hasToolbarMenu, "qt-menubar", &MainCtx::hasToolbarMenuChanged);
