@@ -33220,17 +33220,6 @@ msgstr "Дополнения для воспроизведения и медиа
 #~ "Включение тихого режима не будет показывать это окно, но это может "
 #~ "надоедать, когда вы выключаете VLC без открытого окна с видео."
 
-#~ msgid "One"
-#~ msgstr "Одно"
-
-#, c-format
-#~ msgid "Loop: %s"
-#~ msgstr "Зацикливание: %s"
-
-#, c-format
-#~ msgid "Random: %s"
-#~ msgstr "Случайный порядок: %s"
-
 #, c-format
 #~ msgid "Audio Device: %s"
 #~ msgstr "Аудиоустройство: %s"
@@ -45767,3 +45756,433 @@ msgstr "Выключить субтитры"
 #: modules/gui/qt/player/qml/controlbarcontrols/SubtitleButton.qml
 msgid "Turn subtitles on"
 msgstr "Включить субтитры"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
+msgid "Show a preview of each setting"
+msgstr "Показывать предпросмотр каждой настройки"
+
+#: modules/gui/qt/dialogs/preferences/settings_preview_panel.cpp
+msgid "Show preview"
+msgstr "Показать предпросмотр"
+
+#: modules/gui/qt/dialogs/preferences/settings_preview_panel.cpp
+msgid "Reset to &default"
+msgstr "Вернуть по &умолчанию"
+
+#: modules/gui/qt/dialogs/preferences/settings_preview_panel.cpp
+msgid "Changes only this setting. Nothing is stored until you save."
+msgstr "Меняет только эту настройку. До сохранения ничего не записывается."
+
+#: modules/gui/qt/dialogs/preferences/settings_preview_panel.cpp
+msgid "Default: %1"
+msgstr "По умолчанию: %1"
+
+#: modules/gui/qt/dialogs/preferences/settings_page_model.cpp
+msgid "Example: %1"
+msgstr "Пример: %1"
+
+#: modules/gui/qt/dialogs/preferences/settings_page_model.cpp
+msgid "Needs a restart of the player."
+msgstr "Нужен перезапуск плеера."
+
+#: modules/gui/qt/dialogs/preferences/settings_page_model.cpp
+msgid "No restart needed. Works from the next file you open."
+msgstr "Перезапуск не нужен. Подействует со следующего открытого файла."
+
+#: modules/gui/qt/dialogs/preferences/settings_page_model.cpp
+msgid "No restart needed. Works after you save."
+msgstr "Перезапуск не нужен. Подействует после сохранения."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Layout"
+msgstr "Вид окна"
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Days between update checks"
+msgstr "Дней между проверками обновлений"
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Shows this panel with pictures of the setting you are looking at."
+msgstr "Показывает эту панель с картинками настройки, на которую вы смотрите."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "The language of the player's menus and windows."
+msgstr "Язык меню и окон плеера."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Modern keeps the window plain. Classic adds a title bar and a menu bar, and keeps the video controls in place."
+msgstr "Современный вид оставляет окно простым. Классический добавляет заголовок и строку меню и не прячет кнопки управления видео."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Shows only the picture, without the bars and buttons around it."
+msgstr "Показывает только изображение, без панелей и кнопок вокруг."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Uses the title bar of the system instead of the buttons inside the player window."
+msgstr "Использует системный заголовок окна вместо кнопок внутри окна плеера."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Keeps a row of menus at the top of the window."
+msgstr "Показывает строку меню вверху окна."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Keeps the controls below the video instead of over the picture, so they never hide."
+msgstr "Размещает кнопки под видео, а не поверх изображения, и они не прячутся."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Plays the video inside the player window. When off, the video gets a window of its own."
+msgstr "Показывает видео внутри окна плеера. Если выключить, у видео будет отдельное окно."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Changes the size of the player window to match the video."
+msgstr "Меняет размер окна плеера под размер видео."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Adds a player icon next to the clock."
+msgstr "Добавляет значок плеера рядом с часами."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Shows a small message with the title when the next file starts."
+msgstr "Показывает небольшое сообщение с названием, когда начинается следующий файл."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Brings the player in front of other windows when playback starts."
+msgstr "Выводит плеер поверх других окон, когда начинается воспроизведение."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Changes the look of buttons and lists in windows like this one, until the player is closed."
+msgstr "Меняет вид кнопок и списков в таких окнах, как это, до закрытия плеера."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Changes the look of buttons and lists in windows like this one."
+msgstr "Меняет вид кнопок и списков в таких окнах, как это."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Only skins use this option. In this interface the controls always appear when you move the mouse."
+msgstr "Эту настройку используют только оболочки. В этом интерфейсе кнопки всегда появляются при движении мыши."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Pauses playback while the window is minimized."
+msgstr "Ставит воспроизведение на паузу, пока окно свёрнуто."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "The file that draws the player when a custom skin is used."
+msgstr "Файл оболочки, который задаёт вид плеера, если выбрана своя оболочка."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Makes the text, buttons and covers of the player larger or smaller."
+msgstr "Делает текст, кнопки и обложки плеера крупнее или мельче."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "How much of the desktop shows through the side bar."
+msgstr "Насколько рабочий стол виден сквозь боковую панель."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "How much of the desktop shows through the main area, behind the tiles and lists."
+msgstr "Насколько рабочий стол виден в основной части окна, за плитками и списками."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "How the desktop looks through the transparent parts of the window."
+msgstr "Как выглядит рабочий стол сквозь прозрачные части окна."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "How much the desktop behind the window is blurred."
+msgstr "Насколько размыт рабочий стол за окном."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "The window stays transparent while you work in another one."
+msgstr "Окно остаётся прозрачным, пока вы работаете в другом."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Light or dark colors for the player. System follows the choice made in the system."
+msgstr "Светлые или тёмные цвета плеера. «Система» повторяет выбор, сделанный в системе."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "The material and shape of the panels shown over a video."
+msgstr "Материал и форма панелей поверх видео."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "How much of the video shows through the panels over it. Styles with solid panels do not change."
+msgstr "Насколько видео видно сквозь панели. Стили со сплошными панелями не меняются."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Blurs what is behind glass panels. When off, the panels are solid, which is easier for the computer."
+msgstr "Размывает то, что находится за стеклянными панелями. Если выключить, панели станут сплошными: так компьютеру легче."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Makes the panels over a video solid, so that text on them is easier to read."
+msgstr "Делает панели поверх видео сплошными, чтобы текст на них было легче читать."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "The color of selected items, sliders and switches."
+msgstr "Цвет выбранных элементов, ползунков и переключателей."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Draws the loudness of the sound along the time line, so that quiet and loud places are easy to find."
+msgstr "Рисует громкость звука вдоль полосы перемотки, чтобы легко находить тихие и громкие места."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Shows a small picture from that moment when you point at the time line. The pictures are prepared in the background when a video from this computer is first played."
+msgstr "Показывает кадр из этого места, когда вы наводите указатель на полосу перемотки. Кадры готовятся в фоне при первом просмотре видео с этого компьютера."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "How solid the short messages over a video are."
+msgstr "Насколько непрозрачны короткие сообщения поверх видео."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "How solid the menus of the player, the queue and the clip panel are."
+msgstr "Насколько непрозрачны меню плеера, очередь и панель клипа."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "The video goes on in a small view when you go back to the library. When off, it stops."
+msgstr "Видео продолжается в мини-окне, когда вы возвращаетесь в медиатеку. Если выключить, оно остановится."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Rounds the corners of the small window that stays on top. Windows 10 always draws them square."
+msgstr "Скругляет углы мини-окна поверх остальных. В Windows 10 углы всегда прямые."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "This interface always shows the queue as a plain list, so this option changes nothing here."
+msgstr "Этот интерфейс всегда показывает очередь простым списком, поэтому здесь настройка ничего не меняет."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Starting the player again shows the window that is already open."
+msgstr "Повторный запуск плеера показывает уже открытое окно."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Files opened from a folder play in the window that is already open."
+msgstr "Файлы, открытые из папки, играют в уже открытом окне."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "A file opened while the player is running waits at the end of the queue instead of playing at once."
+msgstr "Файл, открытый при работающем плеере, встаёт в конец очереди, а не играет сразу."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "A video stops on its last frame instead of closing or going to the next one."
+msgstr "Видео останавливается на последнем кадре, а не закрывается и не переходит к следующему."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Opening one file also adds the other files of its folder to the queue."
+msgstr "Вместе с открытым файлом в очередь попадают остальные файлы из его папки."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Whether a file you did not finish starts from where you stopped."
+msgstr "Начинать ли недосмотренный файл с места, где вы остановились."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Remembers on this computer what you played and where you stopped."
+msgstr "Запоминает на этом компьютере, что вы открывали и где остановились."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Home starts with a row of videos you have not finished."
+msgstr "Главная начинается с ряда недосмотренных видео."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Looks for missing covers and track names on the internet. The names of what you play are sent to the services asked."
+msgstr "Ищет в интернете недостающие обложки и названия. Сервисам, у которых плеер спрашивает, отправляются названия того, что вы открываете."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "A link to a page with a video plays that video. The installed yt-dlp opens the page to find it."
+msgstr "Ссылка на страницу с видео открывает само видео. Его находит на странице установленный yt-dlp."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Asks GitHub for a newer version when the player starts. Nothing is installed without your answer."
+msgstr "При запуске спрашивает у GitHub, есть ли новая версия. Без вашего согласия ничего не устанавливается."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "How many days pass between two checks for a newer version."
+msgstr "Сколько дней проходит между двумя проверками новой версии."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Press and hold the mouse button on a video to play it twice as fast. Release it to go back."
+msgstr "Удерживайте кнопку мыши на видео, чтобы смотреть вдвое быстрее. Отпустите, чтобы вернуть обычную скорость."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "A double click near the left or right side of a video jumps back or forward."
+msgstr "Двойной щелчок у левого или правого края видео перематывает назад или вперёд."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Shows arrows at the sides of a video that open the previous and the next one."
+msgstr "Показывает по краям видео стрелки, которые открывают предыдущее и следующее."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Shows which video comes next shortly before the end."
+msgstr "Незадолго до конца показывает, какое видео следующее."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Shows a sign over the video when you pause, continue or change something with a key."
+msgstr "Показывает знак поверх видео, когда вы ставите паузу, продолжаете или меняете что-то клавишей."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Shows how far a jump went."
+msgstr "Показывает, на сколько вы перемотали."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Press the mouse wheel in a list and move the mouse to scroll it."
+msgstr "Нажмите колесо мыши в списке и двигайте мышь, чтобы прокручивать его."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Offers a button to skip an opening or ending that is marked in the file."
+msgstr "Предлагает кнопку, чтобы пропустить опенинг или эндинг, отмеченный в файле."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Volume keys and the mouse wheel stop at 100%. The slider still goes higher."
+msgstr "Клавиши громкости и колесо мыши останавливаются на 100%. Ползунком можно сделать громче."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "The Escape key goes from the player back to the library."
+msgstr "Клавиша Escape возвращает из плеера в медиатеку."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "After you drop a folder on the player, it asks whether to play it or add it to the library."
+msgstr "Когда вы перетащили папку в плеер, он спросит, открыть её или добавить в медиатеку."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Audio tracks chosen in one file, and their volumes, are chosen again in files with the same track names."
+msgstr "Выбранные аудиодорожки и их громкость повторяются в файлах с такими же названиями дорожек."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Shows the words of a song when a file with them is on this computer. Nothing is downloaded."
+msgstr "Показывает текст песни, если файл с ним есть на этом компьютере. Ничего не скачивается."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Marks the place on the time line where you stopped last time. Click it to go there."
+msgstr "Отмечает на полосе перемотки место, где вы остановились в прошлый раз. Щёлкните, чтобы перейти к нему."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Lets the bars of the visualizer move with the music. This needs a little processor time and does not change the sound."
+msgstr "Столбики визуализации двигаются под музыку. Немного нагружает процессор и не меняет звук."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Draws sound waves for large files on network drives too. The whole file is read for this, which can slow playback down."
+msgstr "Рисует звуковые волны и для больших файлов на сетевых дисках. Для этого читается весь файл, и воспроизведение может замедлиться."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "A video in the library plays inside its tile while the pointer is over it."
+msgstr "Видео в медиатеке играет прямо в плитке, пока на неё наведён указатель."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "When you minimize the player, the video goes on in a small window on top of the others."
+msgstr "Когда вы сворачиваете плеер, видео продолжается в мини-окне поверх остальных."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "When you minimize the player, a small window with the cover and the buttons stays on top of the others."
+msgstr "Когда вы сворачиваете плеер, поверх остальных окон остаётся мини-окно с обложкой и кнопками."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "The pointer becomes a hand over everything that can be clicked."
+msgstr "Указатель превращается в руку над всем, что можно нажать."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Writes player events to a file on this computer, to help find the cause of a problem. Nothing is sent."
+msgstr "Записывает события плеера в файл на этом компьютере, чтобы помочь найти причину неполадки. Ничего не отправляется."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Shows video in a simpler way inside VirtualBox, where the usual one can crash."
+msgstr "В VirtualBox выводит видео более простым способом: обычный может привести к сбою."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Draws the interface without the graphics card on Windows 7 when desktop composition is off."
+msgstr "В Windows 7 рисует интерфейс без видеокарты, если выключена композиция рабочего стола."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Puts the video in a plain window on Windows 7 when desktop composition is off."
+msgstr "В Windows 7 помещает видео в простое окно, если выключена композиция рабочего стола."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Avoids a fast text search method that can crash when a background task ends."
+msgstr "Не использует быстрый способ поиска в тексте, который может дать сбой, когда завершается фоновая задача."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Uses another way to reach the graphics card on X11, so that video and interface can be combined."
+msgstr "В X11 обращается к видеокарте другим способом, чтобы видео и интерфейс можно было совместить."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "Saves no memory snapshot after a hang under Wine, where saving one can crash the player."
+msgstr "Под Wine не сохраняет дамп зависания: сохранение может привести к сбою плеера."
+
+#: modules/gui/qt/medialibrary/mlmediamodel.cpp
+msgid "Could not confirm that the selected file was moved to the trash."
+msgstr "Не удалось проверить, что файл попал в корзину."
+
+#: modules/gui/qt/medialibrary/mlmediamodel.cpp
+msgid "The file is no longer at its original location, but Windows did not confirm that it was moved to the trash."
+msgstr "Файла больше нет на прежнем месте, но Windows не подтвердила, что он в корзине."
+
+#: modules/gui/qt/medialibrary/mlrecentmediamodel.cpp
+msgid "Some generated preview files are still in use or could not be verified for removal. Stop playback, close other player instances and try again."
+msgstr "Не удалось удалить часть созданных миниатюр и кадров: возможно, они ещё используются. Остановите воспроизведение, закройте другие копии плеера и повторите попытку."
+
+#: modules/gui/qt/playlist/playlist_controller.cpp
+msgid "Link resolution failed"
+msgstr "Не удалось обработать ссылку"
+
+#: modules/gui/qt/playlist/playlist_controller.cpp
+msgid "The original link was kept for VLC to open."
+msgstr "Плеер попробует открыть исходную ссылку сам."
+
+#: modules/gui/qt/terrikon/components.cpp
+msgid "Could not remove %1. Close programs using this component and try again."
+msgstr "Не удалось удалить %1. Закройте программы, которые используют этот компонент, и повторите попытку."
+
+#: modules/gui/qt/terrikon/components.cpp
+msgid "Could not restore every component file after a failed removal."
+msgstr "Компонент не удалился полностью, и часть его файлов не удалось восстановить."
+
+#: modules/gui/qt/terrikon/components.cpp
+msgid "This component is being changed. Try again when it is ready."
+msgstr "Этот компонент сейчас меняется. Повторите попытку, когда он будет готов."
+
+#: modules/gui/qt/terrikon/components.cpp
+msgid "Waiting to verify the download…"
+msgstr "Загрузка ждёт проверки…"
+
+#: modules/gui/qt/terrikon/components.cpp
+msgid "Verifying download…"
+msgstr "Проверка загрузки…"
+
+#: modules/gui/qt/terrikon/components.cpp
+msgid "Could not remove: %1"
+msgstr "Не удалось удалить: %1"
+
+#: modules/gui/qt/terrikon/link_resolver.cpp
+msgid "yt-dlp gave nothing to play."
+msgstr "yt-dlp не нашёл, что воспроизвести."
+
+#: modules/gui/qt/terrikon/link_resolver.cpp
+msgid "yt-dlp found no stream."
+msgstr "yt-dlp не нашёл поток."
+
+#: modules/gui/qt/terrikon/link_resolver.cpp
+msgid "The complete playlist could not be resolved."
+msgstr "Не удалось получить весь плейлист."
+
+#: modules/gui/qt/terrikon/link_resolver.cpp
+msgid "yt-dlp was not found."
+msgstr "yt-dlp не найден."
+
+#: modules/gui/qt/terrikon/link_resolver.cpp
+msgid "yt-dlp took too long."
+msgstr "yt-dlp не ответил вовремя."
+
+#: modules/gui/qt/terrikon/link_resolver.cpp
+msgid "yt-dlp could not resolve the link."
+msgstr "yt-dlp не смог обработать ссылку."
+
+#: modules/gui/qt/terrikon/link_resolver.cpp
+msgid "yt-dlp could not be started."
+msgstr "Не удалось запустить yt-dlp."
+
+#: src/playlist/control.c
+#, c-format
+msgid "Random: %s"
+msgstr "Случайный порядок: %s"
+
+#: src/playlist/control.c
+#, c-format
+msgid "Loop: %s"
+msgstr "Повтор: %s"
+
+#: src/playlist/control.c
+msgid "One"
+msgstr "Один"
