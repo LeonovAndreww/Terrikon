@@ -29,6 +29,7 @@ EXTRA_DIST = \
 	extras/package/linux/debian/prerm \
 	extras/package/linux/debian/rules \
 	extras/package/linux/debian/source/format \
+	test/terrikon/check_relocatable_bundle.sh \
 	test/terrikon/check_unix_install.sh
 
 dist_noinst_SCRIPTS = bootstrap
