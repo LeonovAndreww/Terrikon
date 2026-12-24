@@ -27,6 +27,7 @@ PREFIX = r"""
 #define __MAX(a, b) ((a) > (b) ? (a) : (b))
 #define ERROR_SUCCESS 0
 #define ERROR_FILE_NOT_FOUND 2
+#define ERROR_CRC 23
 #define ERROR_OPERATION_ABORTED 995
 #define FALSE 0
 #define O_RDONLY 0
@@ -55,7 +56,7 @@ typedef struct {
     const char *psz_filepath;
 } stream_t;
 
-enum scenario { RECOVER, WRONG_FILE, CANCEL, STOP, TIMEOUT };
+enum scenario { RECOVER, WRONG_FILE, CANCEL, STOP, TIMEOUT, BAD_SECTOR, UNIDENTIFIED };
 static enum scenario scenario;
 static vlc_tick_t now, last_open;
 static bool old_closed, replacement_closed, shown, released, reported;
@@ -71,6 +72,15 @@ static ssize_t ReadOnce(access_sys_t *sys, int fd, void *dst, size_t size, file_
         return 4;
     }
     assert(fd == 7 && !old_closed);
+    if (scenario == BAD_SECTOR) {
+        if (sys->read_offset < INT64_C(0x100010000)) {
+            *error = ERROR_SUCCESS;
+            return 4;
+        }
+        *error = ERROR_CRC;
+        errno = EIO;
+        return -1;
+    }
     *error = ERROR_FILE_NOT_FOUND;
     errno = EIO;
     return -1;
@@ -174,8 +184,41 @@ static void check(enum scenario test)
         assert(now == 60000 && opens == 39);
 }
 
+// The handle is still good: only this range cannot be read.
+static void check_bad_sector(void)
+{
+    scenario = BAD_SECTOR;
+    now = opens = 0;
+    old_closed = shown = reported = false;
+    access_sys_t sys = {
+        .fd = 7, .can_recover = true, .is_named_playback_file = true,
+        .read_offset = INT64_C(0x100010000), .identity.size = INT64_C(0x100020000),
+    };
+    stream_t stream = { .p_sys = &sys, .psz_filepath = "fixture" };
+    char buffer[4];
+    assert(Read(&stream, buffer, sizeof(buffer)) == 0);
+    assert(sys.fd == 7 && !old_closed && !shown && !opens && now == 0);
+    assert(!sys.terminal_read_error && !reported);
+    sys.read_offset = 0; // the demuxer seeks back
+    assert(Read(&stream, buffer, sizeof(buffer)) == 4 && sys.read_offset == 4);
+}
+
+// The drive is gone and the file cannot be opened again safely.
+static void check_unidentified(void)
+{
+    scenario = UNIDENTIFIED;
+    old_closed = reported = false;
+    access_sys_t sys = { .fd = 7, .is_named_playback_file = true };
+    stream_t stream = { .p_sys = &sys, .psz_filepath = "fixture" };
+    char buffer[4];
+    assert(Read(&stream, buffer, sizeof(buffer)) == 0);
+    assert(sys.terminal_read_error && reported && !old_closed);
+}
+
 int main(void)
 {
+    check_bad_sector();
+    check_unidentified();
     for (enum scenario s = RECOVER; s <= TIMEOUT; ++s)
         check(s);
 }

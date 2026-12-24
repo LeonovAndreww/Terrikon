@@ -569,7 +569,10 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
 #endif
         }
 #ifdef _WIN32
-        if (p_sys->is_named_playback_file && !vlc_killed())
+        /* Only when the drive is gone: a bad sector or a locked range leaves
+         * the handle valid, and the demuxer can go on with the rest. */
+        if (p_sys->is_named_playback_file && !vlc_killed() &&
+            (p_sys->fd == -1 || file_error_CanRetry(read_error, remote)))
         {
             if (!p_sys->can_recover || pos == -1)
                 msg_Warn(p_access, "File recovery unavailable: unknown file identity or position");
