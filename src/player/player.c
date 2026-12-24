@@ -1413,6 +1413,12 @@ vlc_player_Resume(vlc_player_t *player)
             return;
         input->paused_at_eof = false;
     }
+    /* The demuxer is still at the end: go on from the frame shown */
+    else if (input != NULL && input->stepped_back_from_eof)
+        vlc_player_input_SeekByTime(input, vlc_player_input_GetTime(input, false,
+                                                                    vlc_tick_now()),
+                                    VLC_PLAYER_SEEK_PRECISE,
+                                    VLC_PLAYER_WHENCE_ABSOLUTE);
     vlc_player_SetPause(player, false);
 }
 
