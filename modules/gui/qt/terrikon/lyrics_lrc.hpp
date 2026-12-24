@@ -26,7 +26,17 @@ inline QString decodeLrc(const QByteArray &bytes)
         return {};
     QStringDecoder utf8(QStringConverter::Utf8, QStringConverter::Flag::Stateless);
     QString text = utf8(bytes);
-    if (!utf8.hasError())
+    if (!utf8.hasError() || bytes.startsWith("\xef\xbb\xbf"))
+        return text;
+
+    // A BOM or an intact non-ASCII UTF-8 sequence is evidence for UTF-8.
+    // Keep those characters (and replacement characters for bad bytes)
+    // rather than turning the entire lyric into mojibake. A literal
+    // encoded replacement character is valid UTF-8 evidence too.
+    if (bytes.contains("\xef\xbf\xbd") ||
+        std::any_of(text.cbegin(), text.cend(), [](QChar c) {
+            return c.unicode() > 0x7f && c.unicode() != 0xfffd;
+        }))
         return text;
 
     // Windows-1251 is not among the built-in Qt 6 codecs.
@@ -40,10 +50,28 @@ inline QString decodeLrc(const QByteArray &bytes)
         0x00b0, 0x00b1, 0x0406, 0x0456, 0x0491, 0x00b5, 0x00b6, 0x00b7,
         0x0451, 0x2116, 0x0454, 0x00bb, 0x0458, 0x0405, 0x0455, 0x0457,
     };
+    const auto legacyCharacter = [](unsigned char c) -> QChar {
+        return QChar(c < 0x80 ? c : c < 0xc0 ? cp1251[c - 0x80] : 0x0410 + c - 0xc0);
+    };
+    // Without encoding metadata the decision can be ambiguous. Use the
+    // legacy codec only when several high bytes actually look Cyrillic,
+    // not for a lone corrupt byte in otherwise ASCII text.
+    qsizetype high = 0, cyrillic = 0;
+    for (unsigned char c : bytes)
+        if (c >= 0x80)
+        {
+            ++high;
+            const auto unicode = legacyCharacter(c).unicode();
+            if (unicode >= 0x0400 && unicode <= 0x04ff)
+                ++cyrillic;
+        }
+    if (cyrillic < 2 || cyrillic * 2 < high)
+        return text;
+
     text.clear();
     text.reserve(bytes.size());
     for (unsigned char c : bytes)
-        text.append(QChar(c < 0x80 ? c : c < 0xc0 ? cp1251[c - 0x80] : 0x0410 + c - 0xc0));
+        text.append(legacyCharacter(c));
     return text;
 }
 
