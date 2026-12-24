@@ -46,6 +46,11 @@ mkdir "$tmp/$root/portable"
 # Cache entries must describe the final package's plugins, not the build tree.
 rm -f -- "$tmp/$root/plugins/plugins.dat"
 if [ "$cache" != off ]; then
+    # A ZIP keeps local times in steps of two seconds. With one even time for
+    # all plugins, the player can tell from a single file whether extraction
+    # shifted them and the cache must be rebuilt.
+    plugin_time=$(($(date +%s) / 2 * 2))
+    find "$tmp/$root/plugins" -type f -exec touch -d "@$plugin_time" {} +
     wrapper=${VLC_EXE_WRAPPER:-wine}
     if [ "$mode" = cross ]; then
         wrapper=$(command -v "$wrapper" || :)
@@ -95,6 +100,8 @@ if [ "$cache" != off ]; then
             exit 1
         fi
         echo "The portable build will scan for plugins at startup." >&2
+    else
+        printf '%s\n' "$plugin_time" >"$tmp/$root/plugins/plugins.stamp"
     fi
 fi
 

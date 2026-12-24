@@ -33,7 +33,8 @@ if !HAVE_WIN32
 terrikon_SOURCES = vlc.c override.c
 terrikon_LDADD += $(LIBDL)
 else
-terrikon_SOURCES = winvlc.c terrikon_portable_import.c terrikon_portable_import.h
+terrikon_SOURCES = winvlc.c terrikon_portable_import.c terrikon_portable_import.h \
+	terrikon_portable_cache.h
 EXTRA_terrikon_DEPENDENCIES = vlc_win32_rc.$(OBJEXT)
 terrikon_LDFLAGS = -mwindows -Wc,-static
 terrikon_LDADD += -lole32 vlc_win32_rc.$(OBJEXT)

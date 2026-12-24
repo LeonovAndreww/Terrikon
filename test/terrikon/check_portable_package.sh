@@ -21,14 +21,17 @@ test -f plugins/access/file.dll
 test ! -e plugins/plugins.dat
 test ! -e spad-setup.exe
 printf 'fresh cache for gui/libqt_plugin.dll\n' >plugins/plugins.dat
+stat -c %Y plugins/access/file.dll plugins/gui/libqt_plugin.dll >"$CACHED_TIMES"
 WRAPPER
 chmod +x "$wrapper"
+export CACHED_TIMES="$scratch/times"
+touch -d '2026-01-02 03:04:05' "$stage/plugins/access/file.dll"
 
 for profile in normal legacy; do
     output="$scratch/Terrikon-4.0.0-terrikon.8-win64-$profile-portable.zip"
     VLC_EXE_WRAPPER="$wrapper" TERRIKON_PORTABLE_CACHE=required \
         sh "$pack" "$stage" "$output" 4.0.0-terrikon.8 cross
-    python3 - "$output" <<'PY'
+    python3 - "$output" "$CACHED_TIMES" <<'PY'
 from sys import argv
 from zipfile import ZipFile
 
@@ -42,6 +45,11 @@ with ZipFile(argv[1]) as archive:
     assert root + "spad-setup.exe" not in entries
     assert root + "NSIS/" not in entries
     assert archive.read(root + "plugins/plugins.dat") == b"fresh cache for gui/libqt_plugin.dll\n"
+    # The cache was made for one time that a ZIP can hold, and the stamp names it.
+    stamp = archive.read(root + "plugins/plugins.stamp").decode()
+    assert open(argv[2]).read() == stamp * 2 and int(stamp) % 2 == 0
+    assert archive.getinfo(root + "plugins/access/file.dll").date_time \
+        == archive.getinfo(root + "plugins/gui/libqt_plugin.dll").date_time
 PY
 done
 
@@ -62,7 +70,7 @@ from sys import argv
 from zipfile import ZipFile
 
 with ZipFile(argv[1]) as archive:
-    assert not any(n.endswith("/plugins.dat") for n in archive.namelist())
+    assert not any(n.endswith(("/plugins.dat", "/plugins.stamp")) for n in archive.namelist())
 PY
 
 test -f "$stage/spad-setup.exe" && test -f "$stage/portable/vlcrc"
