@@ -47,7 +47,7 @@ inline QString machine()
     }
 #endif
     return id.isEmpty() ? QString() : QString::fromLatin1(
-        QCryptographicHash::hash(QByteArray("Terrikon preview stage:") + id, QCryptographicHash::Sha256).toHex());
+        QCryptographicHash::hash(QByteArray("Terrikon preview stage:" + id), QCryptographicHash::Sha256).toHex());
 }
 
 inline QString boot()
