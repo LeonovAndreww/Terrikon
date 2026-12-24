@@ -406,9 +406,7 @@ void drawWindow(Scene &s, P picture, const QVariant &value, qreal scale)
             s.line({170, 152}, {240, 152}, s.soft, 3);
         }
         break;
-    default: // NoEffect
-        s.backdrop();
-        s.library(win);
+    default:
         break;
     }
 }
@@ -484,6 +482,18 @@ void drawPlayer(Scene &s, P picture, const QVariant &value, const PictureContext
             s.sign(c, 22);
             s.next(c, 10, s.ink, !i);
         }
+        break;
+    case P::EndControls:
+        s.player(full, on ? 1 : 0, on ? 0 : 2);
+        s.sign({160, 70}, 30);
+        if (on)
+        {
+            s.pause({160, 70}, 13, s.ink);
+            s.box({240, 14, 62, 30}, s.accent, 15); // the switch of the queue
+            s.box({275, 17, 24, 24}, s.ink, 12);
+        }
+        else
+            s.box({149, 59, 22, 22}, s.ink, 2);
         break;
     case P::NextCard:
         s.player(full, .96);
@@ -931,7 +941,7 @@ QImage SettingPictures::paint(SettingPicture picture, const QVariant &value, con
     {
     case P::LastFrame: case P::ContinuePlayback: case P::HoldSpeed: case P::EdgeSeek: case P::EdgeButtons:
     case P::NextCard: case P::PlaybackHints: case P::SeekHints: case P::ChapterSkip: case P::VolumeCap:
-    case P::EscapeBack: case P::Lyrics: case P::LastPosition: case P::Waveform: case P::SlowWaveforms:
+    case P::EscapeBack: case P::Lyrics: case P::EndControls: case P::LastPosition: case P::Waveform: case P::SlowWaveforms:
     case P::SeekThumbnails: case P::MessageOpacity: case P::PanelOpacity:
         drawPlayer(scene, picture, value, context);
         break;
