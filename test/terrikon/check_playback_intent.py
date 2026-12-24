@@ -256,7 +256,7 @@ def playlist_test(src):
         failed({"yt-dlp could not resolve the link.", {}, {}, {}, false, {}});
         failed = terrikon::pending.takeFirst();
         failed({"yt-dlp could not resolve the link.", {}, {}, {}, false, {}});
-        assert(errors->count == before + 1 && errors->last.contains("original link"));
+        assert(errors->count == before);
         assert(controller.queue.at(controller.queue.size() - 2).mrl() == failed1.mrl());
         assert(controller.queue.last().mrl() == failed2.mrl());
         auto *components = terrikon::Components::instance();
@@ -267,14 +267,21 @@ def playlist_test(src):
             missing({"missing tool", {}, {}, {}, false, {}, true});
         }
         QCoreApplication::processEvents();
-        assert(components->offers == priorOffers + 1);
+        assert(components->offers == priorOffers);
         controller.append({failed1}, false);
         auto missing = terrikon::pending.takeFirst();
         missing({"missing tool", {}, {}, {}, false, {}, true});
         QCoreApplication::processEvents();
-        assert(components->offers == priorOffers + 2);
-        qInfo("One component offer per user submission, retry remains available");
-        qInfo("Visible one-per-submission error, all original items retained");
+        assert(components->offers == priorOffers);
+        const Media radio("http://local.fixture/radio", "Radio", {":network-caching=500"});
+        controller.append({radio}, true);
+        missing = terrikon::pending.takeFirst();
+        missing({"missing tool", {}, {}, {}, false, {}, true});
+        QCoreApplication::processEvents();
+        assert(controller.playing == radio.mrl());
+        assert(controller.queue.last().options() == radio.options());
+        assert(components->offers == priorOffers && errors->count == before);
+        qInfo("Speculative resolver failures never open Components or report playback failure, original radio/queue preserved");
         qInfo("Playlist expansion preserves selected item identity and original options, incomplete keeps original URL");
         qInfo("Generic passthrough retains Media options; opt-out skips resolver; opt-in still resolves");
         qInfo("Later playback wins; enqueue survives; replacement consumes only selected media");
