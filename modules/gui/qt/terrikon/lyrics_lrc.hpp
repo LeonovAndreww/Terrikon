@@ -24,6 +24,13 @@ inline QString decodeLrc(const QByteArray &bytes)
 {
     if (bytes.size() > LrcInputLimit)
         return {};
+    // Honor UTF-16 BOMs both ways before the legacy UTF-8/CP1251
+    // heuristic. Otherwise the timestamp's embedded NULs prevent parsing.
+    if (bytes.startsWith("\xff\xfe") || bytes.startsWith("\xfe\xff"))
+    {
+        QStringDecoder utf16(QStringConverter::Utf16, QStringConverter::Flag::Stateless);
+        return utf16(bytes);
+    }
     QStringDecoder utf8(QStringConverter::Utf8, QStringConverter::Flag::Stateless);
     QString text = utf8(bytes);
     if (!utf8.hasError() || bytes.startsWith("\xef\xbb\xbf"))
