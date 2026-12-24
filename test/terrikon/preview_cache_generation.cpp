@@ -198,7 +198,7 @@ int main(int argc,char **argv)
     const auto identity = terrikon::preview_stage_producer::identify(helper.processId());
     assert(terrikon::preview_stage_producer::write(stage, {
         {"state", "running"}, {"pid", QString::number(helper.processId())},
-        {"birth", identity.birth + "0"}, {"machine", terrikon::preview_stage_producer::machine()},
+        {"birth", QString(identity.birth + QStringLiteral("0"))}, {"machine", terrikon::preview_stage_producer::machine()},
         {"boot", terrikon::preview_stage_producer::boot()}, {"namespace", terrikon::preview_stage_producer::pidNamespace()}
     }));
     assert(terrikon::preview_stage_producer::inactive(stage));

@@ -47,6 +47,10 @@ public:
             info.setFile(base.filePath(generation));
         }
         const QString path = info.absoluteFilePath();
+        // A reader may arrive and leave during an unlocked size scan. Its
+        // acquisition invalidates that scan before publishing its lease.
+        if (!invalidateScan(base, generation))
+            return {};
         auto lease = std::make_unique<QLockFile>(QDir(path).filePath(
             QStringLiteral("lease-%1.lock").arg(uniqueName())));
         lease->setStaleLockTime(0);
@@ -76,77 +80,108 @@ public:
         if (!prepare(root))
             return false;
         QDir base(root);
-        std::vector<Retired> retired;
         {
             QLockFile guard(base.filePath(QStringLiteral("rotation.lock")));
             guard.setStaleLockTime(0);
-            if (!guard.tryLock(100))
+            if (!guard.tryLock(100) || readCurrent(base).isEmpty())
                 return false;
-            const QString current = readCurrent(base);
-            if (current.isEmpty())
-                return false;
-            for (const QFileInfo &info : base.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
-            {
-                const QString name = info.fileName();
-                if (name.startsWith(QStringLiteral("retired-")) && validName(name.mid(8)))
-                {
-                    auto claim = claimRetired(base, name);
-                    if (claim.lock && knownRetired(info.absoluteFilePath()))
-                        retired.push_back(std::move(claim));
-                    else if (pending)
-                        *pending = true;
-                    continue;
-                }
-                if (name == current || !validName(name))
-                    continue;
-                if (isLink(info))
-                {
-                    if (pending)
-                        *pending = true;
-                    continue;
-                }
-                const QDir old(info.absoluteFilePath());
-                std::vector<std::unique_ptr<QLockFile>> leases;
-                bool busy = false;
-                for (const auto &file : old.entryInfoList({QStringLiteral("lease-*.lock")}, QDir::Files))
-                {
-                    if (isLink(file) ||
-                        !validName(file.fileName().mid(6, file.fileName().size() - 11)))
-                    {
-                        busy = true;
-                        break;
-                    }
-                    auto lease = std::make_unique<QLockFile>(file.absoluteFilePath());
-                    lease->setStaleLockTime(0);
-                    if (!lease->tryLock(0))
-                    {
-                        busy = true;
-                        break;
-                    }
-                    leases.push_back(std::move(lease));
-                }
-                // A lagging helper of an abruptly terminated instance may
-                // still hold a stage even after that instance's lease is stale.
-                if (busy || containsThumbnailStage(old) || !knownGeneration(old))
-                {
-                    if (pending)
-                        *pending = true;
-                    continue;
-                }
-                const QString trash = QStringLiteral("retired-") + uniqueName();
-                // Removing stale lease files before rename is safe: every
-                // acquisition must first read current while holding guard.
-                leases.clear();
-                auto claim = claimRetired(base, trash);
-                if (claim.lock && base.rename(name, trash))
-                    retired.push_back(std::move(claim));
-                else if (pending)
-                    *pending = true;
-            }
         }
         bool ok = true;
-        for (const auto &entry : retired)
-            ok = knownRetired(entry.path) && QDir(entry.path).removeRecursively() && ok;
+        for (const QFileInfo &info : base.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+        {
+            const QString name = info.fileName();
+            if (name.startsWith(QStringLiteral("retired-")) && validName(name.mid(8)))
+            {
+                // The per-retired claim alone is sufficient once it has
+                // left the generation namespace. Scan/delete without the
+                // profile lock.
+                auto claim = claimRetired(base, name);
+                if (!claim.lock)
+                {
+                    if (pending)
+                        *pending = true;
+                    continue;
+                }
+                if (!QFileInfo::exists(claim.path))
+                    continue;
+                if (!knownRetired(claim.path))
+                {
+                    if (pending)
+                        *pending = true;
+                    continue;
+                }
+                ok = QDir(claim.path).removeRecursively() && ok;
+                continue;
+            }
+            if (!validName(name))
+                continue;
+
+            std::unique_ptr<QLockFile> maintenance;
+            {
+                QLockFile guard(base.filePath(QStringLiteral("rotation.lock")));
+                guard.setStaleLockTime(0);
+                if (!guard.tryLock(100))
+                    return false;
+                const QString current = readCurrent(base);
+                if (current.isEmpty())
+                    return false;
+                if (name == current)
+                    continue;
+                const QFileInfo old(info.absoluteFilePath());
+                if (!old.exists())
+                    continue;
+                if (isLink(old) || !old.isDir() ||
+                    !(maintenance = claimMaintenance(base, name)) ||
+                    leases(QDir(old.absoluteFilePath())) != LeaseStatus::Idle)
+                {
+                    if (pending)
+                        *pending = true;
+                    continue;
+                }
+            }
+
+            // Rotated generations cannot acquire new readers. The external
+            // maintenance claim prevents another collector or a prune scan
+            // from moving this directory while its layout is inspected.
+            const QDir old(info.absoluteFilePath());
+            if (containsThumbnailStage(old) || !knownGeneration(old))
+            {
+                if (pending)
+                    *pending = true;
+                continue;
+            }
+            Retired retired;
+            {
+                QLockFile guard(base.filePath(QStringLiteral("rotation.lock")));
+                guard.setStaleLockTime(0);
+                if (!guard.tryLock(100))
+                    return false;
+                const QString current = readCurrent(base);
+                const QFileInfo oldInfo(old.absolutePath());
+                if (current.isEmpty())
+                    return false;
+                if (name == current || !oldInfo.isDir() || isLink(oldInfo) ||
+                    leases(old) != LeaseStatus::Idle)
+                {
+                    if (pending)
+                        *pending = true;
+                    continue;
+                }
+                // A cancelled or crashed prune may have left its ticket.
+                if (!invalidateScan(base, name))
+                    return false;
+                const QString trash = QStringLiteral("retired-") + uniqueName();
+                retired = claimRetired(base, trash);
+                if (!retired.lock || !base.rename(name, trash))
+                {
+                    if (pending)
+                        *pending = true;
+                    continue;
+                }
+            }
+            // Always revalidate the claimed tree before physical deletion.
+            ok = knownRetired(retired.path) && QDir(retired.path).removeRecursively() && ok;
+        }
         return ok;
     }
 
@@ -162,88 +197,117 @@ public:
         if (!prepare(root))
             return false;
         QDir base(root);
+        QString current, ticket;
+        std::unique_ptr<QLockFile> maintenance;
+        {
+            QLockFile guard(base.filePath(QStringLiteral("rotation.lock")));
+            guard.setStaleLockTime(0);
+            if (!guard.tryLock(100))
+                return false;
+            current = readCurrent(base);
+            if (current.isEmpty())
+                return false;
+            const QFileInfo path(base.filePath(current));
+            if (!path.isDir() || isLink(path))
+                return false;
+            maintenance = claimMaintenance(base, current);
+            if (!maintenance)
+                return true;
+            const auto status = leases(QDir(path.absoluteFilePath()));
+            if (status != LeaseStatus::Idle)
+                return status == LeaseStatus::Busy;
+            ticket = uniqueName();
+            if (!writeScanTicket(base, current, ticket))
+                return false;
+        }
+        const QDir generation(base.filePath(current));
+        struct Candidate {
+            QString path;
+            QDateTime modified;
+        };
+        QList<Candidate> candidates;
+        for (const auto &kind : {qMakePair(QStringLiteral("waveforms-v2"), waveforms),
+                                qMakePair(QStringLiteral("thumbnails-v2"), thumbnails)})
+        {
+            if (kind.second < 1)
+                continue;
+            const QString kindPath = generation.filePath(kind.first);
+            if (isLink(QFileInfo(kindPath)))
+                continue;
+            QDir directory(kindPath);
+            struct Entry {
+                QFileInfo info;
+                qint64 bytes;
+                QDateTime used;
+            };
+            QList<Entry> known;
+            qsizetype count = 0;
+            qint64 bytes = 0;
+            const bool waves = kind.first == QStringLiteral("waveforms-v2");
+            const qint64 budget = std::max<qint64>(0, waves ? waveformBytes : thumbnailBytes);
+            for (const auto &entry : directory.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+            {
+                if (isLink(entry) || !validEntry(entry.fileName()))
+                    continue;
+                ++count;
+                const QDir cache(entry.absoluteFilePath());
+                // Never count/read arbitrary targets or remove an
+                // unverified stage to satisfy the generated-data limit.
+                if (!knownEntry(cache, waves))
+                    continue;
+                const qint64 size = treeBytes(cache);
+                bytes += std::min(size, std::numeric_limits<qint64>::max() - bytes);
+                known.append({entry, size, lastUsed(cache, entry.lastModified())});
+            }
+            std::sort(known.begin(), known.end(), [](const Entry &a, const Entry &b) {
+                if (a.used != b.used)
+                    return a.used < b.used;
+                return a.info.fileName() < b.info.fileName();
+            });
+            const bool forRequest = kind.first == requestedKind;
+            const int reserve = forRequest && !directory.exists(requestedEntry) ? 1 : 0;
+            int removed = 0;
+            for (const auto &entry : known)
+            {
+                if ((count + reserve <= kind.second && bytes <= budget) || removed == 16)
+                    break;
+                if (forRequest && entry.info.fileName() == requestedEntry)
+                    continue;
+                candidates.append({entry.info.absoluteFilePath(), entry.info.lastModified()});
+                --count;
+                bytes -= entry.bytes;
+                ++removed;
+            }
+        }
         std::vector<Retired> retired;
         {
             QLockFile guard(base.filePath(QStringLiteral("rotation.lock")));
             guard.setStaleLockTime(0);
             if (!guard.tryLock(100))
                 return false;
-            const QString current = readCurrent(base);
-            if (current.isEmpty())
+            // A reader may already have released its lease. The ticket,
+            // invalidated by every acquisition, still detects that access.
+            const bool ownTicket = readScanTicket(base, current) == ticket;
+            if (!ownTicket)
+                return true;
+            if (readCurrent(base) != current)
+                return invalidateScan(base, current);
+            const auto status = leases(generation);
+            if (status != LeaseStatus::Idle)
+                return status == LeaseStatus::Busy;
+            if (!invalidateScan(base, current))
                 return false;
-            const QString path = base.filePath(current);
-            if (isLink(QFileInfo(path)))
-                return false;
-            QDir generation(path);
-            // Recover stale leases, but any live lease means skip pruning.
-            for (const auto &file : generation.entryInfoList(
-                    {QStringLiteral("lease-*.lock")}, QDir::Files))
+
+            for (const auto &candidate : candidates)
             {
-                if (isLink(file) ||
-                    !validName(file.fileName().mid(6, file.fileName().size() - 11)))
-                    return false;
-                QLockFile lease(file.absoluteFilePath());
-                lease.setStaleLockTime(0);
-                if (!lease.tryLock(0))
-                    return true;
-            }
-            for (const auto &kind : {qMakePair(QStringLiteral("waveforms-v2"), waveforms),
-                                    qMakePair(QStringLiteral("thumbnails-v2"), thumbnails)})
-            {
-                if (kind.second < 1)
+                const QFileInfo entry(candidate.path);
+                if (!entry.isDir() || isLink(entry) || entry.lastModified() != candidate.modified ||
+                    isLink(QFileInfo(entry.absolutePath())))
                     continue;
-                const QString kindPath = generation.filePath(kind.first);
-                if (isLink(QFileInfo(kindPath)))
-                    continue;
-                QDir directory(kindPath);
-                struct Entry {
-                    QFileInfo info;
-                    qint64 bytes;
-                    QDateTime used;
-                };
-                QList<Entry> known;
-                qsizetype count = 0;
-                qint64 bytes = 0;
-                const bool waves = kind.first == QStringLiteral("waveforms-v2");
-                const qint64 budget = std::max<qint64>(0, waves ? waveformBytes : thumbnailBytes);
-                for (const auto &entry : directory.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
-                {
-                    if (isLink(entry) || !validEntry(entry.fileName()))
-                        continue;
-                    ++count;
-                    const QDir cache(entry.absoluteFilePath());
-                    // Never count/read arbitrary targets or remove an
-                    // unverified stage to satisfy the generated-data limit.
-                    if (!knownEntry(cache, waves))
-                        continue;
-                    const qint64 size = treeBytes(cache);
-                    bytes += std::min(size, std::numeric_limits<qint64>::max() - bytes);
-                    known.append({entry, size, lastUsed(cache, entry.lastModified())});
-                }
-                std::sort(known.begin(), known.end(), [](const Entry &a, const Entry &b) {
-                    if (a.used != b.used)
-                        return a.used < b.used;
-                    return a.info.fileName() < b.info.fileName();
-                });
-                const bool forRequest = kind.first == requestedKind;
-                const int reserve = forRequest && !directory.exists(requestedEntry) ? 1 : 0;
-                int removed = 0;
-                for (const auto &entry : known)
-                {
-                    if ((count + reserve <= kind.second && bytes <= budget) || removed == 16)
-                        break;
-                    if (forRequest && entry.info.fileName() == requestedEntry)
-                        continue;
-                    const QString trash = QStringLiteral("retired-") + uniqueName();
-                    auto claim = claimRetired(base, trash);
-                    if (claim.lock && QDir().rename(entry.info.absoluteFilePath(), claim.path))
-                    {
-                        retired.push_back(std::move(claim));
-                        --count;
-                        bytes -= entry.bytes;
-                        ++removed;
-                    }
-                }
+                const QString trash = QStringLiteral("retired-") + uniqueName();
+                auto claim = claimRetired(base, trash);
+                if (claim.lock && QDir().rename(entry.absoluteFilePath(), claim.path))
+                    retired.push_back(std::move(claim));
             }
         }
         bool ok = true;
@@ -285,6 +349,76 @@ private:
     {
         return info.isSymLink() || info.isJunction();
     }
+    enum class LeaseStatus { Idle, Busy, Unknown };
+
+    static LeaseStatus leases(const QDir &generation)
+    {
+        for (const auto &file : generation.entryInfoList(
+                {QStringLiteral("lease-*.lock")}, QDir::AllEntries | QDir::NoDotAndDotDot |
+                                                  QDir::Hidden | QDir::System))
+        {
+            if (!file.isFile() || isLink(file) ||
+                !validName(file.fileName().mid(6, file.fileName().size() - 11)))
+                return LeaseStatus::Unknown;
+            QLockFile lease(file.absoluteFilePath());
+            lease.setStaleLockTime(0);
+            if (!lease.tryLock(0))
+                return lease.error() == QLockFile::LockFailedError
+                    ? LeaseStatus::Busy : LeaseStatus::Unknown;
+        }
+        return LeaseStatus::Idle;
+    }
+
+    static std::unique_ptr<QLockFile> claimMaintenance(const QDir &base, const QString &generation)
+    {
+        const QString path = base.filePath(QStringLiteral("maintenance-%1.lock").arg(generation));
+        if (isLink(QFileInfo(path)))
+            return {};
+        auto lock = std::make_unique<QLockFile>(path);
+        lock->setStaleLockTime(0);
+        if (!lock->tryLock(0))
+            return {};
+        return lock;
+    }
+
+    static QString scanTicketPath(const QDir &base, const QString &generation)
+    {
+        return base.filePath(QStringLiteral("maintenance-%1.ticket").arg(generation));
+    }
+
+    static QString readScanTicket(const QDir &base, const QString &generation)
+    {
+        const QString path = scanTicketPath(base, generation);
+        const QFileInfo info(path);
+        QFile file(path);
+        if (!info.isFile() || isLink(info) || !file.open(QIODevice::ReadOnly))
+            return {};
+        const QString value = QString::fromLatin1(file.read(37));
+        return file.atEnd() && validName(value) ? value : QString();
+    }
+
+    static bool invalidateScan(const QDir &base, const QString &generation)
+    {
+        const QString path = scanTicketPath(base, generation);
+        const QFileInfo info(path);
+        // Unknown objects cannot be the token of a valid maintenance
+        // scan. Preserve them; a scanner will refuse to overwrite them.
+        if (isLink(info) || !info.isFile())
+            return true;
+        return QFile::remove(path);
+    }
+
+    static bool writeScanTicket(const QDir &base, const QString &generation, const QString &ticket)
+    {
+        const QString path = scanTicketPath(base, generation);
+        const QFileInfo info(path);
+        if (isLink(info) || (info.exists() && !info.isFile()))
+            return false;
+        QSaveFile file(path);
+        const QByteArray value = ticket.toLatin1();
+        return file.open(QIODevice::WriteOnly) && file.write(value) == value.size() && file.commit();
+    }
+
     struct Retired {
         QString path;
         std::unique_ptr<QLockFile> lock;
