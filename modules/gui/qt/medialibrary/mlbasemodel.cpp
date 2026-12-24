@@ -199,6 +199,18 @@ MLBaseModel::MLBaseModel(QObject *parent)
     connect( this, &MLBaseModel::mlChanged, this, &MLBaseModel::loadingChanged );
     connect( this, &MLBaseModel::countChanged, this, &MLBaseModel::loadingChanged );
     connect( this, &MLBaseModel::favoriteOnlyChanged, this, &MLBaseModel::resetRequested );
+    // Positional queries can outlive cache reloads. A revision change makes
+    // unseen row identities untrustworthy, but already captured IDs survive.
+    const auto rowsChanged = [this] { ++m_playbackRowsRevision; };
+    connect(this, &MLBaseModel::resetRequested, this, rowsChanged);
+    connect(this, &MLBaseModel::modelAboutToBeReset, this, rowsChanged);
+    connect(this, &MLBaseModel::rowsAboutToBeInserted, this, rowsChanged);
+    connect(this, &MLBaseModel::rowsAboutToBeRemoved, this, rowsChanged);
+    connect(this, &MLBaseModel::rowsAboutToBeMoved, this, rowsChanged);
+    connect(this, &MLBaseModel::layoutAboutToBeChanged, this, rowsChanged);
+    connect(this, &MLBaseModel::offsetChanged, this, rowsChanged);
+    connect(this, &MLBaseModel::limitChanged, this, rowsChanged);
+    connect(this, &MLBaseModel::mlChanged, this, rowsChanged);
 }
 
 /* For std::unique_ptr, see Effective Modern C++, Item 22 */
@@ -224,6 +236,15 @@ quint64 MLBaseModel::loadItems(const QVector<int> &indexes, MLBaseModel::ItemCal
         m_itemLoader = createMLLoader();
 
     return m_itemLoader->loadItemsTask(d->m_offset, indexes, cb);
+}
+
+quint64 MLBaseModel::loadPlaybackItems(const QVector<int> &indexes, ItemCallback cb)
+{
+    Q_D(MLBaseModel);
+    // Use an immutable query and a task target that is independent of the
+    // view's cache loader. A refresh or page switch must not cancel a click.
+    auto loader = createMLLoader();
+    return loader->loadItemsTask(d->m_offset, indexes, std::move(cb), m_mediaLib);
 }
 
 void MLBaseModel::getData(const QModelIndexList &indexes, QJSValue callback)
@@ -412,14 +433,19 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
         return;
     }
 
-    loadItems(uncachedRows, [this, library, selection, options, strict,
+    const QPointer<MLBaseModel> model(this);
+    const auto revision = m_playbackRowsRevision;
+    loadPlaybackItems(uncachedRows, [model, revision, library, selection, options, strict,
                              ids = std::move(ids), uncachedPositions](quint64,
                                 std::vector<std::unique_ptr<MLItem>> &items) mutable {
-        if (!library || m_mediaLib != library || !library->acceptsPlaybackAppend(selection))
+        if (!library || !library->acceptsPlaybackAppend(selection))
             return;
-        for (size_t i = 0; i < items.size() && i < size_t(uncachedPositions.size()); ++i)
-            if (items[i] && items[i]->getId().isValid())
-                ids[uncachedPositions[i]] = QVariant::fromValue(items[i]->getId());
+        const bool unchanged = model && model->m_mediaLib == library
+            && model->m_playbackRowsRevision == revision;
+        if (unchanged)
+            for (size_t i = 0; i < items.size() && i < size_t(uncachedPositions.size()); ++i)
+                if (items[i] && items[i]->getId().isValid())
+                    ids[uncachedPositions[i]] = QVariant::fromValue(items[i]->getId());
         if (strict && (ids.isEmpty() || !ids.front().isValid()))
         {
             library->playbackSelectionUnavailable(selection);
@@ -431,7 +457,11 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
         if (ids.isEmpty())
             library->playbackSelectionUnavailable(selection);
         else
+        {
+            if (!unchanged)
+                library->playbackSelectionIncomplete(selection);
             library->addAndPlay(ids, options, selection, strict);
+        }
     });
 }
 
@@ -454,11 +484,19 @@ void MLBaseModel::playFrom(int row)
     QVector<int> indx(count);
     std::iota(indx.begin(), indx.end(), 0);
 
-    ItemCallback play = [this, library, selection, row, expected = selected->getId()](quint64,
+    const QPointer<MLBaseModel> model(this);
+    const auto revision = m_playbackRowsRevision;
+    ItemCallback play = [model, revision, library, selection, row, expected = selected->getId()](quint64,
                                                                  std::vector<std::unique_ptr<MLItem>> &items)
     {
-        if (!library || m_mediaLib != library)
+        if (!library)
             return;
+        if (!model || model->m_mediaLib != library || model->m_playbackRowsRevision != revision)
+        {
+            library->playbackSelectionIncomplete(selection);
+            library->playFrom({QVariant::fromValue(expected)}, 0, selection);
+            return;
+        }
 
         QVariantList ids;
         const auto start = terrikon::appendSelectedQueueIds(static_cast<int>(items.size()), row, expected, ids,
@@ -474,7 +512,7 @@ void MLBaseModel::playFrom(int row)
             library->playbackSelectionUnavailable(selection);
     };
 
-    loadItems(indx, play);
+    loadPlaybackItems(indx, play);
 }
 
 vlc_ml_sorting_criteria_t MLBaseModel::getMLSortingCriteria() const
@@ -487,6 +525,7 @@ vlc_ml_sorting_criteria_t MLBaseModel::getMLSortingCriteria() const
 
 void MLBaseModel::requestResetForAddedMedia()
 {
+    ++m_playbackRowsRevision;
     Q_D(MLBaseModel);
     // A scan sends individual additions. Don't restart the timer on each
     // one: a long scan should still show incremental progress.
@@ -663,6 +702,7 @@ MLItem *MLBaseModel::findInCache(const MLItemId& id, int *index) const
 
 void MLBaseModel::updateItemInCache(const MLItemId&)
 {
+    ++m_playbackRowsRevision;
     Q_D(MLBaseModel);
     // Imports can report a metadata update immediately after an addition.
     // The pending full reload will also pick up the updated item.
@@ -678,6 +718,7 @@ void MLBaseModel::updateItemInCache(const MLItemId&)
 
 void MLBaseModel::deleteItemInCache(const MLItemId& mlid)
 {
+    ++m_playbackRowsRevision;
     Q_D(MLBaseModel);
     if (!d->m_cache)
     {
@@ -812,14 +853,15 @@ size_t MLListCacheLoader::countAndLoadTask(size_t offset, size_t limit,
         });
 }
 
-quint64 MLListCacheLoader::loadItemsTask(size_t offset, const QVector<int> &indexes, MLBaseModel::ItemCallback cb)
+quint64 MLListCacheLoader::loadItemsTask(size_t offset, const QVector<int> &indexes, MLBaseModel::ItemCallback cb,
+                                        const QObject *taskOwner)
 {
     struct Ctx
     {
         std::vector<std::unique_ptr<MLItem>> items;
     };
 
-    return m_medialib->runOnMLThread<Ctx>(this,
+    return m_medialib->runOnMLThread<Ctx>(taskOwner ? taskOwner : this,
         //ML thread
         [offset, op = m_op, indexes](vlc_medialibrary_t* ml, Ctx& ctx)
         {

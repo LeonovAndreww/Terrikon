@@ -302,18 +302,21 @@ def playlist_test(src):
 
 def library_test(source):
     start = source.index('void MLBaseModel::addAndPlay(')
-    end = source.index('\n}', start)+2
+    end = source.index('\n}', source.index('void MLBaseModel::playFrom(', start))+2
     print(r'''
     #include <QCoreApplication>
     #include <QPointer>
+    #include <QTimer>
     #include <QStringList>
     #include <QVariant>
     #include <algorithm>
+    #include <numeric>
+    #include "terrikon/queue_selection.hpp"
     #include <cassert>
     #include <memory>
     #include <vector>
 
-    struct Id { int id; bool isValid() const { return id != 0; } };
+    struct Id { int id; bool isValid() const { return id != 0; } bool operator==(const Id &) const = default; };
     Q_DECLARE_METATYPE(Id)
     using MLItemId = Id;
 
@@ -328,13 +331,15 @@ def library_test(source):
     using QModelIndexList = QList<QModelIndex>;
     struct MLItem { int id; Id getId() const { return {id}; } };
     struct MediaLib : public QObject {
-        int selected = 0, generation = 0;
+        int selected = 0, generation = 0, incomplete = 0;
         QVariantList played, appended;
         bool strictSelection = false;
-        int beginPlaybackSelection() { return ++generation; }
+        int beginPlaybackSelection(bool = false) { return ++generation; }
         bool acceptsPlaybackSelection(int token) const { return token == generation; }
         bool acceptsPlaybackAppend(int token) const { return token != 0; }
+        void playbackSelectionIncomplete(int token) { if (acceptsPlaybackSelection(token)) ++incomplete; }
         void playbackSelectionUnavailable(int token) { if (acceptsPlaybackSelection(token)) selected = -1; }
+        void playFrom(const QVariantList &ids, int start, int token) { if (acceptsPlaybackSelection(token)) { selected=ids[start].value<Id>().id; played=ids; } }
         void addAndPlay(const QVariantList &ids, const QStringList &, int token, bool strict)
         {
             if (!acceptsPlaybackAppend(token)) return;
@@ -345,11 +350,18 @@ def library_test(source):
             played = ids;
         }
     };
-    class MLBaseModel {
+    #undef Q_D
+    #define Q_D(Type) auto *d = &privateData
+    class MLBaseModel : public QObject {
     public:
         MediaLib *m_mediaLib;
         MLItem displayed{1};
+        int rowCount() const { return 300; }
+        void playFrom(int row);
         bool hideFirst = false;
+        quint64 m_playbackRowsRevision = 0;
+        struct { QTimer m_additions; } privateData;
+        void requestResetForAddedMedia();
         std::vector<MLItem> cache;
         explicit MLBaseModel(MediaLib *lib) : m_mediaLib(lib)
         {
@@ -364,7 +376,7 @@ def library_test(source):
         using ItemCallback = std::function<void(quint64, std::vector<std::unique_ptr<MLItem>> &)>;
         ItemCallback pending;
         QVector<int> pendingRows;
-        void loadItems(const QVector<int> &rows, ItemCallback callback)
+        void loadPlaybackItems(const QVector<int> &rows, ItemCallback callback)
         {
             pendingRows = rows;
             pending = std::move(callback);
@@ -382,6 +394,8 @@ def library_test(source):
     };
     ''')
     print(source[start:end])
+    event_start = source.index("void MLBaseModel::requestResetForAddedMedia()")
+    print(source[event_start:source.index("\n}", event_start)+2])
     print(r'''
     }
     int main(int argc, char **argv)
@@ -407,6 +421,23 @@ def library_test(source):
         assert(library.selected == 1 && library.played.size() == 300);
         for (int row = 0; row < 300; ++row)
             assert(library.played[row].value<Id>().id == row + 1);
+
+        // The query changed during loading; only identities captured at
+        // the click are safe, not old positional rows from a changed list.
+        model.displayed.id = 1;
+        model.addAndPlay(all, {});
+        model.requestResetForAddedMedia();
+        assert(model.privateData.m_additions.isActive());
+        model.complete();
+        assert(library.selected == 1 && library.played.size() == 100 && library.incomplete == 1);
+
+        model.playFrom(5);
+        model.requestResetForAddedMedia();
+        model.complete();
+        assert(library.selected == 6 && library.played.size() == 1 && library.incomplete == 2);
+        model.playFrom(5);
+        model.complete();
+        assert(library.selected == 6 && library.played.size() == 300);
 
         // A nonselected row may be gone; the selected identity still starts.
         model.displayed.id = 1;

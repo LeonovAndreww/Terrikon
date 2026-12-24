@@ -235,6 +235,14 @@ void MediaLib::playbackSelectionUnavailable(PlayToken selection)
         errors->pushError(qtr("Playback failed"), qtr("The selected media is no longer available."));
 }
 
+void MediaLib::playbackSelectionIncomplete(PlayToken selection)
+{
+    if (!acceptsPlaybackSelection(selection))
+        return;
+    if (auto *errors = DialogErrorModel::getInstance())
+        errors->pushError(qtr("Selection changed"), qtr("The list changed before all selected media could be identified."));
+}
+
 void MediaLib::lookUpFolder(const QUrl &url, bool addIfMissing)
 {
     struct Context {

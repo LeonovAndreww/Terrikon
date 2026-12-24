@@ -205,6 +205,7 @@ private:
     void playFrom(const QVariantList &itemIdList, int start, PlayToken selection);
     void addAndPlay(const QVariantList &itemIdList, const QStringList &options, PlayToken selection, bool strict);
     void playbackSelectionUnavailable(PlayToken selection);
+    void playbackSelectionIncomplete(PlayToken selection);
     friend class MLBaseModel;
 
     static void onMediaLibraryEvent( void* data, const vlc_ml_event_t* event );
