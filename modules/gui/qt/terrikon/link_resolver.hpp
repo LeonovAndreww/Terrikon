@@ -47,7 +47,11 @@ struct ResolvedLink
  * the streams of a page; done() runs on context's thread, unless context
  * is gone by then. */
 void resolveLink(QObject *context, const QUrl &url,
-                 const std::function<void(const ResolvedLink &)> &done);
+                 const std::function<void(const ResolvedLink &)> &done,
+                 std::function<bool()> current = {});
+
+/* Clear the shared queue after GuiMediaProcess::shutdownAll on the GUI thread. */
+void shutdownLinkResolver();
 
 }
 

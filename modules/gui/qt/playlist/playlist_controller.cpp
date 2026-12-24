@@ -591,7 +591,7 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
             pending->ready[run] = true;
             --pending->outstanding;
             flush();
-        });
+        }, isCurrent);
     }
     flush();
 }

@@ -93,8 +93,9 @@ def playlist_test(src):
     bool isWebPage(const QUrl &url) { return url.host() == QStringLiteral("local.fixture"); }
     struct ResolvedLink { QString error, title, mrl; QStringList options; bool passthrough = false; };
     static QVector<std::function<void(const ResolvedLink &)>> pending;
-    void resolveLink(QObject *, const QUrl &, std::function<void(const ResolvedLink &)> done)
-    { pending.append(std::move(done)); }
+    static std::function<bool()> lastValidity;
+    void resolveLink(QObject *, const QUrl &, std::function<void(const ResolvedLink &)> done, std::function<bool()> current = {})
+    { lastValidity = std::move(current); pending.append(std::move(done)); }
     }
     ''')
     for name in ['append', 'appendForSelection', 'replaceAndPlay', 'submitMedia', 'pause', 'next', 'stop', 'clear']:
@@ -124,6 +125,7 @@ def playlist_test(src):
             PlaylistController p;
             p.append({Media("http://local.fixture/pending"), Media("local-tail.mp4")}, true);
             (p.*action)();
+            assert(terrikon::lastValidity && terrikon::lastValidity());
             finish();
             assert(p.playing == state && p.starts == 0 && p.queue.size() == 2);
             assert(p.queue[0].mrl() == "resolved.mp4" && p.queue[1].mrl() == "local-tail.mp4");
@@ -155,6 +157,7 @@ def playlist_test(src):
         PlaylistController cleared;
         cleared.append({Media("http://local.fixture/cleared")}, true);
         cleared.clear();
+        assert(terrikon::lastValidity && !terrikon::lastValidity());
         finish();
         assert(cleared.queue.isEmpty() && cleared.starts == 0);
 
@@ -164,6 +167,7 @@ def playlist_test(src):
         replacement.replaceAndPlay({Media("http://local.fixture/replacement")}, 0,
                                    replacement.beginPlaybackSelection(true));
         replacement.stop();
+        assert(terrikon::lastValidity && !terrikon::lastValidity());
         finish();
         assert(replacement.queue.size() == 1 && replacement.queue[0].mrl() == "original.mp4");
         assert(replacement.playing == "stopped");
