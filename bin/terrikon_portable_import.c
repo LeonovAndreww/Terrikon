@@ -368,7 +368,13 @@ unsigned terrikon_ImportPortableProfile(const wchar_t *profile,
                     if (copy_library && Import(library, profile, true))
                         result &= ~TerrikonImportLibraryPending;
                     if (result)
+                    {
                         result |= TerrikonImportFailed;
+                        /* Without a question this would fail on every start,
+                         * with no way to go on without the old files. */
+                        if (automatic)
+                            Mark(uncertain);
+                    }
                 }
                 else if (choice == TerrikonImportSkip)
                 {

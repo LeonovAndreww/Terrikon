@@ -86,7 +86,8 @@ static void test(bool has_marker, bool other_player)
             fixture(L"portable\\terrikon\\vlc-qt-interface.ini", "written after cancel");
     }
 
-    /* A busy WAL must not be copied; preserve the independently complete
+    /* A failed automatic import asks before the next attempt.
+     * A busy WAL must not be copied; preserve the independently complete
        new settings and defer empty-library initialization until restart. */
     answer = TerrikonImportConfirm;
     fixture(L"portable\\ml\\ml.db-wal", "pending transactions");
@@ -116,7 +117,7 @@ static void test(bool has_marker, bool other_player)
         check(L"portable\\terrikon\\ml\\mlstorage\\artwork\\cached.jpg", "old thumbnail");
     }
     assert(terrikon_ImportPortableProfile(profile, question, NULL) == TerrikonImportReady);
-    assert(prompts == (automatic ? 0 : 3));
+    assert(prompts == (automatic ? 1 : 3));
     check(L"portable\\vlcrc", "qt-hold-speed=0\n");
     check(L"portable\\ml\\ml.db", "old catalog");
     check(L"portable\\ml\\ml.db-wal", "pending transactions");
@@ -149,10 +150,12 @@ int main(int argc, char **argv)
            == (TerrikonImportSettingsPending | TerrikonImportFailed));
     assert(!exists(L"portable\\terrikon\\vlcrc"));
     assert(CloseHandle(busy));
+    want_config = true;
+    answer = TerrikonImportConfirm;
     assert(terrikon_ImportPortableProfile(L".\\portable\\terrikon", question, NULL)
            == TerrikonImportReady);
     check(L"portable\\terrikon\\vlcrc", "qt-hold-speed=0\n");
-    assert(prompts == 0);
+    assert(prompts == 1);
 
     assert(SetCurrentDirectoryW(L".."));
     dir(L"known-settings");
