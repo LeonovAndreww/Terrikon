@@ -24,20 +24,27 @@ fixture = r'''
 #include <QThread>
 #include <memory>
 #include <utility>
+#if __has_include("terrikon/gui_media_process.hpp")
+#include "terrikon/gui_media_process.hpp"
+using TestProcess = terrikon::GuiMediaProcess;
+using terrikon::retireGuiMediaProcess;
+#else
+using TestProcess = QProcess;
+#endif
 
 struct ClipExporter : QObject {
-    QProcess *m_meter = new QProcess(this);
+    QProcess *m_meter = new TestProcess(this);
     std::shared_ptr<QTemporaryDir> m_meterTmp = std::make_shared<QTemporaryDir>();
     unsigned m_measureRequest = 0;
     bool m_samplePlanning = true, m_measureWaiting = true;
     void stopMeasuring();
 };
 struct WaveformLoader : QObject {
-    QProcess *m_process = new QProcess(this);
+    QProcess *m_process = new TestProcess(this);
     void stop();
 };
 struct ThumbnailStrip : QObject {
-    QProcess *m_process = new QProcess(this);
+    QProcess *m_process = new TestProcess(this);
     std::shared_ptr<void> m_cacheLifetime = std::make_shared<int>(42);
     std::shared_ptr<QTemporaryDir> m_stage = std::make_shared<QTemporaryDir>();
     bool m_densePass = true;
@@ -90,6 +97,6 @@ with TemporaryDirectory() as work:
     root = Path(work)
     (root / "test.cpp").write_text(fixture)
     subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-fPIC",
-        *flags("QT_CFLAGS", "--cflags"), str(root / "test.cpp"),
+        *flags("QT_CFLAGS", "--cflags"), "-I" + str(repo / "modules/gui/qt"), str(root / "test.cpp"),
         *flags("QT_LIBS", "--libs"), "-o", str(root / "check")], check=True)
     subprocess.run([str(root / "check")], check=True)

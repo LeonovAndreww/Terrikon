@@ -192,6 +192,8 @@ static QString writeDump(const QString &base)
         FreeLibrary(dbghelp);
     if (!ok)
         QFile::remove(path);
+    else
+        journal::pruneDumps(base, false);
     return ok ? path : QString();
 }
 #endif
@@ -210,8 +212,8 @@ Diagnostics::Diagnostics(qt_intf_t *intf, QObject *parent)
         d->settings->sync();
     }
     d->enabled = d->settings && d->settings->value(QStringLiteral("Diagnostics/JournalEnabled"), false).toBool();
-    // Retain only our ten most recent hang dumps; the crash handler owns its files.
-    journal::pruneHangDumps(d->base, false);
+    // Retain only the ten newest completed Terrikon hang or crash dumps.
+    journal::pruneDumps(d->base, false);
 }
 
 Diagnostics::~Diagnostics()
@@ -266,7 +268,7 @@ bool Diagnostics::clearJournals()
     const bool logs = journal::prune(d->base, true);
     // Do not delete an in-progress dump or wait on DbgHelp from the UI.
     std::unique_lock<std::mutex> dumpLock(d->dumpLock, std::try_to_lock);
-    const bool dumps = dumpLock.owns_lock() && journal::pruneHangDumps(d->base, true);
+    const bool dumps = dumpLock.owns_lock() && journal::pruneDumps(d->base, true);
     return logs && dumps;
 }
 

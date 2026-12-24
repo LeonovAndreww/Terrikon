@@ -42,6 +42,7 @@ class QTemporaryDir;
 #include <QPointer>
 #include "worker_reply.hpp"
 #include "media_task_limit.hpp"
+#include "latest_media_task_queue.hpp"
 #include <QHash>
 #include <thread>
 
@@ -90,28 +91,28 @@ void offThread(QObject *context, Work work, Done done, MediaTaskLane lane = Medi
     offThread(context, std::move(work), done, lane, [] {});
 }
 
-// At most one brief retry for an automatic request. Check its identity
-// before requesting another worker and again before publishing a result.
+// Automatic requests wait for real capacity, coalesced by context/scope.
 template<class Work, class Done, class Current>
-void offThreadLatest(QObject *context, Work work, Done done, MediaTaskLane lane,
-                     Current current, std::function<void()> unavailable = {})
+void offThreadLatest(QObject *context, MediaTaskScope scope, Work work, Done done,
+                     MediaTaskLane lane, Current current, std::function<void()> unavailable = {})
 {
-    if (!current())
-        return;
-    const auto complete = [current, done](const auto &result) {
-        if (current())
-            done(result);
-    };
-    offThread(context, work, complete, lane, [=] {
-        if (current())
-            QTimer::singleShot(200, context, [=] {
-                if (current())
-                    offThread(context, work, complete, lane, [=] {
-                        if (current() && unavailable)
-                            unavailable();
+    LatestMediaTaskQueue::submit(context, scope, lane, current,
+        [context, work = std::move(work), done, current, lane](const LatestMediaTaskQueue::Token &token) mutable {
+            auto *receiver = new WorkerReply(context);
+            auto inbox = receiver->inbox();
+            const auto started = tryLaunchMediaTask(lane, [inbox, work, done, current, token]() mutable {
+                if (*token && inbox->isOpen())
+                    inbox->post(work(), [done, current, token](const auto &result) {
+                        if (*token && current())
+                            done(result);
                     });
+                else if (inbox->isOpen())
+                    inbox->post(false, [](bool) {});
             });
-    });
+            if (started != MediaTaskStart::Started)
+                delete receiver;
+            return started;
+        }, std::move(unavailable));
 }
 
 /* Cuts a clip out of a local file, optionally re-mixing its audio tracks,

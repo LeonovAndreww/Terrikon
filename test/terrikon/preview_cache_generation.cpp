@@ -102,5 +102,45 @@ int main(int argc,char **argv)
     assert(idleEntries.rmdir("0000000000000000/staging-local"));
     assert(PreviewCacheGeneration::collect(idleRoot));
     assert(!QFileInfo::exists(idle));
+
+    // The child owns an unfinished stage even after the player's generation
+    // lease is gone. Only confirmed child exit permits physical collection.
+    const auto orphanRoot = tmp.filePath("orphan");
+    QString orphan;
+    {
+        auto generation = PreviewCacheGeneration::acquire(orphanRoot);
+        assert(generation);
+        orphan = generation->path();
+        assert(QDir(orphan).mkpath("thumbnails-v2/0123456789abcdef/staging-child"));
+    }
+    const QString stage = QDir(orphan).filePath("thumbnails-v2/0123456789abcdef/staging-child");
+    assert(!terrikon::preview_stage_producer::inactive(stage)); // old unmarked stage
+    assert(terrikon::preview_stage_producer::starting(stage));
+    assert(!terrikon::preview_stage_producer::inactive(stage));
+    QProcess helper;
+    helper.start(app.applicationFilePath(), {root});
+    assert(helper.waitForStarted() && helper.waitForReadyRead());
+    assert(terrikon::preview_stage_producer::started(stage, helper.processId()));
+    assert(!terrikon::preview_stage_producer::inactive(stage));
+    // Synthetic PID-reuse case: the numeric PID is live but the recorded
+    // creation identity is another incarnation. No PID-only decision.
+    const auto identity = terrikon::preview_stage_producer::identify(helper.processId());
+    assert(terrikon::preview_stage_producer::write(stage, {
+        {"state", "running"}, {"pid", QString::number(helper.processId())},
+        {"birth", identity.birth + "0"}, {"machine", terrikon::preview_stage_producer::machine()},
+        {"boot", terrikon::preview_stage_producer::boot()}, {"namespace", terrikon::preview_stage_producer::pidNamespace()}
+    }));
+    assert(terrikon::preview_stage_producer::inactive(stage));
+    assert(terrikon::preview_stage_producer::starting(stage)); // next quick batch invalidates old identity
+    assert(!terrikon::preview_stage_producer::inactive(stage));
+    assert(terrikon::preview_stage_producer::started(stage, helper.processId()));
+    assert(PreviewCacheGeneration::rotate(orphanRoot));
+    bool pending = false;
+    assert(PreviewCacheGeneration::collect(orphanRoot, &pending) && pending);
+    assert(QFileInfo(stage).isDir());
+    assert(helper.write("go\n") == 3 && helper.waitForFinished() && helper.exitCode() == 0);
+    assert(terrikon::preview_stage_producer::inactive(stage));
+    assert(PreviewCacheGeneration::collect(orphanRoot, &pending) && !pending);
+    assert(!QFileInfo::exists(orphan));
     std::cout << "PASS: independent process lease, rotation, old write, later collection, independent profile\n";
 }

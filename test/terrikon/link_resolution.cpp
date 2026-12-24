@@ -17,6 +17,8 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     assert(argc == 3);
+    assert(!terrikon::isWebPage(QUrl(QStringLiteral("https://example.invalid/channels.m3u?test=1"))));
+    assert(!terrikon::isWebPage(QUrl(QStringLiteral("https://example.invalid/live.m3u8"))));
     const QString video = QString::fromLatin1(argv[1]);
     const bool passthrough = QByteArray(argv[2]) == "passthrough";
     const bool separateAudio = QByteArray(argv[2]) == "split";
@@ -30,7 +32,10 @@ int main(int argc, char **argv)
                      || !link.title.isEmpty() || !link.options.isEmpty());
             return;
         }
-        app.exit(link.passthrough || !link.error.isEmpty() || link.mrl != QStringLiteral("https://example.invalid/") + video
+        const auto fixture = qEnvironmentVariable("TERRIKON_RESOLUTION_CASE");
+        const bool embedded = fixture == "generic-embedded" || fixture == "generic-hls" || fixture == "generic-query";
+        app.exit((embedded && !link.options.contains(QStringLiteral(":http-user-agent=fixture")))
+                 || link.passthrough || !link.error.isEmpty() || link.mrl != QStringLiteral("https://example.invalid/") + video
                  || link.options.contains(QStringLiteral(":input-slave=https://example.invalid/a"))
                         != separateAudio);
     });

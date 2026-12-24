@@ -27,6 +27,8 @@
 #include "dialogs/dialogs/dialogmodel.hpp"
 #include <QFileInfo>
 #include <QPointer>
+#include <QGuiApplication>
+#include <QWindow>
 
 MLMediaModel::MLMediaModel(QObject *par)
     : MLBaseModel(par)
@@ -102,6 +104,14 @@ void MLMediaModel::moveFileToTrash(MLItemId id, QString mrl, QString name)
     // model reset, sort, or even destroy this model.
     const QPointer<MLMediaModel> self(this);
     const QPointer<MediaLib> library(m_mediaLib);
+    quintptr owner = 0;
+#ifdef _WIN32
+    // Keep the real top-level window across the confirmation. Read its
+    // native handle on the GUI thread only after the modal returns.
+    QPointer<QWindow> ownerWindow(QGuiApplication::focusWindow());
+    while (ownerWindow && ownerWindow->transientParent())
+        ownerWindow = ownerWindow->transientParent();
+#endif
     auto *dialogs = DialogsProvider::getInstance();
     if (!dialogs || !dialogs->questionDialog(
             qtr("Move \"%1\" to the trash?\n%2").arg(name, path),
@@ -109,23 +119,34 @@ void MLMediaModel::moveFileToTrash(MLItemId id, QString mrl, QString name)
         return;
     if (!self || !library || self->m_mediaLib != library)
         return;
+#ifdef _WIN32
+    if (!ownerWindow)
+    {
+        ownerWindow = QGuiApplication::focusWindow();
+        while (ownerWindow && ownerWindow->transientParent())
+            ownerWindow = ownerWindow->transientParent();
+    }
+    if (ownerWindow)
+        owner = ownerWindow->winId();
+#endif
 
     struct Ctx {
         terrikon::MediaTrashResult result = terrikon::MediaTrashResult::Changed;
         bool reloadFailed = false;
     };
     library->runOnMLThread<Ctx>(library,
-        [id, mrl](vlc_medialibrary_t *ml, Ctx &ctx) {
+        [id, mrl, owner](vlc_medialibrary_t *ml, Ctx &ctx) {
             ml_unique_ptr<vlc_ml_media_t> media(vlc_ml_get_media(ml, id.id));
             if (!media)
                 return;
 
             // Never resolve a view row again or move a different MRL if the
             // media library entry changed while confirmation was open.
-            ctx.result = terrikon::moveConfirmedMediaToTrash(mrl, MLMedia(media.get()).mrl());
-            if (ctx.result == terrikon::MediaTrashResult::Moved)
+            ctx.result = terrikon::moveConfirmedMediaToTrash(mrl, MLMedia(media.get()).mrl(), owner);
+            if (ctx.result == terrikon::MediaTrashResult::Moved
+                || ctx.result == terrikon::MediaTrashResult::GoneUnconfirmed)
             {
-                const QString parent = getParentURLFromURL(mrl).toString();
+                const QString parent = getParentURLFromURL(mrl).toString(QUrl::FullyEncoded);
                 ctx.reloadFailed = vlc_ml_reload_folder(ml, qtu(parent)) != VLC_SUCCESS;
             }
         },
@@ -138,7 +159,10 @@ void MLMediaModel::moveFileToTrash(MLItemId id, QString mrl, QString name)
                                   qtr("The selected file is no longer available or has changed."));
             else if (ctx.result == terrikon::MediaTrashResult::Failed)
                 errors->pushError(qtr("Move File to Trash"),
-                                  qtr("Could not move the selected file to the trash. It was not permanently deleted."));
+                                  qtr("Could not confirm that the selected file was moved to the trash."));
+            else if (ctx.result == terrikon::MediaTrashResult::GoneUnconfirmed)
+                errors->pushError(qtr("Move File to Trash"),
+                                  qtr("The file is no longer at its original location, but Windows did not confirm that it was moved to the trash."));
             else if (ctx.reloadFailed)
                 errors->pushError(qtr("Move File to Trash"),
                                   qtr("The file was moved to the trash, but the media library could not be refreshed."));

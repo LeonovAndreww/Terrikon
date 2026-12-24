@@ -512,11 +512,15 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
         qsizetype outstanding = 0;
     };
     auto pending = std::make_shared<Pending>();
-    const auto queue = m_playIntent.queueGeneration();
+    const auto queue = selection ? selection->queueGeneration : m_playIntent.queueGeneration();
     const bool fromLibrary = terrikon::LibraryAppend::active(getPlaylist().m_playlist);
-    const auto isCurrent = [this, queue, selection] {
-        return queue == m_playIntent.queueGeneration()
-            && (!selection || acceptsPlaybackSelection(*selection));
+    const auto isCurrent = [this, queue, selection, replace] {
+        if (queue != m_playIntent.queueGeneration()
+            || (selection && !m_playIntent.acceptsAppend(*selection)))
+            return false;
+        // A replacement still requires the complete live selection. An
+        // ordinary append remains valid after autoplay was superseded.
+        return !replace || (selection && acceptsPlaybackSelection(*selection));
     };
     if (!isCurrent())
         return;
@@ -560,8 +564,8 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
             while (pending->next < pending->runs.size() && pending->ready[pending->next])
             {
                 const auto at = pending->next++;
-                appendNow(pending->runs[at], selection && at == 0 ? std::optional<int>(0) : std::nullopt,
-                          false);
+                const bool play = selection && at == 0 && acceptsPlaybackSelection(*selection);
+                appendNow(pending->runs[at], play ? std::optional<int>(0) : std::nullopt, false);
             }
         }
     };

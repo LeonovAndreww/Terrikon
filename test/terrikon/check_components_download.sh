@@ -25,7 +25,7 @@ ${CXX:-c++} -std=c++17 -fPIC -pthread -DHAVE_CONFIG_H \
 export TERRIKON_FIXTURE_ROOT="$scratch"
 export TERRIKON_REAL_CURL="$(command -v curl)"
 export TERRIKON_REAL_TAR="$(command -v tar)"
-export XDG_DATA_HOME="$scratch/data" XDG_CONFIG_HOME="$scratch/config"
+export XDG_DATA_HOME="$scratch/Профиль 用户/data" XDG_CONFIG_HOME="$scratch/config"
 export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen}
 export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
 mkdir "$scratch/bin"

@@ -16,10 +16,18 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QUrl>
+#include <QOperatingSystemVersion>
+#ifdef _WIN32
+# include <windows.h>
+# include <shlobj.h>
+# include <shobjidl.h>
+# include <shellapi.h>
+# include <atomic>
+#endif
 
 namespace terrikon {
 
-enum class MediaTrashResult { Changed, Failed, Moved };
+enum class MediaTrashResult { Changed, Failed, Moved, GoneUnconfirmed };
 
 inline QString trashableMediaPath(const QString &mrl)
 {
@@ -30,17 +38,156 @@ inline QString trashableMediaPath(const QString &mrl)
     return QDir::isAbsolutePath(path) ? path : QString{};
 }
 
+#ifdef _WIN32
+namespace trash_detail {
+class Apartment
+{
+public:
+    const HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    ~Apartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+};
+
+template<typename T> struct ComPtr
+{
+    T *ptr = nullptr;
+    ~ComPtr() { if (ptr) ptr->Release(); }
+    T *operator->() const { return ptr; }
+};
+
+class RecycleSink final : public IFileOperationProgressSink
+{
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
+    {
+        if (!out)
+            return E_POINTER;
+        *out = nullptr;
+        if (iid != IID_IUnknown && iid != IID_IFileOperationProgressSink)
+            return E_NOINTERFACE;
+        *out = static_cast<IFileOperationProgressSink *>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++m_refs; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const auto remaining = --m_refs;
+        if (!remaining)
+            delete this;
+        return remaining;
+    }
+
+    HRESULT STDMETHODCALLTYPE StartOperations() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE FinishOperations(HRESULT) override { return S_OK; }
+    // Only the single requested file should be operated on.
+    HRESULT STDMETHODCALLTYPE PreRenameItem(DWORD, IShellItem *, LPCWSTR) override { return E_ABORT; }
+    HRESULT STDMETHODCALLTYPE PostRenameItem(DWORD, IShellItem *, LPCWSTR, HRESULT, IShellItem *) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PreMoveItem(DWORD, IShellItem *, IShellItem *, LPCWSTR) override { return E_ABORT; }
+    HRESULT STDMETHODCALLTYPE PostMoveItem(DWORD, IShellItem *, IShellItem *, LPCWSTR, HRESULT, IShellItem *) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PreCopyItem(DWORD, IShellItem *, IShellItem *, LPCWSTR) override { return E_ABORT; }
+    HRESULT STDMETHODCALLTYPE PostCopyItem(DWORD, IShellItem *, IShellItem *, LPCWSTR, HRESULT, IShellItem *) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PreNewItem(DWORD, IShellItem *, LPCWSTR) override { return E_ABORT; }
+    HRESULT STDMETHODCALLTYPE PostNewItem(DWORD, IShellItem *, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem *) override { return S_OK; }
+
+    HRESULT STDMETHODCALLTYPE PreDeleteItem(DWORD flags, IShellItem *item) override
+    {
+        SFGAOF attributes = 0;
+        if (!(flags & TSF_DELETE_RECYCLE_IF_POSSIBLE) || !item
+            || FAILED(item->GetAttributes(SFGAO_FILESYSTEM | SFGAO_FOLDER, &attributes))
+            || !(attributes & SFGAO_FILESYSTEM) || (attributes & SFGAO_FOLDER))
+            return E_ABORT;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE PostDeleteItem(DWORD, IShellItem *, HRESULT result, IShellItem *recycled) override
+    {
+        // The documented new item is null for a permanent deletion.
+        confirmed = SUCCEEDED(result) && recycled != nullptr;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE UpdateProgress(UINT, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE ResetTimer() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE PauseTimer() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE ResumeTimer() override { return S_OK; }
+
+    bool confirmed = false;
+
+private:
+    std::atomic<ULONG> m_refs{1};
+};
+} // namespace trash_detail
+
+inline MediaTrashResult moveToWindowsTrash(const QString &path, quintptr owner)
+{
+    using namespace trash_detail;
+    Apartment apartment;
+    if (FAILED(apartment.result))
+        return MediaTrashResult::Failed;
+
+    ComPtr<IShellItem> item;
+    const QString native = QDir::toNativeSeparators(path);
+    const auto filepath = reinterpret_cast<LPCWSTR>(native.utf16());
+    if (FAILED(SHCreateItemFromParsingName(filepath, nullptr, IID_IShellItem,
+                                           reinterpret_cast<void **>(&item.ptr))) || !item.ptr)
+        return MediaTrashResult::Failed;
+
+    ComPtr<RecycleSink> sink{new RecycleSink};
+    ComPtr<IFileOperation> operation;
+    if (FAILED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_IFileOperation, reinterpret_cast<void **>(&operation.ptr)))
+        || !operation.ptr)
+        return MediaTrashResult::Failed;
+
+    // Suppress the extra ordinary recycle confirmation, not the shell's
+    // warning if it cannot recycle the file. Win7 implements ALLOWUNDO;
+    // the explicit RECYCLEONDELETE flag was introduced in Windows 8.
+    DWORD flags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING
+                | FOF_NO_CONNECTED_ELEMENTS;
+    if (QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows8)
+        flags |= FOFX_RECYCLEONDELETE;
+    if (FAILED(operation->SetOperationFlags(flags)))
+        return MediaTrashResult::Failed;
+
+    const HWND window = reinterpret_cast<HWND>(owner);
+    DWORD ownerProcess = 0;
+    if (!window || !IsWindow(window) || !GetWindowThreadProcessId(window, &ownerProcess)
+        || ownerProcess != GetCurrentProcessId()
+        || FAILED(operation->SetOwnerWindow(window)))
+        return MediaTrashResult::Failed;
+
+    if (FAILED(operation->DeleteItem(item.ptr, sink.ptr)))
+        return MediaTrashResult::Failed;
+
+    const HRESULT result = operation->PerformOperations();
+    BOOL aborted = TRUE;
+    const HRESULT abortResult = operation->GetAnyOperationsAborted(&aborted);
+    // Don't confuse an access failure with a missing source.
+    const DWORD source = GetFileAttributesW(filepath);
+    const DWORD error = source == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+    const bool gone = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    if (gone && SUCCEEDED(result) && SUCCEEDED(abortResult) && !aborted && sink->confirmed)
+        return MediaTrashResult::Moved;
+    return gone ? MediaTrashResult::GoneUnconfirmed : MediaTrashResult::Failed;
+}
+#endif
+
 inline MediaTrashResult moveConfirmedMediaToTrash(const QString &confirmedMrl,
-                                                   const QString &currentMrl)
+                                                   const QString &currentMrl,
+                                                   quintptr owner = 0)
 {
     const QString path = trashableMediaPath(confirmedMrl);
     if (path.isEmpty() || currentMrl != confirmedMrl || !QFileInfo(path).isFile())
         return MediaTrashResult::Changed;
 
+#ifdef _WIN32
+    return moveToWindowsTrash(path, owner);
+#else
+    Q_UNUSED(owner);
     QFile file(path);
     // A trash service may be unavailable, e.g. on network drives. Never
     // fall back to QFile::remove() or any permanent deletion.
     return file.moveToTrash() ? MediaTrashResult::Moved : MediaTrashResult::Failed;
+#endif
 }
 
 }

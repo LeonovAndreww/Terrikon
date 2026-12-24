@@ -36,11 +36,21 @@ public:
         std::uint64_t generation;
         std::uint64_t queueEdits;
         bool replacesQueue;
+        std::uint64_t queueGeneration;
     };
-    Token begin(bool replacesQueue = false) { return {++m_generation, m_queueEdits, replacesQueue}; }
+    Token begin(bool replacesQueue = false)
+    {
+        return {++m_generation, m_queueEdits, replacesQueue, m_queueGeneration};
+    }
+    // A transport action or another playback selection cancels autoplay,
+    // not an ordinary append. Clearing or replacing the queue cancels both.
+    bool acceptsAppend(Token token) const
+    {
+        return token.generation != 0 && token.queueGeneration == m_queueGeneration;
+    }
     bool accepts(Token token) const
     {
-        return token.generation != 0 && token.generation == m_generation
+        return acceptsAppend(token) && token.generation == m_generation
             && (!token.replacesQueue || token.queueEdits == m_queueEdits);
     }
     void queueEdited() { ++m_queueEdits; }

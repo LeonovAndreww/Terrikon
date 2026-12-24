@@ -9,6 +9,7 @@
 #endif
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QLineEdit>
@@ -154,6 +155,26 @@ int main(int argc, char **argv)
     const QString outsideDump = root.filePath(QStringLiteral("outside.dmp"));
     const QString linkedDump = dumpDir.filePath(QStringLiteral("hang-20260403-020101.dmp"));
     put(hang); put(crash); put(unknownDump); put(outsideDump);
+    // Completed crash-handler dumps have their own exact names. Supply
+    // harmless placeholders and ages; never read dump contents.
+    const auto now = QDateTime::currentDateTimeUtc();
+    const auto stamp = [&](const QString &path, int age) {
+        QFile file(path);
+        assert(file.open(QIODevice::ReadWrite));
+        assert(file.setFileTime(now.addSecs(-age), QFileDevice::FileModificationTime));
+    };
+    stamp(hang, 60);
+    stamp(crash, 70);
+    for (int i = 0; i < 11; ++i)
+    {
+        const auto path = dumpDir.filePath(QStringLiteral("terrikon-20260403-020100-001-%1%2.dmp")
+            .arg(i + 10).arg(i % 2 ? QStringLiteral("-threads") : QString()));
+        put(path);
+        stamp(path, 100 + i);
+    }
+    const QString unfinished = dumpDir.filePath(QStringLiteral("terrikon-20260403-020100-001-42.tmp"));
+    put(unfinished);
+
     assert(QFile::link(outsideDump, linkedDump));
     const QString oldName = QStringLiteral("2026-04-03_02-01-00.log");
     const QString linkedName = QStringLiteral("2026-04-03_02-01-01.log");
@@ -168,6 +189,10 @@ int main(int argc, char **argv)
     auto *journal = terrikon::Diagnostics::install(intf, app);
 #ifndef LEGACY_JOURNAL
     assert(!journal->journalEnabled());
+    assert(dumpDir.entryInfoList({QStringLiteral("terrikon-*.dmp"), QStringLiteral("hang-*.dmp")},
+                                 QDir::Files | QDir::NoSymLinks).size() == 10);
+    assert(QFile::exists(unfinished) && QFile::exists(unknownDump));
+
     assert(!dir.exists(oldName) && QFileInfo(dir.filePath(linkedName)).isSymLink());
     assert(QFile::exists(other) && QFile::exists(outside));
     assert(settings.value(QStringLiteral("Diagnostics/JournalFormat")).toInt() == 2);

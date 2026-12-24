@@ -76,6 +76,7 @@ private slots:
 /* Terrikon's own updates: the latest release of LeonovAndreww/Terrikon on
  * GitHub, its installer fetched and checked against the SHA256SUMS.txt
  * published with it, then run silently over this installation. */
+namespace terrikon { class UpdateInstallerGuard; }
 class UpdateModelPrivate;
 class UpdateModel : public QObject
 {
@@ -161,7 +162,7 @@ private:
         assert(false);
     }
     void setStatus(Status status, const QString &error = {});
-    void install(const QString &setup);
+    void install(const terrikon::UpdateInstallerGuard &installer);
 
     Q_DECLARE_PRIVATE(UpdateModel)
     QScopedPointer<UpdateModelPrivate> d_ptr;

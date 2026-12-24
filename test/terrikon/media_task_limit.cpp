@@ -13,8 +13,45 @@ using namespace terrikon;
 
 // Run the real admission limit and WorkerReply with deterministic local jobs.
 static MediaTaskLimit limit;
+static std::atomic<int> admissions{0};
+#if __has_include("terrikon/latest_media_task_queue.hpp")
+#define HAS_LATEST_QUEUE 1
+static std::atomic_bool holdNextStart{false}, releaseStart{false};
+static std::atomic_int waitingStart{0}, returnedStart{0};
+MediaTaskStart terrikon::tryLaunchMediaTask(MediaTaskLane lane, std::function<void()> work)
+{
+    ++admissions;
+    auto permit = limit.acquire(lane);
+    if (!permit)
+        return MediaTaskStart::Busy;
+    const bool held = holdNextStart.exchange(false);
+    std::thread([permit = std::move(permit), work = std::move(work), held]() mutable {
+        if (held)
+        {
+            ++waitingStart;
+            while (!releaseStart)
+                std::this_thread::sleep_for(1ms);
+        }
+        {
+            auto active = std::move(permit);
+            if (active.canStart())
+                work();
+        }
+        LatestMediaTaskQueue::slotReleased();
+        if (held)
+            ++returnedStart;
+    }).detach();
+    return MediaTaskStart::Started;
+}
 bool terrikon::launchMediaTask(MediaTaskLane lane, std::function<void()> work)
 {
+    return tryLaunchMediaTask(lane, std::move(work)) == MediaTaskStart::Started;
+}
+#else
+enum class MediaTaskScope { SourceSize, Marks };
+bool terrikon::launchMediaTask(MediaTaskLane lane, std::function<void()> work)
+{
+    ++admissions;
     auto permit = limit.acquire(lane);
     if (!permit)
         return false;
@@ -23,6 +60,19 @@ bool terrikon::launchMediaTask(MediaTaskLane lane, std::function<void()> work)
             work();
     }).detach();
     return true;
+}
+#endif
+
+template<class Work, class Done, class Current>
+void latest(QObject *context, MediaTaskScope scope, Work work, Done done,
+            MediaTaskLane lane, Current current, std::function<void()> unavailable = {})
+{
+#ifdef HAS_LATEST_QUEUE
+    offThreadLatest(context, scope, work, done, lane, current, unavailable);
+#else
+    (void)scope;
+    offThreadLatest(context, work, done, lane, current, unavailable);
+#endif
 }
 
 static void waitUntil(auto ready)
@@ -105,30 +155,92 @@ int main(int argc, char **argv)
     assert(!old.canStart());
     assert(!limit.acquire(MediaTaskLane::Drop)); // Old work still counts toward the bound.
 
-    int wanted = 1, received = 0, retriesExhausted = 0;
-    std::atomic<int> lookupRuns{0};
-    offThreadLatest(&receiver, [] { return 0; }, [&](int) { assert(false); },
-                    MediaTaskLane::Background, [] { return true; },
-                    [&] { ++retriesExhausted; });
-    waitUntil([&] { return retriesExhausted != 0; });
+    int wanted = 1, received = 0, independent = 0, refusedLatest = 0;
+    std::atomic<int> lookupRuns{0}, destroyedRuns{0}, staleRuns{0};
     auto lookup = [&](int number) {
-        offThreadLatest(&receiver, [&, number] { ++lookupRuns; return number; },
-                        [&](int r) { received = r; }, MediaTaskLane::Background,
-                        [&, number] { return wanted == number; });
-        QCoreApplication::processEvents(); // Deliver the initial Busy.
+        latest(&receiver, MediaTaskScope::SourceSize,
+               [&, number] { ++lookupRuns; return number; },
+               [&](int r) { received = r; }, MediaTaskLane::Background,
+               [&, number] { return wanted == number; }, [&] { ++refusedLatest; });
     };
     lookup(1);
-    wanted = 2;
-    lookup(2);
+    latest(&receiver, MediaTaskScope::Marks, [] { return 42; },
+           [&](int r) { independent = r; }, MediaTaskLane::Background,
+           [] { return true; }, [&] { ++refusedLatest; });
+    auto destroyed = std::make_unique<QObject>();
+    latest(destroyed.get(), MediaTaskScope::Marks, [&] { ++destroyedRuns; return 1; },
+           [](int) { assert(false); }, MediaTaskLane::Background, [] { return true; });
+    destroyed.reset();
+    QObject stale;
+    bool staleCurrent = true;
+    latest(&stale, MediaTaskScope::Marks, [&] { ++staleRuns; return 1; },
+           [](int) { assert(false); }, MediaTaskLane::Background, [&] { return staleCurrent; });
+    staleCurrent = false;
+    // Saturation lasts well beyond the former retry window.
+    const auto blockedUntil = std::chrono::steady_clock::now() + 1200ms;
+    while (std::chrono::steady_clock::now() < blockedUntil)
+    {
+        QCoreApplication::processEvents();
+        std::this_thread::sleep_for(5ms);
+    }
+    if (refusedLatest)
+        qCritical("Latest requests were dropped while real capacity remained busy");
+    assert(refusedLatest == 0);
+    const int beforeBurst = admissions;
+    for (int number = 2; number <= 100; ++number)
+    {
+        wanted = number;
+        lookup(number);
+    }
+    assert(lookupRuns == 0 && independent == 0);
+#ifdef HAS_LATEST_QUEUE
+    assert(admissions == beforeBurst); // No admission polling in a blocked lane.
+#else
+    (void)beforeBurst;
+#endif
     {
         std::lock_guard hold(lock);
         resume = true;
     }
     signal.notify_all();
-    waitUntil([&] { return received == 2; });
-    assert(lookupRuns == 1);
+    waitUntil([&] { return received == 100 && independent == 42; });
+    assert(lookupRuns == 1 && destroyedRuns == 0 && staleRuns == 0);
     waitUntil([&] { return exited == 3 && delivered == 3 && localExited; });
     QCoreApplication::processEvents();
     assert(!calledAfterClose);
+#ifdef HAS_LATEST_QUEUE
+    // An admitted request that has not begun is superseded before work.
+    holdNextStart = true;
+    int result = 0;
+    std::atomic<int> obsolete{0};
+    latest(&receiver, MediaTaskScope::SourceSize, [&] { ++obsolete; return 1; },
+           [&](int v) { result = v; }, MediaTaskLane::User, [] { return true; });
+    waitUntil([] { return waitingStart == 1; });
+    latest(&receiver, MediaTaskScope::SourceSize, [] { return 2; },
+           [&](int v) { result = v; }, MediaTaskLane::User, [] { return true; });
+    waitUntil([&] { return result == 2; });
+    releaseStart = true;
+    waitUntil([] { return returnedStart == 1; });
+    QCoreApplication::processEvents();
+    assert(obsolete == 0 && result == 2);
+
+    // Closing an interface discards a pending request, even after reopen.
+    {
+        auto first = limit.acquire(MediaTaskLane::User);
+        auto second = limit.acquire(MediaTaskLane::User);
+        assert(first && second);
+        latest(&receiver, MediaTaskScope::Marks, [&] { ++obsolete; return 3; },
+               [&](int v) { result = v; }, MediaTaskLane::User, [] { return true; });
+        LatestMediaTaskQueue::close();
+        limit.close();
+    }
+    limit.open();
+    LatestMediaTaskQueue::open();
+    LatestMediaTaskQueue::slotReleased();
+    latest(&receiver, MediaTaskScope::SourceSize, [] { return 4; },
+           [&](int v) { result = v; }, MediaTaskLane::User, [] { return true; });
+    waitUntil([&] { return result == 4; });
+    assert(obsolete == 0);
+#endif
     qInfo("24 requests: 3 background workers, 21 busy completions, clip lane unaffected");
 }

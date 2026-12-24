@@ -106,7 +106,8 @@ public:
     bool getFavoriteOnly() const;
     void setFavoriteOnly(const bool favoriteOnly);
 
-    Q_INVOKABLE void addAndPlay(const QModelIndexList &list, const QStringList &options = {});
+    Q_INVOKABLE void addAndPlay(const QModelIndexList &list, const QStringList &options = {},
+                                const QVariant &selectedIdentity = {});
     /* Terrikon: the whole list in the queue, playing from this row */
     Q_INVOKABLE void playFrom(int row);
 

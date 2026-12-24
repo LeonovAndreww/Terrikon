@@ -23,6 +23,17 @@ int main()
     assert(decodeLrc(ru.toUtf8()) == ru);
     assert(decodeLrc(QByteArray::fromHex("cff0e8e2e5f22c20ece8f021")) == ru);
     assert(decodeLrc(QByteArray::fromHex("efbbbf") + ru.toUtf8()) == ru);
+    const auto replacement = QString(QChar(0xfffd));
+    const auto brokenRussian = QByteArray("[00:01]") + ru.toUtf8() + char(0xff);
+    assert(parseLrc(decodeLrc(brokenRussian)) == entry(1000, (ru + replacement).toUtf8()));
+    assert(decodeLrc(QByteArray("ASCII") + char(0xff)) == QStringLiteral("ASCII") + replacement);
+    assert(decodeLrc(QByteArray::fromHex("efbbbf") + QByteArray("text") + char(0xff))
+           == QStringLiteral("text") + replacement);
+    const auto other = QString::fromUtf8("日本語 – Ελληνικά – مرحبا");
+    assert(decodeLrc(other.toUtf8()) == other);
+    assert(decodeLrc(other.toUtf8() + char(0xff)) == other + replacement);
+    assert(decodeLrc(QByteArray::fromHex("efbfbdff")) == replacement + replacement);
+    assert(decodeLrc(QByteArray::fromHex("c4e0")) == QString::fromUtf8("Да"));
     assert(parseLrc(QStringLiteral("[00:01]") + ru) == entry(1000, ru.toUtf8()));
     assert(decodeLrc(QByteArray(LrcInputLimit, 'a')).size() == LrcInputLimit);
     assert(decodeLrc(QByteArray(LrcInputLimit + 1, 'a')).isEmpty());

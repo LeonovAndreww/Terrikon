@@ -126,7 +126,7 @@ terrikon_media_sources = \
 	terrikon/link_resolver.cpp terrikon/link_resolver.hpp \
 	terrikon/media_task_limit.cpp \
 	terrikon/media_tools.cpp terrikon/media_tools.hpp \
-	terrikon/preview_cache_generation.hpp \
+	terrikon/preview_cache_generation.hpp terrikon/preview_cache_legacy.hpp terrikon/preview_stage_producer.hpp \
 	terrikon/video_preview.cpp terrikon/video_preview.hpp
 
 terrikon_media_moc_sources = \
@@ -345,10 +345,10 @@ libqt_plugin_la_SOURCES = \
 	terrikon/automation.cpp terrikon/automation.hpp \
 	terrikon/qt_strings.cpp terrikon/qt_strings.hpp \
 	terrikon/release.h \
-	terrikon/update_assets.hpp \
+	terrikon/update_assets.hpp terrikon/update_installer_guard.hpp \
 	terrikon/diagnostics.cpp terrikon/diagnostics.hpp terrikon/diagnostics_journal.hpp \
 	terrikon/component_integrity.hpp \
-	terrikon/clip_publish.hpp terrikon/clipboard_clips.hpp terrikon/windows_explorer.hpp \
+	terrikon/clip_publish.hpp terrikon/gui_media_process.hpp terrikon/clipboard_clips.hpp terrikon/windows_explorer.hpp \
 	terrikon/clip_selection.cpp terrikon/clip_selection.hpp \
 	terrikon/compatibility.hpp \
 	terrikon/clip_packets.hpp terrikon/queue_selection.hpp terrikon/media_trash.hpp \
@@ -356,7 +356,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/media_folders.cpp terrikon/media_folders.hpp terrikon/media_folder_patterns.hpp \
 	terrikon/explorer_order.cpp terrikon/explorer_order.hpp \
 	terrikon/lyrics_finder.cpp terrikon/lyrics_finder.hpp terrikon/lyrics_query.hpp terrikon/lyrics_lrc.hpp \
-	terrikon/media_task_limit.hpp \
+	terrikon/media_task_limit.hpp terrikon/latest_media_task_queue.hpp \
 	terrikon/worker_reply.hpp \
 	terrikon/moment_marks.cpp terrikon/moment_marks.hpp \
 	terrikon/selftest.cpp terrikon/selftest.hpp \

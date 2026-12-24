@@ -105,9 +105,9 @@ inline QString dumpPath(const QString &base)
     return base.isEmpty() ? QString() : QDir(base).filePath(QStringLiteral("terrikon/crashes"));
 }
 
-// Qt hang dumps use exactly this name. Crash-handler dumps and other files
-// in the shared directory do not belong to the journal.
-inline bool pruneHangDumps(const QString &base, bool clear)
+// Only completed files with the exact names written by either Terrikon
+// dump writer belong to retention. Manual journal clearing is hang-only.
+inline bool pruneDumps(const QString &base, bool clearHangOnly)
 {
     const auto kind = QStringLiteral("crashes");
     const auto state = folderState(base, false, kind);
@@ -116,16 +116,20 @@ inline bool pruneHangDumps(const QString &base, bool clear)
     QDir dir(dumpPath(base));
     if (!dir.isReadable())
         return false;
-    static const QRegularExpression name(QStringLiteral(
+    static const QRegularExpression hangName(QStringLiteral(
         "\\Ahang-[0-9]{8}-[0-9]{6}\\.dmp\\z"));
+    static const QRegularExpression crashName(QStringLiteral(
+        "\\Aterrikon-[0-9]{8}-[0-9]{6}-[0-9]{3}-[0-9]+(?:-threads)?\\.dmp\\z"));
     bool ok = true;
     unsigned kept = 0;
     for (const auto &entry : dir.entryInfoList({QStringLiteral("*.dmp")},
              QDir::Files | QDir::Hidden | QDir::System, QDir::Time))
     {
-        if (!name.match(entry.fileName()).hasMatch() || isLink(entry) || !entry.isFile())
+        const bool hang = hangName.match(entry.fileName()).hasMatch();
+        const bool crash = !clearHangOnly && crashName.match(entry.fileName()).hasMatch();
+        if ((!hang && !crash) || isLink(entry) || !entry.isFile())
             continue;
-        if (!clear && ++kept <= 10)
+        if (!clearHangOnly && ++kept <= 10)
             continue;
         if (folderState(base, false, kind) != Folder::Safe)
             return false;

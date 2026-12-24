@@ -31,14 +31,24 @@ cases = {
 args = sys.argv[1:]
 assert args[-2:] == ["--", "https://example.invalid/fixture"]
 case = os.environ["TERRIKON_RESOLUTION_CASE"]
-if case in ("generic", "generic-key", "supported"):
-    # Ordinary synthetic extractor responses. The generic URL and headers
-    # differ on purpose; the player must keep the original Media instead.
-    extractor = {"generic": {"extractor": "generic"},
-                 "generic-key": {"extractor_key": "Generic"},
-                 "supported": {"extractor": "fixture", "extractor_key": "Fixture"}}[case]
-    print(json.dumps(dict(extractor, title="fixture", url="https://example.invalid/stream",
-                          http_headers={"User-Agent": "fixture"})))
+if case in ("generic", "generic-key", "generic-embedded", "generic-hls",
+            "generic-direct-hls", "generic-query", "generic-split", "supported"):
+    extractor = {"extractor_key": "Generic"} if case == "generic-key" else {
+        "extractor": "fixture" if case == "supported" else "generic"}
+    source = args[-1]
+    info = dict(extractor, title="fixture", url="https://example.invalid/stream",
+                http_headers={"User-Agent": "fixture"})
+    if case in ("generic", "generic-key"):
+        info["url"] = source
+    elif case in ("generic-hls", "generic-direct-hls"):
+        info.update(protocol="m3u8_native", manifest_url=source if case == "generic-direct-hls"
+                    else "https://example.invalid/embedded.m3u8",
+                    url="https://example.invalid/variant.m3u8")
+    elif case == "generic-query":
+        info["url"] = source + "?quality=1"
+    elif case == "generic-split":
+        info["requested_formats"] = [video("stream", 1280, 720), audio()]
+    print(json.dumps(info))
     sys.exit(0)
 with tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8") as fixture:
     case = os.environ["TERRIKON_RESOLUTION_CASE"]

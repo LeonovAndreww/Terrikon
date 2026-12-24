@@ -94,6 +94,7 @@ extern "C" char **environ;
 #include "dialogs/extensions/extensions_manager.hpp" /* Extensions manager */
 #include "dialogs/help/help.hpp"     /* Launch Update */
 #include "terrikon/media_task_limit.hpp"
+#include "terrikon/gui_media_process.hpp"
 #include "terrikon/window_theme.hpp"
 #include "terrikon/video_preview.hpp"
 #include "terrikon/autoscroll.hpp"
@@ -1710,6 +1711,10 @@ static void *ThreadCleanup( qt_intf_t *p_intf, CleanupReason cleanupReason )
 
     terrikon::closeMediaTasks();
     terrikon::VideoPreview::beginShutdown(p_intf);
+    terrikon::GuiMediaProcess::shutdownAll([p_intf](int remaining) {
+        msg_Warn(p_intf, "media helpers exceeded the 2-second shutdown budget (%d still running); waiting for safe teardown",
+                 remaining);
+    });
     if (auto *dialogModel = VLCDialogModel::getInstance())
         dialogModel->shutdown();
 

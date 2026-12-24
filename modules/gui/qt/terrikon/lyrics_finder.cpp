@@ -248,7 +248,7 @@ void LyricsFinder::lookLocally()
         const Song now = current();
         return now.key == song.key && now.url == song.url;
     };
-    offThreadLatest(this, [sidecar, kept, cancel] {
+    offThreadLatest(this, MediaTaskScope::Lyrics, [sidecar, kept, cancel] {
         for (const QString &path : { sidecar, kept })
         {
             if (*cancel)

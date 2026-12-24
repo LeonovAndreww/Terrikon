@@ -40,6 +40,7 @@ static int fixtureStatfs(const char* path, struct statfs* result)
 }
 #define statfs(...) fixtureStatfs(__VA_ARGS__)
 enum class MediaTaskLane { Playback };
+enum class MediaTaskScope { Waveform };
 struct PreviewCacheLocation { QString directory; std::shared_ptr<void> lifetime; };
 PreviewCacheLocation cacheDirFor(const QString&, const QString&) {
     return {cache, cache.isEmpty() ? nullptr : std::make_shared<int>(42)};
@@ -50,6 +51,12 @@ template<class Work, class Done, class Current, class Unavailable>
 void offThreadLatest(void*, Work work, Done done, MediaTaskLane, Current current, Unavailable)
 {
     complete = [result = work(), done, current] { if (current()) done(result); };
+}
+template<class Work, class Done, class Current, class Unavailable>
+void offThreadLatest(void* context, MediaTaskScope, Work work, Done done,
+                     MediaTaskLane lane, Current current, Unavailable unavailable)
+{
+    offThreadLatest(context, work, done, lane, current, unavailable);
 }
 class WaveformLoader {
 public:

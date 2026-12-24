@@ -57,11 +57,19 @@ QtObject {
     readonly property color secondaryNoticeFill: noticeFill.a >= artworkTextScrim.a
         ? noticeFill : artworkTextScrim
 
-    // Options drawn inside a dark, shared player surface.
+    // Options drawn inside a shared player surface.
     readonly property color optionFill: Qt.alpha(overlayText, style.optionFill)
     readonly property color optionHoverFill: Qt.alpha(overlayText, style.optionHover)
     readonly property color optionSelectedFill: overlayText
-    readonly property color optionSelectedText: "#111111"
+    // Prefer the legacy ink when it meets contrast. For custom styles,
+    // the selected fill can itself be dark, or fall between black and
+    // near-black contrast thresholds.
+    readonly property color optionSelectedText: {
+        const lightness = luminance(optionSelectedFill)
+        if ((lightness + 0.05) / (luminance("#111111") + 0.05) >= 4.5)
+            return "#111111"
+        return lightness >= 0.175 ? "black" : "white"
+    }
     readonly property color swatchOutline: Qt.rgba(0, 0, 0, 0.45)
 
     // Compact controls can sit directly on arbitrary artwork or a desktop.
@@ -96,6 +104,11 @@ QtObject {
         // Retain the system palette's light/dark intent and contrast rather
         // than forcing a dark sheet underneath dark theme text.
         return base.hslLightness >= 0.5 ? "#f5f5f5" : "#212121"
+    }
+
+    function luminance(c: color): real {
+        const linear = (v) => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+        return 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
     }
 
     function boundedOpacity(value: real): real {
