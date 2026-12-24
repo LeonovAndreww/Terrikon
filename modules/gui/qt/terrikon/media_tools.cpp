@@ -1003,9 +1003,17 @@ static PreviewCacheLocation cacheDirFor(const QString &mediaPath, const QString 
     if (generation)
     {
         PreviewCacheGeneration::collect(root);
-        const QString dir = QDir(generation->path()).filePath(QStringLiteral("%1/%2").arg(kind, hash));
-        if (QDir().mkpath(dir))
+        const QString kindPath = QDir(generation->path()).filePath(kind);
+        const QString dir = QDir(kindPath).filePath(hash);
+        const QFileInfo kindInfo(kindPath), entryInfo(dir);
+        const bool existing = entryInfo.isDir();
+        if (!kindInfo.isSymLink() && !kindInfo.isJunction() &&
+            !entryInfo.isSymLink() && !entryInfo.isJunction() && QDir().mkpath(dir))
+        {
+            if (existing)
+                PreviewCacheGeneration::touch(dir);
             return {dir, std::move(generation)};
+        }
     }
     if (needsFiles)
     {
@@ -1067,20 +1075,46 @@ void ClipExporter::pruneOldClipboardClips()
 
 void ClipExporter::prepare()
 {
-    if (!std::exchange(m_prepared, true))
+    // Reopening the panel is an explicit opportunity to retry a file
+    // that was missing, empty or temporarily inaccessible.
+    const auto failed = m_sourceSizes.find(m_sourceLookup);
+    if (failed != m_sourceSizes.end() && failed->size == 0)
+    {
+        m_sourceSizes.erase(failed);
+        ++m_sourceRevision;
+        const QPointer<ClipExporter> guard(this);
+        emit sourceChanged();
+        if (!guard)
+            return;
+    }
+    if (!std::exchange(m_prepared, true) || (!m_encoderPending && m_encoders.isEmpty()))
         refreshEncoders();
 }
 
-void ClipExporter::refreshEncoders()
+void ClipExporter::refreshEncoders(bool retry)
 {
     const quint64 request = ++m_encoderRequest;
-    offThreadLatest(this, MediaTaskScope::EncoderProbe, [] { return probeEncoders(); }, [this](const QStringList &encoders) {
+    m_encoderPending = true;
+    const auto complete = [this, request, retry](const QStringList &encoders) {
+        if (request != m_encoderRequest)
+            return;
+        m_encoderPending = false;
+        // A transient launch/probe failure is not a permanent capability.
+        // Give each explicit refresh one delayed retry, not a polling loop.
+        if (encoders.isEmpty() && retry)
+            QTimer::singleShot(1500, this, [this, request] {
+                if (request == m_encoderRequest && !m_encoderPending && m_encoders.isEmpty())
+                    refreshEncoders(false);
+            });
         if (m_encoders == encoders)
             return;
         m_encoders = encoders;
         ++m_encoderRevision;
         emit encodersChanged();
-    }, MediaTaskLane::Background, [this, request] { return request == m_encoderRequest; });
+    };
+    offThreadLatest(this, MediaTaskScope::EncoderProbe, [] { return probeEncoders(); }, complete,
+                     MediaTaskLane::Background, [this, request] { return request == m_encoderRequest; },
+                     [complete] { complete({}); });
 }
 
 ClipExporter::~ClipExporter()
@@ -1548,9 +1582,13 @@ qint64 ClipExporter::sourceSize(const QString &path) const
     }
     if (path.isEmpty())
         return 0;
-    const auto it = m_sourceSizes.constFind(path);
-    if (it != m_sourceSizes.constEnd())
-        return *it;
+    const auto it = m_sourceSizes.find(path);
+    if (it != m_sourceSizes.end())
+    {
+        if (it->size > 0 || !it->retryAfter.hasExpired())
+            return it->size;
+        m_sourceSizes.erase(it);
+    }
     if (m_sourcePending)
         return -1;
 
@@ -1558,12 +1596,14 @@ qint64 ClipExporter::sourceSize(const QString &path) const
     auto self = const_cast<ClipExporter *>(this);
     offThreadLatest(self, MediaTaskScope::SourceSize, [path] {
         const QFileInfo info(path);
-        return info.exists() ? info.size() : qint64(0);
+        return info.isFile() ? qMax<qint64>(0, info.size()) : qint64(0);
     }, [self, path](qint64 size) {
         self->m_sourcePending = false;
         if (self->m_sourceSizes.size() >= 128)
             self->m_sourceSizes.clear();
-        self->m_sourceSizes.insert(path, size);
+        // Cache negative results briefly: sourceChanged triggers a binding
+        // that calls sourceSize again, so an immediate miss would spin.
+        self->m_sourceSizes.insert(path, SourceSizeEntry{size, QDeadlineTimer(2000)});
         ++self->m_sourceRevision;
         const QPointer<ClipExporter> guard(self);
         const auto request = self->m_sourceLookupId;
@@ -2717,7 +2757,10 @@ void WaveformLoader::onDecodeFinished(int exitCode, QProcess::ExitStatus status)
             {
                 const QString file = waveformCacheFile(m_cacheDir, track);
                 offThread(this, [file, peaks, lifetime = m_cacheLifetime] {
-                    return lifetime && writeWaveformPeaks(file, peaks);
+                    if (!lifetime || !writeWaveformPeaks(file, peaks))
+                        return false;
+                    PreviewCacheGeneration::touch(QFileInfo(file).absolutePath());
+                    return true;
                 }, [](bool) {});
             }
             emit trackLoaded(track);
@@ -3226,6 +3269,7 @@ void ThumbnailStrip::onFinished(int exitCode, QProcess::ExitStatus status)
         }
         if (readIndex(dir, cells))
         {
+            PreviewCacheGeneration::touch(m_cacheDir);
             m_ready = true;
             emit readyChanged();
         }

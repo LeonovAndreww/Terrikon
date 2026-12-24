@@ -401,13 +401,43 @@ Item {
             property bool copied: false
             property string note: ""
             property real overLimit: 0
+            property double successUntil: 0
 
             function clear() {
+                clipSuccessTimer.stop()
+                successUntil = 0
                 resultPath = ""
                 error = ""
                 note = ""
                 overLimit = 0
                 copied = false
+            }
+
+            function expireIfDue() {
+                if (successUntil > 0 && Date.now() >= successUntil
+                        && !ClipExporter.running && error === "")
+                    clear()
+            }
+
+            // QML timers share the animation driver, which may be suspended
+            // while a window is hidden/minimized. Never show an expired
+            // success again when returning from PiP or restoring the window.
+            onVisibleChanged: expireIfDue()
+            Connections {
+                target: clipExportStatus.Window.window
+                function onVisibilityChanged() { clipExportStatus.expireIfDue() }
+            }
+
+            // This is session-owned, not a loaded player view. A successful
+            // result must expire even when the main window is hidden for PiP.
+            Timer {
+                id: clipSuccessTimer
+                interval: 8000
+                repeat: false
+                onTriggered: {
+                    if (!ClipExporter.running && clipExportStatus.error === "")
+                        clipExportStatus.clear()
+                }
             }
 
             Connections {
@@ -421,11 +451,20 @@ Item {
                     clipExportStatus.error = error
                 }
                 function onFinished(ok, output, error) {
+                    // A completion slot can start the next export. Do not
+                    // replace its active progress with an obsolete result.
+                    if (ClipExporter.running)
+                        return
+                    clipExportStatus.clear()
                     clipExportStatus.resultPath = ok ? output : ""
                     clipExportStatus.error = ok ? "" : error
                     clipExportStatus.copied = ok && ClipExporter.copied
                     clipExportStatus.note = ok ? ClipExporter.note : ""
                     clipExportStatus.overLimit = ok ? ClipExporter.overLimitBytes : 0
+                    if (ok && output !== "") {
+                        clipExportStatus.successUntil = Date.now() + clipSuccessTimer.interval
+                        clipSuccessTimer.restart()
+                    }
                 }
             }
 

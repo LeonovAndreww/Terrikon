@@ -21,6 +21,7 @@
 #define TERRIKON_MEDIA_TOOLS_HPP
 
 #include <QElapsedTimer>
+#include <QDeadlineTimer>
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
@@ -240,7 +241,7 @@ private:
     void finish(bool ok, QString error);
     void setProgress(double progress);
     void updateProgress(double progress);
-    void refreshEncoders();
+    void refreshEncoders(bool retry = true);
     void pruneOldClipboardClips();
     void stopMeasuring();
     void resetSaveAs();
@@ -254,7 +255,12 @@ private:
     bool m_starting = false;      /* the plan is being made */
     quint64 m_starts = 0;
     std::shared_ptr<std::atomic_bool> m_planCancelled; /* of the plan being made */
-    mutable QHash<QString, qint64> m_sourceSizes;
+    struct SourceSizeEntry
+    {
+        qint64 size;
+        QDeadlineTimer retryAfter;
+    };
+    mutable QHash<QString, SourceSizeEntry> m_sourceSizes;
     mutable QString m_sourceLookup;
     mutable quint64 m_sourceLookupId = 0;
     mutable bool m_sourcePending = false;
@@ -279,6 +285,7 @@ private:
     int m_encoderRevision = 0;
     quint64 m_encoderRequest = 0;
     bool m_prepared = false;
+    bool m_encoderPending = false;
     quint64 m_measureRequest = 0;
     bool m_samplePlanning = false;
     double m_measuredBytes = 0.;

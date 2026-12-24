@@ -897,6 +897,12 @@ void MainCtx::reloadPrefs()
 
 void MainCtx::onInputChanged( bool hasInput )
 {
+    // An explicit return to the small player applies only to this input.
+    if (m_playerFromPip)
+    {
+        m_playerFromPip = false;
+        emit playerFromPipChanged();
+    }
     if( hasInput == false )
         return;
     int autoRaise = var_InheritInteger( p_intf, "qt-auto-raise" );

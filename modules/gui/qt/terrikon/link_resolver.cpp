@@ -24,7 +24,7 @@
 #include "link_resolver.hpp"
 #include "gui_media_process.hpp"
 #include "media_tools.hpp"
-#include "components.hpp"
+#include "qt.hpp"
 
 #include <vlc_common.h>
 #include <vlc_interface.h> /* EXTENSIONS_MEDIA */
@@ -228,9 +228,7 @@ private:
             QTimer::singleShot(0, this, [this, request] {
                 ResolvedLink link;
                 link.error = qtr("yt-dlp was not found.");
-                if (request.valid())
-                    if (Components *components = Components::instance())
-                        components->offer(QStringLiteral("yt-dlp"), qtr("Opening links to video sites"));
+                link.toolMissing = true;
                 finished(request, link);
             });
             return;
@@ -286,7 +284,20 @@ private:
         });
         check->start(250);
         connect(request.context.data(), &QObject::destroyed, process, [process] { process->kill(); });
-        process->setStandardInputFile(QProcess::nullDevice());
+        // The batch reader accepts one encoded URL from stdin. In
+        // particular, authentication and signed query parameters must not
+        // be visible in the child process command line.
+        connect(process, &QProcess::started, process, [process, request] {
+            if (!request.valid())
+            {
+                process->kill();
+                return;
+            }
+            const QByteArray address = request.url.toEncoded() + '\n';
+            if (process->write(address) != address.size())
+                process->kill();
+            process->closeWriteChannel();
+        });
         process->setStandardErrorFile(QProcess::nullDevice());
         process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--no-warnings"),
                                 QStringLiteral("--format-sort-force"), QStringLiteral("-S"), QStringLiteral("res:1080,ie_pref"),
@@ -294,7 +305,7 @@ private:
                                 // --no-playlist keeps watch links with a collection parameter
                                 // as a single video. Bare playlist URLs still emit an entries object.
                                 QStringLiteral("--playlist-end"), QStringLiteral("101"),
-                                QStringLiteral("-J"), QStringLiteral("--"), request.url.toString(QUrl::FullyEncoded) });
+                                QStringLiteral("-J"), QStringLiteral("--batch-file"), QStringLiteral("-") });
     }
 
     QQueue<Request> m_pending;

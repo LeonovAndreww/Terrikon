@@ -84,7 +84,8 @@ FocusScope {
         if (MainCtx.canShowVideoPIP) {
             pipPlayerComponent.createObject(this)
             // Terrikon: a video left playing goes on in the small view
-            _showMiniPlayer = _leftVideo && MainCtx.backToPip && MainCtx.hasEmbededVideo
+            _showMiniPlayer = _leftVideo && (MainCtx.backToPip || MainCtx.playerFromPip)
+                              && MainCtx.hasEmbededVideo
                               && Player.playingState === Player.PLAYING_STATE_PLAYING
         } else {
             if (MainCtx.hasEmbededVideo)
@@ -1143,10 +1144,15 @@ FocusScope {
     property bool _leftVideo: false
     Connections {
         target: Player
-        function onInputChanged() { g_mainDisplay._leftVideo = false }
+        function onInputChanged() {
+            g_mainDisplay._leftVideo = false
+            g_mainDisplay._showMiniPlayer = false
+        }
         function onPlayingStateChanged() {
-            if (Player.playingState === Player.PLAYING_STATE_STOPPED)
+            if (Player.playingState === Player.PLAYING_STATE_STOPPED) {
                 g_mainDisplay._leftVideo = false
+                g_mainDisplay._showMiniPlayer = false
+            }
         }
     }
 
@@ -1155,9 +1161,10 @@ FocusScope {
         function onHasVideoOutputChanged() {
             if (Player.hasVideoOutput && MainCtx.hasEmbededVideo && !g_mainDisplay._leftVideo) {
                 MainCtx.playerView = true
-            } else {
-                _showMiniPlayer = false;
             }
+            // The same video's output is replaced while its surface moves
+            // into the library. Keep the requested mini player through
+            // both loss and reappearance of that output.
         }
     }
 

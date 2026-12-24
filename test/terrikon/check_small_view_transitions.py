@@ -22,8 +22,8 @@ def mock(s):
   # replace whole identifier only; avoid _pauseVideoLeft etc.
   import re
   s=re.sub(r'\b'+a+r'\b',b,s)
- return s.replace('MAININTERFACE_MODE_MINIMAL','minimalMode').replace('PLAYING_STATE_PLAYING','playingMode')
-def run(source,mode,back,support,playing):
+ return s.replace('MAININTERFACE_MODE_MINIMAL','minimalMode').replace('PLAYING_STATE_PLAYING','playingMode').replace('MAININTERFACE_MODE_MAINDISPLAY','displayMode')
+def run(source,mode,back,support,playing,origin=False):
  destruction=extract(source,'    Component.onDestruction: {','    // Terrikon keys')
  pause=extract(source,'    function _pauseVideoLeft() {','    // Terrikon: the visualizations')
  qml='''import QtQuick
@@ -31,10 +31,13 @@ Item {
  width: 200; height: 200
  property int pauses: 0
  property alias mode: ctx.effectiveMainInterfaceMode
+ property alias loaded: viewLoader.active
  QtObject {
    id: ctx
    property int effectiveMainInterfaceMode: 1
    readonly property int minimalMode: 2
+   readonly property int displayMode: 3
+   property bool playerFromPip: ORIGIN
    property bool preferHotkeys: false
    property bool hasEmbededVideo: true
    property bool canShowVideoPIP: SUPPORT
@@ -50,6 +53,7 @@ Item {
  QtObject { id: playlist; function pause() { root.pauses++; player.playingState=2 } }
  id: root
  Loader {
+   id: viewLoader
    sourceComponent: ctx.effectiveMainInterfaceMode === 1 ? playerView
                     : ctx.effectiveMainInterfaceMode === 2 ? minimalView : mainDisplay
  }
@@ -63,11 +67,14 @@ Item {
  Component { id: mainDisplay; Item {} }
 }
 '''
- qml=qml.replace('SUPPORT',str(support).lower()).replace('BACK',str(back).lower()).replace('PLAYING\n',str(playing)+'\n')
+ qml=qml.replace('ORIGIN',str(origin).lower()).replace('SUPPORT',str(support).lower()).replace('BACK',str(back).lower()).replace('PLAYING\n',str(playing)+'\n')
  comp=QQmlComponent(eng);comp.setData(qml.encode(),QUrl())
  assert comp.isReady(),comp.errors()
  root=comp.create();assert root
  root.setProperty('mode',mode)
+ if mode == 1:
+  # A full view can be replaced after a quick desktop PiP return.
+  root.setProperty('loaded',False)
  QCoreApplication.sendPostedEvents(None,QEvent.DeferredDelete)
  app.processEvents()
  result=root.property('pauses')
@@ -80,8 +87,10 @@ cases=[
  ('intentional Back with Back-to-PiP disabled',3,False,True,1,1,1),
  ('intentional Back with supported PiP',3,True,True,1,0,0),
  ('explicitly paused before Minimal',2,False,True,2,0,0),
+ ('full view replaced after rapid compact return',1,False,True,1,1,0),
 ]
 for label, mode, back, support, playing, _before, after in cases:
     observed = run(source, mode, back, support, playing)
     assert observed == after, (label, observed, after)
+assert run(source,3,False,True,1,True) == 0, "expanded PiP paused on return"
 print("PASS Qt Quick Loader transitions preserve deliberate pause behavior")

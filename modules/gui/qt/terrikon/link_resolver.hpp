@@ -50,6 +50,7 @@ struct ResolvedLink
     QString error;        /* empty when resolved or passed through */
     bool passthrough = false; /* preserve the original Media and its options */
     QVector<ResolvedMedia> playlist; /* nonempty only for complete playlists */
+    bool toolMissing = false; /* visible offer belongs to the user submission */
 };
 
 /* Asks yt-dlp (next to the player, in its "tools" folder, or in PATH) for

@@ -20,6 +20,7 @@ def playlist_test(src):
     print(r'''
     #include <QCoreApplication>
     #include <QUrl>
+    #include <QTimer>
     #include <QVector>
     #include <QStringList>
     #include <cassert>
@@ -99,7 +100,12 @@ def playlist_test(src):
     struct LibraryAppend { LibraryAppend(void *, bool = true) {} static bool active(void *) { return false; } };
     bool isWebPage(const QUrl &url) { return url.host() == QStringLiteral("local.fixture"); }
     struct ResolvedMedia { QString mrl, title; QStringList options; };
-    struct ResolvedLink { QString error, title, mrl; QStringList options; bool passthrough = false; QVector<ResolvedMedia> playlist; };
+    struct ResolvedLink { QString error, title, mrl; QStringList options; bool passthrough = false; QVector<ResolvedMedia> playlist; bool toolMissing = false; };
+    struct Components {
+        int offers = 0;
+        static Components* instance() { static Components c; return &c; }
+        void offer(const QString&, const QString&) { ++offers; }
+    };
     static QVector<std::function<void(const ResolvedLink &)>> pending;
     static std::function<bool()> lastValidity;
     void resolveLink(QObject *, const QUrl &, std::function<void(const ResolvedLink &)> done, std::function<bool()> current = {})
@@ -253,6 +259,21 @@ def playlist_test(src):
         assert(errors->count == before + 1 && errors->last.contains("original link"));
         assert(controller.queue.at(controller.queue.size() - 2).mrl() == failed1.mrl());
         assert(controller.queue.last().mrl() == failed2.mrl());
+        auto *components = terrikon::Components::instance();
+        const int priorOffers = components->offers;
+        controller.append({failed1, failed2}, false);
+        for (int i = 0; i < 2; ++i) {
+            auto missing = terrikon::pending.takeFirst();
+            missing({"missing tool", {}, {}, {}, false, {}, true});
+        }
+        QCoreApplication::processEvents();
+        assert(components->offers == priorOffers + 1);
+        controller.append({failed1}, false);
+        auto missing = terrikon::pending.takeFirst();
+        missing({"missing tool", {}, {}, {}, false, {}, true});
+        QCoreApplication::processEvents();
+        assert(components->offers == priorOffers + 2);
+        qInfo("One component offer per user submission, retry remains available");
         qInfo("Visible one-per-submission error, all original items retained");
         qInfo("Playlist expansion preserves selected item identity and original options, incomplete keeps original URL");
         qInfo("Generic passthrough retains Media options; opt-out skips resolver; opt-in still resolves");

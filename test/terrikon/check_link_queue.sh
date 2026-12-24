@@ -10,7 +10,10 @@ export TERRIKON_YTDLP_WRAPPER="$scratch/yt-dlp-fixture"
 cat >"$TERRIKON_YTDLP_WRAPPER" <<'PY'
 #!/usr/bin/env python3
 import json, os, sys, time
-ident = sys.argv[-1][-1]
+assert sys.argv[-2:] == ["--batch-file", "-"]
+assert not any("example.invalid" in arg for arg in sys.argv[1:])
+ident = sys.stdin.readline().strip()[-1]
+assert not sys.stdin.read()
 def log(line):
     fd = os.open(os.environ["QUEUE_LOG"], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     os.write(fd, (line + "\n").encode())

@@ -422,9 +422,6 @@ void Components::install(const QString &id)
     const Spec *spec = specOf(id);
     if (!spec || m_busy.contains(id))
         return;
-    // An explicit attempt must not turn into another unsolicited offer
-    // on the next launch, even if the download fails or is cancelled.
-    componentSettings().setValue(noOfferKey(id), true);
     m_errors.remove(id);
     m_removeErrors.remove(id);
     if (const QString block = downloadBlock(*spec); !block.isEmpty())
@@ -687,17 +684,19 @@ void Components::finish(const QString &id, const QString &error)
 void Components::offer(const QString &id, const QString &why)
 {
     const Spec *spec = specOf(id);
-    if (!spec || installed(id) || m_busy.contains(id) || m_offered.value(id)
-              || componentSettings().value(noOfferKey(id)).toBool())
+    if (!spec || installed(id) || m_offerInProgress.contains(id))
         return;
-    m_offered.insert(id, true);
-    if (const QString block = downloadBlock(*spec); !block.isEmpty())
+    // A previous No suppresses the automatic question, not access to the
+    // component manager when the user deliberately tries the feature again.
+    if (m_busy.contains(id) || componentSettings().value(noOfferKey(id)).toBool()
+        || !downloadBlock(*spec).isEmpty())
     {
-        QMessageBox::information(nullptr, QString::fromLatin1(spec->name),
-            qtr("%1 needs %2, which is not installed.").arg(why, QString::fromLatin1(spec->name))
-            + QStringLiteral("\n\n") + block);
+        showDialog();
         return;
     }
+
+    m_offerInProgress.insert(id);
+    QPointer<Components> guard(this);
     QMessageBox box;
     box.setWindowTitle(QString::fromLatin1(spec->name));
     box.setIcon(QMessageBox::Question);
@@ -706,13 +705,18 @@ void Components::offer(const QString &id, const QString &why)
     box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
     box.setDefaultButton(QMessageBox::Yes);
     const auto answer = box.exec();
-    componentSettings().setValue(noOfferKey(id), true);
+    if (!guard)
+        return;
+    m_offerInProgress.remove(id);
     if (answer == QMessageBox::Yes)
     {
         install(id);
-        if (busy(id))
-            showDialog(); // make progress and Cancel reachable from a feature
+        // Even an immediate failure must have a reachable explanation.
+        if (guard)
+            showDialog();
     }
+    else if (answer == QMessageBox::No)
+        componentSettings().setValue(noOfferKey(id), true);
 }
 
 bool Components::ownCopy(const QString &id) const

@@ -14,6 +14,7 @@
 #include <memory>
 #include <vector>
 #include <algorithm>
+#include <limits>
 
 namespace terrikon {
 
@@ -149,10 +150,14 @@ public:
         return ok;
     }
 
-    // Soft idle bound: old entries first, only when nobody is using this
-    // generation. Limit each reclamation pass to a small batch.
+    // Soft idle storage bound: least recently accessed entries first, only
+    // when nobody is using this generation. Count is a secondary metadata
+    // ceiling; individual large previews and in-use entries can exceed the
+    // budget until a later idle pass. Limit each pass to a small batch.
     static bool prune(const QString &root, const QString &requestedKind,
-                      const QString &requestedEntry, int waveforms = 128, int thumbnails = 32)
+                      const QString &requestedEntry, int waveforms = 256, int thumbnails = 512,
+                      qint64 waveformBytes = 256ll * 1024 * 1024,
+                      qint64 thumbnailBytes = 2ll * 1024 * 1024 * 1024)
     {
         if (!prepare(root))
             return false;
@@ -191,34 +196,52 @@ public:
                 if (isLink(QFileInfo(kindPath)))
                     continue;
                 QDir directory(kindPath);
-                QList<QFileInfo> known;
+                struct Entry {
+                    QFileInfo info;
+                    qint64 bytes;
+                    QDateTime used;
+                };
+                QList<Entry> known;
+                qsizetype count = 0;
+                qint64 bytes = 0;
+                const bool waves = kind.first == QStringLiteral("waveforms-v2");
+                const qint64 budget = std::max<qint64>(0, waves ? waveformBytes : thumbnailBytes);
                 for (const auto &entry : directory.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
-                    if (!isLink(entry) && validEntry(entry.fileName()))
-                        known.append(entry);
-                std::sort(known.begin(), known.end(), [](const QFileInfo &a, const QFileInfo &b) {
-                    if (a.lastModified() != b.lastModified())
-                        return a.lastModified() < b.lastModified();
-                    return a.fileName() < b.fileName();
+                {
+                    if (isLink(entry) || !validEntry(entry.fileName()))
+                        continue;
+                    ++count;
+                    const QDir cache(entry.absoluteFilePath());
+                    // Never count/read arbitrary targets or remove an
+                    // unverified stage to satisfy the generated-data limit.
+                    if (!knownEntry(cache, waves))
+                        continue;
+                    const qint64 size = treeBytes(cache);
+                    bytes += std::min(size, std::numeric_limits<qint64>::max() - bytes);
+                    known.append({entry, size, lastUsed(cache, entry.lastModified())});
+                }
+                std::sort(known.begin(), known.end(), [](const Entry &a, const Entry &b) {
+                    if (a.used != b.used)
+                        return a.used < b.used;
+                    return a.info.fileName() < b.info.fileName();
                 });
                 const bool forRequest = kind.first == requestedKind;
                 const int reserve = forRequest && !directory.exists(requestedEntry) ? 1 : 0;
-                auto remaining = std::clamp<qsizetype>(known.size() - kind.second + reserve, 0, 16);
+                int removed = 0;
                 for (const auto &entry : known)
                 {
-                    if (remaining <= 0)
+                    if ((count + reserve <= kind.second && bytes <= budget) || removed == 16)
                         break;
-                    if (forRequest && entry.fileName() == requestedEntry)
-                        continue;
-                    // Conservatively retain private stages: a child helper
-                    // from an abruptly terminated player may still exist.
-                    if (!knownEntry(QDir(entry.absoluteFilePath()), kind.first == QStringLiteral("waveforms-v2")))
+                    if (forRequest && entry.info.fileName() == requestedEntry)
                         continue;
                     const QString trash = QStringLiteral("retired-") + uniqueName();
                     auto claim = claimRetired(base, trash);
-                    if (claim.lock && QDir().rename(entry.absoluteFilePath(), claim.path))
+                    if (claim.lock && QDir().rename(entry.info.absoluteFilePath(), claim.path))
                     {
                         retired.push_back(std::move(claim));
-                        --remaining;
+                        --count;
+                        bytes -= entry.bytes;
+                        ++removed;
                     }
                 }
             }
@@ -227,6 +250,30 @@ public:
         for (const auto &entry : retired)
             ok = knownRetired(entry.path) && QDir(entry.path).removeRecursively() && ok;
         return ok;
+    }
+
+    // Called for a media entry lookup while its generation lease is held,
+    // not during frame rendering. A short interval avoids needless writes
+    // when the same media is opened repeatedly.
+    static bool touch(const QString &directory)
+    {
+        const QFileInfo dir(directory);
+        if (directory.isEmpty() || !dir.isDir() || isLink(dir))
+            return false;
+        const QString path = QDir(directory).filePath(QStringLiteral("last-used"));
+        const QFileInfo marker(path);
+        if (isLink(marker) || (marker.exists() && !marker.isFile()))
+            return false;
+        const auto now = QDateTime::currentDateTimeUtc();
+        if (marker.isFile() && marker.lastModified().isValid()
+            && marker.lastModified().secsTo(now) >= 0
+            && marker.lastModified().secsTo(now) < 60)
+            return true;
+        // The marker contains no data: its timestamp is sufficient. No
+        // temporary file can be orphaned if the player is interrupted.
+        QFile file(path);
+        return file.open(QIODevice::ReadWrite)
+            && file.setFileTime(now, QFileDevice::FileModificationTime);
     }
 
     QString path() const { return m_path; }
@@ -261,6 +308,27 @@ private:
     static QFileInfoList children(const QDir &dir)
     {
         return dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+    }
+
+    static QDateTime lastUsed(const QDir &dir, const QDateTime &fallback)
+    {
+        const QFileInfo marker(dir.filePath(QStringLiteral("last-used")));
+        return marker.isFile() && !isLink(marker) && marker.lastModified().isValid()
+            ? marker.lastModified() : fallback;
+    }
+
+    static qint64 treeBytes(const QDir &dir)
+    {
+        qint64 total = 0;
+        for (const auto &file : children(dir))
+        {
+            if (isLink(file))
+                continue;
+            const qint64 size = file.isDir() ? treeBytes(QDir(file.absoluteFilePath()))
+                                              : std::max<qint64>(0, file.size());
+            total += std::min(size, std::numeric_limits<qint64>::max() - total);
+        }
+        return total;
     }
 
     static bool knownPass(const QDir &dir)

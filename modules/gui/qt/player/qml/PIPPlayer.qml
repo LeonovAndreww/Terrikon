@@ -91,28 +91,6 @@ T.Control {
         root.anchors.horizontalCenter = undefined
     }
 
-    TapHandler {
-        dragThreshold: dragHandler.dragThreshold
-
-        onDoubleTapped: (eventPoint, button) => {
-            // Docs are lying, there is no `deviceType`: QTBUG-135104
-            if (eventPoint.device.type !== PointerDevice.TouchScreen) {
-                MainCtx.playerFromPip = true
-                MainCtx.playerView = true
-            }
-        }
-
-        onTapped: (eventPoint, button) => {
-            // Docs are lying, there is no `deviceType`: QTBUG-135104
-            if (eventPoint.device.type === PointerDevice.TouchScreen) {
-                // Breaking the initial binding is intentional here:
-                root.hideControls = !root.hideControls
-            } else {
-                MainPlaylistController.togglePlayPause()
-            }
-        }
-    }
-
     DragHandler {
         id: dragHandler
 
@@ -145,6 +123,34 @@ T.Control {
         Widgets.DefaultShadow {
 
         }
+    }
+
+    // Above the native video surface and below the buttons: a tap
+    // belongs to exactly one of these gesture/command paths.
+    Item {
+        anchors.fill: parent
+        z: -0.5
+        TapHandler {
+            acceptedDevices: PointerDevice.AllDevices & ~PointerDevice.TouchScreen
+            // Own the background click rather than also forwarding a
+            // double click to VLC's video output. DragHandler can still
+            // take over the grab to move the small window.
+            gesturePolicy: TapHandler.ReleaseWithinBounds
+            dragThreshold: dragHandler.dragThreshold
+            exclusiveSignals: TapHandler.SingleTap | TapHandler.DoubleTap
+            onSingleTapped: MainPlaylistController.togglePlayPause()
+            onDoubleTapped: {
+                MainCtx.playerFromPip = true
+                MainCtx.playerView = true
+            }
+        }
+
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            dragThreshold: dragHandler.dragThreshold
+            onTapped: root.hideControls = !root.hideControls
+        }
+
     }
 
     contentItem: Item {

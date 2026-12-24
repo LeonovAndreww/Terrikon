@@ -29,8 +29,17 @@ cases = {
     "only": [video("one", 854, 480, "aac")],
 }
 args = sys.argv[1:]
-assert args[-2:] == ["--", "https://example.invalid/fixture"]
 case = os.environ["TERRIKON_RESOLUTION_CASE"]
+assert args[-2:] == ["--batch-file", "-"]
+address = sys.stdin.readline().rstrip("\n")
+assert not sys.stdin.read()
+assert not any("example.invalid" in arg or "fixture-password" in arg for arg in args)
+if case == "stdin-credentials":
+    assert address == "https://fixture-user:fixture-password@example.invalid/fixture?token=fixture-token"
+    assert not any("fixture-token" in arg or "fixture-user" in arg for arg in args)
+    print(json.dumps({"extractor": "fixture", "url": "https://example.invalid/stream"}))
+    sys.exit(0)
+assert address == "https://example.invalid/fixture"
 if case == "extractor-error":
     print("test error https://example.invalid/fixture?sample=1", file=sys.stderr)
     sys.exit(1)
@@ -47,7 +56,7 @@ if case in ("generic", "generic-key", "generic-embedded", "generic-hls",
             "generic-direct-hls", "generic-query", "generic-split", "supported"):
     extractor = {"extractor_key": "Generic"} if case == "generic-key" else {
         "extractor": "fixture" if case == "supported" else "generic"}
-    source = args[-1]
+    source = address
     info = dict(extractor, title="fixture", url="https://example.invalid/stream",
                 http_headers={"User-Agent": "fixture"})
     if case in ("generic", "generic-key"):

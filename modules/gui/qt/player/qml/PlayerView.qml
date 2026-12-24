@@ -94,10 +94,9 @@ FocusScope {
     }
     Component.onDestruction: {
         MainCtx.preferHotkeys = false
-        // MinimalView owns a VideoSurface too. The CompactPlayer may not
-        // have marked itself active yet while the Loader replaces this view.
-        // Only leaving the video without a surface can require pausing.
-        if (MainCtx.effectiveMainInterfaceMode !== MainCtx.MAININTERFACE_MODE_MINIMAL)
+        // A Loader may destroy the old full view after a quick return from
+        // Minimal View. Only a transition to the library can require pausing.
+        if (MainCtx.effectiveMainInterfaceMode === MainCtx.MAININTERFACE_MODE_MAINDISPLAY)
             _pauseVideoLeft()
     }
 
@@ -176,7 +175,6 @@ FocusScope {
         const keepPlaying = audioOnly
                             || (MainCtx.canShowVideoPIP
                                 && (MainCtx.backToPip || MainCtx.playerFromPip))
-        MainCtx.playerFromPip = false
         // Terrikon: the video goes on in the small view over the library
         // (on by default); otherwise it waits, paused, under the bar of the
         // player, where it was left
@@ -190,7 +188,7 @@ FocusScope {
         if (!MainCtx.hasEmbededVideo || Player.videoTracks.count === 0 || CompactPlayer.active)
             return false
         // goes on in the small view over the library
-        if (MainCtx.canShowVideoPIP && MainCtx.backToPip)
+        if (MainCtx.canShowVideoPIP && (MainCtx.backToPip || MainCtx.playerFromPip))
             return true
         if (Player.playingState === Player.PLAYING_STATE_PLAYING)
             MainPlaylistController.pause()
