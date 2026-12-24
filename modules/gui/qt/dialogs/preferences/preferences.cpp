@@ -197,7 +197,7 @@ PrefsDialog::PrefsDialog( QWindow *parent, qt_intf_t *_p_intf )
     BUTTONACT( expert, &PrefsDialog::setExpert );
 
     m_defaultGeometry = QVLCTools::restoreWidgetPosition(
-        p_intf, "Preferences", this, QSize(850, 700));
+        p_intf, "Preferences", this, QSize(1040, 760));
 }
 
 void PrefsDialog::showEvent(QShowEvent *event)

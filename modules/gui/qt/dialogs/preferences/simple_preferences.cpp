@@ -35,6 +35,10 @@
 #include <algorithm>
 #include <functional>
 #include "interface_additions.hpp"
+#include "preferences.hpp"
+#include "settings_page_model.hpp"
+#include "settings_preview_panel.hpp"
+#include "terrikon/settings_preview.hpp"
 #include "preferences_widgets.hpp"
 #include "dialogs/dialogs_provider.hpp"
 #include "maininterface/mainctx.hpp"
@@ -796,6 +800,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                     const auto &rule = terrikon::compatibilityRules[i];
                     auto *text = new QLabel(group);
                     auto *choice = new QComboBox(group);
+                    choice->setObjectName(QLatin1String(rule.option));
                     choice->setAccessibleName(MainCtx::compatibilityName(id));
                     choice->addItem(qtr("Automatic"), 1);
                     choice->addItem(qtr("Do not apply workaround"), 0);
@@ -1278,9 +1283,55 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
     m_scroller->setWidget(panel);
     m_scroller->setWidgetResizable(true);
     m_scroller->setFrameStyle(QFrame::NoFrame);
-    panel_layout->addWidget(m_scroller);
-
     setLayout(panel_layout);
+    if (number == SPrefsInterface)
+        setupSettingsPreview(*panel_layout);
+    else
+        panel_layout->addWidget(m_scroller);
+}
+
+void SPrefsPanel::setupSettingsPreview(QVBoxLayout &layout)
+{
+    auto &ui = m_interfaceUI;
+    auto *shown = new PrefsWrapCheckBox(qtr("Show a preview of each setting"), this);
+    shown->setObjectName(QStringLiteral("settingsPreview"));
+    configBool("qt-settings-preview", shown);
+    auto *split = new prefs::SettingsSplit(m_scroller, this);
+    layout.addWidget(shown);
+    layout.addWidget(split, 1);
+
+    prefs::markParts(ui);
+    auto *model = new prefs::SettingsPageModel(this, [](const char *option) -> QVariant {
+        const module_config_t *config = config_FindConfig(option);
+        if (!config)
+            return {};
+        switch (CONFIG_CLASS(config->i_type))
+        {
+        case CONFIG_ITEM_FLOAT:  return double(config->orig.f);
+        case CONFIG_ITEM_STRING: return qfu(config->orig.psz);
+        default:                 return qlonglong(config->orig.i);
+        }
+    }, this);
+    const auto context = [this] {
+        const auto &ui = m_interfaceUI;
+        prefs::PictureContext context;
+        context.palette = palette();
+        context.style = [this](const QString &id) { return p_intf->p_mi->surfaceStyles()->catalog().find(id); };
+        context.playerStyle = selectedPlayerStyle();
+        context.playerTransparency = ui.playerReduceTransparencyCheck->isChecked() ? 0 : ui.playerTransparencySpin->value();
+        context.playerBlur = ui.playerBlurCheck->isChecked();
+        context.customAccent = m_customAccent;
+        return context;
+    };
+    const auto show = [this, split, model, context](bool on) {
+        auto *dialog = qobject_cast<PrefsDialog *>(window());
+        auto *pictures = dialog && on ? dialog->settingsPreviewModel() : nullptr;
+        if (pictures)
+            pictures->setEnabled(true);
+        split->setPanel(on ? new prefs::SettingsPreviewPanel(model, pictures, context) : nullptr);
+    };
+    show(var_InheritBool(p_intf, "qt-settings-preview"));
+    connect(shown, &QCheckBox::toggled, this, show);
 }
 
 void SPrefsPanel::revealCompatibility()

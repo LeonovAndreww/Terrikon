@@ -1,6 +1,31 @@
 # Settings preview
 
-This is a C++ model, not a new settings panel. A presentation can obtain it
+## The panel in Preferences > Interface
+
+`SettingsPreviewPanel` explains the setting under the pointer or the keyboard
+focus: two pictures (without and with it), its name, one sentence, whether a
+restart is needed, and a button that puts back the default of this setting
+only. `SettingsSplit` places it on the right, below the settings in a narrow
+window, or folds it behind a button in a very small one. The checkbox above
+the settings (`qt-settings-preview`) removes it.
+
+One row in `dialogs/preferences/settings_table.cpp` describes one setting: the
+object name of its control, its VLC option, the picture, the sentence. The
+drawings are in `settings_pictures.cpp`; the player panel uses
+`SurfaceStylePreview` with the real style, and the colour scheme, the scale and
+the audio bars use the model described below. Pictures are still, so there is
+no motion to reduce.
+
+What the controls hold is a draft, also after a reset to the default. Values
+that are not VLC options are written by `DraftSettings` on Save.
+
+`test/terrikon/check_settings_page.sh /path/to/build` builds the page and
+checks that each control has a row, two different pictures, a text and a
+working reset. With `--shots FOLDER` it saves pictures of the page.
+
+## The model
+
+This is a C++ model. A presentation can obtain it
 lazily from `PrefsDialog::settingsPreviewModel()`, take two copies of the
 relevant control values (saved and draft), and call `request(before, after)`.
 Read `result()` after `changed()` and show a comparison only when both images
@@ -70,8 +95,7 @@ from a player, and it neither previews nor applies a preference implicitly.
   effects. Existing `SurfaceStylePreview::render()` already provides an
   illustrative swatch for `qt-player-surface-preset`,
   `qt-player-transparency` and `qt-player-reduce-transparency` on the GUI
-  thread. The current live draft path in Preferences is unchanged;
-  selecting it is not the new isolated API.
+  thread. The panel in Preferences uses it.
 - Audio device, volume, equalizer and VLC `audio-visual` modules. A frame
   cannot demonstrate sound. Terrikon's Ring, Wave, Hills, Mirror and Line
   are not previewed; only Bars has shared sample geometry. The real Bars
@@ -81,4 +105,3 @@ from a player, and it neither previews nor applies a preference implicitly.
 
 Save, Cancel and Reset should still use the owning preferences adapter.
 Closing a preview UI should call `cancel()` or destroy its private model.
-No change in this series chooses a dialog layout.

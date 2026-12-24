@@ -16,6 +16,7 @@
 #include <QLabel>
 
 #include <algorithm>
+#include <initializer_list>
 
 namespace prefs
 {
@@ -24,6 +25,17 @@ namespace prefs
 inline void partOf(QWidget *part, const QWidget *control)
 {
     part->setProperty("settingControl", control->objectName());
+}
+
+template <typename Ui>
+void markParts(Ui &ui)
+{
+    for (QWidget *part : std::initializer_list<QWidget *>{ui.modernImage, ui.classicButton, ui.classicImage,
+                                                          ui.skins, ui.skinImage})
+        partOf(part, ui.modernButton);
+    partOf(ui.intfScaleFactorSlider, ui.intfScaleFactorSpinBox);
+    partOf(ui.accentColorButton, ui.accentColorMode);
+    partOf(ui.skinBrowse, ui.fileSkin);
 }
 
 // The last item of the generated page is a spacer.

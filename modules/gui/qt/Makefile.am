@@ -192,6 +192,15 @@ libqt_plugin_la_SOURCES = \
 	dialogs/preferences/windows_language.hpp \
 	dialogs/preferences/preferences_widgets.cpp \
 	dialogs/preferences/preferences_widgets.hpp \
+	dialogs/preferences/settings_page_model.cpp \
+	dialogs/preferences/settings_page_model.hpp \
+	dialogs/preferences/settings_pictures.cpp \
+	dialogs/preferences/settings_pictures.hpp \
+	dialogs/preferences/settings_preview_panel.cpp \
+	dialogs/preferences/settings_preview_panel.hpp \
+	dialogs/preferences/settings_scene.hpp \
+	dialogs/preferences/settings_table.cpp \
+	dialogs/preferences/settings_table.hpp \
 	dialogs/preferences/simple_preferences.cpp \
 	dialogs/preferences/simple_preferences.hpp \
 	dialogs/preferences/surface_style_editor.cpp \
@@ -532,6 +541,8 @@ nodist_libqt_plugin_la_SOURCES = \
 	dialogs/preferences/expert_view.moc.cpp \
 	dialogs/preferences/preferences.moc.cpp \
 	dialogs/preferences/preferences_widgets.moc.cpp \
+	dialogs/preferences/settings_page_model.moc.cpp \
+	dialogs/preferences/settings_preview_panel.moc.cpp \
 	dialogs/preferences/simple_preferences.moc.cpp \
 	dialogs/preferences/surface_style_editor.moc.cpp \
 	dialogs/sout/convert.moc.cpp \

@@ -71,6 +71,7 @@ enum {
 };
 
 class ConfigControl;
+class QVBoxLayout;
 class QString;
 
 class SPrefsCatList : public QWidget
@@ -109,6 +110,7 @@ private:
     void configGenericNoUi(const char* option, QLabel* label, WidgetType* control);
     void configBool(const char* option, QAbstractButton* control);
     void setupPlayerStyles();
+    void setupSettingsPreview(QVBoxLayout &layout);
     void populatePlayerStyles(const QString &selected);
     void updatePlayerStyleControls();
     QString selectedPlayerStyle() const;
