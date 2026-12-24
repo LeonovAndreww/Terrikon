@@ -617,7 +617,7 @@ msgstr "Подробнее: %s--help%s\n"
 #: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:398
 #: modules/gui/qt/qt.cpp:340
 msgid "Automatic"
-msgstr "автоматически"
+msgstr "Автоматически"
 
 #: src/config/file.c:432
 #: modules/gui/qt/dialogs/preferences/expert_model.cpp:211
@@ -1629,7 +1629,7 @@ msgstr "включено"
 #: modules/gui/qt/player/qml/TracksPopover.qml:222
 #: modules/gui/qt/player/qml/TracksPopover.qml:223
 msgid "Off"
-msgstr "выключено"
+msgstr "Выключено"
 
 #: src/libvlc-module.c:200
 msgid "Stereo audio output mode"
@@ -1707,7 +1707,7 @@ msgstr "Позволяет менять скорость звука, не мен
 #: modules/gui/qt/player/qml/SubtitleStyleSection.qml:106
 #: modules/gui/qt/player/qml/SubtitleStyleSection.qml:115
 msgid "None"
-msgstr "нет"
+msgstr "Нет"
 
 #: src/libvlc-module.c:267
 msgid ""
@@ -2252,7 +2252,7 @@ msgstr "События от мыши"
 
 #: src/libvlc-module.c:541
 msgid "This enables handling of mouse clicks on the video."
-msgstr "VLC будет реагировать на щелчки мыши в окне видео."
+msgstr "Реагировать на щелчки мыши в окне видео."
 
 #: src/libvlc-module.c:543
 msgid "Mouse Pause Policy"
@@ -3358,7 +3358,7 @@ msgstr "Частота сбора статистики, в мс."
 
 #: src/libvlc-module.c:1148
 msgid "Allow only one running instance"
-msgstr "Разрешать запуск только одной копии VLC"
+msgstr "Разрешать запуск только одной копии плеера"
 
 #: src/libvlc-module.c:1150
 msgid ""
@@ -4421,7 +4421,7 @@ msgstr "Клавиша «Босс!»"
 
 #: src/libvlc-module.c:1523
 msgid "Hide the interface and pause playback."
-msgstr "Скрывает VLC и приостанавливает воспроизведение."
+msgstr "Скрывает плеер и приостанавливает воспроизведение."
 
 #: src/libvlc-module.c:1524
 msgid "Context menu"
@@ -13484,7 +13484,7 @@ msgstr "Тень"
 #: modules/codec/kate.c:197
 #: modules/gui/qt/player/qml/SubtitleStyleSection.qml:113
 msgid "Outline"
-msgstr "контур"
+msgstr "Обводка"
 
 #: modules/codec/kate.c:205 modules/spu/marq.c:63 modules/spu/rss.c:71
 #: modules/text_renderer/freetype/freetype.c:107
@@ -15597,7 +15597,7 @@ msgstr "Строгий"
 #: modules/gui/qt/player/qml/SubtitleStyleSection.qml:115
 #: modules/gui/qt/player/qml/TracksPopover.qml:47
 msgid "Normal"
-msgstr "обычный"
+msgstr "Обычная"
 
 #: modules/codec/x264.c:424 modules/video_output/xcb/render.c:764
 msgid "Fast"
@@ -16823,7 +16823,7 @@ msgstr "Программное обеспечение"
 #: modules/gui/qt/player/qml/Player.qml:822
 #: modules/gui/qt/player/qml/Player.qml:873
 msgid "Lyrics"
-msgstr "Слова песни"
+msgstr "Текст песни"
 
 #: modules/demux/mp4/meta.c:85
 msgid "Record Company"
@@ -18691,7 +18691,7 @@ msgstr "Повторять все"
 #: modules/gui/macosx/windows/convertandsave/VLCConvertAndSaveWindowController.m:1055
 #: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:669
 msgid "Custom"
-msgstr "другое"
+msgstr "Свой вариант"
 
 #: modules/gui/macosx/menus/VLCMainMenu.m:2022
 #: modules/gui/qt/player/qml/PlayerControlbarControls.qml:68
@@ -21474,7 +21474,7 @@ msgstr "кадров"
 
 #: modules/gui/qt/dialogs/mediainfo/info_panels.cpp:603
 msgid "Late"
-msgstr "Опоздавшие"
+msgstr "Опоздало"
 
 #: modules/gui/qt/dialogs/mediainfo/info_panels.cpp:605
 #: modules/gui/qt/dialogs/mediainfo/info_panels.cpp:612
@@ -22107,7 +22107,7 @@ msgstr "Внимание: эта клавиша или сочетание уже
 
 #: modules/gui/qt/dialogs/preferences/preferences_widgets.cpp:1843
 msgid "Warning: <b>%1</b> is already an application menu shortcut"
-msgstr "Предупреждение: сочетание <b>%1</b> уже используется в меню VLC"
+msgstr "Предупреждение: сочетание <b>%1</b> уже используется в меню плеера"
 
 #: modules/gui/qt/dialogs/preferences/preferences_widgets.cpp:1868
 msgid "Key or combination: <b>%1</b>"
@@ -23215,7 +23215,7 @@ msgstr "А&удиодорожка"
 
 #: modules/gui/qt/menus/menus.cpp:426
 msgid "Play &Several Tracks at Once"
-msgstr "Играть &несколько дорожек сразу"
+msgstr "Воспроизводить &несколько дорожек сразу"
 
 #: modules/gui/qt/menus/menus.cpp:434
 msgid "&Audio Device"
@@ -23430,7 +23430,7 @@ msgstr "&Инструменты"
 
 #: modules/gui/qt/menus/qml_menu_wrapper.cpp:603
 msgid "Titles"
-msgstr "Названия"
+msgstr "Разделы"
 
 #: modules/gui/qt/menus/qml_menu_wrapper.cpp:604
 msgid "Chapters"
@@ -24277,7 +24277,7 @@ msgstr "Скрывать окно при закрытии"
 msgid ""
 "Instead of closing the application, hide the window. This setting is only "
 "applicable when system tray icon is enabled."
-msgstr "Вместо выхода скрывать окно. Работает, только когда включён значок в трее."
+msgstr "Вместо выхода скрывать окно. Работает, только когда включён значок в области уведомлений."
 
 #: modules/gui/qt/qt.cpp:292
 msgid "Enable backdrop blur filter for the main window if possible"
@@ -24308,7 +24308,7 @@ msgstr "Продолжать воспроизведение в мини-окне
 msgid ""
 "Going back from the player keeps the video playing in a small view over the "
 "library. Off, it stops, unless the video was opened from that small view."
-msgstr "При возврате из плеера видео продолжает играть в маленьком окне поверх библиотеки. Если выключено, оно останавливается, кроме случаев, когда видео было открыто из этого окна."
+msgstr "При возврате из плеера видео продолжает играть в маленьком окне поверх медиатеки. Если выключено, оно останавливается, кроме случаев, когда видео было открыто из этого окна."
 
 #: modules/gui/qt/qt.cpp:301
 msgid "Enable picture-in-picture (PiP) mode"
@@ -25792,7 +25792,7 @@ msgstr "Имя файла обложки"
 
 #: modules/meta_engine/folder.c:71
 msgid "Filename to look for album art in current directory"
-msgstr "Имя файла в текущем каталоге, в котором VLC будет искать обложку"
+msgstr "Имя файла обложки, который плеер ищет в текущей папке"
 
 #: modules/misc/addons/fsstorage.c:83
 msgid "addons local storage"
@@ -28758,12 +28758,12 @@ msgstr "Режим смешивания шрифта: прозрачный ил�
 #: modules/text_renderer/freetype/freetype.c:115
 #: modules/gui/qt/player/qml/SubtitleStyleSection.qml:115
 msgid "Thin"
-msgstr "Утончённый"
+msgstr "Тонкая"
 
 #: modules/text_renderer/freetype/freetype.c:115
 #: modules/gui/qt/player/qml/SubtitleStyleSection.qml:115
 msgid "Thick"
-msgstr "Утолщённый"
+msgstr "Толстая"
 
 #: modules/text_renderer/freetype/freetype.c:123
 msgid "Left to right"
@@ -29705,11 +29705,11 @@ msgstr "Ориентация разделения зеркала: вертика
 
 #: modules/video_filter/mirror.c:68
 msgid "Vertical"
-msgstr "вертикальная"
+msgstr "По вертикали"
 
 #: modules/video_filter/mirror.c:68
 msgid "Horizontal"
-msgstr "горизонтальная"
+msgstr "По горизонтали"
 
 #: modules/video_filter/mirror.c:70
 msgid "Direction"
@@ -31619,7 +31619,7 @@ msgstr "Лучшее качество"
 
 #: modules/gui/qt/player/qml/ClipPanel.qml:358
 msgid "Fit in"
-msgstr "Вписать в"
+msgstr "Уложить в"
 
 #: modules/gui/qt/player/qml/ClipPanel.qml:374
 msgid "MB"
@@ -31691,7 +31691,7 @@ msgstr "Пропустить пересказ"
 
 #: modules/gui/qt/player/qml/SkipChapterButton.qml:108
 msgid "Skip preview"
-msgstr "Пропустить превью"
+msgstr "Пропустить анонс"
 
 #: modules/gui/qt/player/qml/SubtitleStyleSection.qml:89
 #: modules/gui/qt/player/qml/TracksPopover.qml:194
@@ -31734,7 +31734,7 @@ msgstr "%1 с"
 
 #: modules/gui/qt/terrikon/terrikon_actions.cpp:165
 msgid "Subtitles off"
-msgstr "Субтитры выключены"
+msgstr "Без субтитров"
 
 #: modules/gui/qt/terrikon/terrikon_actions.cpp:165
 msgid "Subtitles: %1"
@@ -31828,7 +31828,7 @@ msgstr "Не удалось начать воспроизведение"
 
 #: modules/gui/qt/medialibrary/medialib.cpp
 msgid "The selected media is no longer available."
-msgstr "Выбранный медиафайл больше не доступен."
+msgstr "Выбранный медиафайл больше недоступен."
 
 #: modules/gui/qt/terrikon/media_tools.cpp
 msgid "Too many media tasks are running. Try again shortly."
@@ -31840,7 +31840,7 @@ msgstr "Показывать предпросмотр видео при наве
 
 #: modules/gui/qt/terrikon/player_aids.hpp
 msgid "Play a small preview in a video tile. Disabling it does not affect seek thumbnails or normal playback."
-msgstr "Воспроизводить видео в миниатюре. Отключение не влияет на кадры над шкалой перемотки и обычное воспроизведение."
+msgstr "Воспроизводить видео в миниатюре. Отключение не влияет на кадры над полосой перемотки и обычное воспроизведение."
 
 #: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
 msgid "Playback and library aids"
@@ -42956,7 +42956,7 @@ msgstr "&Кнопки плеера"
 
 #: terrikon
 msgid "Sound waves along the seek bar"
-msgstr "Звуковые волны над полосой перемотки"
+msgstr "Звуковые волны вдоль полосы перемотки"
 
 #: terrikon
 msgid "How the sound of the playing audio tracks is drawn along the seek bar."
@@ -44003,11 +44003,11 @@ msgstr "просмотрено %1"
 
 #: terrikon
 msgid "See-through parts: messages over the video"
-msgstr "Полупрозрачное (сообщения поверх видео)"
+msgstr "Полупрозрачные части: сообщения поверх видео"
 
 #: terrikon
 msgid "Solid parts: menus, the queue, the clip panel"
-msgstr "Сплошное (меню, очередь, клип)"
+msgstr "Сплошные части: меню, очередь, панель клипа"
 
 #: terrikon
 msgid "Opacity of the see-through parts of the player"
@@ -44051,11 +44051,11 @@ msgstr "VLC: %1"
 
 #: terrikon
 msgid "Listens to the audio for the Terrikon visualizer"
-msgstr "Слушает звук для визуализатора Terrikon"
+msgstr "Анализирует звук для визуализатора Terrikon"
 
 #: terrikon
 msgid "Terrikon tap"
-msgstr "Отвод Terrikon"
+msgstr "Анализ звука Terrikon"
 
 #: terrikon
 msgid "Background: cover"
@@ -44121,7 +44121,7 @@ msgstr "Delete"
 
 #: terrikon
 msgid "Working out the size…"
-msgstr "Считаю размер…"
+msgstr "Расчёт размера…"
 
 #: terrikon
 msgid "%1, %2 left"
@@ -44153,7 +44153,7 @@ msgstr "Цвет визуализации"
 
 #: modules/gui/qt/terrikon/components.cpp
 msgid "Clips, waveforms and the frames of the seek bar"
-msgstr "Клипы, волна звука и кадры на полосе перемотки"
+msgstr "Клипы, звуковые волны и кадры на полосе перемотки"
 
 #: modules/gui/qt/terrikon/components.cpp
 msgid "Links to YouTube, TikTok, Bilibili and other sites"
@@ -44178,7 +44178,7 @@ msgstr "Не удалось скачать."
 
 #: modules/gui/qt/terrikon/components.cpp
 msgid "The file could not be put in place."
-msgstr "Не удалось положить файл на место."
+msgstr "Не удалось поместить файл в папку инструментов."
 
 #: modules/gui/qt/terrikon/components.cpp
 msgid "The archive could not be unpacked."
@@ -44194,7 +44194,7 @@ msgstr "%1: нужен %2, он не установлен."
 
 #: modules/gui/qt/terrikon/components.cpp
 msgid "Download it now? It is free software; it goes in the Terrikon folder of your user, and can be updated or removed from Tools > Components."
-msgstr "Скачать сейчас? Это свободная программа; она будет лежать в папке Terrikon вашего пользователя, обновить её можно в «Инструменты → Компоненты»."
+msgstr "Скачать сейчас? Это свободная программа. Она будет лежать в папке Terrikon вашего пользователя; обновить или удалить её можно в меню «Инструменты > Компоненты»."
 
 #: modules/gui/qt/terrikon/components.cpp
 msgid "Components"
@@ -44226,19 +44226,19 @@ msgstr "Не вышло: %1"
 
 #: modules/gui/qt/terrikon/components.cpp
 msgid "Making a clip"
-msgstr "Для клипа"
+msgstr "Создание клипа"
 
 #: modules/gui/qt/terrikon/components.cpp
 msgid "Opening links to video sites"
-msgstr "Для ссылок на видеосайты"
+msgstr "Открытие ссылок на видеосайты"
 
 #: modules/gui/qt/terrikon/components.cpp
 msgid "Programs Terrikon uses for some of its features. They are free software, downloaded from their authors."
-msgstr "Программы, которые Terrikon использует для части функций. Это свободные программы, они скачиваются у их авторов."
+msgstr "Программы, которые нужны для некоторых функций Terrikon. Они свободные и скачиваются у их авторов."
 
 #: modules/gui/qt/terrikon/components.cpp
 msgid "Keep it up to date by itself (sites change, old versions stop working)"
-msgstr "Обновлять самостоятельно (сайты меняются, и старые версии перестают работать)"
+msgstr "Обновлять автоматически (сайты меняются, и старые версии перестают работать)"
 
 #: modules/gui/qt/terrikon/components.cpp
 msgid "Downloading… %1"
@@ -44306,7 +44306,7 @@ msgstr "%1: %2"
 
 #: terrikon
 msgid "Manage..."
-msgstr "Управлять..."
+msgstr "Управление..."
 
 #: terrikon
 msgid "The settings most people change, by theme"
@@ -44330,7 +44330,7 @@ msgstr "Все настройки одним списком с поиском; �
 
 #: terrikon
 msgid "Remove from the media library"
-msgstr "Удалить из медиатеки"
+msgstr "Убрать из медиатеки"
 
 #: terrikon
 msgid "No lyrics for this song"
@@ -44346,7 +44346,7 @@ msgstr "очередь воспроизведения"
 
 #: terrikon
 msgid "Restore %1 as it was on %2?"
-msgstr "Восстановить %1, как она была %2?"
+msgstr "Восстановить %1 по состоянию на %2?"
 
 #: terrikon
 msgid "Hand cursor over what can be clicked"
@@ -44362,11 +44362,11 @@ msgstr "Журналы последних запусков..."
 
 #: terrikon
 msgid "Minimizing during music shows the mini window"
-msgstr "Сворачивание во время музыки показывает мини-окно"
+msgstr "При сворачивании во время музыки показывать мини-окно"
 
 #: terrikon
 msgid "Minimizing during a video goes to picture in picture"
-msgstr "Сворачивание во время видео включает «картинку в картинке»"
+msgstr "При сворачивании во время видео включать «картинку в картинке»"
 
 #: terrikon
 msgid "Colour"
@@ -44414,7 +44414,7 @@ msgstr "Из файла…"
 
 #: modules/gui/qt/terrikon/lyrics_finder.cpp
 msgid "in time with the song"
-msgstr "по времени"
+msgstr "с синхронизацией"
 
 #: modules/gui/qt/terrikon/lyrics_finder.cpp
 msgid "text only"
@@ -44442,7 +44442,7 @@ msgstr "Мини-окно поверх всех"
 
 #: terrikon
 msgid "VLC visualizations (the whole view)"
-msgstr "Визуализации VLC (на весь экран)"
+msgstr "Визуализации VLC (во всю область)"
 
 #: terrikon
 msgid "No visualization"
@@ -44538,7 +44538,7 @@ msgstr "Свернуть всё в «%1»"
 
 #: modules/gui/qt/player/qml/PlayerView.qml
 msgid "Looking for the lyrics…"
-msgstr "Ищу текст песни…"
+msgstr "Поиск текста песни…"
 
 #: modules/gui/qt/player/qml/PlayerView.qml
 msgid "No lyrics found for this song"
@@ -44758,7 +44758,7 @@ msgstr "Скрыть интерфейс"
 
 #: terrikon
 msgid "Hide the interface by itself"
-msgstr "Скрывать интерфейс сам"
+msgstr "Скрывать интерфейс автоматически"
 
 #: terrikon
 msgid "Manage"
@@ -44912,19 +44912,19 @@ msgstr "Не удалось сохранить стиль: %1."
 
 #: modules/gui/qt/player/qml/ClipPanel.qml
 msgid "Frame-accurate H.264 cut. Encodes only where needed."
-msgstr "Точный до кадра рез H.264. Перекодирует только там, где нужно."
+msgstr "Точная до кадра обрезка H.264. Перекодируется только то, что необходимо."
 
 #: modules/gui/qt/player/qml/ClipPanel.qml
 msgid "Re-encode videos that cannot be cut exactly"
-msgstr "Перекодировать видео, которое нельзя вырезать точно"
+msgstr "Перекодировать видео, которые нельзя обрезать точно"
 
 #: modules/gui/qt/terrikon/media_tools.cpp
 msgid "This video cannot be cut exactly: the clip was re-encoded."
-msgstr "Это видео нельзя вырезать точно: клип перекодирован."
+msgstr "Это видео нельзя обрезать точно, поэтому клип перекодирован."
 
 #: modules/gui/qt/terrikon/media_tools.cpp
 msgid "This video cannot be cut exactly: the clip starts at the keyframe before the chosen start."
-msgstr "Это видео нельзя вырезать точно: клип начинается с ключевого кадра перед выбранным началом."
+msgstr "Это видео нельзя обрезать точно: клип начинается с ключевого кадра перед выбранным началом."
 
 #: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
 msgid "Accent color:"
@@ -44964,11 +44964,11 @@ msgstr "Прозрачность плеера:"
 
 #: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
 msgid "Reduce player transparency"
-msgstr "Уменьшить прозрачность плеера"
+msgstr "Непрозрачные панели плеера"
 
 #: modules/gui/qt/dialogs/preferences/sprefs_interface.ui
 msgid "Blur player materials"
-msgstr "Размывать материалы плеера"
+msgstr "Размывать фон панелей плеера"
 
 #: modules/gui/qt/qt.cpp
 msgid "Thumbnails while seeking"
@@ -45025,7 +45025,7 @@ msgid "Changes require restart."
 msgstr "Для изменения нужен перезапуск."
 
 msgid "Changes apply when video output reopens."
-msgstr "Изменения вступят в силу при повторном открытии видеовывода."
+msgstr "Изменения вступят в силу при следующем открытии видео."
 
 msgid "Compatibility adjustments applied: %1"
 msgstr "Применены меры совместимости: %1"
@@ -45034,7 +45034,7 @@ msgid "Visual previews in settings"
 msgstr "Визуальный предпросмотр в настройках"
 
 msgid "Render settings previews from a sample instead of using the playing media."
-msgstr "Готовить предпросмотр настроек на тестовом кадре, не используя воспроизводимое медиа."
+msgstr "Показывать предпросмотр настроек на тестовом кадре, а не на открытом видео."
 
 msgid "GDI video output"
 msgstr "Видеовывод GDI"
@@ -45198,7 +45198,7 @@ msgstr "Выходить из плеера по Escape"
 
 #: src/libvlc-module.c
 msgid "Stop volume steps at 100%"
-msgstr "Ограничивать пошаговое повышение громкости до 100%"
+msgstr "Не повышать громкость выше 100% клавишами и колёсиком"
 
 #: modules/gui/qt/player/qml/ClipPanel.qml
 #, qt-format
@@ -45229,7 +45229,7 @@ msgstr "Запуск Terrikon в виде значка в области уве�
 
 #: modules/gui/qt/qt.cpp
 msgid "Terrikon will start with just an icon in your taskbar."
-msgstr "Плеер запустится только со значком на панели задач."
+msgstr "Плеер запустится без окна, только со значком в области уведомлений."
 
 #: modules/gui/qt/qt.cpp
 msgid ""
@@ -45274,7 +45274,7 @@ msgstr ""
 
 #: modules/gui/qt/dialogs/preferences/preferences.cpp
 msgid "Are you sure you want to reset your Terrikon preferences?"
-msgstr "Вы действительно хотите сбросить настройки медиаплеера Terrikon?"
+msgstr "Вы действительно хотите сбросить настройки Terrikon?"
 
 #: modules/gui/qt/dialogs/firstrun/firstrunwizard.cpp
 msgid ""
@@ -45368,7 +45368,7 @@ msgid "Look for an LRC file next to the media or in saved lyrics. Manual lyric l
 msgstr "Искать файл LRC рядом с медиафайлом или в сохранённых текстах. Ручная загрузка по-прежнему доступна."
 
 msgid "Show the last playback position on the time bar"
-msgstr "Показывать прошлую позицию на шкале воспроизведения"
+msgstr "Показывать прошлую позицию на полосе перемотки"
 
 msgid "Show a clickable marker for where you stopped. This does not change automatic resume."
 msgstr "Показывать метку, по которой можно вернуться к месту остановки. Настройка не меняет автоматическое продолжение."
@@ -45381,7 +45381,7 @@ msgid "Resolve video site links with yt-dlp"
 msgstr "Обрабатывать ссылки на видеосайты с помощью yt-dlp"
 
 msgid "Use yt-dlp for supported video sites. When disabled, links go directly to VLC."
-msgstr "Использовать yt-dlp для поддерживаемых видеосайтов. Если отключено, ссылки открываются напрямую в VLC."
+msgstr "Использовать yt-dlp для поддерживаемых видеосайтов. Если отключено, плеер открывает ссылки сам."
 
 msgid "Could not add the complete selection to the playlist."
 msgstr "Не удалось добавить в плейлист все выбранные записи."
@@ -45390,7 +45390,7 @@ msgid "Could not clear the playback history."
 msgstr "Не удалось очистить историю воспроизведения."
 
 msgid "Could not reset the generated preview cache."
-msgstr "Не удалось сбросить кеш созданных миниатюр и звуковых волн."
+msgstr "Не удалось сбросить кэш созданных миниатюр и звуковых волн."
 
 msgid "Could not create a temporary folder for the clip."
 msgstr "Не удалось создать временную папку для клипа."
