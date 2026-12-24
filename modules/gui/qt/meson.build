@@ -55,6 +55,7 @@ terrikon_media_sources = files(
     'terrikon/link_resolver.cpp',
     'terrikon/link_resolver.hpp',
     'terrikon/media_tools.cpp',
+    'terrikon/preview_cache_generation.hpp',
     'terrikon/media_tools.hpp',
     'terrikon/video_preview.cpp',
     'terrikon/video_preview.hpp',

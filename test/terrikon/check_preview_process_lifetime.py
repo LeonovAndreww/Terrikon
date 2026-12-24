@@ -38,6 +38,7 @@ struct WaveformLoader : QObject {
 };
 struct ThumbnailStrip : QObject {
     QProcess *m_process = new QProcess(this);
+    std::shared_ptr<void> m_cacheLifetime = std::make_shared<int>(42);
     std::shared_ptr<QTemporaryDir> m_stage = std::make_shared<QTemporaryDir>();
     bool m_densePass = true;
     QPointer<QProcess> m_denseExiting;

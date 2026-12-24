@@ -23,6 +23,7 @@
 
 #include "qt.hpp"
 #include "media_tools.hpp"
+#include "preview_cache_generation.hpp"
 #include "windows_explorer.hpp"
 #include "clip_publish.hpp"
 #include "components.hpp"
@@ -1009,7 +1010,34 @@ bool writableSoon(const QString &file, const QString &folder)
     return state->known.value(file).writable;
 }
 
-QString cacheDirFor(const QString &mediaPath, const QString &kind)
+static QString previewCacheRoot()
+{
+    char *base = config_GetUserDir(VLC_CACHE_DIR);
+    const QString root = base ? QString::fromUtf8(base) : QString();
+    free(base);
+    return root.isEmpty() ? QString() : QDir(root).filePath(QStringLiteral("preview-cache-v3"));
+}
+
+bool clearPreviewCache()
+{
+    const QString root = previewCacheRoot();
+    if (!PreviewCacheGeneration::rotate(root))
+        return false;
+    // Rotation invalidates the old cache immediately. Reclaim can wait
+    // until active readers release the previous generation.
+    PreviewCacheGeneration::collect(root);
+    return true;
+}
+
+struct PreviewCacheLocation {
+    QString directory;
+    std::shared_ptr<void> lifetime;
+};
+
+// No persistent fallback in the system temporary directory. Thumbnails still
+// work with a private, automatically removed scratch directory if needed.
+static PreviewCacheLocation cacheDirFor(const QString &mediaPath, const QString &kind,
+                                        bool needsFiles = false)
 {
     const QFileInfo info(mediaPath);
     const QByteArray key = info.absoluteFilePath().toUtf8() + '|'
@@ -1018,13 +1046,23 @@ QString cacheDirFor(const QString &mediaPath, const QString &kind)
     const QString hash = QString::fromLatin1(
         QCryptographicHash::hash(key, QCryptographicHash::Sha1).toHex().left(16));
 
-    char *base = config_GetUserDir(VLC_CACHE_DIR);
-    const QString root = base ? QString::fromUtf8(base) : QDir::tempPath();
-    free(base);
-
-    const QString dir = QDir(root).filePath(QStringLiteral("cache/%1/%2").arg(kind, hash));
-    QDir().mkpath(dir);
-    return dir;
+    const QString root = previewCacheRoot();
+    PreviewCacheGeneration::prune(root, kind, hash);
+    auto generation = PreviewCacheGeneration::acquire(root);
+    if (generation)
+    {
+        PreviewCacheGeneration::collect(root);
+        const QString dir = QDir(generation->path()).filePath(QStringLiteral("%1/%2").arg(kind, hash));
+        if (QDir().mkpath(dir))
+            return {dir, std::move(generation)};
+    }
+    if (needsFiles)
+    {
+        auto scratch = std::make_shared<QTemporaryDir>();
+        if (scratch->isValid())
+            return {scratch->path(), std::move(scratch)};
+    }
+    return {};
 }
 
 static QString seconds(double value)
@@ -2395,6 +2433,8 @@ void WaveformLoader::clear()
     ++m_loads;
     stop();
     m_path.clear();
+    m_cacheDir.clear();
+    m_cacheLifetime.reset();
     m_tracks.clear();
     m_loaded.clear();
     m_attempted.clear();
@@ -2469,7 +2509,7 @@ void WaveformLoader::load(const QString &path, bool allowSlow)
     m_loading = true;
     emit loadingChanged();
     struct Source {
-        QString directory;
+        PreviewCacheLocation cache;
         bool cacheOnly = false;
         QVector<QVector<float>> cached;
     };
@@ -2477,13 +2517,13 @@ void WaveformLoader::load(const QString &path, bool allowSlow)
     // Use cached tracks without probing slow media unless enabled explicitly.
     offThreadLatest(this, [path, allowSlow] {
         Source source;
-        source.directory = cacheDirFor(path, QStringLiteral("waveforms-v2"));
+        source.cache = cacheDirFor(path, QStringLiteral("waveforms-v2"));
         source.cacheOnly = !allowSlow && slowToReadThrough(path);
-        if (source.cacheOnly && !source.directory.isEmpty())
+        if (source.cacheOnly && !source.cache.directory.isEmpty())
         {
             for (int track = 0; track < 64; ++track)
             {
-                auto peaks = readWaveformPeaks(waveformCacheFile(source.directory, track));
+                auto peaks = readWaveformPeaks(waveformCacheFile(source.cache.directory, track));
                 if (!peaks.isEmpty())
                 {
                     source.cached.resize(track + 1);
@@ -2493,7 +2533,8 @@ void WaveformLoader::load(const QString &path, bool allowSlow)
         }
         return source;
     }, [this, load](const Source &source) {
-        m_cacheDir = source.directory;
+        m_cacheDir = source.cache.directory;
+        m_cacheLifetime = source.cache.lifetime;
         if (source.cacheOnly)
         {
             m_tracks = source.cached;
@@ -2512,8 +2553,7 @@ void WaveformLoader::load(const QString &path, bool allowSlow)
                         return;
                 }
         }
-        else if (!source.directory.isEmpty()
-                 && !findTool(QStringLiteral("ffprobe")).isEmpty()
+        else if (!findTool(QStringLiteral("ffprobe")).isEmpty()
                  && !findTool(QStringLiteral("ffmpeg")).isEmpty())
         {
             probe();
@@ -2570,10 +2610,11 @@ void WaveformLoader::probe()
                 }
             decodeNext();
         };
-        offThread(this, [dir, count] {
+        offThread(this, [dir, count, lifetime = m_cacheLifetime] {
             QVector<QVector<float>> tracks(count);
-            for (int track = 0; track < count; ++track)
-                tracks[track] = readWaveformPeaks(waveformCacheFile(dir, track));
+            if (lifetime && !dir.isEmpty())
+                for (int track = 0; track < count; ++track)
+                    tracks[track] = readWaveformPeaks(waveformCacheFile(dir, track));
             return tracks;
         }, loaded, MediaTaskLane::Playback, [loaded] { loaded({}); });
     });
@@ -2673,10 +2714,13 @@ void WaveformLoader::onDecodeFinished(int exitCode, QProcess::ExitStatus status)
         if (m_loaded[track])
         {
             const QVector<float> peaks = m_tracks[track];
-            const QString file = waveformCacheFile(m_cacheDir, track);
-            offThread(this, [file, peaks] {
-                return writeWaveformPeaks(file, peaks);
-            }, [](bool) {});
+            if (m_cacheLifetime && !m_cacheDir.isEmpty())
+            {
+                const QString file = waveformCacheFile(m_cacheDir, track);
+                offThread(this, [file, peaks, lifetime = m_cacheLifetime] {
+                    return lifetime && writeWaveformPeaks(file, peaks);
+                }, [](bool) {});
+            }
             emit trackLoaded(track);
         }
     }
@@ -2735,7 +2779,12 @@ void ThumbnailStrip::stop()
         return;
     auto *process = std::exchange(m_process, nullptr);
     process->disconnect(this);
-    auto stage = std::move(m_stage);
+    struct RetiredStage {
+        std::shared_ptr<void> lifetime;
+        std::shared_ptr<QTemporaryDir> stage;
+    };
+    // Destruction order releases the stage before its cache lease.
+    const RetiredStage retired{m_cacheLifetime, std::move(m_stage)};
     if (process->state() == QProcess::NotRunning)
     {
         process->deleteLater();
@@ -2762,8 +2811,8 @@ void ThumbnailStrip::stop()
     }
     /* Keep private sheets alive until the old writer actually exits.
      * Changing media never waits for a process blocked on its input. */
-    connect(process, &QProcess::finished, process, [process, stage] { process->deleteLater(); });
-    connect(process, &QProcess::errorOccurred, process, [process, stage](QProcess::ProcessError error) {
+    connect(process, &QProcess::finished, process, [process, retired] { process->deleteLater(); });
+    connect(process, &QProcess::errorOccurred, process, [process, retired](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
             process->deleteLater();
     });
@@ -2787,6 +2836,7 @@ void ThumbnailStrip::clear()
     m_path.clear();
     m_cacheDir.clear();
     m_sheetDir.clear();
+    m_cacheLifetime.reset();
     if (m_ready)
     {
         m_ready = false;
@@ -2807,13 +2857,20 @@ void ThumbnailStrip::load(const QString &path)
 
     m_path = path;
     const quint64 load = ++m_loads;
+    struct Source {
+        PreviewCacheLocation cache;
+        bool slow;
+    };
     offThreadLatest(this, [path] {
-                  return QStringList{ cacheDirFor(path, QStringLiteral("thumbnails-v2")),
-                                      slowToReadThrough(path) ? QStringLiteral("1") : QString() };
-              },
-              [this](const QStringList &r) {
-        m_slow = !r.value(1).isEmpty();
-        loadFrom(r.value(0));
+        return Source{cacheDirFor(path, QStringLiteral("thumbnails-v2"), true),
+                      slowToReadThrough(path)};
+    }, [this](const Source &source) {
+        m_slow = source.slow;
+        if (!source.cache.directory.isEmpty())
+        {
+            m_cacheLifetime = source.cache.lifetime;
+            loadFrom(source.cache.directory);
+        }
     }, MediaTaskLane::Playback, [this, load] { return load == m_loads; });
 }
 

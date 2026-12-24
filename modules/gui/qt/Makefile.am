@@ -125,6 +125,7 @@ terrikon_media_sources = \
 	terrikon/folder_tree.cpp terrikon/folder_tree.hpp \
 	terrikon/link_resolver.cpp terrikon/link_resolver.hpp \
 	terrikon/media_tools.cpp terrikon/media_tools.hpp \
+	terrikon/preview_cache_generation.hpp \
 	terrikon/video_preview.cpp terrikon/video_preview.hpp
 
 terrikon_media_moc_sources = \

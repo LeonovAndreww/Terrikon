@@ -53,7 +53,7 @@ QString findTool(const QString &name);
 
 /* Cache folder for "kind" data of a media file, keyed by its path, size and
  * modification time so an edited file gets fresh data. Created on demand. */
-QString cacheDirFor(const QString &mediaPath, const QString &kind);
+bool clearPreviewCache();
 
 /* Keeps this plugin in memory until the process ends. For code that leaves
  * a thread behind: VLC unloads its plugins on the way out, and a thread
@@ -332,6 +332,7 @@ private:
 
     QString m_path;
     QString m_cacheDir;
+    std::shared_ptr<void> m_cacheLifetime;
     quint64 m_loads = 0;
     QVector<QVector<float>> m_tracks;
     QVector<bool> m_loaded;
@@ -412,6 +413,7 @@ private:
 
     QString m_path;
     QString m_cacheDir;
+    std::shared_ptr<void> m_cacheLifetime;
     quint64 m_loads = 0;
     bool m_keyFramesOnly = false;
     bool m_slow = false;   /* a big file on a network drive */

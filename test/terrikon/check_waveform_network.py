@@ -13,6 +13,7 @@ a = source.index("static bool slowToReadThrough(")
 b = source.index("\nvoid WaveformLoader::probe()", a)
 implementation = source[a:b]
 new = "bool allowSlow" in implementation
+generation_cache = "PreviewCacheLocation" in source
 fixture = r'''
 #include <QCoreApplication>
 #include <QDir>
@@ -21,6 +22,7 @@ fixture = r'''
 #include <QUrl>
 #include <QVector>
 #include <functional>
+#include <memory>
 #include <cassert>
 #include <sys/vfs.h>
 #include "terrikon/waveform_peaks.hpp"
@@ -38,7 +40,10 @@ static int fixtureStatfs(const char* path, struct statfs* result)
 }
 #define statfs(...) fixtureStatfs(__VA_ARGS__)
 enum class MediaTaskLane { Playback };
-QString cacheDirFor(const QString&, const QString&) { return cache; }
+struct PreviewCacheLocation { QString directory; std::shared_ptr<void> lifetime; };
+PreviewCacheLocation cacheDirFor(const QString&, const QString&) {
+    return {cache, cache.isEmpty() ? nullptr : std::make_shared<int>(42)};
+}
 QString findTool(const QString& name) { return name; }
 static std::function<void()> complete;
 template<class Work, class Done, class Current, class Unavailable>
@@ -49,6 +54,7 @@ void offThreadLatest(void*, Work work, Done done, MediaTaskLane, Current current
 class WaveformLoader {
 public:
     QString m_path, m_cacheDir;
+    std::shared_ptr<void> m_cacheLifetime;
     quint64 m_loads = 0;
     bool m_loading = false;
     QVector<QVector<float>> m_tracks;
@@ -60,6 +66,11 @@ public:
     void clear() { ++m_loads; m_tracks.clear(); m_loaded.clear(); m_attempted.clear(); m_loading = false; }
     void probe() { ++probes; m_loading = false; }
 '''
+if not generation_cache:
+    fixture = fixture.replace(
+        "PreviewCacheLocation cacheDirFor(const QString&, const QString&) {\n"
+        "    return {cache, cache.isEmpty() ? nullptr : std::make_shared<int>(42)};\n}",
+        "QString cacheDirFor(const QString&, const QString&) { return cache; }")
 fixture += "void load(const QString& path, bool allowSlow = false);\n" if new else "void load(const QString& path);\n"
 fixture += "};\n"
 tail = r'''
@@ -118,6 +129,16 @@ if new:
     assert(wave.probes == 3);
     assert(slowToReadThrough(QDir(remote).filePath("unavailable.mkv")));
     qInfo("Slow cache-only loading, explicit opt-in, local/small file and stale completion: PASS");
+'''
+if new and generation_cache:
+    tail += r'''
+    cache.clear();
+    wave.load(local);
+    complete();
+    assert(wave.probes == 4 && wave.m_cacheDir.isEmpty() && !wave.m_cacheLifetime);
+    wave.load(large);
+    complete();
+    assert(wave.probes == 4 && wave.m_tracks.isEmpty());
 '''
 tail += "}\n"
 with TemporaryDirectory() as d:

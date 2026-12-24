@@ -17,6 +17,8 @@
  *****************************************************************************/
 
 #include "mlrecentmediamodel.hpp"
+#include "terrikon/media_tools.hpp"
+#include "dialogs/dialogs/dialogmodel.hpp"
 
 MLRecentMediaModel::MLRecentMediaModel( QObject* parent )
     : MLMediaModel( parent )
@@ -52,10 +54,20 @@ QHash<int, QByteArray> MLRecentMediaModel::roleNames() const
 
 void MLRecentMediaModel::clearHistory()
 {
-    m_mediaLib->runOnMLThread(this,
-    //ML thread
-    [](vlc_medialibrary_t* ml){
-        vlc_ml_clear_history(ml, VLC_ML_HISTORY_TYPE_GLOBAL);
+    struct Result { bool history = false; bool preview = false; };
+    m_mediaLib->runOnMLThread<Result>(m_mediaLib,
+    [](vlc_medialibrary_t* ml, Result &result) {
+        result.history = vlc_ml_clear_history(ml, VLC_ML_HISTORY_TYPE_GLOBAL) == VLC_SUCCESS;
+        if (result.history)
+            result.preview = terrikon::clearPreviewCache();
+    }, [](quint64, Result &result) {
+        if (auto *errors = DialogErrorModel::getInstance())
+        {
+            if (!result.history)
+                errors->pushError(qtr("Clear History"), qtr("Could not clear the playback history."));
+            else if (!result.preview)
+                errors->pushError(qtr("Clear History"), qtr("Could not reset the generated preview cache."));
+        }
     });
 }
 

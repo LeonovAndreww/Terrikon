@@ -45381,3 +45381,9 @@ msgstr "Использовать yt-dlp для поддерживаемых ви
 
 msgid "Could not add the complete selection to the playlist."
 msgstr "Не удалось добавить в плейлист все выбранные записи."
+
+msgid "Could not clear the playback history."
+msgstr "Не удалось очистить историю воспроизведения."
+
+msgid "Could not reset the generated preview cache."
+msgstr "Не удалось сбросить кеш созданных миниатюр и звуковых волн."
