@@ -178,9 +178,9 @@ inline QByteArray parseLrc(const QString &lrc)
         while (first < last && plain[last - 1].isEmpty())
             --last;
         raw.reserve(plainBytes);
-        qint64 ms = qint64(1) << 40;
+        // A plain lyric has no timestamp.
         for (; first < last; ++first)
-            add(ms++, plain[first]);
+            add(-1, plain[first]);
     }
     return raw;
 }

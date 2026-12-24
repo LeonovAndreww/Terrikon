@@ -16,9 +16,9 @@ int main()
     const auto latin = QStringLiteral("[00:03][00:01.50] hello\r\n[00:00.001]start\n[offset:500]");
     assert(parseLrc(latin) == entry(0, "start") + entry(1000, "hello") + entry(2500, "hello"));
     assert(parseLrc(QStringLiteral("[00:01:125] one\n[00:01.125]two")) == entry(1125, "one") + entry(1125, "two"));
-    const qint64 plain = qint64(1) << 40;
+    const qint64 untimed = -1;
     assert(parseLrc(QStringLiteral("\n[ar:artist]\nalpha\n\nbeta\n")) ==
-           entry(plain, "alpha") + entry(plain + 1, "") + entry(plain + 2, "beta"));
+           entry(untimed, "alpha") + entry(untimed, "") + entry(untimed, "beta"));
     const auto ru = QString::fromUtf8("Привет, мир!");
     assert(decodeLrc(ru.toUtf8()) == ru);
     assert(decodeLrc(QByteArray::fromHex("cff0e8e2e5f22c20ece8f021")) == ru);
@@ -30,7 +30,7 @@ int main()
     QBuffer buffer(&bytes);
     assert(buffer.open(QIODevice::ReadOnly));
     assert(parseLrc(readLrc(buffer)) == entry(1000, "line"));
-    assert(parseLrc(QStringLiteral("\n").repeated(LrcLineLimit - 1) + QStringLiteral("word")) == entry(plain, "word"));
+    assert(parseLrc(QStringLiteral("\n").repeated(LrcLineLimit - 1) + QStringLiteral("word")) == entry(untimed, "word"));
     assert(parseLrc(QStringLiteral("\n").repeated(LrcLineLimit) + QStringLiteral("word")).isEmpty());
     assert(parseLrc(QStringLiteral("[525600:00]last")) == entry(LrcTimeLimit, "last"));
     assert(parseLrc(QStringLiteral("[525600:01]too late")).isEmpty());

@@ -1386,8 +1386,10 @@ FocusScope {
                                     id: lyricsFlickable
 
                                     onPlayerPositionChangeRequested: (time) => {
-                                        Player.setTime(time)
-                                        lyricsFlickable.lyricsSyncToPlayback = true
+                                        if (Player.seekable && time.valid()) {
+                                            Player.setTime(time)
+                                            lyricsFlickable.lyricsSyncToPlayback = true
+                                        }
                                     }
                                 }
                             }
@@ -1661,7 +1663,7 @@ FocusScope {
                                     // a click on a line seeks to its time
                                     MouseArea {
                                         anchors.fill: parent
-                                        enabled: Player.seekable
+                                        enabled: Player.seekable && modelData.time.valid()
                                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                         onClicked: Player.setTime(modelData.time)
                                     }

@@ -253,9 +253,11 @@ PlayerControllerPrivate::syltLyrics() const
                 if (sep <= 0)
                     continue;
 
-                const vlc_tick_t time =
-                    VLC_TICK_FROM_MS( entry.first( sep ).toLongLong() );
-                lyrics.push_back( TimedText( entry.sliced( sep + 1 ).toString(), VLCTime( time ) ) );
+                bool valid = false;
+                const qint64 ms = entry.first( sep ).toLongLong( &valid );
+                const VLCTime time = valid && ms >= 0
+                    ? VLCTime( VLC_TICK_0 + VLC_TICK_FROM_MS( ms ) ) : VLCTime();
+                lyrics.push_back( TimedText( entry.sliced( sep + 1 ).toString(), time ) );
             }
         }
         /* set even with nothing to read: it is returned below */
@@ -2004,6 +2006,8 @@ void PlayerController::updateTime(vlc_tick_t system_now, bool forceUpdate)
 
         for (int i = 0; i < lyrics.size(); ++i)
         {
+            if (!lyrics[i].time().valid())
+                continue;
             if ((lyrics[i].time().toVLCTick() - 1) > currentTime)
                 break;
             currentIndex = i;

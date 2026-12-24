@@ -145,6 +145,7 @@ Flickable {
                 }
 
                 TapHandler {
+                    enabled: Player.seekable && lyricDelegate.modelData.time.valid()
                     onTapped: {
                         lyricsFlickable.playerPositionChangeRequested(lyricDelegate.modelData.time)
                     }
