@@ -269,8 +269,22 @@ void MediaLib::lookUpFolder(const QUrl &url, bool addIfMissing)
     });
 }
 
+void MediaLib::reloadFolderQueuePreference()
+{
+    m_folderQueuePreference.setEnabled(var_InheritBool(m_intf, terrikon::folderQueueOption));
+}
+
 void MediaLib::playWithFolder(const MLItemId &itemId)
 {
+    reloadFolderQueuePreference();
+    const auto revision = m_folderQueuePreference.revision();
+    if (!m_folderQueuePreference.accepts(revision))
+    {
+        // With automatic neighbors disabled, play just the selected item
+        // using the ordinary Media Library append-and-play semantics.
+        addAndPlay(itemId);
+        return;
+    }
     const auto selection = beginPlaybackSelection(true);
     struct Context {
         QVector<vlc::playlist::Media> medias;
@@ -340,7 +354,7 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
         }
     },
     //UI thread
-    [this, selection](quint64, Context& ctx){
+    [this, selection, revision](quint64, Context& ctx){
         if (!acceptsPlaybackSelection(selection))
             return;
         if (!ctx.start)
@@ -349,6 +363,14 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
             return;
         }
         terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
+        reloadFolderQueuePreference();
+        if (!m_folderQueuePreference.accepts(revision))
+        {
+            // An opt-out invalidates this expansion even if it was enabled
+            // again before the scan finished. Keep the click's original token.
+            m_playlistController->appendForSelection({ctx.medias[*ctx.start]}, selection);
+            return;
+        }
         m_playlistController->replaceAndPlay(ctx.medias, *ctx.start, selection,
             [key = ctx.resumeKey](vlc::playlist::Media &selected) {
                 if (const double at = terrikon::VideoPreview::resumeTime(key, true); at > 0.)

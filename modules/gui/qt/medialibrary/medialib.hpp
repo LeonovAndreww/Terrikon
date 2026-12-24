@@ -25,6 +25,7 @@
 #include "mlqmltypes.hpp"
 #include "util/singleton.hpp"
 #include "terrikon/queue_selection.hpp"
+#include "terrikon/folder_queue_policy.hpp"
 
 namespace vlc {
 namespace playlist {
@@ -77,6 +78,7 @@ public:
 
     Q_INVOKABLE void reload();
     Q_INVOKABLE void startNetworkDiscovery();
+    void reloadFolderQueuePreference();
 
     Q_INVOKABLE void mlInputItem(const QVector<MLItemId>& itemIdVector, QJSValue callback);
 
@@ -220,6 +222,8 @@ private:
     const std::shared_ptr<terrikon::VideoFolderCache> m_videoFolderCache;
     std::unique_ptr<vlc_ml_event_callback_t, std::function<void(vlc_ml_event_callback_t*)>> m_event_cb;
     ThreadRunner* m_runner = nullptr;
+    // Only the GUI thread issues or checks folder expansion requests.
+    terrikon::FolderQueuePreference m_folderQueuePreference;
 
     QMap<QVector<MLItemId>, QVector<QJSValue>> m_inputItemQuery;
 };

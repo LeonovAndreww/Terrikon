@@ -263,6 +263,8 @@ MainCtx::MainCtx(qt_intf_t *_p_intf)
         // The initial library reload should not open LAN sockets.
         vlc_ml_defer_network_discovery(ml, true);
         m_medialib = MediaLib::createInstance(p_intf, p_intf->p_mainPlaylistController);
+        connect(this, &MainCtx::folderQueuePreferencesReloaded,
+                m_medialib, &MediaLib::reloadFolderQueuePreference);
     }
 
     /* Controlbar Profile Model Creation */
