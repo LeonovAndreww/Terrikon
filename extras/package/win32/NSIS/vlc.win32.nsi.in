@@ -132,6 +132,7 @@ RequestExecutionLevel admin
     !insertmacro MUI_PAGE_FINISH
 
 ; Uninstaller pages
+    !define MUI_UNCONFIRMPAGE_TEXT_TOP "$(Uninstall_KeepsData)"
     !insertmacro MUI_UNPAGE_CONFIRM
     !insertmacro MUI_UNPAGE_COMPONENTS
     !insertmacro MUI_UNPAGE_INSTFILES

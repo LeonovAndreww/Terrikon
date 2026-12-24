@@ -40,6 +40,8 @@ ${LangFileString} Desc_Section91 \
 ${LangFileString} Desc_Section92 \
 "Also delete your settings and cache"
 
+${LangFileString} Uninstall_KeepsData "Terrikon will be removed from the folder below. Your settings, media library and downloaded tools stay in %APPDATA%\terrikon and %LOCALAPPDATA%\terrikon."
+
 ${LangFileString} ShellAssociation_Play "Play"
 ${LangFileString} ContextMenuEntry_PlayWith "Play with Terrikon"
 ${LangFileString} ContextMenuEntry_AddToPlaylist "Add to Terrikon playlist"
