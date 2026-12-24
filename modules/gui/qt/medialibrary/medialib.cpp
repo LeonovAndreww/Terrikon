@@ -230,7 +230,7 @@ void MediaLib::playbackSelectionUnavailable(PlayToken selection)
         errors->pushError(qtr("Playback failed"), qtr("The selected media is no longer available."));
 }
 
-void MediaLib::lookUpFolder(const QUrl &url)
+void MediaLib::lookUpFolder(const QUrl &url, bool addIfMissing)
 {
     struct Context {
         bool found = false;
@@ -261,11 +261,11 @@ void MediaLib::lookUpFolder(const QUrl &url)
             look(vlc_ml_list_folders(ml, nullptr));
     },
     //UI thread
-    [this, url](quint64, Context& ctx) {
+    [this, url, addIfMissing](quint64, Context& ctx) {
         QString title = ctx.title;
         if (title.isEmpty())
             title = QUrl::fromPercentEncoding(url.toString(QUrl::FullyEncoded).section(QLatin1Char('/'), -1, -1, QString::SectionSkipEmpty).toUtf8());
-        emit folderLookedUp(url, ctx.found, MLItemId(ctx.id, VLC_ML_PARENT_FOLDER), title);
+        emit folderLookedUp(url, ctx.found, MLItemId(ctx.id, VLC_ML_PARENT_FOLDER), title, addIfMissing);
     });
 }
 

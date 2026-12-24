@@ -311,7 +311,7 @@ def library(player, path):
     if not player.evaluate("MainCtx.mediaLibraryAvailable && !!dropFolders.item"):
         raise AutomationError("Build or profile has no usable media library")
     started = time.monotonic()
-    player.evaluate(f"MainCtx.mediaLibrary.lookUpFolder({json.dumps(path.as_uri())})")
+    player.evaluate(f"MainCtx.mediaLibrary.lookUpFolder({json.dumps(path.as_uri())}, true)")
     player.evaluate('History.push(["music","tracks"])')
 
     def indexed():

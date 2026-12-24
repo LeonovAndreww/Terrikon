@@ -221,7 +221,7 @@ Widgets.PageExt {
                 // one already in the library (or inside one of its folders) is
                 // opened instead, see MainInterface
                 if (url.toString() !== "")
-                    MediaLib.lookUpFolder(url)
+                    MediaLib.lookUpFolder(url, true)
             }
 
             Component.onCompleted: refresh()
@@ -336,15 +336,12 @@ Widgets.PageExt {
 
                         required property int index
                         required property var display_url
+                        required property string url
 
-                        readonly property string _path: decodeURIComponent(String(display_url)).replace(/^file:\/\/\/?/, "")
+                        // display_url is already formatted for humans.
+                        // Never rebuild a media-library URI from that text.
+                        readonly property string _path: String(display_url)
                         readonly property string _name: _path.replace(/[\\\/]+$/, "").split(/[\\\/]/).pop()
-                        // the library gives "file:///c:%5CUsers%5C...": a usual
-                        // file URL, as Windows and the library's look up take it
-                        // (each part encoded again: a "#" or a "?" in a name
-                        // would end the path there)
-                        readonly property string _url: "file:///" + _path.split(/[\\\/]/).map((part, i) =>
-                            i === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join("/")
 
                         height: VLCStyle.dp(30, VLCStyle.scale)
                         width: chipRow.implicitWidth + 2 * VLCStyle.margin_small
@@ -356,16 +353,18 @@ Widgets.PageExt {
 
                         // a click shows it in Videos; a right click, its menu
                         TapHandler {
-                            onTapped: MainCtx.mediaLibrary.lookUpFolder(chip._url)
+                            onTapped: if (MainCtx.mediaLibrary)
+                                MainCtx.mediaLibrary.lookUpFolder(chip.url, false)
                         }
                         TapHandler {
                             acceptedButtons: Qt.RightButton
                             onTapped: {
-                                const action = MediaFolders.folderMenu(chip._url)
-                                if (action === 0)
-                                    MainCtx.mediaLibrary.lookUpFolder(chip._url)
+                                const selectedUrl = chip.url
+                                const action = MediaFolders.folderMenu(selectedUrl)
+                                if (action === 0 && MainCtx.mediaLibrary)
+                                    MainCtx.mediaLibrary.lookUpFolder(selectedUrl, false)
                                 else if (action === 1)
-                                    mlFolders.removeAt(chip.index)
+                                    mlFolders.remove(selectedUrl)
                             }
                         }
 

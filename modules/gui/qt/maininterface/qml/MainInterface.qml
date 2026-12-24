@@ -327,7 +327,7 @@ Item {
                         // decision the user has already made in it.
                         const library = dropFolders.item ? MainCtx.mediaLibrary : null
                         if (action === 1 && library)
-                            folders.forEach(u => library.lookUpFolder(u))
+                            folders.forEach(u => library.lookUpFolder(u, true))
                         if (action === 0 || (action === 1 && folders.length < urls.length))
                             MainPlaylistController.append(action === 0 ? urls
                                 : urls.filter(u => !isDir.has(String(u))), true)
@@ -337,10 +337,10 @@ Item {
 
             Connections {
                 target: MainCtx.mediaLibraryAvailable ? MainCtx.mediaLibrary : null
-                function onFolderLookedUp(url, found, id, title) {
+                function onFolderLookedUp(url, found, id, title, addIfMissing) {
                     if (found)
                         History.push(["video", "all", "folder"], { parentId: id, title: title })
-                    else if (dropFolders.item)
+                    else if (addIfMissing && dropFolders.item)
                         dropFolders.item.add(url)
                 }
             }

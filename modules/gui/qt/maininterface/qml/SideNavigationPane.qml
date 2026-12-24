@@ -352,7 +352,7 @@ T.Pane {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: if (MainCtx.mediaLibrary)
-                                MainCtx.mediaLibrary.lookUpFolder(folderRow.url)
+                                MainCtx.mediaLibrary.lookUpFolder(folderRow.url, false)
                         }
 
                         T.ToolTip.visible: folderMouse.containsMouse

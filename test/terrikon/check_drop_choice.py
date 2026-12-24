@@ -19,7 +19,7 @@ let duringDialog = () => {};
 const dropFolders = { get item() { return available ? {} : null; } };
 const dropArea = { get chooseFolderAction() { return choose && available; } };
 const MainCtx = { get mediaLibrary() { return available ? {
-    lookUpFolder(url) { calls.push(["folder", url]); }
+    lookUpFolder(url, addIfMissing) { calls.push(["folder", url, addIfMissing]); }
 } : null; } };
 const MainPlaylistController = { append(urls) { calls.push(["play", ...urls]); } };
 const MediaFolders = { askDropAction() { calls.push(["ask"]); duringDialog(); return action; } };
@@ -31,7 +31,7 @@ function run() { while (later.length) later.shift()(); }
 onDropClassified(urls, folders);
 duringDialog = () => { choose = false };
 run();
-assert.deepEqual(calls.splice(0), [["ask"],["folder",folders[0]],["play",urls[1]]]);
+assert.deepEqual(calls.splice(0), [["ask"],["folder",folders[0],true],["play",urls[1]]]);
 
 // The preference now controls the next drop, not the explicit prior choice.
 onDropClassified(urls, folders);

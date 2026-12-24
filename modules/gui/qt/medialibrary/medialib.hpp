@@ -67,8 +67,9 @@ public:
      * the folder. Falls back to the video alone when not a local file. */
     Q_INVOKABLE void playWithFolder(const MLItemId &itemId);
     /* Terrikon: whether a folder is in the media library, as a folder of
-     * its own or inside one; answers with folderLookedUp() */
-    Q_INVOKABLE void lookUpFolder(const QUrl &url);
+     * its own or inside one; answers with folderLookedUp(). Only explicit
+     * Add actions may request adding a folder on a miss. */
+    Q_INVOKABLE void lookUpFolder(const QUrl &url, bool addIfMissing = false);
     Q_INVOKABLE void addAndPlay(const QString& mrl, const QStringList &options = {});
     Q_INVOKABLE void addAndPlay(const QUrl& mrl, const QStringList &options = {});
     Q_INVOKABLE void addAndPlay(const QVariantList&itemIdList, const QStringList &options = {});
@@ -191,7 +192,8 @@ signals:
     void discoveryPendingChanged( bool state );
     void idleChanged();
     /* found: id and title of the folder in the library */
-    void folderLookedUp(const QUrl &url, bool found, const MLItemId &id, const QString &title);
+    void folderLookedUp(const QUrl &url, bool found, const MLItemId &id, const QString &title,
+                        bool addIfMissing);
 
 private:
     using PlayToken = terrikon::PlaylistPlayIntent::Token;
