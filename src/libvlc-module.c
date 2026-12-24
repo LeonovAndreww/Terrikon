@@ -1182,6 +1182,11 @@ static const char * const ppsz_spu_fill_mode_text[] = {
 #define ONEINSTANCEWHENSTARTEDFROMFILE_TEXT N_( \
     "Use only one instance when started from file manager")
 
+#define RAISERUNNING_TEXT N_("Bring the running player to the front")
+#define RAISERUNNING_LONGTEXT N_( \
+    "Starting the player without a file shows the one already running " \
+    "instead of opening a second one." )
+
 #define HPRIORITY_TEXT N_("Increase the priority of the process")
 #define HPRIORITY_LONGTEXT N_( \
     "Increasing the priority of the process will very likely improve your " \
@@ -2232,6 +2237,10 @@ vlc_module_begin ()
     add_bool( "terrikon-player", false, NULL, NULL )
         change_volatile ()
         change_private ()
+#ifdef _WIN32
+    add_bool( "terrikon-raise-running", true, RAISERUNNING_TEXT,
+              RAISERUNNING_LONGTEXT )
+#endif
     add_bool( "one-instance-when-started-from-file", true,
               ONEINSTANCEWHENSTARTEDFROMFILE_TEXT, NULL )
     add_bool( "playlist-enqueue", false, PLAYLISTENQUEUE_TEXT,

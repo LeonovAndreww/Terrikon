@@ -87,7 +87,7 @@ void system_Configure( libvlc_int_t *p_this, int i_argc, const char *const ppsz_
      * second without its media library (its base is the first's). Files
      * are passed as before, when asked to; a start without any is always
      * passed: it brings the player that runs to the front instead of
-     * opening a second one. */
+     * opening a second one, unless this was turned off. */
     const bool pass_files = var_InheritBool( p_this, "one-instance" )
      || ( var_InheritBool( p_this, "one-instance-when-started-from-file" )
        && var_InheritBool( p_this, "started-from-file" ) );
@@ -118,7 +118,8 @@ void system_Configure( libvlc_int_t *p_this, int i_argc, const char *const ppsz_
     ReleaseMutex(mutex);
     CloseHandle(mutex);
 
-    if (window == NULL || (!pass_files && i_argc > 0))
+    if (window == NULL || (!pass_files && (i_argc > 0
+         || !var_InheritBool(p_this, "terrikon-raise-running"))))
         return;
 
     DWORD pid;
