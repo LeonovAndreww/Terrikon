@@ -147,9 +147,9 @@ old_installation
 run "$scratch/normal.exe" /S
 test "$status" = 0 || fail "exit code $status"
 version 8
-absent vlc-help.txt lua/playlist/mpora.luac lua/empty plugins/codec/librav1e_plugin.dll \
+absent vlc-help.txt lua/playlist/mpora.luac plugins/codec/librav1e_plugin.dll \
     plugins/video_output/libplacebo_plugin.dll plugins/codec/libavcodec_plugin.pdb
-present notes.txt lua/playlist/mine.lua lua/playlist/unlogged.lua Documentation.url \
+present notes.txt lua/playlist/mine.lua lua/playlist/unlogged.lua lua/empty Documentation.url \
     plugins/video_output/libdirect3d11_plugin.dll \
     plugins/video_output/libvk_win32_plugin.dll locale/ru/LC_MESSAGES/vlc.mo hrtfs/a.sofa skins/default.vlt
 grep -q '^new' "$app/README.txt" || fail 'README.txt was not replaced'
@@ -166,9 +166,20 @@ present plugins/codec/libavcodec_plugin.dll plugins/codec/libmine_plugin.dll mor
 grep -v libvk_win32 "$scratch/first.log" | cmp - "$app/uninstall.log"
 
 echo 'Uninstallation'
+# Neither a changed log nor a linked folder leads outside the installation.
+echo mine >"$WINEPREFIX/drive_c/outside.txt"
+sed "s/^;end/..\\\\..\\\\outside.txt\r\n*.txt\r\n&/" "$app/uninstall.log" >"$scratch/log"
+cat "$scratch/log" >"$app/uninstall.log"
+grep -q '^\.\.\\\.\.\\outside.txt' "$app/uninstall.log" || fail 'the log was not changed'
+mv "$app/locale" "$WINEPREFIX/drive_c/elsewhere"
+ln -s "$WINEPREFIX/drive_c/elsewhere" "$app/locale" # Wine shows it as a junction
 run "$app/uninstall.exe" /S
 test "$status" = 0 || fail "exit code $status"
 wineserver -w # it goes on in a copy of itself
+present lua/empty locale/ru/LC_MESSAGES
+absent locale/ru/LC_MESSAGES/vlc.mo hrtfs skins
+test -e "$WINEPREFIX/drive_c/outside.txt" || fail 'a file outside the folder was deleted'
+rm "$app/locale"
 (cd "$app" && find . -type f | LC_ALL=C sort) >"$scratch/kept"
 printf '%s\n' ./lua/playlist/mine.lua ./lua/playlist/unlogged.lua ./more.txt ./notes.txt \
     ./plugins/codec/libmine_plugin.dll | cmp - "$scratch/kept" || { cat "$scratch/kept"; exit 1; }
@@ -219,5 +230,44 @@ wait "$answering" || fail 'the update did not ask'
 test "$status" = 0 || fail "exit code $status"
 version 8
 
-#MORE
+echo 'The folder of another program is refused'
+rm -rf "$app"
+mkdir "$app"
+echo vlc >"$app/libvlc.dll"
+echo vlc >"$app/uninstall.exe"
+run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
+run "$scratch/normal.exe" /S
+test "$status" = 2 || fail "exit code $status"
+test "$(cat "$app/libvlc.dll" "$app/uninstall.exe" | uniq)" = vlc || fail 'its files were replaced'
+test "$(ls "$app" | wc -l)" = 2 || fail 'files were added'
+# An installation of Terrikon without its registration can be repaired.
+echo old >"$app/terrikon.exe"
+run "$scratch/normal.exe" /S
+test "$status" = 0 || fail "exit code $status"
+version 8
+
+echo 'A refused update is shown, also to clients that pass /S'
+old_installation
+run reg add 'HKLM\Software\Terrikon' /reg:64 /f /v PackageVariant /d legacy
+run "$scratch/normal.exe" /S /update '/D=C:\Terrikon' & refused=$!
+answer 1 # OK
+grep -q legacy "$scratch/box" || fail 'the message does not name the package'
+wait "$refused"
+version 7
+test -e "$app/vlc-help.txt" || fail 'a refused update changed files'
+
+echo 'Files are checked and removed without a log too'
+old_installation
+rm "$app/uninstall.log"
+checksums >"$scratch/before"
+hold 'C:\Program Files\Terrikon\plugins\codec\libavcodec_plugin.dll'
+run "$scratch/normal.exe" /S
+test "$status" = 2 || fail "exit code $status"
+checksums | cmp - "$scratch/before"
+release
+run "$scratch/normal.exe" /S
+test "$status" = 0 || fail "exit code $status"
+absent vlc-help.txt plugins/codec/librav1e_plugin.dll
+present notes.txt lua/playlist/mine.lua
+
 echo 'Windows setup passed'

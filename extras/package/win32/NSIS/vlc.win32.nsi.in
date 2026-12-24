@@ -120,6 +120,7 @@ RequestExecutionLevel admin
     !insertmacro MUI_PAGE_COMPONENTS
   ; Directory page
     !define MUI_PAGE_CUSTOMFUNCTION_PRE PageDirectoryPre
+    !define MUI_PAGE_CUSTOMFUNCTION_LEAVE PageDirectoryLeave
     !insertmacro MUI_PAGE_DIRECTORY
   ; Instfiles page
     !insertmacro MUI_PAGE_INSTFILES
@@ -167,16 +168,27 @@ RequestExecutionLevel admin
 ${MementoSection} "$(Name_Section01)" SEC01
   SectionIn 1 2 3 RO
   SetShellVarContext all
+
+  Call CheckInstallFolder ; without the pages
+  ${If} $R0 == 1
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   SetOutPath "$INSTDIR"
 
   DetailPrint "$(Detail_CheckProcesses)"
   Call CheckRunningProcesses
 
+  SectionGetSize ${SEC01} $R5
+  file_list:
   InitPluginsDir
   ClearErrors
   File "/oname=$PLUGINSDIR\files.ini" "NSIS\files.ini"
-  !insertmacro RequireUpdateWrite
-  SectionGetSize ${SEC01} $R5
+  ${If} ${Errors}
+    StrCpy $0 "$TEMP"
+    IntOp $1 $R5 / 1024
+    !insertmacro RetryOrStop "$(MessageBox_NotEnoughSpace)" file_list
+  ${EndIf}
   Call CheckBeforeSetup
 
   ; Remove 32 bit version first
@@ -456,6 +468,11 @@ FunctionEnd
 ;;; Start function
 Function .onInit
   Call ParseCommandline
+  ${If} $PerformUpdate == 1
+    ; Up to terrikon.6 the player passes /S too, but its user must see why an
+    ; update is refused. An accepted update is made silent below.
+    SetSilent normal
+  ${EndIf}
 
 @HAVE_WIN64_TRUE@ SetRegView 64
 
@@ -728,6 +745,14 @@ Function PageDirectoryPre
   ${EndIf}
 FunctionEnd
 
+Function PageDirectoryLeave
+  Call CheckInstallFolder
+  ${If} $R0 == 1
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(MessageBox_FolderInUse)"
+    Abort
+  ${EndIf}
+FunctionEnd
+
 Function .OnInstSuccess
     ${MementoSectionSave}
     ${If} $PerformUpdate == 1
@@ -814,15 +839,20 @@ Section "un.$(Name_Section91)" SEC91
       StrCpy $R2 0
     ${EndIf}
     StrCmp $R2 1 0 UninstallLoop
+    Call un.CheckLogEntry
+    StrCmp $R1 1 0 UninstallLoop
     Delete "$INSTDIR\$R0"
+    Call un.RemoveEmptyParents
     Goto UninstallLoop
   UninstallEnd:
   FileClose $UninstallLog
   Delete "$INSTDIR\uninstall.log"
   Delete "$INSTDIR\uninstall.exe"
-  Push "\"
-  Call un.RemoveEmptyDirs
-  RMDir "$INSTDIR"
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i .r0'
+  IntOp $0 $0 & 0x400
+  ${If} $0 == 0 ; not a junction to a folder on another disk
+    RMDir "$INSTDIR"
+  ${EndIf}
 
 
   DeleteRegKey HKCR Applications\terrikon.exe

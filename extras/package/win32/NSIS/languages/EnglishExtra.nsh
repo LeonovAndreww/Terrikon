@@ -82,6 +82,7 @@ ${LangFileString} Reinstall_OptionAdvanced "Choose components"
 ${LangFileString} Reinstall_OptionUninstall "Uninstall Terrikon"
 
 ${LangFileString} MessageBox_CloseBeforeSetup "Close any running Terrikon windows, then select Retry. Setup has not changed the program files."
+${LangFileString} MessageBox_FolderInUse "Another program is installed in this folder:$\n$INSTDIR$\n$\nChoose another folder. Terrikon would replace files of that program."
 ${LangFileString} MessageBox_FileInUse "Setup cannot replace this file:$\n$INSTDIR\$R0$\n$\nClose the programs that may be using it, then select Retry. Setup has not changed the program files."
 ${LangFileString} MessageBox_NotEnoughSpace "Setup needs $1 MB of free space in this folder:$\n$0$\n$\nFree some space, then select Retry. Setup has not changed the program files."
 ${LangFileString} MessageBox_InstallIncomplete "Terrikon was not installed completely and may not start. Check the free disk space, then download the installer and open it manually:$\n${PRODUCT_WEB_SITE}/releases"
