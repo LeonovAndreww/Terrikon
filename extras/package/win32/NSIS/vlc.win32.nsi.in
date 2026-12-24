@@ -172,7 +172,11 @@ ${MementoSection} "$(Name_Section01)" SEC01
   Call CheckRunningProcesses
 
   InitPluginsDir
+  ClearErrors
   File "/oname=$PLUGINSDIR\files.ini" "NSIS\files.ini"
+  !insertmacro RequireUpdateWrite
+  SectionGetSize ${SEC01} $R5
+  Call CheckBeforeSetup
 
   ; Remove 32 bit version first
   !ifdef VLC_64BIT_INSTALLER
@@ -222,10 +226,8 @@ skip_uninstall32_cleanup:
   ; Generate the cache
   nsExec::Exec '"$INSTDIR\vlc-cache-gen.exe" "$INSTDIR\plugins"'
   Pop $R0
-  ${If} $PerformUpdate == 1
-  ${AndIf} $R0 != 0
-    SetErrorLevel 2
-    Quit
+  ${If} $R0 != 0
+    DetailPrint "$(Detail_NoPluginCache)" ; only makes the start slower
   ${EndIf}
 
   ; URLs

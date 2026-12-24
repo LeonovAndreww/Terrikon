@@ -26,7 +26,49 @@ int main(void) { return 0; }
 STUB
 $CC "$scratch/stub.c" -o "$stage/terrikon.exe"
 cp "$stage/terrikon.exe" "$stage/vlc-preparser.exe"
-cp "$stage/terrikon.exe" "$stage/vlc-cache-gen.exe"
+# Without a plugin cache the player only starts more slowly.
+echo 'int main(void) { return 3; }' >"$scratch/stub.c"
+$CC "$scratch/stub.c" -o "$stage/vlc-cache-gen.exe"
+# Keep a file open like a scanner or a hung process, or answer a message box.
+cat >"$scratch/helper.c" <<'HELPER'
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+static BOOL CALLBACK print_text(HWND window, LPARAM unused)
+{
+    char text[1024];
+    (void)unused;
+    if (SendMessageA(window, WM_GETTEXT, sizeof(text), (LPARAM)text) > 0)
+        puts(text);
+    return TRUE;
+}
+int main(int argc, char **argv)
+{
+    if (argc == 4 && !strcmp(argv[1], "hold"))
+    {
+        HANDLE file = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (file == INVALID_HANDLE_VALUE)
+            return 1;
+        puts("held");
+        fflush(stdout);
+        while (GetFileAttributesA(argv[3]) == INVALID_FILE_ATTRIBUTES)
+            Sleep(50);
+        return 0;
+    }
+    for (int i = 0; i < 1200; ++i, Sleep(50))
+    {
+        HWND box = FindWindowA("#32770", "Terrikon Setup");
+        if (box && GetDlgItem(box, atoi(argv[1])))
+        {
+            EnumChildWindows(box, print_text, 0);
+            PostMessageA(box, WM_COMMAND, atoi(argv[1]), 0);
+            return 0;
+        }
+    }
+    return 1;
+}
+HELPER
+$CC "$scratch/helper.c" -o "$scratch/helper.exe"
 for file in COPYING.txt README.txt libvlc.dll plugins/codec/libavcodec_plugin.dll \
     plugins/video_output/libdirect3d11_plugin.dll \
     plugins/video_output/libvk_win32_plugin.dll locale/ru/LC_MESSAGES/vlc.mo \
@@ -48,7 +90,18 @@ build() # variant version
 }
 
 app="$WINEPREFIX/drive_c/Program Files/Terrikon"
-run() { status=0; timeout 120 wine "$@" </dev/null >"$scratch/run.log" 2>&1 || status=$?; wineserver -w; }
+run() { status=0; timeout 120 wine "$@" </dev/null >"$scratch/run.log" 2>&1 || status=$?; }
+hold() # file
+{
+    rm -f "$WINEPREFIX/drive_c/release" "$scratch/held"
+    wine "$scratch/helper.exe" hold "$1" 'C:\release' >"$scratch/held" 2>/dev/null &
+    until grep -q held "$scratch/held"; do sleep 0.1; done
+}
+release() { touch "$WINEPREFIX/drive_c/release"; }
+answer() # button
+{
+    timeout 120 wine "$scratch/helper.exe" "$1" >"$scratch/box" 2>/dev/null || fail 'no message box'
+}
 
 # The state left by a terrikon.7 setup: its log names every matching file,
 # including the ones the user had added.
@@ -57,7 +110,8 @@ old_installation()
     rm -rf "$app"
     mkdir -p "$app/plugins/codec" "$app/plugins/video_output" "$app/lua/playlist" "$app/lua/empty"
     : >"$app/uninstall.log"
-    for file in terrikon.exe README.txt vlc-help.txt notes.txt 'plugins\codec\librav1e_plugin.dll' \
+    for file in terrikon.exe README.txt 'plugins\codec\libavcodec_plugin.dll' \
+        vlc-help.txt notes.txt 'plugins\codec\librav1e_plugin.dll' \
         'plugins\video_output\libplacebo_plugin.dll' 'lua\playlist\cue.luac' \
         'lua\playlist\mpora.luac' 'lua\playlist\mine.lua'; do
         echo old >"$app/$(printf %s "$file" | tr '\\' /)"
@@ -81,6 +135,8 @@ version()
 }
 
 run wineboot -i
+# Message boxes without a display
+run reg add 'HKCU\Software\Wine\Drivers' /f /v Graphics /d null
 build normal 4.0.0-terrikon.8
 rm "$stage/plugins/video_output/libvk_win32_plugin.dll"
 build legacy 4.0.0-terrikon.8
@@ -109,12 +165,41 @@ present plugins/codec/libavcodec_plugin.dll plugins/codec/libmine_plugin.dll mor
 grep -v libvk_win32 "$scratch/first.log" | cmp - "$app/uninstall.log"
 
 echo 'Uninstallation'
-run "$app/uninstall.exe" /S '_?=C:\Program Files\Terrikon'
+run "$app/uninstall.exe" /S
 test "$status" = 0 || fail "exit code $status"
-rm -f "$app/uninstall.exe" # cannot remove itself when run in place
+wineserver -w # it goes on in a copy of itself
 (cd "$app" && find . -type f | LC_ALL=C sort) >"$scratch/kept"
 printf '%s\n' ./lua/playlist/mine.lua ./lua/playlist/unlogged.lua ./more.txt ./notes.txt \
     ./plugins/codec/libmine_plugin.dll | cmp - "$scratch/kept" || { cat "$scratch/kept"; exit 1; }
+
+checksums() { (cd "$app" && find . -type f -exec md5sum {} + | sort -k2); }
+
+echo 'An installation is not touched while one of its files is in use'
+old_installation
+checksums >"$scratch/before"
+hold 'C:\Program Files\Terrikon\plugins\codec\libavcodec_plugin.dll'
+run "$scratch/normal.exe" /S
+test "$status" = 2 || fail "exit code $status"
+checksums | cmp - "$scratch/before"
+answer 2 & answering=$!
+run "$scratch/normal.exe" /update
+test "$status" = 2 || fail "exit code $status"
+wait "$answering"
+grep -q libavcodec_plugin "$scratch/box" || fail 'the message does not name the file'
+checksums | cmp - "$scratch/before"
+version 7
+
+echo 'The in-app update goes on once the file is free'
+chmod a-w "$app/README.txt"
+(sleep 6; release; answer 4) & answering=$!
+run "$scratch/normal.exe" /update
+wait "$answering" || fail 'the update did not ask'
+test "$status" = 0 || fail "exit code $status"
+version 8
+absent vlc-help.txt plugins/codec/librav1e_plugin.dll
+present notes.txt lua/playlist/mine.lua
+grep -q '^new' "$app/README.txt" || fail 'README.txt was not replaced'
+test "$(wc -c <"$app/uninstall.exe")" -gt 1000 || fail 'the uninstaller was not replaced'
 
 #MORE
 echo 'Windows setup passed'

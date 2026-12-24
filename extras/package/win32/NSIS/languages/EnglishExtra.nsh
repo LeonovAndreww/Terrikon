@@ -62,6 +62,7 @@ ${LangFileString} Action_OnArrivalBluray "Play Blu-ray"
 ${LangFileString} License_NextText "Click Next to continue."
 
 ${LangFileString} Detail_CheckProcesses "Checking running processes..."
+${LangFileString} Detail_NoPluginCache "The plugin cache was not created. Terrikon will start more slowly."
 ${LangFileString} MessageBox_VLCRunning "Terrikon is running and will be closed."
 ${LangFileString} MessageBox_VLCUnableToClose "Could not close Terrikon. Close it and try again."
 ${LangFileString} MessageBox_InstallAborted "Installation aborted."
@@ -79,6 +80,9 @@ ${LangFileString} Reinstall_OptionAdvanced "Choose components"
 ${LangFileString} Reinstall_OptionUninstall "Uninstall Terrikon"
 
 ${LangFileString} MessageBox_CloseBeforeSetup "Close any running Terrikon windows, then select Retry. Setup has not changed the program files."
+${LangFileString} MessageBox_FileInUse "Setup cannot replace this file:$\n$INSTDIR\$R0$\n$\nClose the programs that may be using it, then select Retry. Setup has not changed the program files."
+${LangFileString} MessageBox_NotEnoughSpace "Setup needs $1 MB of free space in this folder:$\n$0$\n$\nFree some space, then select Retry. Setup has not changed the program files."
+${LangFileString} MessageBox_InstallIncomplete "Terrikon was not installed completely and may not start. Check the free disk space, then download the installer and open it manually:$\n${PRODUCT_WEB_SITE}/releases"
 ${LangFileString} MessageBox_UpdateTargetUnavailable "No older registered Terrikon installation was found. Download the installer and open it manually."
 
 ${LangFileString} MessageBox_NormalWindows "This installer requires Windows 10 or newer. Use the legacy installer for this version of Windows."

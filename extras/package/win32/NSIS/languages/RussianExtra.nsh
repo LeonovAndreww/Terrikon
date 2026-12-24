@@ -43,6 +43,7 @@ ${LangFileString} Action_OnArrivalDVDAudio "Воспроизвести ауди�
 ${LangFileString} Action_OnArrivalBluray "Воспроизвести Blu-ray"
 ${LangFileString} License_NextText "Нажмите Далее, чтобы продолжить."
 ${LangFileString} Detail_CheckProcesses "Проверка запущенных процессов..."
+${LangFileString} Detail_NoPluginCache "Кэш модулей не создан. Terrikon будет запускаться медленнее."
 ${LangFileString} MessageBox_VLCRunning "Terrikon запущен и будет закрыт."
 ${LangFileString} MessageBox_VLCUnableToClose "Не удалось закрыть Terrikon. Закройте его и повторите попытку."
 ${LangFileString} MessageBox_InstallAborted "Установка прервана."
@@ -59,6 +60,9 @@ ${LangFileString} Reinstall_OptionAdvanced "Выбрать компоненты"
 ${LangFileString} Reinstall_OptionUninstall "Удалить Terrikon"
 
 ${LangFileString} MessageBox_CloseBeforeSetup "Закройте все окна Terrikon и нажмите «Повторить». Файлы программы ещё не изменены."
+${LangFileString} MessageBox_FileInUse "Не удаётся заменить файл:$\n$INSTDIR\$R0$\n$\nЗакройте программы, которые могут его использовать, и нажмите «Повторить». Файлы программы ещё не изменены."
+${LangFileString} MessageBox_NotEnoughSpace "Для установки нужно $1 МБ свободного места в папке:$\n$0$\n$\nОсвободите место и нажмите «Повторить». Файлы программы ещё не изменены."
+${LangFileString} MessageBox_InstallIncomplete "Terrikon установлен не полностью и может не запуститься. Проверьте свободное место на диске, затем скачайте установщик и запустите его вручную:$\n${PRODUCT_WEB_SITE}/releases"
 ${LangFileString} MessageBox_UpdateTargetUnavailable "Установленная более старая версия Terrikon не найдена. Скачайте установщик и запустите его вручную."
 
 ${LangFileString} MessageBox_NormalWindows "Для этого установщика нужна Windows 10 или новее. Используйте установщик для старых версий Windows."

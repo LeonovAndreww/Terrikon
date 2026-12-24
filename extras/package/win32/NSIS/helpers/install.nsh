@@ -1,7 +1,21 @@
-; Never report a successful silent update after a failed payload write.
+; The in-app update is silent too, but somebody is waiting for its result.
+; Only a plain /S has nobody to answer a message box.
+!macro RetryOrStop TEXT RETRY
+  ${IfNot} ${Silent}
+  ${OrIf} $PerformUpdate == 1
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION|MB_SETFOREGROUND|MB_TOPMOST "${TEXT}" IDRETRY ${RETRY}
+  ${EndIf}
+  SetErrorLevel 2
+  Quit
+!macroend
+
+; Never report a successful silent installation after a failed payload write.
 !macro RequireUpdateWrite
-  ${If} $PerformUpdate == 1
+  ${If} ${Silent}
   ${AndIf} ${Errors}
+    ${If} $PerformUpdate == 1
+      MessageBox MB_OK|MB_ICONSTOP|MB_SETFOREGROUND|MB_TOPMOST "$(MessageBox_InstallIncomplete)"
+    ${EndIf}
     SetErrorLevel 2
     Quit
   ${EndIf}
@@ -66,6 +80,91 @@ Function OpenOldLog
     ClearErrors
     FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
   ${EndIf}
+FunctionEnd
+
+; Check that $R0 can be replaced and add its size to $R3, in KB.
+Function CheckWritable
+  retry:
+    StrCpy $R4 0
+  try:
+    IfFileExists "$INSTDIR\$R0" 0 done
+    ClearErrors
+    FileOpen $0 "$INSTDIR\$R0" a
+    IfErrors 0 opened
+    ; Not in the way of a replacement, and set on files copied from a disc
+    SetFileAttributes "$INSTDIR\$R0" NORMAL
+    IntOp $R4 $R4 + 1
+    IntCmp $R4 12 failed
+    Sleep 250 ; a virus scanner lets go soon
+    Goto try
+  failed:
+    !insertmacro RetryOrStop "$(MessageBox_FileInUse)" retry
+  opened:
+    FileSeek $0 0 END $1
+    FileClose $0
+    IntOp $1 $1 / 1024
+    IntOp $R3 $R3 + $1
+  done:
+FunctionEnd
+
+; Is there room for $1 KB in the folder $0? Sets $2 to 0 if there is not.
+Function CheckFreeSpace
+  StrCpy $2 1
+  System::Call 'kernel32::GetDiskFreeSpaceExW(w r0, *l .r3, p 0, p 0) i .r4'
+  ${If} $4 != 0
+    System::Int64Op $3 / 1024
+    Pop $3
+    System::Int64Op $3 < $1
+    Pop $4
+    ${If} $4 == 1
+      StrCpy $2 0
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; Stop before anything is changed when the old files cannot be replaced or the
+; new ones would not fit. $R5: size of the new files in KB.
+Function CheckBeforeSetup
+  StrCpy $R3 0
+  Call OpenOldLog
+  IfErrors space
+  loop:
+    Call NextInstalledFile
+    StrCmp $R0 "" end
+    Call CheckWritable
+    Goto loop
+  end:
+  FileClose $UninstallLog
+  StrCpy $R0 "uninstall.log"
+  Call CheckWritable
+  StrCpy $R0 "uninstall.exe"
+  Call CheckWritable
+
+  space:
+    ; The payload is one solid archive: NSIS unpacks all of it into %TEMP%.
+    IntOp $R4 $R5 + 16384
+    IntOp $R3 $R4 - $R3
+    ${If} $R3 < 16384
+      StrCpy $R3 16384
+    ${EndIf}
+    ${GetRoot} "$INSTDIR" $R0
+    ${GetRoot} "$TEMP" $R1
+    ${If} $R0 == $R1
+      IntOp $R3 $R3 + $R4
+    ${EndIf}
+    StrCpy $0 "$TEMP"
+    StrCpy $1 $R4
+    Call CheckFreeSpace
+    ${If} $2 == 1
+      StrCpy $0 "$INSTDIR"
+      StrCpy $1 $R3
+      Call CheckFreeSpace
+    ${EndIf}
+    ${If} $2 == 0
+      IntOp $1 $1 / 1024
+      !insertmacro RetryOrStop "$(MessageBox_NotEnoughSpace)" space
+    ${EndIf}
+  ClearErrors
 FunctionEnd
 
 Function RemoveOldFiles
