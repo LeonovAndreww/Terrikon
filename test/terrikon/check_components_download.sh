@@ -19,7 +19,7 @@ trap 'exit 130' HUP INT TERM
 ${MOC:-moc} "$qt/terrikon/components.hpp" -o "$scratch/moc_components.cpp"
 ${CXX:-c++} -std=c++17 -fPIC -pthread -DHAVE_CONFIG_H \
     -I"$VLC_BUILD" -I"$src/include" -I"$qt" ${QT_CFLAGS:-$(pkg-config --cflags Qt6Widgets)} \
-    "$qt/terrikon/components.cpp" "$scratch/moc_components.cpp" "$repo/test/terrikon/components_download.cpp" \
+    "$qt/terrikon/components.cpp" "$qt/terrikon/media_task_limit.cpp" "$scratch/moc_components.cpp" "$repo/test/terrikon/components_download.cpp" \
     -Wl,-rpath,"$VLC_BUILD/src" -L"$VLC_BUILD/src" -lvlccore \
     ${QT_LIBS:-$(pkg-config --libs Qt6Widgets)} -o "$scratch/check"
 export TERRIKON_FIXTURE_ROOT="$scratch"

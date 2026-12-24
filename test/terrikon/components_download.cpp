@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "terrikon/components.hpp"
+#include "terrikon/media_task_limit.hpp"
 #include "maininterface/compositor.hpp"
 
 #include <QApplication>
@@ -26,7 +27,6 @@ QString findTool(const QString &name)
                        + QStringLiteral("/terrikon/tools/") + name;
     return QFile::exists(path) ? path : QString();
 }
-void keepPluginLoaded() {}
 }
 
 namespace {
@@ -74,6 +74,7 @@ int main(int argc, char **argv)
     assert(vlc);
     auto *intf = vlc_object_create<qt_intf_t>(vlc);
     assert(intf);
+    terrikon::openMediaTasks();
     bool failed = false;
     auto manager = std::make_unique<terrikon::Components>(intf);
     QObject::connect(manager.get(), &terrikon::Components::failed, &app,
@@ -120,6 +121,7 @@ int main(int argc, char **argv)
     assert(await([&] { return QFile::exists(state + QStringLiteral("/phase-download")); }));
     manager.reset();
     assert(installed() && noStage());
+    terrikon::closeMediaTasks();
     vlc_object_delete(intf);
     libvlc_InternalDestroy(vlc);
     return 0;

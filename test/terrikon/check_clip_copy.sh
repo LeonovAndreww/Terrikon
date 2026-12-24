@@ -16,6 +16,7 @@ fi
 if [[ -f "$build/meson-info/meson-info.json" ]]; then
     objects="$build/modules/libqt_plugin.so.p"
     deps=("$objects/gui_qt_terrikon_media_tools.cpp.o"
+          "$objects/gui_qt_terrikon_media_task_limit.cpp.o"
           "$objects/meson-generated_moc_media_tools.cpp.o"
           "$objects/gui_qt_terrikon_components.cpp.o"
           "$objects/meson-generated_moc_components.cpp.o"
@@ -24,6 +25,7 @@ if [[ -f "$build/meson-info/meson-info.json" ]]; then
 else
     objects="$build/modules/gui/qt/terrikon/.libs"
     deps=("$objects/libqt_plugin_la-media_tools.o"
+          "$objects/libqt_plugin_la-media_task_limit.o"
           "$objects/libqt_plugin_la-media_tools.moc.o"
           "$objects/libqt_plugin_la-components.o"
           "$objects/libqt_plugin_la-components.moc.o"

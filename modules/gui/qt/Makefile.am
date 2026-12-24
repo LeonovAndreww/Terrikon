@@ -124,6 +124,7 @@ terrikon_media_sources = \
 	terrikon/components.cpp terrikon/components.hpp \
 	terrikon/folder_tree.cpp terrikon/folder_tree.hpp \
 	terrikon/link_resolver.cpp terrikon/link_resolver.hpp \
+	terrikon/media_task_limit.cpp \
 	terrikon/media_tools.cpp terrikon/media_tools.hpp \
 	terrikon/preview_cache_generation.hpp \
 	terrikon/video_preview.cpp terrikon/video_preview.hpp

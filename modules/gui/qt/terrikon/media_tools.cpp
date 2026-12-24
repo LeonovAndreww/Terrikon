@@ -73,10 +73,7 @@
 #include <memory>
 #include <limits>
 #include <numeric>
-#include <mutex>
 #include <optional>
-#include <thread>
-#include <system_error>
 #include <cmath>
 #if defined(__linux__)
 # include <sys/vfs.h>
@@ -869,64 +866,6 @@ static QString videoEncoder(const QString &codec, const QStringList &encoders)
             return name;
     /* Asking failed: try the usual one rather than nothing */
     return encoders.isEmpty() ? wanted.first() : QString();
-}
-
-void keepPluginLoaded()
-{
-#ifdef _WIN32
-    static std::once_flag once;
-    std::call_once(once, [] {
-        HMODULE self;
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                           reinterpret_cast<LPCWSTR>(&keepPluginLoaded), &self);
-    });
-#endif
-}
-
-namespace {
-
-const MediaTaskLimit &mediaTaskLimit()
-{
-    static const MediaTaskLimit limit;
-    return limit;
-}
-
-}
-
-void openMediaTasks()
-{
-    mediaTaskLimit().open();
-}
-
-void closeMediaTasks()
-{
-    mediaTaskLimit().close();
-}
-
-bool launchMediaTask(MediaTaskLane lane, std::function<void()> work)
-{
-    auto permit = mediaTaskLimit().acquire(lane);
-    if (!permit)
-        return false;
-
-    keepPluginLoaded();
-    try
-    {
-        std::thread([permit = std::move(permit), work = std::move(work)] {
-            if (permit.canStart())
-                work();
-        }).detach();
-    }
-    catch (const std::system_error &)
-    {
-        return false;
-    }
-    return true;
-}
-
-QString mediaTasksBusyText()
-{
-    return qtr("Too many media tasks are running. Try again shortly.");
 }
 
 void showMediaTasksBusy()
