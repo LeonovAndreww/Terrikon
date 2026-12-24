@@ -201,5 +201,20 @@ present notes.txt lua/playlist/mine.lua
 grep -q '^new' "$app/README.txt" || fail 'README.txt was not replaced'
 test "$(wc -c <"$app/uninstall.exe")" -gt 1000 || fail 'the uninstaller was not replaced'
 
+echo 'A second Terrikon window does not stop the update silently'
+mkdir "$scratch/other"
+cp "$scratch/helper.exe" "$scratch/other/terrikon.exe"
+old_installation
+rm "$WINEPREFIX/drive_c/release"
+wine "$scratch/other/terrikon.exe" hold 'C:\Program Files\Terrikon\notes.txt' 'C:\release' >/dev/null 2>&1 &
+run "$scratch/normal.exe" /S
+test "$status" = 2 || fail "exit code $status"
+version 7
+(sleep 40; release; answer 4) & answering=$!
+run "$scratch/normal.exe" /update
+wait "$answering" || fail 'the update did not ask'
+test "$status" = 0 || fail "exit code $status"
+version 8
+
 #MORE
 echo 'Windows setup passed'

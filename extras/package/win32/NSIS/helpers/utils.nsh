@@ -274,19 +274,14 @@ Function CheckRunningProcesses
         Return
     ${EndIf}
     ${If} $PerformUpdate == 1
-        ${If} $R0 == 0
-        ${AndIf} $R1 > 0
-            IntOp $R1 $R1 - 1
-            Sleep 250
-            Goto retry
-        ${EndIf}
-        Goto stop
+    ${AndIf} $R0 == 0
+    ${AndIf} $R1 > 0
+        IntOp $R1 $R1 - 1
+        Sleep 250
+        Goto retry
     ${EndIf}
     ; Do not terminate playback or continue writing when the check fails.
-    IfSilent stop
+    ; This may be a second window, or a player in another Windows session.
     BringToFront
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(MessageBox_CloseBeforeSetup)" IDRETRY retry
-  stop:
-    SetErrorLevel 2
-    Quit
+    !insertmacro RetryOrStop "$(MessageBox_CloseBeforeSetup)" retry
 FunctionEnd
