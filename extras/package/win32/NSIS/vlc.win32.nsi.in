@@ -463,6 +463,11 @@ FunctionEnd
 ;;; Start function
 Function .onInit
   Call ParseCommandline
+  ${If} $PerformUpdate == 1
+    ; Up to terrikon.6 the player passes /S too, but its user must see why an
+    ; update is refused. An accepted update is made silent below.
+    SetSilent normal
+  ${EndIf}
 
 @HAVE_WIN64_TRUE@ SetRegView 64
 

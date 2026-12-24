@@ -246,5 +246,15 @@ run "$scratch/normal.exe" /S
 test "$status" = 0 || fail "exit code $status"
 version 8
 
+echo 'A refused update is shown, also to clients that pass /S'
+old_installation
+run reg add 'HKLM\Software\Terrikon' /reg:64 /f /v PackageVariant /d legacy
+run "$scratch/normal.exe" /S /update '/D=C:\Terrikon' & refused=$!
+answer 1 # OK
+grep -q legacy "$scratch/box" || fail 'the message does not name the package'
+wait "$refused"
+version 7
+test -e "$app/vlc-help.txt" || fail 'a refused update changed files'
+
 #MORE
 echo 'Windows setup passed'
