@@ -74,6 +74,18 @@ typedef struct
 
     struct vlc_audio_meter meter;
 
+    /* The outputs of the other audio tracks played at the same time: they
+     * take over the volume, the mute state and the device set on this one,
+     * the only one that the player and the interfaces know. */
+    struct
+    {
+        vlc_mutex_t lock; /**< Taken before the lock of a follower */
+        struct vlc_list list;
+        char *device; /**< Device set by the user (or NULL if none) */
+    } followers;
+    audio_output_t *followed; /**< Output followed by this one (or NULL) */
+    struct vlc_list follower_node;
+
     vlc_atomic_rc_t rc;
 } aout_owner_t;
 
@@ -94,6 +106,11 @@ static inline aout_owner_t *aout_owner (audio_output_t *aout)
     return &instance->owner;
 }
 
+static inline audio_output_t *aout_from_owner(aout_owner_t *owner)
+{
+    return &container_of(owner, aout_instance_t, owner)->output;
+}
+
 /****************************************************************************
  * Prototypes
  *****************************************************************************/
@@ -111,6 +128,12 @@ void aout_volume_Delete(aout_volume_t *);
 /* From output.c : */
 audio_output_t *aout_New (vlc_object_t *);
 #define aout_New(a) aout_New(VLC_OBJECT(a))
+
+/**
+ * Makes a new audio output follow the volume, the mute state and the device of
+ * another one until it is destroyed. The reference on that one is taken over.
+ */
+void aout_Follow(audio_output_t *aout, audio_output_t *followed);
 
 /**
  * Starts an audio output stream.

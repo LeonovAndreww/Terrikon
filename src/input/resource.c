@@ -225,7 +225,7 @@ static void DisplayVoutTitle( input_resource_t *p_resource,
 /* Audio output */
 audio_output_t *input_resource_GetAout( input_resource_t *p_resource )
 {
-    audio_output_t *p_aout;
+    audio_output_t *p_aout, *p_followed = NULL;
 
     vlc_mutex_lock( &p_resource->lock_hold );
     p_aout = p_resource->p_aout;
@@ -242,6 +242,8 @@ audio_output_t *input_resource_GetAout( input_resource_t *p_resource )
         vlc_mutex_lock( &p_resource->lock_hold );
         if( p_resource->p_aout == NULL )
             p_resource->p_aout = p_aout;
+        else
+            p_followed = aout_Hold( p_resource->p_aout );
     }
     else
         msg_Dbg( p_resource->p_parent, "reusing audio output" );
@@ -252,6 +254,10 @@ audio_output_t *input_resource_GetAout( input_resource_t *p_resource )
         p_resource->b_aout_busy = true;
     }
     vlc_mutex_unlock( &p_resource->lock_hold );
+
+    /* The output of another audio track: nobody else sets its volume */
+    if( p_followed != NULL )
+        aout_Follow( p_aout, p_followed );
     return p_aout;
 }
 

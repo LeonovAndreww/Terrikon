@@ -278,6 +278,10 @@ audio_output_t *aout_New (vlc_object_t *parent)
     vlc_viewpoint_init (&owner->vp.value);
     vlc_list_init(&owner->dev.list);
     atomic_init (&owner->vp.update, false);
+    vlc_mutex_init (&owner->followers.lock);
+    vlc_list_init(&owner->followers.list);
+    owner->followers.device = NULL;
+    owner->followed = NULL;
     vlc_atomic_rc_init(&owner->rc);
     vlc_audio_meter_Init(&owner->meter, aout);
 
@@ -411,6 +415,26 @@ audio_output_t *aout_New (vlc_object_t *parent)
     return aout;
 }
 
+void aout_Follow(audio_output_t *aout, audio_output_t *followed)
+{
+    aout_owner_t *owner = aout_owner(aout);
+    aout_owner_t *followed_owner = aout_owner(followed);
+
+    assert(owner->followed == NULL);
+    owner->followed = followed;
+
+    vlc_mutex_lock(&followed_owner->followers.lock);
+    const float volume = aout_VolumeGet(followed);
+    if (volume >= 0.f)
+        aout_VolumeSet(aout, volume);
+    if (aout_MuteGet(followed))
+        aout_MuteSet(aout, true);
+    if (followed_owner->followers.device != NULL)
+        aout_DeviceSet(aout, followed_owner->followers.device);
+    vlc_list_append(&owner->follower_node, &followed_owner->followers.list);
+    vlc_mutex_unlock(&followed_owner->followers.lock);
+}
+
 audio_output_t *aout_Hold(audio_output_t *aout)
 {
     aout_owner_t *owner = aout_owner(aout);
@@ -425,6 +449,17 @@ audio_output_t *aout_Hold(audio_output_t *aout)
 static void aout_Destroy (audio_output_t *aout)
 {
     aout_owner_t *owner = aout_owner (aout);
+
+    audio_output_t *followed = owner->followed;
+    if (followed != NULL)
+    {
+        aout_owner_t *followed_owner = aout_owner(followed);
+        vlc_mutex_lock(&followed_owner->followers.lock);
+        vlc_list_remove(&owner->follower_node);
+        vlc_mutex_unlock(&followed_owner->followers.lock);
+    }
+    assert(vlc_list_is_empty(&owner->followers.list));
+    free(owner->followers.device);
 
     vlc_mutex_lock(&owner->lock);
     module_unneed (aout, owner->module);
@@ -453,6 +488,9 @@ static void aout_Destroy (audio_output_t *aout)
     }
 
     vlc_object_delete(VLC_OBJECT(aout));
+
+    if (followed != NULL)
+        aout_Release(followed);
 }
 
 void aout_Release(audio_output_t *aout)
@@ -845,6 +883,12 @@ int aout_VolumeSet (audio_output_t *aout, float vol)
     vlc_mutex_lock(&owner->lock);
     ret = aout->volume_set ? aout->volume_set(aout, vol) : -1;
     vlc_mutex_unlock(&owner->lock);
+
+    aout_owner_t *follower;
+    vlc_mutex_lock(&owner->followers.lock);
+    vlc_list_foreach(follower, &owner->followers.list, follower_node)
+        aout_VolumeSet(aout_from_owner(follower), vol);
+    vlc_mutex_unlock(&owner->followers.lock);
     return ret ? -1 : 0;
 }
 
@@ -886,6 +930,12 @@ int aout_MuteSet (audio_output_t *aout, bool mute)
     vlc_mutex_lock(&owner->lock);
     ret = aout->mute_set ? aout->mute_set(aout, mute) : -1;
     vlc_mutex_unlock(&owner->lock);
+
+    aout_owner_t *follower;
+    vlc_mutex_lock(&owner->followers.lock);
+    vlc_list_foreach(follower, &owner->followers.list, follower_node)
+        aout_MuteSet(aout_from_owner(follower), mute);
+    vlc_mutex_unlock(&owner->followers.lock);
     return ret ? -1 : 0;
 }
 
@@ -902,6 +952,17 @@ int aout_DeviceSet (audio_output_t *aout, const char *id)
     vlc_mutex_lock(&owner->lock);
     ret = aout->device_select ? aout->device_select(aout, id) : -1;
     vlc_mutex_unlock(&owner->lock);
+
+    aout_owner_t *follower;
+    vlc_mutex_lock(&owner->followers.lock);
+    if (ret == 0)
+    {
+        free(owner->followers.device);
+        owner->followers.device = id != NULL ? strdup(id) : NULL;
+    }
+    vlc_list_foreach(follower, &owner->followers.list, follower_node)
+        aout_DeviceSet(aout_from_owner(follower), id);
+    vlc_mutex_unlock(&owner->followers.lock);
     return ret ? -1 : 0;
 }
 
