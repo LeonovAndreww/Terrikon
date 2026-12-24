@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
  *****************************************************************************/
 
+#include <optional>
 #include <QCollator>
 #include "networkmediamodel.hpp"
 #include "mediatreelistener.hpp"
@@ -391,6 +392,25 @@ public:
         }
     }
 
+    bool isCurrentBrowse(quint64 generation, const MediaTreePtr &tree,
+                         const SharedInputItem &media) const
+    {
+        return generation == m_browseGeneration
+            && tree == m_treeItem.tree && media == m_treeItem.media;
+    }
+
+    quint64 browseGeneration() const { return m_browseGeneration; }
+
+    void setBrowseIndexed(std::optional<bool> indexed)
+    {
+        if (indexed == m_indexed)
+            return;
+        m_indexed = indexed;
+        Q_Q(NetworkMediaModel);
+        emit q->isIndexedChanged();
+        emit q->canBeIndexedChanged();
+    }
+
     bool initializeModel() override
     {
         Q_Q(NetworkMediaModel);
@@ -399,6 +419,9 @@ public:
             return false;
 
         const auto generation = ++m_browseGeneration;
+        setBrowseIndexed(std::nullopt);
+        if (generation != m_browseGeneration)
+            return false;
         m_waitingForItems = false;
         m_listener.reset();
         cancelBrowse();
@@ -444,7 +467,7 @@ public:
         if (generation != m_browseGeneration)
             return false;
 
-        if (m_mediaLib)
+        if (m_canBeIndexed)
         {
             auto uri = QByteArray(media->psz_uri).append('/');
             struct Ctx {
@@ -455,13 +478,10 @@ public:
                 [uri](vlc_medialibrary_t *ml, Ctx &ctx) {
                     ctx.succeed = vlc_ml_is_indexed(ml, uri.constData(), &ctx.isIndexed) == VLC_SUCCESS;
                 },
-                [this, generation](quint64, Ctx &ctx) {
-                    Q_Q(NetworkMediaModel);
-                    if (generation != m_browseGeneration || !ctx.succeed)
-                        return;
-                    m_indexed = ctx.isIndexed;
-                    emit q->isIndexedChanged();
-                });
+                [this, generation, treeItem](quint64, Ctx &ctx) {
+                    if (ctx.succeed && isCurrentBrowse(generation, treeItem.tree, treeItem.media))
+                        setBrowseIndexed(ctx.isIndexed);
+                }, ML_FOLDER_ADD_QUEUE);
         }
 
         {
@@ -594,7 +614,7 @@ protected:
     }
 
 public:
-    MediaLib* m_mediaLib;
+    MediaLib* m_mediaLib = nullptr;
     bool m_hasTree = false;
     std::unique_ptr<MediaTreeListener> m_listener;
     QHash<QString, NetworkMediaItemPtr> m_items;
@@ -604,7 +624,7 @@ public:
     QString m_name;
     QUrl m_url;
     NetworkMediaModel::ItemType m_type = NetworkMediaModel::ItemType::TYPE_UNKNOWN;
-    bool m_indexed = false;
+    std::optional<bool> m_indexed;
     bool m_canBeIndexed  = false;
 
     MainCtx* m_ctx = nullptr;
@@ -795,32 +815,25 @@ void NetworkMediaModel::setIndexed(bool indexed)
 {
     Q_D(NetworkMediaModel);
 
-    if (indexed == d->m_indexed || !d->m_canBeIndexed)
+    if (!d->m_mediaLib || !canBeIndexed() || indexed == *d->m_indexed)
         return;
-    QString url = d->m_url.toString( QUrl::FullyEncoded );
-    struct Ctx {
-        bool success;
-    };
+    const auto previous = d->m_indexed;
+    const auto tree = d->m_treeItem;
+    const auto generation = d->browseGeneration();
+    const QString url = d->m_url.toString(QUrl::FullyEncoded);
+    struct Ctx { bool success; };
     d->m_mediaLib->runOnMLThread<Ctx>(this,
-    //ML thread
-    [url, indexed](vlc_medialibrary_t* ml, Ctx& ctx)
-    {
-        int res;
-        if ( indexed )
-            res = vlc_ml_add_folder(  ml, qtu( url ) );
-        else
-            res = vlc_ml_remove_folder( ml, qtu( url ) );
-        ctx.success = (res == VLC_SUCCESS);
-    },
-    //UI thread
-    [this, indexed](quint64, Ctx& ctx){
-        if (ctx.success)
-        {
-            d_func()->m_indexed = indexed;
-            emit isIndexedChanged();
-        }
-    },
-    ML_FOLDER_ADD_QUEUE);
+        [url, indexed](vlc_medialibrary_t *ml, Ctx &ctx) {
+            const int result = indexed ? vlc_ml_add_folder(ml, qtu(url))
+                                       : vlc_ml_remove_folder(ml, qtu(url));
+            ctx.success = result == VLC_SUCCESS;
+        },
+        [this, indexed, previous, tree, generation](quint64, Ctx &ctx) {
+            Q_D(NetworkMediaModel);
+            if (d->isCurrentBrowse(generation, tree.tree, tree.media))
+                d->setBrowseIndexed(ctx.success ? std::optional<bool>(indexed) : previous);
+        }, ML_FOLDER_ADD_QUEUE);
+    d->setBrowseIndexed(std::nullopt);
 }
 
 void NetworkMediaModel::setCtx(MainCtx* ctx)
@@ -1072,11 +1085,11 @@ NetworkMediaModel::ItemType NetworkMediaModel::getType() const {
 }
 bool NetworkMediaModel::isIndexed() const {
     Q_D(const NetworkMediaModel);
-    return d->m_indexed;
+    return d->m_indexed.value_or(false);
 }
 bool NetworkMediaModel::canBeIndexed() const {
     Q_D(const NetworkMediaModel);
-    return d->m_canBeIndexed;
+    return d->m_canBeIndexed && d->m_indexed.has_value();
 }
 
 
@@ -1085,7 +1098,7 @@ void NetworkMediaModelPrivate::ListenerCb::onItemCleared( MediaTreePtr tree, inp
     SharedInputItem p_node { node->p_item };
     QMetaObject::invokeMethod(model, [model=model, generation=generation, p_node = std::move(p_node), tree = std::move(tree)]() {
         NetworkMediaModelPrivate* d = model->d_func();
-        if (generation != d->m_browseGeneration || tree != d->m_treeItem.tree || p_node != d->m_treeItem.media)
+        if (!d->isCurrentBrowse(generation, tree, p_node))
             return;
         input_item_node_t *res;
         input_item_node_t *parent;
@@ -1120,7 +1133,7 @@ void NetworkMediaModelPrivate::ListenerCb::onItemAdded( MediaTreePtr tree, input
 
     QMetaObject::invokeMethod(model, [model=model, generation=generation, p_parent = std::move(p_parent), tree = std::move(tree), itemList=std::move(itemList)]() {
         NetworkMediaModelPrivate* d = model->d_func();
-        if (generation == d->m_browseGeneration && tree == d->m_treeItem.tree && p_parent == d->m_treeItem.media)
+        if (d->isCurrentBrowse(generation, tree, p_parent))
             d->refreshMediaList(  d->m_treeItem , std::move( itemList ), false );
     }, Qt::QueuedConnection);
 }
@@ -1137,7 +1150,10 @@ void NetworkMediaModelPrivate::ListenerCb::onItemRemoved( MediaTreePtr tree, inp
     SharedInputItem p_node { node->p_item };
     QMetaObject::invokeMethod(
         model,
-        [model=model, p_node=std::move(p_node), itemList=std::move(itemList)]() {
-            model->d_func()->removeItem(p_node, itemList);
-    }, Qt::QueuedConnection);
+        [model=model, generation=generation, tree=std::move(tree),
+         p_node=std::move(p_node), itemList=std::move(itemList)]() {
+            auto *d = model->d_func();
+            if (d->isCurrentBrowse(generation, tree, p_node))
+                d->removeItem(p_node, itemList);
+        }, Qt::QueuedConnection);
 }
