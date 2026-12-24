@@ -3877,6 +3877,7 @@ static int EsOutVaControlLocked(es_out_sys_t *p_sys, input_source_t *source,
             return VLC_EGENERIC;
         }
 
+        vlc_tick_t i_previous_pcr = p_pgrm->i_last_pcr;
         p_pgrm->i_last_pcr = i_pcr;
 
         /* The first PCR after a stall is ahead by all that was gathered:
@@ -3884,8 +3885,12 @@ static int EsOutVaControlLocked(es_out_sys_t *p_sys, input_source_t *source,
         bool stall_resumed = false;
         if( p_sys->b_stalled && p_pgrm == p_sys->p_pgrm
          && (p_sys->i_stall_pcr == VLC_TICK_INVALID
-          || i_pcr - p_sys->i_stall_pcr >= p_sys->i_stall_resume) )
+          || i_pcr - p_sys->i_stall_pcr >= p_sys->i_stall_resume
+             /* the timestamps started over: the amount cannot be told */
+          || i_pcr < p_sys->i_stall_pcr) )
         {
+            /* the last one given to the clock */
+            i_previous_pcr = p_sys->i_stall_pcr;
             msg_Dbg( p_sys->p_input, "enough data gathered, going on" );
             EsOutChangeStall(p_sys, false, vlc_tick_now());
             stall_resumed = true;
@@ -3916,8 +3921,10 @@ static int EsOutVaControlLocked(es_out_sys_t *p_sys, input_source_t *source,
         bool buffering = EsOutIsBuffering(p_sys) || p_sys->p_next_frame_es != NULL
                       /* After a stall the data comes in bursts, ahead of
                        * the clock by more than its 300 ms gap: not a
-                       * discontinuity either */
-                      || stall_resumed || p_sys->b_stall_seen;
+                       * discontinuity either, unless they go back */
+                      || ((stall_resumed || p_sys->b_stall_seen)
+                       && (i_previous_pcr == VLC_TICK_INVALID
+                        || i_pcr >= i_previous_pcr));
         /* Do not account the download stall as clock lateness. The input
          * clock will shift this frozen system date when rebuffering ends.
          * Terrikon: the same while paused. A seek while paused takes a new

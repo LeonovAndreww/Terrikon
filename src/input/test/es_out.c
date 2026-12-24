@@ -616,7 +616,7 @@ static void test_preroll_rate(float rate)
 static vlc_tick_t ConvertToSystem(struct vlc_clock_t *clock, vlc_tick_t ts)
 {
     vlc_clock_Lock(clock);
-    vlc_tick_t system = vlc_clock_ConvertToSystem(clock, mock_now, ts, 1.f, NULL);
+    vlc_tick_t system = vlc_clock_ConvertToSystem(clock, vlc_tick_now(), ts, 1.f, NULL);
     vlc_clock_Unlock(clock);
     return system;
 }
@@ -729,7 +729,7 @@ static void SleepMs(unsigned ms)
 
 /* The demuxer waits for its data: the audio decoder is always empty, but the
  * output plays on from the caching reserve. */
-static void test_stall(bool enabled)
+static void test_stall(bool enabled, bool restart)
 {
     can_pace_control = true;
     stall_pause = enabled;
@@ -741,14 +741,16 @@ static void test_stall(bool enabled)
     es_out_id_t *audio_track = AddAudioTrack(out);
     SendBlock(out, audio_track);
 
-    const vlc_tick_t last = VLC_TICK_0 + VLC_TICK_FROM_SEC(1);
-    for (vlc_tick_t pcr = VLC_TICK_0; pcr <= last; pcr += VLC_TICK_FROM_MS(100))
+    const vlc_tick_t first = VLC_TICK_0 + VLC_TICK_FROM_SEC(100);
+    const vlc_tick_t last = first + VLC_TICK_FROM_SEC(1);
+    for (vlc_tick_t pcr = first; pcr <= last; pcr += VLC_TICK_FROM_MS(100))
         es_out_SetPCR(&out->out, pcr);
 
     struct vlc_input_decoder_t *dec =
         vlc_list_first_entry_or_null(&opened_decoders,
                                      struct vlc_input_decoder_t, node);
     assert(dec != NULL && dec->started);
+    ConvertToSystem(dec->clock, last);
 
     /* A short wait is covered by the reserve */
     input_thread_private_t *priv = input_priv(ctx.input);
@@ -761,7 +763,20 @@ static void test_stall(bool enabled)
     assert(atomic_load(&dec->paused) == enabled);
     atomic_store(&priv->demux_start, VLC_TICK_INVALID);
 
-    if (enabled)
+    if (restart)
+    {
+        /* The timestamps start over: they never reach the amount to gather */
+        es_out_SetPCR(&out->out, last + VLC_TICK_FROM_MS(100));
+        assert(atomic_load(&dec->paused));
+        es_out_SetPCR(&out->out, VLC_TICK_0);
+        assert(!atomic_load(&dec->paused));
+
+        /* and the clock follows them, after what was left to play */
+        const vlc_tick_t now = vlc_tick_now();
+        const vlc_tick_t date = ConvertToSystem(dec->clock, VLC_TICK_0);
+        assert(date > now && date <= now + VLC_TICK_FROM_MS(1500));
+    }
+    else if (enabled)
     {
         es_out_SetPCR(&out->out, last + VLC_TICK_FROM_MS(500));
         assert(atomic_load(&dec->paused));
@@ -789,7 +804,8 @@ int main(void)
     test_pcr_while_paused(VLC_TICK_FROM_MS(300), VLC_TICK_FROM_MS(500), false);
     test_pcr_while_paused(VLC_TICK_FROM_MS(300), VLC_TICK_FROM_MS(300), true);
 
-    test_stall(true);
-    test_stall(false);
+    test_stall(true, false);
+    test_stall(true, true);
+    test_stall(false, false);
     return 0;
 }
