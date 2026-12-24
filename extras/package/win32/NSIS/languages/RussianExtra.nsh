@@ -42,6 +42,8 @@ ${LangFileString} Action_OnArrivalVideoFiles "Воспроизвести вид�
 ${LangFileString} Action_OnArrivalMusicFiles "Воспроизвести аудиофайлы"
 ${LangFileString} Action_OnArrivalDVDAudio "Воспроизвести аудио-DVD"
 ${LangFileString} Action_OnArrivalBluray "Воспроизвести Blu-ray"
+${LangFileString} Language_Question "Язык установщика и плеера"
+${LangFileString} Language_Auto "Как в Windows"
 ${LangFileString} License_NextText "Нажмите Далее, чтобы продолжить."
 ${LangFileString} Detail_CheckProcesses "Проверка запущенных процессов..."
 ${LangFileString} Detail_NoPluginCache "Кэш модулей не создан. Terrikon будет запускаться медленнее."

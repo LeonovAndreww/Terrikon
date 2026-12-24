@@ -45,6 +45,7 @@ Var PreviousVersion
 Var PreviousVersionState
 Var PreviousInstallDir
 Var UninstallLog
+Var PlayerLanguage
 
 Var 32bitUninstaller
 Var 32bitPath
@@ -598,6 +599,44 @@ WinOk:
     StrCpy $ReinstallType 1
   ${EndIf}
 
+  Call AskLanguage
+FunctionEnd
+
+; Before the first installation: the language of the setup and of the player,
+; as in Preferences. A choice made earlier, here or in VLC, is kept.
+Function AskLanguage
+  ${If} ${Silent}
+  ${OrIf} $PreviousVersion != ""
+    Return
+  ${EndIf}
+  ReadRegStr $0 HKCU "${PRODUCT_DIR_REGKEY}" "Lang"
+  ReadRegStr $1 HKCU "Software\VideoLAN\VLC" "Lang"
+  ${If} "$0$1" != ""
+  ${AndIf} "$0$1" != "auto" ; only VLC's, or a default saved by a removed copy
+    Return
+  ${EndIf}
+  ${nsProcess::ShellIsOurs} $0
+  ${If} $0 != 1 ; the setting belongs to the user, not to the administrator
+    Return
+  ${EndIf}
+
+  StrCpy $0 $LANGUAGE
+  StrCpy $LANGUAGE "auto" ; the preselected entry
+  LangDLL::LangDialog "${PRODUCT_NAME}" "$(Language_Question)" A "$(Language_Auto)" auto "English" ${LANG_ENGLISH} "Русский" ${LANG_RUSSIAN} ""
+  Pop $1
+  StrCpy $LANGUAGE $0
+  ${Select} $1
+    ${Case} "cancel"
+      Abort
+    ${Case} "${LANG_ENGLISH}"
+      StrCpy $LANGUAGE $1
+      StrCpy $PlayerLanguage "en"
+    ${Case} "${LANG_RUSSIAN}"
+      StrCpy $LANGUAGE $1
+      StrCpy $PlayerLanguage "ru"
+    ${Default}
+      StrCpy $PlayerLanguage "auto"
+  ${EndSelect}
 FunctionEnd
 
 ;;; Page to upgrade / downgrade or customize the installation
@@ -771,6 +810,9 @@ Section -Post
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "InstallComponents" "$0"
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "" "$INSTDIR\terrikon.exe"
   !insertmacro RequireUpdateWrite
+  ${If} $PlayerLanguage != ""
+    WriteRegStr HKCU "${PRODUCT_DIR_REGKEY}" "Lang" "$PlayerLanguage"
+  ${EndIf}
 
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" \
     "DisplayName" "$(^Name)"

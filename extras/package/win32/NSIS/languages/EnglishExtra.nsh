@@ -61,6 +61,9 @@ ${LangFileString} Action_OnArrivalMusicFiles "Play audio files"
 ${LangFileString} Action_OnArrivalDVDAudio "Play audio DVD"
 ${LangFileString} Action_OnArrivalBluray "Play Blu-ray"
 
+${LangFileString} Language_Question "Language of the setup and of the player"
+${LangFileString} Language_Auto "As in Windows"
+
 ${LangFileString} License_NextText "Click Next to continue."
 
 ${LangFileString} Detail_CheckProcesses "Checking running processes..."

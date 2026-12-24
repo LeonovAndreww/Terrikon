@@ -385,4 +385,17 @@ pages 'Uninstall Terrikon' 0 1 "$scratch/normal.exe"
 grep -q '%LOCALAPPDATA%' "$scratch/pages" || fail 'the uninstaller did not start'
 test ! -e "$app" || { ls -R "$app"; fail 'Terrikon was not removed'; }
 
+saved_language()
+{
+    run reg query 'HKCU\Software\Terrikon' /v Lang
+    sed -n 's/.*Lang *REG_SZ *//p' "$scratch/run.log" | tr -d '\r'
+}
+
+echo 'The language chosen before the first installation is the one of the player'
+test -z "$(saved_language)" || fail 'a language is already saved'
+pages '' 2 1 "$scratch/normal.exe"
+test "$status" = 0 || fail "exit code $status"
+version 8
+test "$(saved_language)" = ru || fail 'the language was not saved'
+
 echo 'Windows setup passed'
