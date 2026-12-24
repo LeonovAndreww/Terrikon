@@ -67,7 +67,17 @@ def serve(root):
         server.serve_forever()
 
 
+def check_stage():
+    stage = Path.cwd()
+    assert stage.name.startswith(".component-")
+    assert stage.parent == Path(os.environ["XDG_DATA_HOME"]) / "terrikon" / "tools"
+
+
 def curl(root, args):
+    check_stage()
+    # Model a helper that cannot decode non-ANSI argv paths. The actual
+    # download below still uses real curl and verifies loopback TLS.
+    assert [args[i + 1] for i, x in enumerate(args) if x == "-o"] == ["sha256", "download"]
     output = []
     port = (root / "port").read_text()
     phase = os.getenv("TERRIKON_FIXTURE_PHASE", "")
@@ -94,6 +104,8 @@ if __name__ == "__main__":
     elif mode == "curl":
         curl(root, sys.argv[2:])
     elif mode == "tar":
+        check_stage()
+        assert sys.argv[2:] == ["-xf", "download", "-C", "unpacked"]
         if os.getenv("TERRIKON_FIXTURE_PHASE") == "tar":
             (root / "phase-tar").touch()
             time.sleep(20)

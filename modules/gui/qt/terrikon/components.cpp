@@ -484,10 +484,13 @@ void Components::install(const QString &id)
     auto curl = new QProcess(this);
     watch(curl);
     curl->setProgram(systemTool("curl"));
+    // The Windows system tools may interpret argv paths in the ANSI code
+    // page. QProcess sets the working directory using the native wide path.
+    curl->setWorkingDirectory(job->stage->path());
     curl->setArguments(QStringList{QStringLiteral("--disable"), QStringLiteral("--fail-early")}
-                       + curlArgs(QString::fromLatin1(spec->checksumUrl), checksum, true)
+                       + curlArgs(QString::fromLatin1(spec->checksumUrl), QStringLiteral("sha256"), true)
                        + QStringList{QStringLiteral("--next")}
-                       + curlArgs(QString::fromLatin1(spec->url), download, false));
+                       + curlArgs(QString::fromLatin1(spec->url), QStringLiteral("download"), false));
     m_progress.insert(id, -1.);
     m_progressText.remove(id);
     /* curl's meter: "% Total % Received ...", rows rewritten after \r */
@@ -574,7 +577,9 @@ void Components::install(const QString &id)
             auto tar = new QProcess(this);
             watch(tar);
             tar->setProgram(systemTool("tar"));
-            tar->setArguments({ QStringLiteral("-xf"), download, QStringLiteral("-C"), unpacked });
+            tar->setWorkingDirectory(job->stage->path());
+            tar->setArguments({ QStringLiteral("-xf"), QStringLiteral("download"),
+                                QStringLiteral("-C"), QStringLiteral("unpacked") });
             connect(tar, &QProcess::errorOccurred, this, [this, id, tar, job](QProcess::ProcessError e) {
                 /* no finished() after this one */
                 if (e != QProcess::FailedToStart)
