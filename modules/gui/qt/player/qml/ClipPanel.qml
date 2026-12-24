@@ -259,7 +259,7 @@ FocusScope {
             anchors.rightMargin: choice.rightPadding
             height: VLCStyle.dp(2, VLCStyle.scale)
             radius: height / 2
-            color: "white"
+            color: choice.colorContext.fg.primary
         }
     }
 
