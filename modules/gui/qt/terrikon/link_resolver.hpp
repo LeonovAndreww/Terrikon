@@ -39,7 +39,8 @@ struct ResolvedLink
     QString mrl;          /* the video (or the only) stream */
     QString title;
     QStringList options;  /* audio as an input-slave, http headers */
-    QString error;        /* empty when resolved */
+    QString error;        /* empty when resolved or passed through */
+    bool passthrough = false; /* preserve the original Media and its options */
 };
 
 /* Asks yt-dlp (next to the player, in its "tools" folder, or in PATH) for

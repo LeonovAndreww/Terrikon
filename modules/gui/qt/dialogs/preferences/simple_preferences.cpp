@@ -1032,6 +1032,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                                  ui.fileSkin, ui.skinBrowse );
 
             configBool( "metadata-network-access", ui.MetadataNetworkAccessMode );
+            configBool( "qt-resolve-web-links", ui.resolveWebLinks );
             configBool( "qt-menubar", ui.menuBarCheck );
 
 

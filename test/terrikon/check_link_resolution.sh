@@ -5,8 +5,6 @@ repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 src=${RESOLVER_REPO:-$repo}
 qt="$src/modules/gui/qt"
 : "${VLC_BUILD:?set VLC_BUILD to the local VLC build directory}"
-: "${TERRIKON_YTDLP:=$(command -v yt-dlp)}"
-export TERRIKON_YTDLP
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 trap 'exit 130' HUP INT TERM
@@ -18,6 +16,14 @@ ${CXX:-c++} -std=c++17 -fPIC -Wall -Wextra -Werror -DHAVE_CONFIG_H -I"$VLC_BUILD
     ${QT_CFLAGS:-$(pkg-config --cflags Qt6Widgets)} \
     "$qt/terrikon/link_resolver.cpp" "$repo/test/terrikon/link_resolution.cpp" \
     ${QT_LIBS:-$(pkg-config --libs Qt6Widgets)} -o "$scratch/check"
+TERRIKON_RESOLUTION_CASE=generic "$scratch/check" unused passthrough
+TERRIKON_RESOLUTION_CASE=generic-key "$scratch/check" unused passthrough
+TERRIKON_RESOLUTION_CASE=supported "$scratch/check" stream combined
+if [ "${1:-}" = --fixture-only ]; then
+    exit 0
+fi
+: "${TERRIKON_YTDLP:=$(command -v yt-dlp)}"
+export TERRIKON_YTDLP
 TERRIKON_RESOLUTION_CASE=landscape "$scratch/check" l1080 split
 TERRIKON_RESOLUTION_CASE=combined "$scratch/check" c1080 combined
 TERRIKON_RESOLUTION_CASE=only "$scratch/check" one combined

@@ -29,11 +29,15 @@ def playlist_test(src):
     struct input_item_t { const char *psz_uri; };
     class Media {
     public:
-        Media(QString mrl, QString = {}, QStringList = {}) : m_link(mrl.toUtf8()) {}
+        Media(QString mrl, QString name = {}, QStringList options = {}) : m_link(mrl.toUtf8()), m_name(name), m_options(options) {}
         input_item_t *raw() const { m_item.psz_uri=m_link.constData(); return &m_item; }
         QString mrl() const { return QString::fromUtf8(m_link); }
+        QString name() const { return m_name; }
+        QStringList options() const { return m_options; }
     private:
         QByteArray m_link;
+        QString m_name;
+        QStringList m_options;
         mutable input_item_t m_item;
     };
     struct Queue { void *m_playlist = nullptr; };
@@ -45,6 +49,7 @@ def playlist_test(src):
     struct PlaylistController : QObject {
         using PrepareSelected = Commit;
         terrikon::PlaylistPlayIntent m_playIntent;
+        std::function<bool()> m_linkResolverEnabled;
         QVector<Media> queue;
         QString playing;
         Selection beginPlaybackSelection(bool replace = false) { return m_playIntent.begin(replace); }
@@ -67,7 +72,7 @@ def playlist_test(src):
     namespace terrikon {
     struct LibraryAppend { LibraryAppend(void *, bool = true) {} static bool active(void *) { return false; } };
     bool isWebPage(const QUrl &url) { return url.host() == QStringLiteral("local.fixture"); }
-    struct ResolvedLink { QString error, title, mrl; QStringList options; };
+    struct ResolvedLink { QString error, title, mrl; QStringList options; bool passthrough = false; };
     static QVector<std::function<void(const ResolvedLink &)>> pending;
     void resolveLink(QObject *, const QUrl &, std::function<void(const ResolvedLink &)> done)
     { pending.append(std::move(done)); }
@@ -109,6 +114,23 @@ def playlist_test(src):
                                   controller.beginPlaybackSelection(true), [&](Media &) { ++consumed; });
         finish();
         assert(consumed == 1 && controller.queue.size() == 2 && controller.playing == "resolved.mp4");
+        const Media original("http://local.fixture/iptv?channel=1", "My channel", {":network-caching=500"});
+        controller.append({original}, true);
+        auto passthrough = terrikon::pending.takeFirst();
+        passthrough({{}, {}, {}, {}, true});
+        assert(controller.playing == original.mrl());
+        assert(controller.queue.last().name() == original.name());
+        assert(controller.queue.last().options() == original.options());
+        controller.m_linkResolverEnabled = [] { return false; };
+        controller.append({original}, true);
+        assert(terrikon::pending.isEmpty() && controller.playing == original.mrl());
+        assert(controller.queue.last().options() == original.options());
+        controller.m_linkResolverEnabled = [] { return true; };
+        controller.append({original}, true);
+        assert(terrikon::pending.size() == 1);
+        finish();
+        assert(controller.playing == "resolved.mp4");
+        qInfo("Generic passthrough retains Media options; opt-out skips resolver; opt-in still resolves");
         qInfo("Later playback wins; enqueue survives; replacement consumes only selected media");
     ''')
     print('}')

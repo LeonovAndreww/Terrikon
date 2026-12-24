@@ -521,13 +521,14 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
     if (!isCurrent())
         return;
 
+    const bool resolve = !m_linkResolverEnabled || m_linkResolverEnabled();
     QVector<qsizetype> pages;
     for (const Media &m : media)
     {
         auto *item = m.raw();
         if (!item)
             continue;
-        const bool page = item->psz_uri && terrikon::isWebPage(QUrl(QString::fromUtf8(item->psz_uri)));
+        const bool page = resolve && item->psz_uri && terrikon::isWebPage(QUrl(QString::fromUtf8(item->psz_uri)));
         if (page || pending->runs.isEmpty() || !pending->ready.last())
         {
             pending->runs.append(QVector<Media>{});
@@ -573,7 +574,7 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
                 return;
             if (!link.error.isEmpty())
                 qWarning("Terrikon: %s: %s", qUtf8Printable(url.toString()), qUtf8Printable(link.error));
-            else
+            else if (!link.passthrough)
             {
                 const QString name = link.title.isEmpty() ? url.toString() : link.title;
                 pending->runs[run] = QVector<Media>{ Media(link.mrl, name, link.options) };

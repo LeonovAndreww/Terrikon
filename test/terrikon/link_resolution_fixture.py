@@ -30,6 +30,16 @@ cases = {
 }
 args = sys.argv[1:]
 assert args[-2:] == ["--", "https://example.invalid/fixture"]
+case = os.environ["TERRIKON_RESOLUTION_CASE"]
+if case in ("generic", "generic-key", "supported"):
+    # Ordinary synthetic extractor responses. The generic URL and headers
+    # differ on purpose; the player must keep the original Media instead.
+    extractor = {"generic": {"extractor": "generic"},
+                 "generic-key": {"extractor_key": "Generic"},
+                 "supported": {"extractor": "fixture", "extractor_key": "Fixture"}}[case]
+    print(json.dumps(dict(extractor, title="fixture", url="https://example.invalid/stream",
+                          http_headers={"User-Agent": "fixture"})))
+    sys.exit(0)
 with tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8") as fixture:
     case = os.environ["TERRIKON_RESOLUTION_CASE"]
     json.dump({"id": case, "title": case, "extractor": "fixture", "formats": cases[case],

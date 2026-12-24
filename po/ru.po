@@ -45366,3 +45366,9 @@ msgstr "Показывать метку, по которой можно верн
 #: modules/gui/qt/terrikon/media_tools.cpp
 msgid "The clip could not be saved as %1. The finished clip was kept at %2."
 msgstr "Не удалось сохранить клип как %1. Готовый клип остался здесь: %2."
+
+msgid "Resolve video site links with yt-dlp"
+msgstr "Обрабатывать ссылки на видеосайты с помощью yt-dlp"
+
+msgid "Use yt-dlp for supported video sites. When disabled, links go directly to VLC."
+msgstr "Использовать yt-dlp для поддерживаемых видеосайтов. Если отключено, ссылки открываются напрямую в VLC."

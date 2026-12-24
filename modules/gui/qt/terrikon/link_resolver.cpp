@@ -78,6 +78,14 @@ static ResolvedLink parse(const QByteArray &json)
         link.error = QStringLiteral("yt-dlp gave nothing to play.");
         return link;
     }
+    // Generic also recognizes IPTV and direct HTTP streams. It is not a
+    // site-specific extractor; let VLC open the original item unchanged.
+    if (info.value(QStringLiteral("extractor")).toString().compare(QLatin1String("generic"), Qt::CaseInsensitive) == 0
+        || info.value(QStringLiteral("extractor_key")).toString().compare(QLatin1String("Generic"), Qt::CaseInsensitive) == 0)
+    {
+        link.passthrough = true;
+        return link;
+    }
     link.title = info.value(QStringLiteral("title")).toString();
 
     /* A video and an audio stream to put together, or one with both */

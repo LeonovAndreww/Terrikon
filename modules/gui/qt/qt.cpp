@@ -533,6 +533,9 @@ vlc_module_begin ()
     add_bool( "qt-player-reduce-transparency", false, N_("Reduce player transparency"),
         N_("Keep player panels and overlays opaque without changing the selected preset.") )
 
+    add_bool( "qt-resolve-web-links", true, N_("Resolve video site links with yt-dlp"),
+        N_("Use yt-dlp for supported video sites. When disabled, links go directly to VLC.") )
+
     add_bool( "qt-queue-folder-neighbors", true, N_("Queue other files from the same folder"),
         N_("When opening one file, queue the other media of the same type from that folder.") )
 
@@ -1444,6 +1447,9 @@ static void *Thread( void *obj )
     DialogsProvider::createInstance( p_intf );
     p_intf->p_mainPlayerController = MainPlayerController::createInstance(p_intf);
     p_intf->p_mainPlaylistController = vlc::playlist::MainPlaylistController::createInstance(p_intf->p_playlist);
+    p_intf->p_mainPlaylistController->setLinkResolverPreference([p_intf] {
+        return var_InheritBool(p_intf, "qt-resolve-web-links");
+    });
 
     /* extensions are loaded lazily by the manager */
     ExtensionsManager::createInstance( p_intf );

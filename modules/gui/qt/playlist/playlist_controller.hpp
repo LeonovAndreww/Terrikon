@@ -164,6 +164,8 @@ public:
 public:
     PlaylistController(vlc_playlist_t *playlist, QObject *parent = nullptr);
     virtual ~PlaylistController();
+    void setLinkResolverPreference(std::function<bool()> preference)
+    { m_linkResolverEnabled = std::move(preference); }
 
 
 public:
@@ -227,6 +229,7 @@ private:
                      std::optional<int> replace, PrepareSelected ready);
     void appendNow(const QVector<Media> &media, std::optional<int> start, bool replace);
     terrikon::PlaylistPlayIntent m_playIntent;
+    std::function<bool()> m_linkResolverEnabled;
     void discardSortUndoIfReplaced();
     void scheduleQueuePreviewUpdate();
     bool m_queuePreviewUpdatePending = false;

@@ -762,6 +762,16 @@ with no client-side decoration.</string>
         </property>
        </widget>
       </item>
+      <item row="4" column="0" colspan="3">
+       <widget class="PrefsWrapCheckBox" name="resolveWebLinks">
+        <property name="text">
+         <string>Resolve video site links with yt-dlp</string>
+        </property>
+        <property name="toolTip">
+         <string>Use yt-dlp for supported video sites. When disabled, links go directly to VLC.</string>
+        </property>
+       </widget>
+      </item>
       <item row="1" column="1">
        <spacer name="clearRecentSpacer">
         <property name="orientation">
@@ -875,6 +885,7 @@ with no client-side decoration.</string>
   <tabstop>clearRecent</tabstop>
   <tabstop>showContinueWatching</tabstop>
   <tabstop>MetadataNetworkAccessMode</tabstop>
+  <tabstop>resolveWebLinks</tabstop>
   <tabstop>assoButton</tabstop>
  </tabstops>
  <customwidgets>
