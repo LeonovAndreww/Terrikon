@@ -356,7 +356,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/media_folders.cpp terrikon/media_folders.hpp terrikon/media_folder_patterns.hpp \
 	terrikon/explorer_order.cpp terrikon/explorer_order.hpp \
 	terrikon/lyrics_finder.cpp terrikon/lyrics_finder.hpp terrikon/lyrics_query.hpp terrikon/lyrics_lrc.hpp \
-	terrikon/media_task_limit.hpp \
+	terrikon/media_task_limit.hpp terrikon/latest_media_task_queue.hpp \
 	terrikon/worker_reply.hpp \
 	terrikon/moment_marks.cpp terrikon/moment_marks.hpp \
 	terrikon/selftest.cpp terrikon/selftest.hpp \

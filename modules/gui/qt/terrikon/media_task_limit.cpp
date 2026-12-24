@@ -60,32 +60,43 @@ const MediaTaskLimit &mediaTaskLimit()
 void openMediaTasks()
 {
     mediaTaskLimit().open();
+    LatestMediaTaskQueue::open();
 }
 
 void closeMediaTasks()
 {
+    LatestMediaTaskQueue::close();
     mediaTaskLimit().close();
 }
 
-bool launchMediaTask(MediaTaskLane lane, std::function<void()> work)
+MediaTaskStart tryLaunchMediaTask(MediaTaskLane lane, std::function<void()> work)
 {
     auto permit = mediaTaskLimit().acquire(lane);
     if (!permit)
-        return false;
+        return MediaTaskStart::Busy;
 
     keepPluginLoaded();
     try
     {
-        std::thread([permit = std::move(permit), work = std::move(work)] {
-            if (permit.canStart())
-                work();
+        std::thread([permit = std::move(permit), work = std::move(work)]() mutable {
+            {
+                auto active = std::move(permit);
+                if (active.canStart())
+                    work();
+            } // Return the permit before posting a capacity wakeup.
+            LatestMediaTaskQueue::slotReleased();
         }).detach();
     }
     catch (const std::system_error &)
     {
-        return false;
+        return MediaTaskStart::Unavailable;
     }
-    return true;
+    return MediaTaskStart::Started;
+}
+
+bool launchMediaTask(MediaTaskLane lane, std::function<void()> work)
+{
+    return tryLaunchMediaTask(lane, std::move(work)) == MediaTaskStart::Started;
 }
 
 QString mediaTasksBusyText()

@@ -81,7 +81,7 @@ void MomentMarks::loadUrl(const QUrl &url)
         loadFile({});
         return;
     }
-    offThreadLatest(this, [path] { return marksFileFor(path); }, [this](const QString &file) {
+    offThreadLatest(this, MediaTaskScope::Marks, [path] { return marksFileFor(path); }, [this](const QString &file) {
         loadFile(file);
     }, MediaTaskLane::Playback, [this, request] { return request == m_loadRequest; });
 }

@@ -168,7 +168,7 @@ void TerrikonActions::queueFolderOf(const QString &mrl, uint64_t id, uint64_t re
     };
     struct Found { QStringList before, after; };
     /* the folder may be on a drive slow to answer: listed aside */
-    offThreadLatest(this, [mrl] {
+    offThreadLatest(this, MediaTaskScope::FolderQueue, [mrl] {
         Found found;
         const QFileInfo file(QUrl(mrl).toLocalFile());
         if (!file.exists())

@@ -14,6 +14,7 @@
 #include "../../lib/libvlc_internal.h"
 
 bool terrikon::launchMediaTask(MediaTaskLane, std::function<void()>) { return false; }
+MediaTaskStart terrikon::tryLaunchMediaTask(MediaTaskLane, std::function<void()>) { return MediaTaskStart::Unavailable; }
 
 static void waitUntil(auto ready)
 {

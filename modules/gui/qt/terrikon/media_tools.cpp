@@ -1063,7 +1063,7 @@ void ClipExporter::prepare()
 void ClipExporter::refreshEncoders()
 {
     const quint64 request = ++m_encoderRequest;
-    offThreadLatest(this, [] { return probeEncoders(); }, [this](const QStringList &encoders) {
+    offThreadLatest(this, MediaTaskScope::EncoderProbe, [] { return probeEncoders(); }, [this](const QStringList &encoders) {
         if (m_encoders == encoders)
             return;
         m_encoders = encoders;
@@ -1546,7 +1546,7 @@ qint64 ClipExporter::sourceSize(const QString &path) const
 
     m_sourcePending = true;
     auto self = const_cast<ClipExporter *>(this);
-    offThreadLatest(self, [path] {
+    offThreadLatest(self, MediaTaskScope::SourceSize, [path] {
         const QFileInfo info(path);
         return info.exists() ? info.size() : qint64(0);
     }, [self, path](qint64 size) {
@@ -1980,7 +1980,7 @@ void ClipExporter::measureNextSample()
     const quint64 request = m_measureRequest;
     m_samplePlanning = true;
     emit measuredChanged();
-    offThreadLatest(this, [params, use] { return plan(params, QString(), {}, false, use); },
+    offThreadLatest(this, MediaTaskScope::ClipSample, [params, use] { return plan(params, QString(), {}, false, use); },
               [this, length](const Plan &p) {
         m_samplePlanning = false;
         if (!p.error.isEmpty() || p.passes.size() != 1 || !m_meterTmp || !m_meterTmp->isValid())
@@ -2506,7 +2506,7 @@ void WaveformLoader::load(const QString &path, bool allowSlow)
     };
     // Even an audio-only decode can read the entire network recording.
     // Use cached tracks without probing slow media unless enabled explicitly.
-    offThreadLatest(this, [path, allowSlow] {
+    offThreadLatest(this, MediaTaskScope::Waveform, [path, allowSlow] {
         Source source;
         source.cache = cacheDirFor(path, QStringLiteral("waveforms-v2"));
         source.cacheOnly = !allowSlow && slowToReadThrough(path);
@@ -2852,7 +2852,7 @@ void ThumbnailStrip::load(const QString &path)
         PreviewCacheLocation cache;
         bool slow;
     };
-    offThreadLatest(this, [path] {
+    offThreadLatest(this, MediaTaskScope::Thumbnail, [path] {
         return Source{cacheDirFor(path, QStringLiteral("thumbnails-v2"), true),
                       slowToReadThrough(path)};
     }, [this](const Source &source) {

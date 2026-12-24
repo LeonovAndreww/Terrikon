@@ -10,6 +10,8 @@
 
 namespace terrikon {
 
+enum class MediaTaskStart { Started, Busy, Unavailable };
+
 enum class MediaTaskLane { Background, Playback, Drop, User, Clip };
 
 class MediaTaskLimit
@@ -84,6 +86,7 @@ private:
     const std::shared_ptr<State> m_state = std::make_shared<State>();
 };
 
+MediaTaskStart tryLaunchMediaTask(MediaTaskLane lane, std::function<void()> work);
 bool launchMediaTask(MediaTaskLane lane, std::function<void()> work);
 void openMediaTasks();
 void closeMediaTasks();

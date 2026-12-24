@@ -605,7 +605,7 @@ void VideoPreview::poll()
         m_problemAsked = true;
         const QUrl source = m_source;
         const auto generation = m_generation;
-        offThreadLatest(this, [source, failed] { return diagnose(source, failed); },
+        offThreadLatest(this, MediaTaskScope::PreviewDiagnosis, [source, failed] { return diagnose(source, failed); },
                   [this](const QString &problem) {
             m_problem = problem;
             emit problemChanged();
