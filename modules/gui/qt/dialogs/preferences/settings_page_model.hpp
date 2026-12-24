@@ -62,7 +62,7 @@ public:
     Comparison comparison(int row) const;
 
     // For a change that the signals of the control do not tell.
-    void notifyChanged(const QWidget *control) { if (const int row = indexOf(control); row >= 0) emit valueChanged(row); }
+    void notifyChanged(const QObject *control) { if (const int row = indexOf(control); row >= 0) emit valueChanged(row); }
 
 signals:
     void valueChanged(int row);
