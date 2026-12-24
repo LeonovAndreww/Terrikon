@@ -1648,7 +1648,10 @@ void SPrefsPanel::discardLiveEdits()
 SPrefsPanel::~SPrefsPanel()
 {
     if (number == SPrefsInterface && p_intf->p_mi)
+    {
         p_intf->p_mi->setPlayerAppearancePreview(std::nullopt);
+        p_intf->p_mi->setWindowLookPreview(std::nullopt);
+    }
     if (!m_isApplied)
         clean();
 
@@ -1761,6 +1764,8 @@ void SPrefsPanel::apply()
     case SPrefsInterface:
     {
         m_drafts.save();
+        if (p_intf->p_mi)
+            p_intf->p_mi->setWindowLookPreview(std::nullopt);
         for (const auto &[option, control] : m_compatibilityOptions)
             if (edited(control))
                 config_PutInt(option, control->currentData().toInt());

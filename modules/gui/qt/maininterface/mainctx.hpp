@@ -352,12 +352,27 @@ public:
     /* Value of a string option of the interface */
     QString waveformStyle() const { return stringOption(QStringLiteral("qt-waveform-style")); }
     bool seekThumbnails() const { return var_InheritBool(p_intf, "qt-seek-thumbnails"); }
-    bool windowTransparentUnfocused() const { return var_InheritBool(p_intf, "qt-window-transparent-unfocused"); }
-    double windowTransparency() const { return var_InheritFloat(p_intf, "qt-window-transparency"); }
-    double windowContentTransparency() const { return var_InheritFloat(p_intf, "qt-window-content-transparency"); }
-    int windowBlur() const { return var_InheritInteger(p_intf, "qt-window-blur"); }
+    struct WindowLook
+    {
+        double transparency = 0;
+        double contentTransparency = 0;
+        int blurType = 0;
+        int blur = 0;
+        bool transparentUnfocused = false;
+    };
+    /* Shows a look without storing it, until it is called with nothing */
+    void setWindowLookPreview(std::optional<WindowLook> look);
+    bool windowTransparentUnfocused() const
+    { return m_windowLookPreview ? m_windowLookPreview->transparentUnfocused : var_InheritBool(p_intf, "qt-window-transparent-unfocused"); }
+    double windowTransparency() const
+    { return m_windowLookPreview ? m_windowLookPreview->transparency : var_InheritFloat(p_intf, "qt-window-transparency"); }
+    double windowContentTransparency() const
+    { return m_windowLookPreview ? m_windowLookPreview->contentTransparency : var_InheritFloat(p_intf, "qt-window-content-transparency"); }
+    int windowBlur() const
+    { return m_windowLookPreview ? m_windowLookPreview->blur : var_InheritInteger(p_intf, "qt-window-blur"); }
     /* 0: acrylic, 1: frosted glass, 2: clear glass */
-    int windowBlurType() const { return var_InheritInteger(p_intf, "qt-window-blur-type"); }
+    int windowBlurType() const
+    { return m_windowLookPreview ? m_windowLookPreview->blurType : var_InheritInteger(p_intf, "qt-window-blur-type"); }
     double overlayOpacity() const { return var_InheritFloat(p_intf, "qt-overlay-opacity"); }
     double panelOpacity() const { return var_InheritFloat(p_intf, "qt-panel-opacity"); }
     int openPlayerMenus() const { return m_openPlayerMenus; }
@@ -650,6 +665,7 @@ protected:
     PlayerAppearance m_playerAppearance;
     SurfaceStyleRegistry *m_surfaceStyles = nullptr;
     std::optional<PlayerAppearance> m_playerAppearancePreview;
+    std::optional<WindowLook> m_windowLookPreview;
 
     bool m_preferHotkeys = false;
 

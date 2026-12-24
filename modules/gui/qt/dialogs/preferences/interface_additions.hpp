@@ -118,6 +118,7 @@ void addPlayerLook(QWidget &page, Context *ctx, DraftSettings &drafts, Bind bind
 }
 
 // The transparency of the window, below the scale and in the same columns.
+// The window shows it while it is edited, but nothing is stored.
 template <typename Context>
 void addWindowLook(QGridLayout &grid, int column, int spinColumn, Context *ctx, DraftSettings &drafts)
 {
@@ -149,14 +150,14 @@ void addWindowLook(QGridLayout &grid, int column, int spinColumn, Context *ctx, 
         return std::make_pair(slider, spin);
     };
     const QString percent = QStringLiteral("%");
-    addSlider("qt-window-transparency", qtr("Window transparency:"),
-              qtr("How much of the desktop shows through the side bar"),
-              100, percent, qRound(ctx->windowTransparency() * 100),
-              [ctx](const QVariant &v) { ctx->setWindowTransparency(v.toInt() / 100.); });
-    addSlider("qt-window-content-transparency", qtr("Main area transparency:"),
-              qtr("How much of the desktop shows through the main area, behind the tiles and the lists"),
-              100, percent, qRound(ctx->windowContentTransparency() * 100),
-              [ctx](const QVariant &v) { ctx->setWindowContentTransparency(v.toInt() / 100.); });
+    const auto side = addSlider("qt-window-transparency", qtr("Window transparency:"),
+                                qtr("How much of the desktop shows through the side bar"),
+                                100, percent, qRound(ctx->windowTransparency() * 100),
+                                [ctx](const QVariant &v) { ctx->setWindowTransparency(v.toInt() / 100.); });
+    const auto area = addSlider("qt-window-content-transparency", qtr("Main area transparency:"),
+                                qtr("How much of the desktop shows through the main area, behind the tiles and the lists"),
+                                100, percent, qRound(ctx->windowContentTransparency() * 100),
+                                [ctx](const QVariant &v) { ctx->setWindowContentTransparency(v.toInt() / 100.); });
 
     auto *typeLabel = new QLabel(qtr("Kind of the transparency:"));
     typeLabel->setWordWrap(true);
@@ -188,6 +189,15 @@ void addWindowLook(QGridLayout &grid, int column, int spinColumn, Context *ctx, 
     unfocused->setChecked(ctx->windowTransparentUnfocused());
     grid.addWidget(unfocused, row, column, 1, -1);
     drafts.add(unfocused, [ctx](const QVariant &v) { ctx->setWindowTransparentUnfocused(v.toBool()); });
+
+    const auto preview = [ctx, side = side.second, area = area.second, type, blur = blur.second, unfocused] {
+        ctx->setWindowLookPreview(typename Context::WindowLook {side->value() / 100., area->value() / 100.,
+            type->currentIndex(), blur->value(), unfocused->isChecked()});
+    };
+    for (auto *spin : {side.second, area.second, blur.second})
+        QObject::connect(spin, QOverload<int>::of(&QSpinBox::valueChanged), spin, preview);
+    QObject::connect(type, QOverload<int>::of(&QComboBox::currentIndexChanged), type, preview);
+    QObject::connect(unfocused, &QAbstractButton::toggled, unfocused, preview);
 }
 
 // What minimizing does while playing, and the cursor.
