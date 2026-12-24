@@ -169,7 +169,7 @@ DBUS_METHOD( AddTrack )
         i_pos = count;
     vlc_playlist_InsertOne(playlist, i_pos, item);
     if (b_play)
-        vlc_playlist_PlayAt(playlist, i_pos);
+        vlc_playlist_PlayAtExternal(playlist, i_pos);
     vlc_playlist_Unlock(playlist);
 
     input_item_Release( item );

@@ -243,7 +243,7 @@ DBUS_METHOD( OpenUri )
     vlc_playlist_Lock(playlist);
     size_t count = vlc_playlist_Count(playlist);
     vlc_playlist_InsertOne(playlist, count, item);
-    vlc_playlist_PlayAt(playlist, count);
+    vlc_playlist_PlayAtExternal(playlist, count);
     vlc_playlist_Unlock(playlist);
 
     input_item_Release(item);

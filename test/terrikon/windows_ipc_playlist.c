@@ -35,8 +35,11 @@ static void check(libvlc_int_t *vlc, input_item_t *items[], bool enqueue)
     assert(vlc_playlist_Append(playlist, items, 1) == VLC_SUCCESS);
     assert(vlc_playlist_PlayAt(playlist, 0) == VLC_SUCCESS);
     wait_playing(playlist, items[0]);
+    /* Playing from the interface does not count */
+    assert(vlc_playlist_GetExternalPlayGeneration(playlist) == 0);
 
     assert(terrikon_IpcAppend(playlist, items + 1, 2, enqueue));
+    assert(vlc_playlist_GetExternalPlayGeneration(playlist) == !enqueue);
     assert(vlc_playlist_Count(playlist) == 3);
     for (size_t i = 0; i < 3; ++i)
         assert(vlc_playlist_item_GetMedia(vlc_playlist_Get(playlist, i))
