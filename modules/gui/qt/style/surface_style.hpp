@@ -40,7 +40,8 @@ struct SurfaceStyle
     bool builtin = false;
     int order = 1000;
     QString origin;         // file the style comes from
-    QJsonObject document;   // the file as written (inherits from `base`)
+    QJsonObject document;   // the file as written (inherits from `base`),
+                            // with the description of a built-in style translated
     QJsonObject resolved;   // complete parameters after inheritance
 
     // Resolved parameters, see README.md for their meaning.

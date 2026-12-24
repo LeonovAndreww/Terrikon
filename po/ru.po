@@ -45611,3 +45611,155 @@ msgstr "В выбранном отрывке нет кадров видео. В�
 #: modules/gui/qt/terrikon/smart_clip.cpp
 msgid "A selected audio track is not in the file. Choose the tracks again."
 msgstr "Выбранной аудиодорожки нет в файле. Выберите дорожки заново."
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"%1\" must be an object"
+msgstr "«%1» должен быть объектом"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "unknown parameter \"%1.%2\""
+msgstr "неизвестный параметр «%1.%2»"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"%1.%2\" must be a color written as \"#rrggbb\""
+msgstr "«%1.%2» должен быть цветом в виде «#rrggbb»"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"%1.%2\" must be a number from %3 to %4"
+msgstr "«%1.%2» должен быть числом от %3 до %4"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"%1.%2\" must be true or false"
+msgstr "«%1.%2» должен быть равен true или false"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"schema\" must be the format version (%1)"
+msgstr "в «schema» нужно указать версию формата (%1)"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "made for a newer Terrikon (format version %1, this one reads %2)"
+msgstr "стиль сделан для более новой версии Terrikon (версия формата %1, поддерживается %2)"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"name\" needs at least an \"en\" entry"
+msgstr "в «name» нужно хотя бы название на английском («en»)"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"name.%1\" must be a text"
+msgstr "«name.%1» должен быть текстом"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"name\" must be a text"
+msgstr "«name» должен быть текстом"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "unknown parameter \"%1\""
+msgstr "неизвестный параметр «%1»"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"base\" must be the id of another style"
+msgstr "в «base» нужно указать имя другого стиля"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"order\" must be a number"
+msgstr "«order» должен быть числом"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "the file name must use only a-z, 0-9, \"-\" and \"_\""
+msgstr "в имени файла допустимы только a-z, 0-9, «-» и «_»"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"%1\" is the name of a built-in style"
+msgstr "«%1» — имя встроенного стиля"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "another style is already called \"%1\""
+msgstr "другой стиль уже называется «%1»"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "not valid JSON at character %1 (%2)"
+msgstr "ошибка JSON в позиции %1 (%2)"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "the file must hold one JSON object"
+msgstr "в файле должен быть один объект JSON"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "styles inherit from each other in a loop (%1)"
+msgstr "стили наследуют друг друга по кругу (%1)"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "the base style \"%1\" does not exist or could not be read"
+msgstr "базовый стиль «%1» не найден, или его не удалось прочитать"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "a glass surface cannot also follow the opacity settings"
+msgstr "стеклянная поверхность не может зависеть от настроек непрозрачности"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "\"sheets\" must be \"system\" or \"neutral\""
+msgstr "«sheets» должен быть равен «system» или «neutral»"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "text contrast %1:1 is below the required %2:1"
+msgstr "контраст текста %1:1 ниже необходимого %2:1"
+
+#: modules/gui/qt/style/surface_style.cpp
+msgid "invalid style id"
+msgstr "недопустимое имя стиля"
+
+#: modules/gui/qt/style/surface_style_registry.cpp
+msgid "the file is too large for a style"
+msgstr "файл слишком большой для стиля"
+
+#: modules/gui/qt/style/surface_style_registry.cpp
+msgid "built-in styles cannot be changed"
+msgstr "встроенные стили нельзя изменить"
+
+#: modules/gui/qt/style/surface_style_registry.cpp
+msgid "cannot create %1"
+msgstr "не удалось создать %1"
+
+#: modules/gui/qt/style/surface_style_registry.cpp
+msgid "styles based on it would stop working: %1"
+msgstr "перестанут работать стили, созданные на его основе: %1"
+
+#: modules/gui/qt/style/surface_style_registry.cpp
+msgid "built-in styles cannot be deleted"
+msgstr "встроенные стили нельзя удалить"
+
+#: modules/gui/qt/style/surface_style_registry.cpp
+msgid "other styles are based on it: %1"
+msgstr "на его основе созданы другие стили: %1"
+
+#: modules/gui/qt/style/surface_style_registry.cpp
+msgid "cannot delete %1"
+msgstr "не удалось удалить %1"
+
+#: modules/gui/qt/style/surface_style_registry.cpp
+msgid "no style \"%1\""
+msgstr "нет стиля «%1»"
+
+#: modules/gui/qt/terrikon/marked_strings.h
+msgid "Dark sheets whose see-through follows the player opacity settings. Every other style inherits what it leaves out from this one."
+msgstr "Тёмные панели, прозрачность которых задаётся настройками плеера. Остальные стили берут отсюда всё, что в них не указано."
+
+#: modules/gui/qt/terrikon/marked_strings.h
+msgid "Glass that bends the picture along its rounded edges."
+msgstr "Стекло, которое преломляет изображение у скруглённых краёв."
+
+#: modules/gui/qt/terrikon/marked_strings.h
+msgid "Blurred glass with a cool tint."
+msgstr "Размытое стекло с холодным оттенком."
+
+#: modules/gui/qt/terrikon/marked_strings.h
+msgid "Neutral, colorless liquid glass: soft refraction and a light rim along generous corners."
+msgstr "Нейтральное бесцветное жидкое стекло: мягкое преломление, светлая кромка и крупные скругления."
+
+#: modules/gui/qt/terrikon/marked_strings.h
+msgid "Nearly opaque layers with a hint of what lies beneath."
+msgstr "Почти непрозрачные слои, сквозь которые едва видно то, что под ними."
+
+#: modules/gui/qt/terrikon/marked_strings.h
+msgid "Opaque black and white, with neutral editing sheets."
+msgstr "Непрозрачный чёрно-белый стиль с нейтральными панелями настройки."

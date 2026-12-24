@@ -10,6 +10,7 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QTemporaryDir>
+#include <QTranslator>
 
 #include <algorithm>
 #include <cmath>
@@ -329,6 +330,44 @@ void legacyValues()
 }
 }
 
+namespace
+{
+// Shows which texts pass through the translation
+struct MarkTranslator : QTranslator
+{
+    bool isEmpty() const override { return false; }
+    QString translate(const char *, const char *source, const char *, int) const override
+    {
+        return QStringLiteral("[") + QString::fromUtf8(source) + QStringLiteral("]");
+    }
+};
+
+void translations()
+{
+    const auto description = QStringLiteral("description");
+    auto plain = withBuiltins();
+    plain.resolve();
+    require(plain.styles().size() == builtinCount(), "the built-in styles are compared");
+    MarkTranslator translator;
+    QCoreApplication::installTranslator(&translator);
+    const auto catalog = withUserFile(QStringLiteral("mine"),
+        json(R"({"schema": 1, "name": "Mine", "description": "My words"})"));
+    for (const auto &style : plain.styles())
+    {
+        const auto *shown = catalog.find(style.id);
+        const QString text = style.document.value(description).toString();
+        require(!text.isEmpty() && shown->document.value(description).toString() == QStringLiteral("[%1]").arg(text),
+                style.id + ": the description is translated");
+        require(shown->standalone() == style.standalone(), style.id + ": the exported file is not translated");
+    }
+    require(catalog.find(QStringLiteral("mine"))->document.value(description).toString() == QStringLiteral("My words"),
+            "the words of a user are kept");
+    expectRejected("translated message", "typo", json(R"({"schema": 1, "name": "x", "surfase": {}})"),
+                   "[unknown parameter \"surfase\"]");
+    QCoreApplication::removeTranslator(&translator);
+}
+}
+
 int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
@@ -338,6 +377,7 @@ int main(int argc, char **argv)
     errors();
     inheritance();
     registry();
+    translations();
     legacyValues();
     std::printf("PASS: %d checks\n", checks);
     return 0;
