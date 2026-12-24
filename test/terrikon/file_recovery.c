@@ -55,7 +55,9 @@ int main(int argc, char **argv)
     assert(file_error_CanRetry(ERROR_NO_MEDIA_IN_DRIVE, false));
     assert(!file_error_CanRetry(ERROR_PATH_NOT_FOUND, true));
     assert(!file_error_CanRetry(ERROR_INVALID_DRIVE, true));
-    assert(!file_error_CanRetry(ERROR_BAD_NETPATH, true));
+    assert(file_error_CanRetry(ERROR_BAD_NETPATH, true));
+    assert(file_error_CanRetry(ERROR_NETWORK_UNREACHABLE, true));
+    assert(!file_error_CanRetry(ERROR_NETWORK_UNREACHABLE, false));
     assert(file_error_CanReopen(ERROR_FILE_NOT_FOUND, false));
     assert(file_error_CanReopen(ERROR_PATH_NOT_FOUND, false));
     assert(file_error_CanReopen(ERROR_INVALID_DRIVE, false));

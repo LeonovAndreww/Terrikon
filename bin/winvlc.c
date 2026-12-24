@@ -44,6 +44,7 @@
 #include <knownfolders.h>
 #include <dbghelp.h>
 #include <terrikon_language_win32.h>
+#include "terrikon_crashdump.h"
 #include "terrikon_portable_cache.h"
 #include "terrikon_portable_import.h"
 
@@ -82,6 +83,8 @@ static void PrioritizeSystem32(void)
     m.PreferSystem32Images = 1;
     SetProcessMitigationPolicy( ProcessImageLoadPolicy, &m, sizeof( m ) );
 }
+
+const char vlc_module_name[] = "terrikon";
 
 static void vlc_kill(void *data)
 {
@@ -411,7 +414,8 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
     }
 
     char *argv[argc + 5];
-    BOOL crash_handling = TRUE;
+    /* The last option given wins over the switch in the profile */
+    enum { CRASHDUMP_UNSET, CRASHDUMP_OFF, CRASHDUMP_ON } crash_option = CRASHDUMP_UNSET;
     int j = 0;
     WCHAR *lang = NULL;
 
@@ -425,8 +429,13 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
     {
         if(!wcscmp(wargv[i], L"--no-crashdump"))
         {
-            crash_handling = FALSE;
+            crash_option = CRASHDUMP_OFF;
             continue; /* don't give argument to libvlc */
+        }
+        if (!wcscmp(wargv[i], L"--crashdump"))
+        {
+            crash_option = CRASHDUMP_ON;
+            continue;
         }
         if (wcscmp(wargv[i], L"--language") == 0 || wcsncmp(wargv[i], L"--language=", 11) == 0)
         {
@@ -443,6 +452,11 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
     argc = j;
     argv[argc] = NULL;
     LocalFree (wargv);
+    const enum terrikon_crashdump crash_state =
+        crash_option == CRASHDUMP_ON ? TerrikonCrashDumpOn
+      : crash_option == CRASHDUMP_OFF ? TerrikonCrashDumpOff
+      : terrikon_CrashDumpState(portable_state == TerrikonPortableReady ? portable : NULL);
+    const bool crash_handling = crash_state == TerrikonCrashDumpOn;
     if (crash_handling)
         terrikon_setup_dump_thread();
 
@@ -528,6 +542,11 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
         terrikon_CacheRebuilt(&cache);
     if (vlc != NULL)
     {
+        if (crash_state == TerrikonCrashDumpUnknown)
+            msg_Warn(vlc->p_libvlc_int, "crash dumps are off: cannot tell "
+                     "whether they are wanted, check crashdump-disabled in "
+                     "the profile folder");
+
         HANDLE sem = CreateSemaphore(NULL, 0, 1, NULL);
 
         if (sem != NULL)

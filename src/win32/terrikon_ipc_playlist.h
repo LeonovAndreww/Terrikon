@@ -15,7 +15,7 @@ terrikon_IpcAppend(vlc_playlist_t *playlist, input_item_t *const items[],
     if (vlc_playlist_Append(playlist, items, count) != VLC_SUCCESS)
         return false;
     if (!enqueue)
-        vlc_playlist_PlayAt(playlist, first);
+        vlc_playlist_PlayAtExternal(playlist, first);
     return true;
 }
 

@@ -419,6 +419,21 @@ vlc_playlist_GoTo(vlc_playlist_t *playlist, ssize_t index)
     return VLC_SUCCESS;
 }
 
+int
+vlc_playlist_PlayAtExternal(vlc_playlist_t *playlist, size_t index)
+{
+    vlc_playlist_AssertLocked(playlist);
+    playlist->external_play_generation++;
+    return vlc_playlist_PlayAt(playlist, index);
+}
+
+uint64_t
+vlc_playlist_GetExternalPlayGeneration(vlc_playlist_t *playlist)
+{
+    vlc_playlist_AssertLocked(playlist);
+    return playlist->external_play_generation;
+}
+
 static ssize_t
 vlc_playlist_GetNextMediaIndex(vlc_playlist_t *playlist)
 {

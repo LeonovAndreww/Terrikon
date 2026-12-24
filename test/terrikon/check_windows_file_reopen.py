@@ -261,10 +261,15 @@ int main(void)
     // A share that went away must never look like the end of the file
     static const DWORD network[] = {
         ERROR_BAD_NETPATH, ERROR_BAD_NET_NAME, ERROR_NETWORK_UNREACHABLE,
-        ERROR_HOST_UNREACHABLE, ERROR_NO_NETWORK, ERROR_NETWORK_ACCESS_DENIED,
+        ERROR_HOST_UNREACHABLE, ERROR_NO_NETWORK,
     };
     for (size_t i = 0; i < sizeof(network) / sizeof(*network); ++i)
-        check_lost(network[i], true, true);
+    {
+        check_lost(network[i], true, false);
+        check(RECOVER, network[i], true);
+        check(TIMEOUT, network[i], true);
+    }
+    check_lost(ERROR_NETWORK_ACCESS_DENIED, true, true);
     for (enum scenario s = RECOVER; s <= TIMEOUT; ++s)
     {
         check(s, ERROR_FILE_NOT_FOUND, false);

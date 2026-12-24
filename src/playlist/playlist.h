@@ -64,6 +64,7 @@ struct vlc_playlist
     enum vlc_playlist_playback_repeat repeat;
     enum vlc_playlist_playback_order order;
     uint64_t idgen;
+    uint64_t external_play_generation;
 };
 
 /* Also disable vlc_assert_locked in tests since the symbol is not exported */

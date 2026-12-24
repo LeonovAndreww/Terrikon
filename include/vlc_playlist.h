@@ -931,6 +931,41 @@ vlc_playlist_PlayAt(vlc_playlist_t *playlist, size_t index)
 }
 
 /**
+ * Go to the given index and play the corresponding item, because another
+ * process asked for it.
+ *
+ * To be used instead of vlc_playlist_PlayAt() when a running player is given
+ * something to play at once: a file opened from the file manager, or a
+ * request over D-Bus. Not for items that are only added to the playlist.
+ *
+ * It changes the value of vlc_playlist_GetExternalPlayGeneration(), before
+ * playing and even if that fails.
+ *
+ * \param playlist the playlist, locked
+ * \param index    the index to play at
+ * \return VLC_SUCCESS on success, another value on error
+ */
+VLC_API int
+vlc_playlist_PlayAtExternal(vlc_playlist_t *playlist, size_t index);
+
+/**
+ * Get the number of times that another process had something played.
+ *
+ * An operation that ends in playing an item, but takes a while before (such
+ * as resolving a link), must not interrupt what the user has opened from
+ * outside since. Take the value when it starts, and compare it under the same
+ * lock as the call that plays the item: if it differs, add the item only.
+ *
+ * The value never decreases during the life of the playlist. It does not
+ * count what is played from the interface.
+ *
+ * \param playlist the playlist, locked
+ * \return the number of calls to vlc_playlist_PlayAtExternal() so far
+ */
+VLC_API uint64_t
+vlc_playlist_GetExternalPlayGeneration(vlc_playlist_t *playlist);
+
+/**
  * Export the playlist to a file.
  *
  * \param playlist a playlist instance

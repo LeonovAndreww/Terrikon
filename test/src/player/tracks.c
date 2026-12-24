@@ -180,11 +180,125 @@ test_tracks(struct ctx *ctx, bool packetized)
     test_end(ctx);
 }
 
+/* Wait for exactly the tracks of the mask to be selected */
+static void
+wait_audio_tracks(struct ctx *ctx, unsigned mask)
+{
+    vlc_player_t *player = ctx->player;
+    for (;;)
+    {
+        unsigned selected = 0;
+        for (size_t i = 0; i < vlc_player_GetTrackCount(player, AUDIO_ES); ++i)
+            if (vlc_player_GetTrackAt(player, AUDIO_ES, i)->selected)
+                selected |= 1u << i;
+        if (selected == mask)
+            return;
+        vlc_player_CondWait(player, &ctx->wait);
+    }
+}
+
+/* Select all the tracks, the given one first */
+static void
+select_all_audio_tracks(struct ctx *ctx, size_t count, size_t primary)
+{
+    vlc_player_t *player = ctx->player;
+    vlc_es_id_t *ids[4] = { NULL };
+    assert(count < ARRAY_SIZE(ids));
+
+    /* The order is given on selection only */
+    vlc_player_SelectEsIdList(player, AUDIO_ES, ids);
+    wait_audio_tracks(ctx, 0);
+
+    ids[0] = vlc_player_GetTrackAt(player, AUDIO_ES, primary)->es_id;
+    for (size_t i = 0, pos = 1; i < count; ++i)
+        if (i != primary)
+            ids[pos++] = vlc_player_GetTrackAt(player, AUDIO_ES, i)->es_id;
+    vlc_player_SelectEsIdList(player, AUDIO_ES, ids);
+    wait_audio_tracks(ctx, (1u << count) - 1);
+}
+
+static void
+test_audio_cycle(struct ctx *ctx, size_t count, bool video)
+{
+    test_log("audio cycle (tracks: %zu video: %d)\n", count, video);
+
+    vlc_player_t *player = ctx->player;
+    struct media_params params = DEFAULT_MEDIA_PARAMS(VLC_TICK_FROM_SEC(100));
+    params.track_count[VIDEO_ES] = video;
+    params.track_count[AUDIO_ES] = count;
+    params.track_count[SPU_ES] = 0;
+    player_set_next_mock_media(ctx, "media1", &params);
+    player_start(ctx);
+    while (vlc_player_GetTrackCount(player, AUDIO_ES) != count
+        || vlc_player_GetTrackCount(player, VIDEO_ES) != video)
+        vlc_player_CondWait(player, &ctx->wait);
+    wait_audio_tracks(ctx, 1);
+
+    for (int next = 0; next <= 1; ++next)
+    {
+        const size_t last = next ? count - 1 : 0;
+
+        /* One track at a time, twice around */
+        size_t current = 0;
+        for (size_t i = 0; i < 2 * (count + 1); ++i)
+        {
+            if (current == count) /* off */
+                current = next ? 0 : count - 1;
+            else if (current != last)
+                current += next ? 1 : -1;
+            else if (video)
+                current = count;
+            else
+                current = next ? 0 : count - 1;
+            vlc_player_CycleTrack(player, AUDIO_ES, VLC_VOUT_ORDER_PRIMARY, next);
+            if (count == 1 && !video)
+            {
+                /* Nothing to wait for: let the input handle the request */
+                vlc_player_Pause(player);
+                wait_state(ctx, VLC_PLAYER_STATE_PAUSED);
+                vlc_player_Resume(player);
+                wait_state(ctx, VLC_PLAYER_STATE_PLAYING);
+                assert(vlc_player_GetTrackAt(player, AUDIO_ES, 0)->selected);
+            }
+            wait_audio_tracks(ctx, current == count ? 0 : 1u << current);
+        }
+
+        /* From several to one, and on from there: that one may still have
+         * the secondary order */
+        for (size_t primary = 0; count > 1 && primary < count; ++primary)
+        {
+            select_all_audio_tracks(ctx, count, primary);
+            const size_t first = (primary + (next ? 1 : count - 1)) % count;
+            vlc_player_CycleTrack(player, AUDIO_ES, VLC_VOUT_ORDER_PRIMARY, next);
+            wait_audio_tracks(ctx, 1u << first);
+
+            vlc_player_CycleTrack(player, AUDIO_ES, VLC_VOUT_ORDER_PRIMARY, next);
+            if (first == last && video)
+                wait_audio_tracks(ctx, 0);
+            else
+                wait_audio_tracks(ctx, 1u << (first + (next ? 1 : count - 1)) % count);
+        }
+
+        vlc_es_id_t *ids[] = {
+            vlc_player_GetTrackAt(player, AUDIO_ES, 0)->es_id, NULL };
+        vlc_player_SelectEsIdList(player, AUDIO_ES, ids);
+        wait_audio_tracks(ctx, 1);
+    }
+
+    test_prestop(ctx);
+    test_end(ctx);
+}
+
 int
 main(void)
 {
     struct ctx ctx;
     ctx_init(&ctx, 0);
+    for (size_t count = 1; count <= 3; ++count)
+    {
+        test_audio_cycle(&ctx, count, true);
+        test_audio_cycle(&ctx, count, false);
+    }
     test_tracks(&ctx, true);
     test_tracks(&ctx, false);
     ctx_destroy(&ctx);
