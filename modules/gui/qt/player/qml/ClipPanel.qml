@@ -54,9 +54,8 @@ FocusScope {
     readonly property int _includedTracks: tracks.filter(t => t.enabled).length
 
     readonly property bool _running: exporter.running
-    property string _resultPath: ""
-    property bool _resultCopied: false
-    property string _error: ""
+    property bool _ownsSaveAs: false
+    readonly property var exporter: ClipExporter
 
     implicitWidth: Math.min(VLCStyle.dp(560, VLCStyle.scale), parent ? parent.width : 0)
     implicitHeight: column.implicitHeight + 2 * VLCStyle.margin_normal
@@ -113,12 +112,7 @@ FocusScope {
     function _start(params) {
         if (_running || exporter.saveAsPending)
             return
-        _resultPath = ""
-        _error = ""
-        _resultCopied = !!params.copyToClipboard && !!params.temporary
-        // a refusal reports its reason through finished(), keep that one
-        if (!exporter.start(params) && _error === "")
-            _error = qsTr("Could not start making the clip.")
+        exporter.start(params)
     }
 
     function save() {
@@ -127,8 +121,7 @@ FocusScope {
 
     function saveAs() {
         if (!_running && !exporter.saveAsPending) {
-            _error = ""
-            exporter.requestSaveAs(_params({}))
+            _ownsSaveAs = exporter.requestSaveAs(_params({}))
         }
     }
 
@@ -140,41 +133,68 @@ FocusScope {
     // packets of the file are summed when copying, a few pieces are
     // encoded when re-encoding
     readonly property var _measureKey: JSON.stringify(_params({}))
+    function _cancelOwnedSaveAs() {
+        if (_ownsSaveAs) {
+            _ownsSaveAs = false
+            exporter?.cancelSaveAs()
+        }
+    }
+
     on_MeasureKeyChanged: {
-        exporter?.cancelSaveAs()
-        measureTimer.restart()
+        _cancelOwnedSaveAs()
+        if (visible)
+            measureTimer.restart()
     }
     onVisibleChanged: {
-        if (!visible)
-            exporter?.cancelSaveAs()
+        if (!visible) {
+            measureTimer.stop()
+            _cancelOwnedSaveAs()
+        } else {
+            exporter.prepare()
+            measureTimer.restart()
+        }
     }
-    Component.onCompleted: measureTimer.restart()
+    Component.onCompleted: {
+        if (ClipSelection.active) {
+            tracks = Player.audioTracks.trackStates()
+            boost = Math.max(1, Player.volume)
+        }
+        if (visible) {
+            exporter.prepare()
+            measureTimer.restart()
+        }
+    }
+    Component.onDestruction: _cancelOwnedSaveAs()
 
     Timer {
         id: measureTimer
         interval: 500
         onTriggered: {
-            if (!root._running)
+            if (root.visible && !root._running)
                 exporter.measure(root._params({}))
         }
     }
 
     // Bound the active limit by the size of the unmodified range.
     readonly property int _originalMB: {
+        if (!root.visible)
+            return 4000
         void exporter.sourceRevision
         const bytes = exporter.estimateBytes(_params({ preset: "copy", vertical: false }))
         return bytes > 0 ? Math.max(1, Math.ceil(bytes / (1024 * 1024))) : 4000
     }
 
-    ClipExporter {
-        id: exporter
+    Connections {
+        target: exporter
 
-        onSaveAsAccepted: (params) => root._start(params)
-        onSaveAsFailed: (error) => { root._error = error }
+        function onSaveAsPendingChanged() {
+            if (!exporter.saveAsPending)
+                root._ownsSaveAs = false
+        }
 
-        onFinished: (ok, output, error) => {
-            root._resultPath = ok ? output : ""
-            root._error = ok ? "" : error
+        function onRunningChanged() {
+            if (!exporter.running && root.visible)
+                measureTimer.restart()
         }
     }
 
@@ -183,31 +203,25 @@ FocusScope {
 
         function onActiveChanged() {
             if (!ClipSelection.active) {
-                exporter.cancelSaveAs()
+                root._cancelOwnedSaveAs()
                 return
             }
             root.tracks = Player.audioTracks.trackStates()
             root.boost = Math.max(1, Player.volume)
-            root._resultPath = ""
-            root._error = ""
             // Show the range from its start; it then plays in a loop
             if (ClipSelection.mediaLength > 0)
                 Player.position = ClipSelection.start / ClipSelection.mediaLength
         }
 
-        function onRangeChanged() {
-            root._resultPath = ""
-            root._error = ""
-        }
     }
 
     // Loop the range: past its end, back to its start. A seek far beyond the
     // end (on purpose, on the seek bar) is left alone.
     Connections {
         target: Player
-        enabled: ClipSelection.active && !root._running
+        enabled: root.visible && !root._running
 
-        function onInputChanged() { exporter.cancelSaveAs() }
+        function onInputChanged() { root._cancelOwnedSaveAs() }
 
         function onPositionChanged() {
             const now = root._currentSeconds()
@@ -219,7 +233,7 @@ FocusScope {
     Connections {
         target: TerrikonActions
         function onClipExportRequested() {
-            if (!root._running)
+            if (root.visible && !root._running)
                 root.save()
         }
     }
@@ -598,6 +612,8 @@ FocusScope {
             Layout.alignment: Qt.AlignRight
             visible: !root._running && text !== ""
             text: {
+                if (!root.visible)
+                    return ""
                 // The measured size once known; while a few pieces are
                 // encoded to find it out, a guess that can be far off
                 if (exporter.measuring && exporter.measuredBytes <= 0)
@@ -612,45 +628,5 @@ FocusScope {
             font.pixelSize: VLCStyle.fontSize_normal
         }
 
-        // What happened
-        RowLayout {
-            Layout.fillWidth: true
-            visible: !root._running && (root._resultPath !== "" || root._error !== "")
-            spacing: VLCStyle.margin_small
-
-            Text {
-                Layout.fillWidth: true
-                wrapMode: root._error === "" ? Text.NoWrap : Text.Wrap
-                elide: root._error === "" ? Text.ElideMiddle : Text.ElideNone
-                text: {
-                    if (root._error !== "")
-                        return root._error
-                    if (exporter.overLimitBytes > 0)
-                        return qsTr("Came out at %1, over the limit; the file is kept.")
-                                   .arg(root._formatSize(exporter.overLimitBytes))
-                    if (root._resultCopied)
-                        return qsTr("Copied. Paste it into a chat or a folder.")
-                    return qsTr("Saved to %1").arg(root._resultPath)
-                }
-                color: root._error !== "" ? theme.fg.negative : theme.fg.primary
-                font.pixelSize: VLCStyle.fontSize_normal
-            }
-
-            Widgets.TextToolButton {
-                visible: root._resultPath !== "" && !root._resultCopied
-                text: qsTr("Show in folder")
-                onClicked: exporter.reveal(root._resultPath)
-            }
-        }
-
-        // Not cut exactly: what was done instead
-        Text {
-            Layout.fillWidth: true
-            visible: !root._running && root._resultPath !== "" && exporter.note !== ""
-            wrapMode: Text.Wrap
-            text: exporter.note
-            color: theme.fg.secondary
-            font.pixelSize: VLCStyle.fontSize_small
-        }
     }
 }

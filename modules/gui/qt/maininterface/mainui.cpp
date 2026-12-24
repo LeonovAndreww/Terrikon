@@ -496,7 +496,6 @@ void MainUI::registerQMLTypes()
         const int versionMinor = 0;
 
         // @uri VLC.Terrikon
-        qmlRegisterType<terrikon::ClipExporter>(uri, versionMajor, versionMinor, "ClipExporter");
         qmlRegisterType<terrikon::WaveformLoader>(uri, versionMajor, versionMinor, "WaveformLoader");
         qmlRegisterType<terrikon::ThumbnailStrip>(uri, versionMajor, versionMinor, "ThumbnailStrip");
         qmlRegisterType<terrikon::VideoPreview>(uri, versionMajor, versionMinor, "VideoPreview");
@@ -506,6 +505,10 @@ void MainUI::registerQMLTypes()
                              new terrikon::Visualizer(m_mainCtx->getIntf(), this));
         registerGuiSingleton(uri, versionMajor, versionMinor, "Components",
                              new terrikon::Components(m_mainCtx->getIntf(), this));
+        auto *clipExporter = new terrikon::ClipExporter(this, /*lazy=*/true);
+        connect(clipExporter, &terrikon::ClipExporter::saveAsAccepted,
+                clipExporter, &terrikon::ClipExporter::start);
+        registerGuiSingleton(uri, versionMajor, versionMinor, "ClipExporter", clipExporter);
         registerGuiSingleton(uri, versionMajor, versionMinor, "Autoplay",
                              new terrikon::Autoplay(m_mainCtx->getIntf(), this));
         auto *clipSelection = new terrikon::ClipSelection(this);

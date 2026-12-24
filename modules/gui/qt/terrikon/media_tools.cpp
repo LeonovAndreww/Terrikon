@@ -1033,7 +1033,7 @@ static QString seconds(double value)
 
 // ClipExporter
 
-ClipExporter::ClipExporter(QObject *parent)
+ClipExporter::ClipExporter(QObject *parent, bool lazy)
     : QObject(parent)
     , m_smartPoll(this)
 {
@@ -1043,10 +1043,17 @@ ClipExporter::ClipExporter(QObject *parent)
     });
     if (auto *components = Components::instance())
         connect(components, &Components::changed, this, [this, components](const QString &id) {
-            if (id == QLatin1String("ffmpeg") && !components->busy(id))
+            if (m_prepared && id == QLatin1String("ffmpeg") && !components->busy(id))
                 refreshEncoders();
         });
-    refreshEncoders();
+    if (!lazy)
+        prepare();
+}
+
+void ClipExporter::prepare()
+{
+    if (!std::exchange(m_prepared, true))
+        refreshEncoders();
 }
 
 void ClipExporter::refreshEncoders()
@@ -1527,6 +1534,8 @@ qint64 ClipExporter::sourceSize(const QString &path) const
         return info.exists() ? info.size() : qint64(0);
     }, [self, path](qint64 size) {
         self->m_sourcePending = false;
+        if (self->m_sourceSizes.size() >= 128)
+            self->m_sourceSizes.clear();
         self->m_sourceSizes.insert(path, size);
         ++self->m_sourceRevision;
         const QPointer<ClipExporter> guard(self);

@@ -134,13 +134,15 @@ class ClipExporter : public QObject
     Q_PROPERTY(double secondsLeft READ secondsLeft NOTIFY secondsLeftChanged FINAL)
     /* Size of the last clip made when it came out over its size limit, else 0 */
     Q_PROPERTY(double overLimitBytes READ overLimitBytes NOTIFY finished FINAL)
+    Q_PROPERTY(bool copied READ copied NOTIFY finished FINAL)
     /* Changes when the size of a source file becomes known: read it in
      * bindings that call estimateBytes() so they are worked out again */
     Q_PROPERTY(int sourceRevision READ sourceRevision NOTIFY sourceChanged FINAL)
     Q_PROPERTY(int encoderRevision READ encoderRevision NOTIFY encodersChanged FINAL)
 
 public:
-    explicit ClipExporter(QObject *parent = nullptr);
+    explicit ClipExporter(QObject *parent = nullptr, bool lazy = false);
+    Q_INVOKABLE void prepare();
     ~ClipExporter() override;
 
     /* params:
@@ -186,6 +188,7 @@ public:
     double secondsLeft() const { return m_secondsLeft; }
     QString note() const { return m_note; }
     double overLimitBytes() const { return double(m_overLimitBytes); }
+    bool copied() const { return m_copyToClipboard; }
 
     struct Plan
     {
@@ -269,6 +272,7 @@ private:
     QStringList m_encoders;
     int m_encoderRevision = 0;
     quint64 m_encoderRequest = 0;
+    bool m_prepared = false;
     quint64 m_measureRequest = 0;
     bool m_samplePlanning = false;
     double m_measuredBytes = 0.;

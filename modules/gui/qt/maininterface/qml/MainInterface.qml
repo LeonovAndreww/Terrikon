@@ -376,6 +376,112 @@ Item {
             onDismissRequested: DialogErrorModel.resetRepeatedMessageCount()
         }
 
+        // Export jobs belong to the GUI session, not to a loaded player view.
+        // Reserve space even over a native Win7 video child.
+        Rectangle {
+            id: clipExportStatus
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: nativeVideoError.top
+            height: visible ? clipExportRow.implicitHeight + 2 * VLCStyle.margin_small : 0
+            visible: ClipExporter.running || resultPath !== "" || error !== ""
+            color: Qt.rgba(theme.bg.primary.r, theme.bg.primary.g, theme.bg.primary.b, 1)
+
+            property string resultPath: ""
+            property string error: ""
+            property bool copied: false
+            property string note: ""
+            property real overLimit: 0
+
+            function clear() {
+                resultPath = ""
+                error = ""
+                note = ""
+                overLimit = 0
+                copied = false
+            }
+
+            Connections {
+                target: ClipExporter
+                function onRunningChanged() {
+                    if (ClipExporter.running)
+                        clipExportStatus.clear()
+                }
+                function onSaveAsFailed(error) {
+                    clipExportStatus.clear()
+                    clipExportStatus.error = error
+                }
+                function onFinished(ok, output, error) {
+                    clipExportStatus.resultPath = ok ? output : ""
+                    clipExportStatus.error = ok ? "" : error
+                    clipExportStatus.copied = ok && ClipExporter.copied
+                    clipExportStatus.note = ok ? ClipExporter.note : ""
+                    clipExportStatus.overLimit = ok ? ClipExporter.overLimitBytes : 0
+                }
+            }
+
+            ColumnLayout {
+                id: clipExportRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: VLCStyle.margin_small
+                spacing: VLCStyle.margin_xxsmall
+
+                RowLayout {
+                    Layout.fillWidth: true
+
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: clipExportStatus.error !== "" ? theme.fg.negative : theme.fg.primary
+                        font.pixelSize: VLCStyle.fontSize_normal
+                        text: {
+                            if (ClipExporter.running)
+                                return qsTr("Making a clip") + " · " + qsTr("%1%").arg(Math.floor(ClipExporter.progress * 100))
+                            if (clipExportStatus.error !== "")
+                                return clipExportStatus.error
+                            if (clipExportStatus.overLimit > 0) {
+                                const mb = clipExportStatus.overLimit / (1024 * 1024)
+                                return qsTr("Came out at %1, over the limit; the file is kept.")
+                                    .arg(qsTr("%1 MB").arg(mb < 10 ? mb.toFixed(1) : Math.round(mb)))
+                            }
+                            if (clipExportStatus.copied)
+                                return qsTr("Copied. Paste it into a chat or a folder.")
+                            return qsTr("Saved to %1").arg(clipExportStatus.resultPath)
+                        }
+                    }
+
+                    Widgets.ButtonExt {
+                        visible: ClipExporter.running
+                        text: qsTr("Cancel")
+                        onClicked: ClipExporter.cancel()
+                    }
+                    Widgets.TextToolButton {
+                        visible: !ClipExporter.running && clipExportStatus.resultPath !== "" && !clipExportStatus.copied
+                        text: qsTr("Show in folder")
+                        onClicked: ClipExporter.reveal(clipExportStatus.resultPath)
+                    }
+                    Widgets.TextToolButton {
+                        visible: !ClipExporter.running
+                        text: qsTr("Dismiss")
+                        onClicked: clipExportStatus.clear()
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: !ClipExporter.running && text !== ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: clipExportStatus.note
+                    color: theme.fg.secondary
+                    font.pixelSize: VLCStyle.fontSize_small
+                }
+            }
+        }
+
         // Keep the notice outside the loaded view, including its native
         // video rectangle on Windows 7 without desktop composition.
         CompatibilityNoticeStrip {
@@ -383,7 +489,7 @@ Item {
 
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: nativeVideoError.top
+            anchors.bottom: clipExportStatus.top
             backgroundColor: theme.bg.primary
             foregroundColor: theme.fg.primary
             dividerColor: theme.accent
