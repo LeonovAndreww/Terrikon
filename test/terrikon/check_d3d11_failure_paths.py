@@ -259,15 +259,22 @@ enum { upscale_None, upscale_VideoProcessor, upscale_SuperResolution };
 struct video_format_t {
     unsigned i_width, i_height, i_x_offset, i_y_offset, i_visible_width,
              i_visible_height, i_sar_num, i_sar_den;
+    int orientation;
 };
 struct vout_display_place_t { int x, y; unsigned width, height; };
 struct vout_display_t;
+struct Quad {
+    video_format_t quad_fmt;
+    struct { unsigned i_width, i_height; } generic;
+    void UpdateViewport(const vout_display_place_t *, void *) {}
+};
 struct vlc_display_operations { int (*reset_pictures)(vout_display_t *, video_format_t *); };
-struct vout_display_cfg_t { struct { unsigned width, height; } display; };
+struct vout_display_cfg_t { struct { unsigned width, height; } display; int viewpoint; };
 struct vout_display_sys_t {
     int upscaleMode;
     void *scaleProc, *d3d_dev;
-    struct { video_format_t quad_fmt; struct { unsigned i_width, i_height; } generic; } picQuad;
+    Quad picQuad;
+    struct { void *pixelFormat; int orientation; } display;
     vout_display_place_t scalePlace;
     bool place_changed;
 };
@@ -275,6 +282,7 @@ struct vout_display_t {
     const vlc_display_operations *ops;
     void *sys;
     const video_format_t *source;
+    const video_format_t *fmt;
     const vout_display_place_t *place;
     const vout_display_cfg_t *cfg;
 };
@@ -286,8 +294,16 @@ bool D3D11_UpscalerUsed(void *) { return false; }
 void D3D11_UpscalerGetSize(void *, unsigned *, unsigned *) {}
 bool vout_display_PlaceEquals(const vout_display_place_t *, const vout_display_place_t *)
 { return true; }
+#define msg_Dbg(...) ((void)0)
+void d3d11_device_lock(void *) {}
+void d3d11_device_unlock(void *) {}
+template <typename... T> void D3D11_UpdateQuadPosition(T...) {}
+template <typename... T> void D3D11_UpdateViewpoint(T...) {}
+int video_format_GetTransform(int, int) { return 0; }
 unsigned sizes;
-int UpdateSize(vout_display_t *) { ++sizes; return VLC_EGENERIC; }
+bool lost; // the device was removed or reset: its swapchain cannot be resized
+int UpdateDisplayFormat(vout_display_t *, const video_format_t *)
+{ ++sizes; return lost ? VLC_EGENERIC : VLC_SUCCESS; }
 """
 
 RESIZE_TEST = r"""
@@ -300,7 +316,8 @@ int main() {
     vout_display_cfg_t cfg{};
     vlc_display_operations ops{};
     int converter = 0;
-    vout_display_priv_t priv{{&ops, &sys, &source, &place, &cfg}, &converter, {}};
+    vout_display_priv_t priv{{&ops, &sys, &source, &source, &place, &cfg}, &converter, {}};
+    lost = true;
     sys.place_changed = true;
     assert(SetDisplaySize(&priv.display, 640, 480) == VLC_SUCCESS);
     assert(sizes == 1 && sys.place_changed);
@@ -310,12 +327,17 @@ int main() {
 
     vout_display_Reset(&priv.display);
     assert(priv.converter == &converter && converter == 0);
+
+    lost = false;
+    assert(SetDisplaySize(&priv.display, 640, 480) == VLC_SUCCESS);
+    assert(sizes == 3 && !sys.place_changed);
 }
 """
 
 if __name__ == "__main__":
     run("resize", RESIZE,
-        function("direct3d11.cpp", "static int SetDisplaySize(vout_display_t *vd,")
+        function("direct3d11.cpp", "static int UpdateSize(vout_display_t *vd)")
+        + "\n" + function("direct3d11.cpp", "static int SetDisplaySize(vout_display_t *vd,")
         + "\n" + function("direct3d11.cpp", "static int UpdateSource(vout_display_t *vd,")
         + "\n" + function("display.c", "static void vout_display_Reset(", CORE),
         RESIZE_TEST)
