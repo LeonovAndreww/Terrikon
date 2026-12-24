@@ -5,12 +5,12 @@
 
 int main()
 {
-    terrikon::LibraryPlayIntent intent;
+    terrikon::PlaylistPlayIntent intent;
     const auto slowFolder = intent.begin();
     const auto quickTrack = intent.begin();
     assert(intent.accepts(quickTrack));
     assert(!intent.accepts(slowFolder));
-    terrikon::LibraryPlayIntent otherLibrary;
+    terrikon::PlaylistPlayIntent otherLibrary;
     assert(!otherLibrary.accepts(quickTrack));
 
     using Groups = std::vector<std::vector<int>>;

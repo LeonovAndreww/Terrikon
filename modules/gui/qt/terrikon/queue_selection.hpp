@@ -29,15 +29,33 @@ namespace terrikon {
 
 // The click, not completion of a lookup, decides which selection wins.
 // Only the GUI thread issues or checks these tokens.
-class LibraryPlayIntent
+class PlaylistPlayIntent
 {
 public:
-    using Token = std::uint64_t;
-    Token begin() { return ++m_generation; }
-    bool accepts(Token token) const { return token != 0 && token == m_generation; }
+    struct Token {
+        std::uint64_t generation;
+        std::uint64_t queueEdits;
+        bool replacesQueue;
+    };
+    Token begin(bool replacesQueue = false) { return {++m_generation, m_queueEdits, replacesQueue}; }
+    bool accepts(Token token) const
+    {
+        return token.generation != 0 && token.generation == m_generation
+            && (!token.replacesQueue || token.queueEdits == m_queueEdits);
+    }
+    void queueEdited() { ++m_queueEdits; }
+    void queueCleared()
+    {
+        queueEdited();
+        ++m_queueGeneration;
+        begin();
+    }
+    std::uint64_t queueGeneration() const { return m_queueGeneration; }
 
 private:
-    Token m_generation = 0;
+    std::uint64_t m_generation = 0;
+    std::uint64_t m_queueEdits = 0;
+    std::uint64_t m_queueGeneration = 0;
 };
 
 

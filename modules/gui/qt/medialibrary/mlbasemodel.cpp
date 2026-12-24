@@ -355,23 +355,19 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
         return;
     const QPointer<MediaLib> library(m_mediaLib);
     const auto selection = library->beginPlaybackSelection();
-    QVector<int> indx;
-    std::transform(list.begin(), list.end(), std::back_inserter(indx), std::mem_fn(&QModelIndex::row));
-
-    ItemCallback play = [this, library, selection, options](quint64, std::vector<std::unique_ptr<MLItem>> &items)
+    QVariantList ids;
+    ids.reserve(list.size());
+    for (const auto &index : list)
     {
-        if (!library || m_mediaLib != library)
+        const auto *item = index.isValid() && index.model() == this ? itemCache(index.row()) : nullptr;
+        if (!item || !item->getId().isValid())
+        {
+            library->playbackSelectionUnavailable(selection);
             return;
-
-        QVariantList ids;
-        std::transform(items.begin(), items.end()
-                       , std::back_inserter(ids)
-                       , [](const std::unique_ptr<MLItem> &item) { return item ? QVariant::fromValue(item->getId()) : QVariant {}; });
-
-        library->addAndPlay(ids, options, selection);
-    };
-
-    loadItems(indx, play);
+        }
+        ids.push_back(QVariant::fromValue(item->getId()));
+    }
+    library->addAndPlay(ids, options, selection);
 }
 
 void MLBaseModel::playFrom(int row)
@@ -380,7 +376,7 @@ void MLBaseModel::playFrom(int row)
     if (!m_mediaLib || row < 0 || row >= count)
         return;
     const QPointer<MediaLib> library(m_mediaLib);
-    const auto selection = library->beginPlaybackSelection();
+    const auto selection = library->beginPlaybackSelection(true);
     // Capture what was displayed before a fresh positional query can see a
     // different row. A cache miss cannot safely identify the user's selection.
     const auto *selected = itemCache(row);

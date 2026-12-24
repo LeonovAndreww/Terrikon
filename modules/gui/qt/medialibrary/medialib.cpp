@@ -212,9 +212,19 @@ bool selectedMediaExists(const QUrl &url)
 }
 }
 
+MediaLib::PlayToken MediaLib::beginPlaybackSelection(bool replace)
+{
+    return m_playlistController->beginPlaybackSelection(replace);
+}
+
+bool MediaLib::acceptsPlaybackSelection(PlayToken selection) const
+{
+    return m_playlistController->acceptsPlaybackSelection(selection);
+}
+
 void MediaLib::playbackSelectionUnavailable(PlayToken selection)
 {
-    if (!m_playIntent.accepts(selection))
+    if (!acceptsPlaybackSelection(selection))
         return;
     if (auto *errors = DialogErrorModel::getInstance())
         errors->pushError(qtr("Playback failed"), qtr("The selected media is no longer available."));
@@ -261,10 +271,11 @@ void MediaLib::lookUpFolder(const QUrl &url)
 
 void MediaLib::playWithFolder(const MLItemId &itemId)
 {
-    const auto selection = beginPlaybackSelection();
+    const auto selection = beginPlaybackSelection(true);
     struct Context {
         QVector<vlc::playlist::Media> medias;
         std::optional<int> start;
+        QString resumeKey;
     };
     runOnMLThread<Context>(this,
     //ML thread: the folder may be on a slow network drive
@@ -277,15 +288,11 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
         const QUrl url(QString::fromUtf8(clicked->psz_uri));
         if (!selectedMediaExists(url))
             return;
-        /* watched a while in its preview: it opens there */
-        QStringList clickedOptions;
-        if (const double at = terrikon::VideoPreview::resumeTime(
-                QUrl::fromPercentEncoding(QByteArray(clicked->psz_uri)), true); at > 0.)
-            clickedOptions << QStringLiteral(":start-time=%1").arg(at, 0, 'f', 2);
+        ctx.resumeKey = QUrl::fromPercentEncoding(QByteArray(clicked->psz_uri));
         if (!url.isLocalFile())
         {
             ctx.start = 0;
-            ctx.medias.push_back(vlc::playlist::Media(clicked.get(), clickedOptions));
+            ctx.medias.push_back(vlc::playlist::Media(clicked.get()));
             return;
         }
         const QFileInfo file(url.toLocalFile());
@@ -323,7 +330,7 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
             if (!ctx.start && isSelected(sibling))
             {
                 ctx.start = ctx.medias.size();
-                ctx.medias.push_back(vlc::playlist::Media(clicked.get(), clickedOptions));
+                ctx.medias.push_back(vlc::playlist::Media(clicked.get()));
             }
             else
             {
@@ -334,23 +341,25 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
     },
     //UI thread
     [this, selection](quint64, Context& ctx){
-        if (!m_playIntent.accepts(selection))
+        if (!acceptsPlaybackSelection(selection))
             return;
         if (!ctx.start)
         {
             playbackSelectionUnavailable(selection);
             return;
         }
-        m_playlistController->clear();
         terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
-        m_playlistController->append(ctx.medias, false);
-        m_playlistController->goTo(*ctx.start, true);
+        m_playlistController->replaceAndPlay(ctx.medias, *ctx.start, selection,
+            [key = ctx.resumeKey](vlc::playlist::Media &selected) {
+                if (const double at = terrikon::VideoPreview::resumeTime(key, true); at > 0.)
+                    selected.setMediaOptions({QStringLiteral(":start-time=%1").arg(at, 0, 'f', 2)});
+            });
     });
 }
 
 void MediaLib::playFrom(const QVariantList &itemIdList, int start, PlayToken selection)
 {
-    if (!m_playIntent.accepts(selection))
+    if (!acceptsPlaybackSelection(selection))
         return;
     struct Context {
         QVector<vlc::playlist::Media> medias;
@@ -369,23 +378,20 @@ void MediaLib::playFrom(const QVariantList &itemIdList, int start, PlayToken sel
             ctx.start.reset();
     },
     [this, selection](quint64, Context& ctx){
-        if (!m_playIntent.accepts(selection))
+        if (!acceptsPlaybackSelection(selection))
             return;
         if (!ctx.start)
         {
             playbackSelectionUnavailable(selection);
             return;
         }
-        m_playlistController->clear();
         terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
-        m_playlistController->append(ctx.medias, false);
-        m_playlistController->goTo(*ctx.start, true);
+        m_playlistController->replaceAndPlay(ctx.medias, *ctx.start, selection);
     });
 }
 
 void MediaLib::addAndPlay(const QString& mrl, const QStringList &options)
 {
-    beginPlaybackSelection();
     vlc::playlist::Media media{ mrl, mrl, options };
     terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
     m_playlistController->append( QVector<vlc::playlist::Media>{media}, true );
@@ -393,7 +399,6 @@ void MediaLib::addAndPlay(const QString& mrl, const QStringList &options)
 
 void MediaLib::addAndPlay(const QUrl& mrl, const QStringList &options)
 {
-    beginPlaybackSelection();
     vlc::playlist::Media media{ mrl.toString(QUrl::FullyEncoded), mrl.fileName(), options };
     terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
     m_playlistController->append( QVector<vlc::playlist::Media>{media}, true );
@@ -409,7 +414,7 @@ void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &opt
 
 void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &options, PlayToken selection)
 {
-    if (!m_playIntent.accepts(selection))
+    if (!acceptsPlaybackSelection(selection))
         return;
     struct Context {
         QVector<vlc::playlist::Media> medias;
@@ -428,7 +433,7 @@ void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &opt
     },
     //UI thread
     [this, selection](quint64, Context& ctx){
-        if (!m_playIntent.accepts(selection))
+        if (!acceptsPlaybackSelection(selection))
             return;
         if (ctx.medias.empty())
         {
@@ -436,7 +441,7 @@ void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &opt
             return;
         }
         terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
-        m_playlistController->append(ctx.medias, true);
+        m_playlistController->appendForSelection(ctx.medias, selection);
     });
 }
 

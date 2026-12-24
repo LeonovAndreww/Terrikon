@@ -32,6 +32,9 @@
 #include "media.hpp"
 #include "playlist_common.hpp"
 #include "playlist_item.hpp"
+#include "terrikon/queue_selection.hpp"
+
+#include <functional>
 #include "util/singleton.hpp"
 
 namespace vlc {
@@ -134,8 +137,13 @@ public:
     Q_INVOKABLE void insert(unsigned index, const QVariantList&, bool startPlaying = false);
 
     void append(const QVector<Media> &, bool startPlaying = false);
-    /* Terrikon: what append() does with media that need no resolving */
-    void appendNow(const QVector<Media> &, bool startPlaying = false);
+    using Selection = terrikon::PlaylistPlayIntent::Token;
+    using PrepareSelected = std::function<void(Media &)>;
+    Selection beginPlaybackSelection(bool replace = false) { return m_playIntent.begin(replace); }
+    bool acceptsPlaybackSelection(Selection selection) const { return m_playIntent.accepts(selection); }
+    void appendForSelection(const QVector<Media> &media, Selection selection);
+    void replaceAndPlay(const QVector<Media> &media, int selected, Selection selection,
+                        PrepareSelected ready = {});
     void insert(size_t index, const QVector<Media> &, bool startPlaying = false);
     void move(const QVector<PlaylistItem> &, size_t target, ssize_t indexHint);
     void remove(const QVector<PlaylistItem> &, ssize_t indexHint);
@@ -215,6 +223,10 @@ signals:
     void queuePreviewChanged();
 
 private:
+    void submitMedia(const QVector<Media> &media, std::optional<Selection> selection,
+                     std::optional<int> replace, PrepareSelected ready);
+    void appendNow(const QVector<Media> &media, std::optional<int> start, bool replace);
+    terrikon::PlaylistPlayIntent m_playIntent;
     void discardSortUndoIfReplaced();
     void scheduleQueuePreviewUpdate();
     bool m_queuePreviewUpdatePending = false;

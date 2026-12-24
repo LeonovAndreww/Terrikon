@@ -194,12 +194,12 @@ signals:
     void folderLookedUp(const QUrl &url, bool found, const MLItemId &id, const QString &title);
 
 private:
-    using PlayToken = terrikon::LibraryPlayIntent::Token;
-    PlayToken beginPlaybackSelection() { return m_playIntent.begin(); }
+    using PlayToken = terrikon::PlaylistPlayIntent::Token;
+    PlayToken beginPlaybackSelection(bool replace = false);
+    bool acceptsPlaybackSelection(PlayToken selection) const;
     void playFrom(const QVariantList &itemIdList, int start, PlayToken selection);
     void addAndPlay(const QVariantList &itemIdList, const QStringList &options, PlayToken selection);
     void playbackSelectionUnavailable(PlayToken selection);
-    terrikon::LibraryPlayIntent m_playIntent;
     friend class MLBaseModel;
 
     static void onMediaLibraryEvent( void* data, const vlc_ml_event_t* event );

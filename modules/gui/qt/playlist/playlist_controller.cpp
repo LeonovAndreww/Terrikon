@@ -472,28 +472,61 @@ void PlaylistController::insert(unsigned index, const QVariantList& sourceList, 
 void
 PlaylistController::append(const QVector<Media> &media, bool startPlaying)
 {
-    /* Terrikon: web pages (YouTube, TikTok, Bilibili...) are first asked to
-     * yt-dlp for their streams; what it cannot do goes to VLC as it is.
-     * Their place in the queue is where they were asked for: the others
-     * are added at once, the pages when known. */
-    /* runs of media in the order asked: a page is one of them, known later */
-    struct Pending
+    if (media.isEmpty())
+        return;
+    if (startPlaying)
+        appendForSelection(media, beginPlaybackSelection());
+    else
     {
+        m_playIntent.queueEdited();
+        submitMedia(media, {}, {}, {});
+    }
+}
+
+void
+PlaylistController::appendForSelection(const QVector<Media> &media, Selection selection)
+{
+    submitMedia(media, selection, {}, {});
+}
+
+void
+PlaylistController::replaceAndPlay(const QVector<Media> &media, int selected,
+                                   Selection selection, PrepareSelected ready)
+{
+    if (selected < 0 || selected >= media.size()
+        || std::any_of(media.cbegin(), media.cend(), [](const Media &item) { return !item.raw(); }))
+        return;
+    submitMedia(media, selection, selected, std::move(ready));
+}
+
+void
+PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selection> selection,
+                                std::optional<int> replace, PrepareSelected ready)
+{
+    // Resolve pages in the order requested. Ordinary appends can publish
+    // resolved prefixes; a replacement must be complete before clearing.
+    struct Pending {
         QVector<QVector<Media>> runs;
         QVector<bool> ready;
         qsizetype next = 0;
-        bool play;
-        bool explicitQueue;
+        qsizetype outstanding = 0;
     };
     auto pending = std::make_shared<Pending>();
-    pending->play = startPlaying;
-    pending->explicitQueue = terrikon::LibraryAppend::active(getPlaylist().m_playlist);
-    QVector<qsizetype> pages; /* their runs */
+    const auto queue = m_playIntent.queueGeneration();
+    const bool fromLibrary = terrikon::LibraryAppend::active(getPlaylist().m_playlist);
+    const auto isCurrent = [this, queue, selection] {
+        return queue == m_playIntent.queueGeneration()
+            && (!selection || acceptsPlaybackSelection(*selection));
+    };
+    if (!isCurrent())
+        return;
+
+    QVector<qsizetype> pages;
     for (const Media &m : media)
     {
-        input_item_t *item = m.raw();
+        auto *item = m.raw();
         if (!item)
-            continue; /* the playlist cannot take an empty media */
+            continue;
         const bool page = item->psz_uri && terrikon::isWebPage(QUrl(QString::fromUtf8(item->psz_uri)));
         if (page || pending->runs.isEmpty() || !pending->ready.last())
         {
@@ -504,24 +537,40 @@ PlaylistController::append(const QVector<Media> &media, bool startPlaying)
         }
         pending->runs.last() << m;
     }
-    /* what is known goes in, up to the first page still asked: the first
-     * run plays, the others are queued */
-    auto flush = [this, pending]() {
-        while (pending->next < pending->runs.size() && pending->ready[pending->next])
+    pending->outstanding = pages.size();
+    const auto flush = [this, pending, isCurrent, fromLibrary, selection, replace, ready] {
+        if (!isCurrent())
+            return;
+        const terrikon::LibraryAppend origin(getPlaylist().m_playlist, fromLibrary);
+        if (replace)
         {
-            // A resolver may finish after the library's original append()
-            // scope ended. Restore that origin only around this insertion.
-            const terrikon::LibraryAppend fromLibrary(getPlaylist().m_playlist,
-                                                       pending->explicitQueue);
-            appendNow(pending->runs[pending->next], pending->play && pending->next == 0);
-            ++pending->next;
+            if (pending->outstanding != 0 || pending->next != 0)
+                return;
+            QVector<Media> all;
+            for (const auto &run : std::as_const(pending->runs))
+                all += run;
+            if (ready)
+                ready(all[*replace]);
+            pending->next = pending->runs.size();
+            appendNow(all, replace, true);
+        }
+        else
+        {
+            while (pending->next < pending->runs.size() && pending->ready[pending->next])
+            {
+                const auto at = pending->next++;
+                appendNow(pending->runs[at], selection && at == 0 ? std::optional<int>(0) : std::nullopt,
+                          false);
+            }
         }
     };
     for (qsizetype run : pages)
     {
         const Media page = pending->runs[run].first();
         const QUrl url(QString::fromUtf8(page.raw()->psz_uri));
-        terrikon::resolveLink(this, url, [pending, flush, run, url](const terrikon::ResolvedLink &link) {
+        terrikon::resolveLink(this, url, [pending, flush, run, url, isCurrent](const terrikon::ResolvedLink &link) {
+            if (!isCurrent())
+                return;
             if (!link.error.isEmpty())
                 qWarning("Terrikon: %s: %s", qUtf8Printable(url.toString()), qUtf8Printable(link.error));
             else
@@ -530,6 +579,7 @@ PlaylistController::append(const QVector<Media> &media, bool startPlaying)
                 pending->runs[run] = QVector<Media>{ Media(link.mrl, name, link.options) };
             }
             pending->ready[run] = true;
+            --pending->outstanding;
             flush();
         });
     }
@@ -537,31 +587,24 @@ PlaylistController::append(const QVector<Media> &media, bool startPlaying)
 }
 
 void
-PlaylistController::appendNow(const QVector<Media> &media, bool startPlaying)
+PlaylistController::appendNow(const QVector<Media> &media, std::optional<int> start, bool replace)
 {
     Q_D(PlaylistController);
-
     if (Q_UNLIKELY(media.isEmpty()))
         return;
 
     vlc_playlist_locker locker(d->m_playlist);
-
-    auto rawMedia = toRaw<input_item_t *>(media);
-    /* We can't append an empty media. */
-    assert(rawMedia.size() > 0);
-
-    int ret = vlc_playlist_Append(d->m_playlist,
-                                  rawMedia.constData(), rawMedia.size());
-    if (ret != VLC_SUCCESS)
-        throw std::bad_alloc();
-    if (startPlaying)
+    if (replace)
     {
-        ssize_t playIndex = (ssize_t)vlc_playlist_Count( d->m_playlist ) - rawMedia.size();
-        ret = vlc_playlist_GoTo(d->m_playlist, playIndex);
-        if (ret != VLC_SUCCESS)
-            return;
-        vlc_playlist_Start(d->m_playlist);
+        m_playIntent.queueCleared();
+        vlc_playlist_Clear(d->m_playlist);
     }
+    const auto offset = vlc_playlist_Count(d->m_playlist);
+    const auto rawMedia = toRaw<input_item_t *>(media);
+    if (vlc_playlist_Append(d->m_playlist, rawMedia.constData(), rawMedia.size()) != VLC_SUCCESS)
+        throw std::bad_alloc();
+    if (start && vlc_playlist_GoTo(d->m_playlist, offset + *start) == VLC_SUCCESS)
+        vlc_playlist_Start(d->m_playlist);
 }
 
 void
@@ -572,6 +615,10 @@ PlaylistController::insert(size_t index, const QVector<Media> &media, bool start
     if (Q_UNLIKELY(media.isEmpty()))
         return;
 
+    if (startPlaying)
+        beginPlaybackSelection();
+    else
+        m_playIntent.queueEdited();
     vlc_playlist_locker locker(d->m_playlist);
 
     auto rawMedia = toRaw<input_item_t *>(media);
@@ -595,6 +642,7 @@ void
 PlaylistController::move(const QVector<PlaylistItem> &items, size_t target,
                ssize_t indexHint)
 {
+    m_playIntent.queueEdited();
     Q_D(PlaylistController);
     vlc_playlist_locker locker(d->m_playlist);
 
@@ -608,6 +656,7 @@ PlaylistController::move(const QVector<PlaylistItem> &items, size_t target,
 void
 PlaylistController::remove(const QVector<PlaylistItem> &items, ssize_t indexHint)
 {
+    m_playIntent.queueEdited();
     Q_D(PlaylistController);
     vlc_playlist_locker locker(d->m_playlist);
     auto rawItems = toRaw<vlc_playlist_item_t *>(items);
@@ -620,6 +669,7 @@ PlaylistController::remove(const QVector<PlaylistItem> &items, ssize_t indexHint
 void
 PlaylistController::shuffle()
 {
+    m_playIntent.queueEdited();
     Q_D(PlaylistController);
     vlc_playlist_locker locker(d->m_playlist);
     vlc_playlist_Shuffle(d->m_playlist);
@@ -657,6 +707,7 @@ PlaylistController::sort(const QVector<vlc_playlist_sort_criterion> &criteria)
 
         if (vlc_playlist_Sort(d->m_playlist, criteria.constData(), criteria.size()) != VLC_SUCCESS)
             return;
+        m_playIntent.queueEdited();
         if (!original.isEmpty())
             d->m_orderBeforeSort = std::move(original);
     }
@@ -717,6 +768,7 @@ void PlaylistController::undoSort()
                     order.push_back(i);
             if (vlc_playlist_Reorder(d->m_playlist, order.constData(), order.size()) != VLC_SUCCESS)
                 return;
+            m_playIntent.queueEdited();
         }
         d->m_orderBeforeSort.clear();
     }
@@ -813,7 +865,10 @@ bool PlaylistController::restoreSnapshot(qt_intf_t *intf, const QString &path,
                                          const QString &snapshot)
 {
     Q_D(PlaylistController);
-    return recovery::restoreQueue(VLC_OBJECT(intf), d->m_playlist, path, snapshot);
+    if (!recovery::restoreQueue(VLC_OBJECT(intf), d->m_playlist, path, snapshot))
+        return false;
+    m_playIntent.queueCleared();
+    return true;
 }
 
 int PlaylistController::currentIndex() const
@@ -875,6 +930,7 @@ QString PlaylistController::orderedNextTitle() const
 
 void PlaylistController::play()
 {
+    beginPlaybackSelection();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_playlist_Start( d->m_playlist );
@@ -882,6 +938,7 @@ void PlaylistController::play()
 
 void PlaylistController::pause()
 {
+    beginPlaybackSelection();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_playlist_Pause( d->m_playlist );
@@ -889,6 +946,7 @@ void PlaylistController::pause()
 
 void PlaylistController::stop()
 {
+    beginPlaybackSelection();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_playlist_Stop( d->m_playlist );
@@ -896,6 +954,7 @@ void PlaylistController::stop()
 
 void PlaylistController::next()
 {
+    beginPlaybackSelection();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_playlist_Next( d->m_playlist );
@@ -903,6 +962,7 @@ void PlaylistController::next()
 
 void PlaylistController::prev()
 {
+    beginPlaybackSelection();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_playlist_Prev( d->m_playlist );
@@ -910,6 +970,7 @@ void PlaylistController::prev()
 
 void PlaylistController::prevOrReset()
 {
+    beginPlaybackSelection();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     bool seek = false;
@@ -929,6 +990,7 @@ void PlaylistController::prevOrReset()
 
 void PlaylistController::togglePlayPause()
 {
+    beginPlaybackSelection();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_player_t* player = vlc_playlist_GetPlayer( d->m_playlist );
@@ -977,6 +1039,7 @@ void PlaylistController::toggleRepeatMode()
 
 void PlaylistController::clear()
 {
+    m_playIntent.queueCleared();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_playlist_Clear( d->m_playlist );
@@ -989,6 +1052,7 @@ void PlaylistController::goTo(uint index, bool startPlaying)
     size_t count = vlc_playlist_Count( d->m_playlist );
     if (count == 0 || index > count-1)
         return;
+    beginPlaybackSelection();
     vlc_playlist_GoTo( d->m_playlist, index );
     if (startPlaying)
         vlc_playlist_Start( d->m_playlist );
