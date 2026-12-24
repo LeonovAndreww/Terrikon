@@ -3,6 +3,8 @@
 There are multiple ways to compile VLC for Windows. All of them involve `gcc` or `llvm` with `mingw-w64`.
 Compilation with MSVC or clang-cl is currently not supported.
 
+For Windows on ARM64, see also [BUILD-win-arm64.md](BUILD-win-arm64.md).
+
 # UNIX Shell
 
 You will also need a UNIX shell to run the build process. On Windows you can either
