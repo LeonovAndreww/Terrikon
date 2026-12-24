@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    # Only makes the first start faster
+    /usr/libexec/terrikon/vlc/vlc-cache-gen @PRIVATE@/vlc/plugins >/dev/null 2>&1 || :
+fi
+#DEBHELPER#

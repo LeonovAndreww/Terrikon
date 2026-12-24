@@ -20,6 +20,15 @@ EXTRA_DIST = \
 	extras/package/macosx/package.mak \
 	extras/package/win32/package.mak \
 	extras/package/npapi.am \
+	extras/package/linux/terrikon.spec \
+	extras/package/linux/make-relocatable.sh \
+	extras/package/linux/debian/changelog \
+	extras/package/linux/debian/control \
+	extras/package/linux/debian/copyright \
+	extras/package/linux/debian/postinst \
+	extras/package/linux/debian/prerm \
+	extras/package/linux/debian/rules \
+	extras/package/linux/debian/source/format \
 	test/terrikon/check_unix_install.sh
 
 dist_noinst_SCRIPTS = bootstrap
