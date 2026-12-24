@@ -33,6 +33,8 @@ if not have_win_store and find_program('zip', required: false).found()
         command: [find_program('sh'), files('package-portable.sh'), prefix_path, '@OUTPUT@',
                   win_package_version, meson.is_cross_build() ? 'cross' : 'native'],
         console: true,
+        build_always_stale: true,
+        build_by_default: false,
     )
     alias_target('package-win32-zip', package_win32_zip)
 endif

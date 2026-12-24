@@ -58,13 +58,24 @@ if [ "$cache" != off ]; then
     {
         cd "$tmp/$root" || return 1
         unset VLC_LIB_PATH
-        if [ "$mode" = native ]; then
-            ./vlc-cache-gen.exe plugins
-        elif [ -n "$wrapper" ]; then
-            "$wrapper" ./vlc-cache-gen.exe plugins
-        else
+        if [ "$mode" = cross ] && [ -z "$wrapper" ]; then
             return 1
         fi
+        if ! command -v timeout >/dev/null 2>&1; then
+            echo "GNU timeout is required to run the portable cache generator." >&2
+            return 1
+        fi
+        if [ "$mode" = native ]; then
+            set -- ./vlc-cache-gen.exe plugins
+        else
+            set -- "$wrapper" ./vlc-cache-gen.exe plugins
+        fi
+        status=0
+        timeout --kill-after=5s 120s "$@" || status=$?
+        case "$status" in
+            124|137) echo "The portable cache generator timed out." >&2 ;;
+        esac
+        return "$status"
     }
 
     cache_valid()

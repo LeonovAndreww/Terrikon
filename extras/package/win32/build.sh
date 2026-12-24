@@ -183,6 +183,19 @@ if [ -n "$DISABLEGUI" ]; then
     I18N=""
 fi
 
+# Meson only creates the portable ZIP target when zip is available.
+if [ "$BUILD_MESON" = yes ] && [ -z "$WINSTORE" ] \
+        && [ "$CONTRIB_ONLY" != yes ] && [ "$INTERACTIVE" != yes ]; then
+    case "$INSTALLER" in
+        n|r)
+            if ! command -v zip >/dev/null 2>&1; then
+                echo "Install zip before building a Terrikon Windows package with Meson." >&2
+                exit 1
+            fi
+            ;;
+    esac
+fi
+
 #####
 
 SCRIPT_PATH="$( cd "$(dirname "$0")" ; pwd -P )"
