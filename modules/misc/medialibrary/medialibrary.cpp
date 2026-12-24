@@ -299,7 +299,7 @@ void MediaLibrary::onDiscoveryCompleted()
 void MediaLibrary::startForgettingGone()
 {
     vlc::threads::mutex_locker lock( m_mutex );
-    if ( m_goneRunning.load() )
+    if ( m_closing.load() || m_goneRunning.load() )
         return;
     if ( m_goneStarted )
     {
@@ -334,6 +334,8 @@ void* MediaLibrary::forgetGoneExternalMedia( void* data )
     {
         for ( const auto& media : query->all() )
         {
+            if ( self->m_closing.load() )
+                break;
             if ( !media->isExternalMedia() )
                 continue;
             for ( const auto& file : media->files() )
@@ -361,6 +363,8 @@ void* MediaLibrary::forgetGoneExternalMedia( void* data )
     }
     for ( auto& media : gone )
     {
+        if ( self->m_closing.load() )
+            break;
         msg_Dbg( self->m_vlc_ml, "forgetting %s: the file is gone",
                  media->title().c_str() );
         self->m_ml->removeExternalMedia( media );
@@ -371,9 +375,15 @@ void* MediaLibrary::forgetGoneExternalMedia( void* data )
 
 MediaLibrary::~MediaLibrary()
 {
-    vlc::threads::mutex_locker lock( m_mutex );
-    if ( m_goneStarted )
-        vlc_join( m_goneThread, nullptr );
+    m_closing.store( true );
+    {
+        vlc::threads::mutex_locker lock( m_mutex );
+        if ( m_goneStarted )
+            vlc_join( m_goneThread, nullptr );
+    }
+    /* Its workers call back until they are stopped, "idle" included: end them
+     * while the members declared after it are still there. */
+    m_ml.reset();
 }
 
 void MediaLibrary::onDiscoveryFailed( const std::string& entryPoint )

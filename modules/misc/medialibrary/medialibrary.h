@@ -200,6 +200,7 @@ private:
      * a thread of their own, as the disk may be slow to answer. */
     static void* forgetGoneExternalMedia( void* data );
     void startForgettingGone();
+    std::atomic<bool> m_closing{ false };
     std::atomic<bool> m_goneWanted{ false };
     vlc_thread_t m_goneThread;
     bool m_goneStarted = false;            /* protected by m_mutex */
