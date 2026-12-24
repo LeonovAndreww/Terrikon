@@ -146,7 +146,7 @@ void MLMediaModel::moveFileToTrash(MLItemId id, QString mrl, QString name)
             if (ctx.result == terrikon::MediaTrashResult::Moved
                 || ctx.result == terrikon::MediaTrashResult::GoneUnconfirmed)
             {
-                const QString parent = getParentURLFromURL(mrl).toString();
+                const QString parent = getParentURLFromURL(mrl).toString(QUrl::FullyEncoded);
                 ctx.reloadFailed = vlc_ml_reload_folder(ml, qtu(parent)) != VLC_SUCCESS;
             }
         },
