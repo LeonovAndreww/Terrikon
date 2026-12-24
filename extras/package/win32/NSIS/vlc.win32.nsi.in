@@ -65,7 +65,8 @@ OutFile ..\${TERRIKON_SETUP_BASE}-${PACKAGE_VARIANT}-setup.exe
 @HAVE_WIN64_TRUE@ @HAVE_ARM64_FALSE@ CPU "amd64"
 @HAVE_WIN64_TRUE@ @HAVE_ARM64_TRUE@  CPU "x86"  ; use x86 until arm64 is supported
 
-InstallDir "$@PROGRAMFILES@\${PRODUCT_PUBLISHER}"
+!define DEFAULT_FOLDER "$@PROGRAMFILES@\${PRODUCT_PUBLISHER}"
+InstallDir "${DEFAULT_FOLDER}"
 !ifdef NSIS_LZMA_COMPRESS_WHOLE
 SetCompressor lzma
 !else
@@ -501,7 +502,7 @@ ${Endif}
 !endif
 ReadRegStr "$INSTDIR" HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
 StrCmp "$INSTDIR" "" 0 WinOk
-StrCpy "$INSTDIR" "$@PROGRAMFILES@\${PRODUCT_PUBLISHER}"
+StrCpy "$INSTDIR" "${DEFAULT_FOLDER}"
 Goto WinOk
 
 WinTooOld:
@@ -825,6 +826,7 @@ Section "un.$(Name_Section91)" SEC91
   RMDir /r "$SMPROGRAMS\${PRODUCT_PUBLISHER}"
 
   StrCpy $R2 0
+  StrCpy $R5 0
   FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
   UninstallLoop:
     ClearErrors
@@ -842,12 +844,30 @@ Section "un.$(Name_Section91)" SEC91
     Call un.CheckLogEntry
     StrCmp $R1 1 0 UninstallLoop
     Delete "$INSTDIR\$R0"
+    ${If} ${FileExists} "$INSTDIR\$R0"
+      StrCpy $R5 1
+    ${EndIf}
     Call un.RemoveEmptyParents
     Goto UninstallLoop
   UninstallEnd:
   FileClose $UninstallLog
-  Delete "$INSTDIR\uninstall.log"
-  Delete "$INSTDIR\uninstall.exe"
+  ; This is a copy, and the process that started it may not have ended yet.
+  ${For} $0 1 20
+    Delete "$INSTDIR\uninstall.exe"
+    ${IfNot} ${FileExists} "$INSTDIR\uninstall.exe"
+    ${OrIf} $EXEPATH == "$INSTDIR\uninstall.exe" ; run in place by the setup
+      ${Break}
+    ${EndIf}
+    Sleep 100
+  ${Next}
+  ; The log shows the next setup whose files are left in the folder.
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+  ${AndIf} $EXEPATH != "$INSTDIR\uninstall.exe"
+    StrCpy $R5 1
+  ${EndIf}
+  ${If} $R5 == 0
+    Delete "$INSTDIR\uninstall.log"
+  ${EndIf}
   System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i .r0'
   IntOp $0 $0 & 0x400
   ${If} $0 == 0 ; not a junction to a folder on another disk

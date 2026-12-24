@@ -115,15 +115,26 @@ Function CheckInstallFolder
   ${AndIf} $PreviousInstallDir == $INSTDIR
     Return
   ${EndIf}
+  ${If} $INSTDIR == "${DEFAULT_FOLDER}"
+    Return ; files that an earlier removal could not delete
+  ${EndIf}
   ${If} ${FileExists} "$INSTDIR\vlc.exe"
     StrCpy $R0 1
   ${ElseIf} ${FileExists} "$INSTDIR\terrikon.exe"
     Return ; an installation that is no longer registered
+  ${ElseIf} ${FileExists} "$INSTDIR\uninstall.log"
+    ; An interrupted first installation leaves our log and no registration.
+    FileOpen $0 "$INSTDIR\uninstall.log" r
+    FileRead $0 $1
+    FileClose $0
+    ${If} $1 != "${LOG_BEGIN}$\r$\n"
+      StrCpy $R0 1
+    ${EndIf}
   ${ElseIf} ${FileExists} "$INSTDIR\unins*.exe"
-  ${OrIf} ${FileExists} "$INSTDIR\uninstall.log"
   ${OrIf} ${FileExists} "$INSTDIR\libvlc.dll"
     StrCpy $R0 1
   ${EndIf}
+  ClearErrors
 FunctionEnd
 
 ; Read the log up to the next file that a Terrikon setup installed.

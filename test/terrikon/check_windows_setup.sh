@@ -231,20 +231,45 @@ test "$status" = 0 || fail "exit code $status"
 version 8
 
 echo 'The folder of another program is refused'
-rm -rf "$app"
-mkdir "$app"
-echo vlc >"$app/libvlc.dll"
-echo vlc >"$app/uninstall.exe"
-run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
+# Only the registered folder can be changed without the pages.
+other="$WINEPREFIX/drive_c/Other"
+mkdir "$other"
+other_folder()
+{
+    run reg add 'HKLM\Software\Terrikon' /reg:64 /f /v InstallDir /d 'C:\Other'
+    run reg delete 'HKLM\Software\Terrikon' /reg:64 /f /v Version
+}
+other_folder
+echo vlc >"$other/libvlc.dll"
+echo vlc >"$other/uninstall.exe"
 run "$scratch/normal.exe" /S
 test "$status" = 2 || fail "exit code $status"
-test "$(cat "$app/libvlc.dll" "$app/uninstall.exe" | uniq)" = vlc || fail 'its files were replaced'
-test "$(ls "$app" | wc -l)" = 2 || fail 'files were added'
-# An installation of Terrikon without its registration can be repaired.
-echo old >"$app/terrikon.exe"
+test "$(cat "$other/libvlc.dll" "$other/uninstall.exe" | uniq)" = vlc || fail 'its files were replaced'
+test "$(ls "$other" | wc -l)" = 2 || fail 'files were added'
+# Terrikon itself can be repaired without its registration, also when only
+# the log of an interrupted installation is there.
+for file in terrikon.exe uninstall.log; do
+    rm -rf "$other"
+    mkdir "$other"
+    printf ';Terrikon setup files\r\n' >"$other/$file"
+    echo old >"$other/libvlc.dll"
+    other_folder
+    run "$scratch/normal.exe" /S
+    test "$status" = 0 || fail "exit code $status"
+    grep -q '^new' "$other/libvlc.dll" || fail 'the folder was not repaired'
+done
+# Nor is it a strange folder when the uninstaller could not delete a file.
+hold 'C:\Other\libvlc.dll'
+run "$other/uninstall.exe" /S
+i=0
+while test -e "$other/README.txt" -o -e "$other/uninstall.exe" && test $i -lt 40; do sleep 0.5; i=$((i + 1)); done
+test -e "$other/libvlc.dll" && test -e "$other/uninstall.log" || fail 'the log was not kept'
+release
+wait
+other_folder
 run "$scratch/normal.exe" /S
 test "$status" = 0 || fail "exit code $status"
-version 8
+run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
 
 echo 'A refused update is shown, also to clients that pass /S'
 old_installation
@@ -269,5 +294,22 @@ run "$scratch/normal.exe" /S
 test "$status" = 0 || fail "exit code $status"
 absent vlc-help.txt plugins/codec/librav1e_plugin.dll
 present notes.txt lua/playlist/mine.lua
+
+echo 'Nothing but the own files is left after a removal'
+rm -rf "$app"
+run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
+for i in 1 2 3; do
+    mkdir -p "$app"
+    echo old >"$app/libvlc.dll" # could not be deleted by an earlier removal
+    run "$scratch/normal.exe" /S
+    test "$status" = 0 || fail "exit code $status"
+    run "$app/uninstall.exe" /S
+    wineserver -w
+    # Under load Wine can keep the file of an ended process in use.
+    test ! -e "$app" || test "$(ls "$app" | tr '\n' ' ')" = 'uninstall.exe uninstall.log ' \
+        || { ls "$app"; fail 'files are left'; }
+done
+run "$scratch/normal.exe" /S
+test "$status" = 0 || fail "exit code $status"
 
 echo 'Windows setup passed'
