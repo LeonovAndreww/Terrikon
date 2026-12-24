@@ -185,6 +185,16 @@ QString downloadBlock(const Spec &spec)
 }
 }
 
+static QSettings componentSettings()
+{
+    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("terrikon"), QStringLiteral("library"));
+}
+
+static QString noOfferKey(const QString &id)
+{
+    return QStringLiteral("Components/no-offer-") + id;
+}
+
 struct Components::InstallJob
 {
     explicit InstallJob(const QDir &tools, const QString &id)
@@ -243,17 +253,11 @@ void Components::installAskedByInstaller()
     if (profile.value(stateKey).toBool())
         return;
 
-    const auto completed = [this, stateKey, registryUser] {
-        if (busy(QStringLiteral("ffmpeg")) || busy(QStringLiteral("yt-dlp"))
-                || !installed(QStringLiteral("ffmpeg")) || !installed(QStringLiteral("yt-dlp")))
-            return;
-        QSettings profile(QSettings::IniFormat, QSettings::UserScope,
-                          QStringLiteral("terrikon"), QStringLiteral("library"));
-        profile.setValue(stateKey, true);
-        QSettings legacy(registryUser, QSettings::NativeFormat);
-        legacy.remove(QStringLiteral("InstallComponents"));
-    };
-    connect(this, &Components::changed, this, completed);
+    // Consume the installer's one-shot request before starting any jobs.
+    // Failure or cancellation remains retryable from Tools > Components.
+    profile.setValue(stateKey, true);
+    profile.sync();
+    legacy.remove(QStringLiteral("InstallComponents"));
     bool any = false;
     for (const auto &tool : { QStringLiteral("ffmpeg"), QStringLiteral("yt-dlp") })
     {
@@ -264,7 +268,6 @@ void Components::installAskedByInstaller()
             any = true;
         }
     }
-    completed();
     if (any)
         showDialog();
 #endif
@@ -416,6 +419,9 @@ void Components::install(const QString &id)
     const Spec *spec = specOf(id);
     if (!spec || m_busy.contains(id))
         return;
+    // An explicit attempt must not turn into another unsolicited offer
+    // on the next launch, even if the download fails or is cancelled.
+    componentSettings().setValue(noOfferKey(id), true);
     if (const QString block = downloadBlock(*spec); !block.isEmpty())
     {
         emit failed(id, block);
@@ -652,7 +658,8 @@ void Components::finish(const QString &id, const QString &error)
 void Components::offer(const QString &id, const QString &why)
 {
     const Spec *spec = specOf(id);
-    if (!spec || installed(id) || m_busy.contains(id) || m_offered.value(id))
+    if (!spec || installed(id) || m_busy.contains(id) || m_offered.value(id)
+              || componentSettings().value(noOfferKey(id)).toBool())
         return;
     m_offered.insert(id, true);
     if (const QString block = downloadBlock(*spec); !block.isEmpty())
@@ -669,7 +676,9 @@ void Components::offer(const QString &id, const QString &why)
     box.setInformativeText(qtr("Download it now? It is free software; it goes in the Terrikon folder of your user, and can be updated or removed from Tools > Components."));
     box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
     box.setDefaultButton(QMessageBox::Yes);
-    if (box.exec() == QMessageBox::Yes)
+    const auto answer = box.exec();
+    componentSettings().setValue(noOfferKey(id), true);
+    if (answer == QMessageBox::Yes)
     {
         install(id);
         if (busy(id))
@@ -698,10 +707,6 @@ void Components::remove(const QString &id)
     emit changed(id);
 }
 
-static QSettings componentSettings()
-{
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("terrikon"), QStringLiteral("library"));
-}
 
 bool Components::autoUpdate()
 {
