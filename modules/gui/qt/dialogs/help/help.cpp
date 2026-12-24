@@ -49,7 +49,7 @@
 # include <QOperatingSystemVersion>
 # include <QPointer>
 # include <QRegularExpression>
-# include <QTemporaryDir>
+# include <QUuid>
 # include "terrikon/update_assets.hpp"
 # include <QUrl>
 # include <atomic>
@@ -243,19 +243,62 @@ void AboutDialog::showEvent( QShowEvent *event )
 namespace {
 
 const char latestRelease[] = "https://api.github.com/repos/LeonovAndreww/Terrikon/releases/latest";
+// The elevated installer can run as another administrator. QTemporaryDir
+// makes owner-only directories; an ordinary child inherits TEMP's ACL.
+// mkdir must actually create a new directory, never reuse an existing one.
+class UpdateStaging
+{
+public:
+    UpdateStaging(const QDir &temp, const QString &setupName) : m_name(setupName)
+    {
+        if (setupName.isEmpty() || QFileInfo(setupName).fileName() != setupName)
+            return;
+        for (int attempt = 0; attempt < 8; ++attempt)
+        {
+            const QString name = QStringLiteral("Terrikon-update-")
+                               + QUuid::createUuid().toString(QUuid::Id128);
+            if (temp.mkdir(name))
+            {
+                m_path = temp.absoluteFilePath(name);
+                return;
+            }
+        }
+    }
+    ~UpdateStaging()
+    {
+        if (!m_remove || m_path.isEmpty())
+            return;
+        const QFileInfo info(m_path);
+        if (!info.isDir() || info.isSymLink() || info.isJunction())
+            return;
+        QFile::remove(filePath(m_name));
+        QFile::remove(filePath(QStringLiteral(".installer-handoff")));
+        QDir().rmdir(m_path);
+    }
+    Q_DISABLE_COPY_MOVE(UpdateStaging)
+    bool isValid() const { return !m_path.isEmpty(); }
+    QString filePath(const QString &name) const { return QDir(m_path).filePath(name); }
+    void setAutoRemove(bool remove) { m_remove = remove; }
+
+private:
+    QString m_name;
+    QString m_path;
+    bool m_remove = true;
+};
+
 /* Only collect previously handed-off installers, not an active job or
  * the contents of a shared download directory. Windows won't remove an
  * executable still in use; it can be retried on the next update check. */
 void collectOldInstallers()
 {
     const auto temp = QDir::temp();
-    static const QRegularExpression directory(QStringLiteral("^Terrikon-update-[A-Za-z0-9]{6}$"));
+    static const QRegularExpression directory(QStringLiteral("^Terrikon-update-(?:[A-Za-z0-9]{6}|[a-f0-9]{32})$"));
     static const QRegularExpression installer(QStringLiteral("^Terrikon-4\\.0\\.0-terrikon\\.[0-9]+-win64(?:-normal|-legacy)?-setup\\.exe$"));
     const auto now = QDateTime::currentDateTimeUtc();
     for (const auto &candidate : temp.entryInfoList({QStringLiteral("Terrikon-update-*")},
                                                     QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot))
     {
-        if (!directory.match(candidate.fileName()).hasMatch())
+        if (candidate.isJunction() || !directory.match(candidate.fileName()).hasMatch())
             continue;
         const QDir staging(candidate.absoluteFilePath());
         const QString marker = staging.filePath(QStringLiteral(".installer-handoff"));
@@ -687,8 +730,7 @@ bool UpdateModel::download()
     const QString setupName = d->m_setupName;
     d->run([self, obj, url, setupName, sum, expected, generation](const std::shared_ptr<std::atomic<bool>> &cancel) {
         enum { Ok, NoNetwork, NoDisk, Damaged, Cancelled } result = Ok;
-        auto staging = std::make_shared<QTemporaryDir>(
-            QDir::temp().filePath(QStringLiteral("Terrikon-update-XXXXXX")));
+        auto staging = std::make_shared<UpdateStaging>(QDir::temp(), setupName);
         const QString path = staging->isValid() ? staging->filePath(setupName) : QString();
         QFile out(path);
         stream_t *s = nullptr;
