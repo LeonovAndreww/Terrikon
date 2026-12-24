@@ -23,11 +23,20 @@ int main(int argc, char **argv)
     assert(argc == 3);
     assert(!terrikon::isWebPage(QUrl(QStringLiteral("https://example.invalid/channels.m3u?test=1"))));
     assert(!terrikon::isWebPage(QUrl(QStringLiteral("https://example.invalid/live.m3u8"))));
+    assert(!terrikon::isWebPage(QUrl(QStringLiteral("http/ts://example.invalid/live"))));
+    assert(!terrikon::isWebPage(QUrl(QStringLiteral("https/ts://example.invalid/live"))));
+    assert(!terrikon::isWebPage(QUrl(QStringLiteral("udp/ts://@:1234"))));
+    assert(!terrikon::isWebPage(QUrl(QStringLiteral("rtsp://example.invalid/live"))));
+    assert(!terrikon::isWebPage(QUrl(QStringLiteral("https://example.invalid/video.ts?token=fixture"))));
+    assert(terrikon::isWebPage(QUrl(QStringLiteral("https://example.invalid/fixture"))));
     const QString video = QString::fromLatin1(argv[1]);
     const bool passthrough = QByteArray(argv[2]) == "passthrough";
     const bool separateAudio = QByteArray(argv[2]) == "split";
     QTimer::singleShot(10000, &app, [&app] { app.exit(2); });
-    terrikon::resolveLink(&app, QUrl(QStringLiteral("https://example.invalid/fixture")),
+    const QUrl source(qEnvironmentVariable("TERRIKON_RESOLUTION_CASE") == "stdin-credentials"
+        ? QStringLiteral("https://fixture-user:fixture-password@example.invalid/fixture?token=fixture-token")
+        : QStringLiteral("https://example.invalid/fixture"));
+    terrikon::resolveLink(&app, source,
                          [&](const terrikon::ResolvedLink &link) {
         qInfo("%s", qPrintable(link.error.isEmpty() ? link.mrl : link.error));
         if (QByteArray(argv[2]) == "missing-tool")
