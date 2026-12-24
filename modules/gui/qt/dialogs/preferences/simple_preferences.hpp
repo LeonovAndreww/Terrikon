@@ -70,6 +70,7 @@ enum {
     CachingHigher = 1000
 };
 
+namespace prefs { class SettingsPageModel; }
 class ConfigControl;
 class QVBoxLayout;
 class QString;
@@ -164,6 +165,7 @@ private:
     QGroupBox *m_compatibilityGroup = nullptr;
     QList<std::pair<const char *, QComboBox *>> m_compatibilityOptions;
     prefs::DraftSettings m_drafts;
+    prefs::SettingsPageModel *m_pageModel = nullptr;
     QHash<const QWidget *, QVariant> m_opened;
     Ui::SPrefsInterface m_interfaceUI;
     Ui::SPrefsVideo m_videoUI;

@@ -1036,6 +1036,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 m_accentEdited = true;
                 m_hasAppearanceDraft = true;
                 updateAppearancePreview();
+                m_pageModel->notifyChanged(m_interfaceUI.accentColorMode);
             });
 
             const auto previewAppearance = [this] {
@@ -1052,16 +1053,10 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             const auto updateIntfUserScaleFactorFromControls =
                     [this, slider = ui.intfScaleFactorSlider, spinBox = ui.intfScaleFactorSpinBox, intfScaleFloatFactor](const int value)
             {
-                if (slider->value() != value)
-                {
-                    QSignalBlocker s( slider );
-                    slider->setValue( value );
-                }
-                if (spinBox->value() != value)
-                {
-                    QSignalBlocker s( spinBox );
-                    spinBox->setValue( value );
-                }
+                // Each stops at an equal value. Their signals reach the
+                // preview beside the settings, so they are not blocked.
+                slider->setValue( value );
+                spinBox->setValue( value );
                 p_intf->p_mi->setIntfUserScaleFactor( value / intfScaleFloatFactor );
             };
 
@@ -1316,7 +1311,7 @@ void SPrefsPanel::setupSettingsPreview(QVBoxLayout &layout)
     layout.addWidget(split, 1);
 
     prefs::markParts(ui);
-    auto *model = new prefs::SettingsPageModel(this, [](const char *option) -> QVariant {
+    auto *model = m_pageModel = new prefs::SettingsPageModel(this, [](const char *option) -> QVariant {
         const module_config_t *config = config_FindConfig(option);
         if (!config)
             return {};
@@ -1598,6 +1593,10 @@ void SPrefsPanel::populatePlayerStyles(const QString &selected)
     ui.playerStyleStatus->setText(problems.isEmpty() ? QString()
         : QStringLiteral("<b>%1</b><br>%2").arg(qtr("Some style files are not used:"), problems.join(QStringLiteral("<br>"))));
     updatePlayerStyleControls();
+    // The signals of the list were blocked above, and the same style may
+    // have been given another look.
+    if (m_pageModel)
+        m_pageModel->notifyChanged(ui.playerStyleList);
 }
 
 QString SPrefsPanel::selectedPlayerStyle() const
