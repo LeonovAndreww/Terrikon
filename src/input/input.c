@@ -615,12 +615,13 @@ static void MainLoopDemux( input_thread_t *p_input, bool *pb_changed )
         i_ret = demux_Demux( p_demux );
         atomic_store_explicit( &p_priv->demux_start, VLC_TICK_INVALID,
                                memory_order_relaxed );
-    }
 
-    /* The access may fail well ahead of the demuxer, in the prefetch buffer:
-     * play what was read, and report the error where it ends. */
-    if (i_ret == VLC_DEMUXER_EOF && atomic_load(&p_priv->fatal_access_read))
-        i_ret = VLC_DEMUXER_EGENERIC;
+        /* The access may fail well ahead of the demuxer, in the prefetch
+         * buffer: play what was read, and report the error where it ends. It
+         * does not matter if playback was to stop before that. */
+        if (i_ret == VLC_DEMUXER_EOF && atomic_load(&p_priv->fatal_access_read))
+            i_ret = VLC_DEMUXER_EGENERIC;
+    }
 
     if( i_ret != VLC_DEMUXER_BUFFERING )
         i_ret = i_ret > 0 ? VLC_DEMUXER_SUCCESS : ( i_ret < 0 ? VLC_DEMUXER_EGENERIC : VLC_DEMUXER_EOF);

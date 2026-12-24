@@ -19,4 +19,4 @@ if ! timeout 45 "$scratch/player" > "$scratch/player.log" 2>&1; then
     cat "$scratch/player.log" >&2
     exit 1
 fi
-grep '^fault=' "$scratch/player.log"
+grep '^fault=\|^stop time' "$scratch/player.log"

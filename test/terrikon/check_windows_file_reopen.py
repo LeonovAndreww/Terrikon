@@ -2,6 +2,7 @@
 """Exercise the actual Win32-only recovery loop with synthetic local handles."""
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 
@@ -11,6 +12,12 @@ source = FILE.read_text()
 start = source.index("static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)\n{")
 end = source.index("/*****", start)
 read = source[start:end]
+
+# The real decisions about the error codes, from the Windows half
+recovery = (ROOT / "modules/access/file_recovery.h").read_text()
+recovery = recovery[:recovery.index("#else\ntypedef int file_read_error_t;")]
+decisions = "\n".join(re.findall(
+    r"^static inline bool file_error_\w+\(.*?^}\n", recovery, re.S | re.M))
 
 PREFIX = r"""
 #include <assert.h>
@@ -27,8 +34,31 @@ PREFIX = r"""
 #define __MAX(a, b) ((a) > (b) ? (a) : (b))
 #define ERROR_SUCCESS 0
 #define ERROR_FILE_NOT_FOUND 2
+#define ERROR_PATH_NOT_FOUND 3
+#define ERROR_INVALID_DRIVE 15
+#define ERROR_NOT_READY 21
 #define ERROR_CRC 23
+#define ERROR_SEEK 25
+#define ERROR_SECTOR_NOT_FOUND 27
+#define ERROR_READ_FAULT 30
+#define ERROR_LOCK_VIOLATION 33
+#define ERROR_BAD_NETPATH 53
+#define ERROR_DEV_NOT_EXIST 55
+#define ERROR_UNEXP_NET_ERR 59
+#define ERROR_NETNAME_DELETED 64
+#define ERROR_NETWORK_ACCESS_DENIED 65
+#define ERROR_BAD_NET_NAME 67
+#define ERROR_SEM_TIMEOUT 121
+#define ERROR_NO_SUCH_DEVICE 433
 #define ERROR_OPERATION_ABORTED 995
+#define ERROR_FILE_INVALID 1006
+#define ERROR_NO_MEDIA_IN_DRIVE 1112
+#define ERROR_IO_DEVICE 1117
+#define ERROR_DEVICE_NOT_CONNECTED 1167
+#define ERROR_NO_NETWORK 1222
+#define ERROR_NETWORK_UNREACHABLE 1231
+#define ERROR_HOST_UNREACHABLE 1232
+#define ERROR_CONNECTION_ABORTED 1236
 #define FALSE 0
 #define O_RDONLY 0
 #define O_NONBLOCK 0
@@ -61,7 +91,7 @@ static enum scenario scenario;
 static vlc_tick_t now, last_open;
 static bool old_closed, replacement_closed, shown, released, reported;
 static int opens;
-static DWORD last_error;
+static DWORD last_error, first_error;
 
 static ssize_t ReadOnce(access_sys_t *sys, int fd, void *dst, size_t size, file_read_error_t *error)
 {
@@ -77,19 +107,15 @@ static ssize_t ReadOnce(access_sys_t *sys, int fd, void *dst, size_t size, file_
             *error = ERROR_SUCCESS;
             return 4;
         }
-        *error = ERROR_CRC;
+        *error = first_error;
         errno = EIO;
         return -1;
     }
-    *error = ERROR_FILE_NOT_FOUND;
+    *error = first_error;
     errno = EIO;
     return -1;
 }
 
-static bool file_error_CanRetry(DWORD error, bool remote)
-{ (void)remote; return error == ERROR_FILE_NOT_FOUND; }
-static bool file_error_CanReopen(DWORD error, bool remote)
-{ return file_error_CanRetry(error, remote); }
 static vlc_tick_t vlc_tick_now(void) { return now; }
 static bool vlc_killed(void) { return scenario == STOP && now >= 1200; }
 static int vlc_msleep_i11e(vlc_tick_t t) { now += t; return vlc_killed(); }
@@ -152,13 +178,15 @@ static int64_t file_read_AdvanceOffset(int64_t pos, ssize_t n)
 """
 
 SUFFIX = r"""
-static void check(enum scenario test)
+static void check(enum scenario test, DWORD error, bool remote)
 {
+    first_error = error;
     scenario = test;
     now = last_open = opens = 0;
     old_closed = replacement_closed = shown = released = reported = false;
     access_sys_t sys = {
         .fd = 7, .can_recover = true, .is_named_playback_file = true,
+        .is_remote = remote,
         .read_offset = INT64_C(0x100010000), .identity.size = INT64_C(0x100020000),
     };
     stream_t stream = { .p_sys = &sys, .psz_filepath = "fixture" };
@@ -185,13 +213,15 @@ static void check(enum scenario test)
 }
 
 // The handle is still good: only this range cannot be read.
-static void check_bad_sector(void)
+static void check_bad_range(DWORD error, bool remote)
 {
+    first_error = error;
     scenario = BAD_SECTOR;
     now = opens = 0;
     old_closed = shown = reported = false;
     access_sys_t sys = {
         .fd = 7, .can_recover = true, .is_named_playback_file = true,
+        .is_remote = remote,
         .read_offset = INT64_C(0x100010000), .identity.size = INT64_C(0x100020000),
     };
     stream_t stream = { .p_sys = &sys, .psz_filepath = "fixture" };
@@ -203,12 +233,17 @@ static void check_bad_sector(void)
     assert(Read(&stream, buffer, sizeof(buffer)) == 4 && sys.read_offset == 4);
 }
 
-// The drive is gone and the file cannot be opened again safely.
-static void check_unidentified(void)
+// The drive or share is gone, and either the file cannot be opened again
+// safely or the code gives no hope for that.
+static void check_lost(DWORD error, bool remote, bool identified)
 {
+    first_error = error;
     scenario = UNIDENTIFIED;
     old_closed = reported = false;
-    access_sys_t sys = { .fd = 7, .is_named_playback_file = true };
+    access_sys_t sys = {
+        .fd = 7, .is_named_playback_file = true, .can_recover = identified,
+        .is_remote = remote,
+    };
     stream_t stream = { .p_sys = &sys, .psz_filepath = "fixture" };
     char buffer[4];
     assert(Read(&stream, buffer, sizeof(buffer)) == 0);
@@ -217,17 +252,31 @@ static void check_unidentified(void)
 
 int main(void)
 {
-    check_bad_sector();
-    check_unidentified();
+    for (int remote = 0; remote < 2; ++remote)
+    {
+        check_bad_range(ERROR_CRC, remote);
+        check_bad_range(ERROR_LOCK_VIOLATION, remote);
+        check_lost(ERROR_FILE_NOT_FOUND, remote, false);
+    }
+    // A share that went away must never look like the end of the file
+    static const DWORD network[] = {
+        ERROR_BAD_NETPATH, ERROR_BAD_NET_NAME, ERROR_NETWORK_UNREACHABLE,
+        ERROR_HOST_UNREACHABLE, ERROR_NO_NETWORK, ERROR_NETWORK_ACCESS_DENIED,
+    };
+    for (size_t i = 0; i < sizeof(network) / sizeof(*network); ++i)
+        check_lost(network[i], true, true);
     for (enum scenario s = RECOVER; s <= TIMEOUT; ++s)
-        check(s);
+    {
+        check(s, ERROR_FILE_NOT_FOUND, false);
+        check(s, ERROR_UNEXP_NET_ERR, true);
+    }
 }
 """
 
 with tempfile.TemporaryDirectory() as dirname:
     scratch = Path(dirname)
     test = scratch / "reopen.c"
-    test.write_text(PREFIX + read + SUFFIX)
+    test.write_text(PREFIX + decisions + read + SUFFIX)
     runner = scratch / "reopen"
     subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-Wall", "-Wextra", "-Werror",
                     str(test), "-o", str(runner)], check=True)

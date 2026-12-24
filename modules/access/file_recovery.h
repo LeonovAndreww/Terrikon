@@ -134,6 +134,7 @@ static inline bool file_error_CanRetry(file_read_error_t error, bool remote)
             return true;
         case ERROR_NETNAME_DELETED:
         case ERROR_CONNECTION_ABORTED:
+        case ERROR_UNEXP_NET_ERR:
             return remote;
         default:
             return false;
@@ -161,6 +162,24 @@ static inline bool file_error_CanReopen(file_read_error_t error, bool remote)
             return remote;
         default:
             return false;
+    }
+}
+
+// Whether a failed read says that the file is out of reach, and not only
+// that this range of it cannot be read. A lost share has too many codes to
+// list them: there only the known faults of a range are told apart.
+static inline bool file_error_IsFileLost(file_read_error_t error, bool remote)
+{
+    switch (error)
+    {
+        case ERROR_CRC:
+        case ERROR_SEEK:
+        case ERROR_SECTOR_NOT_FOUND:
+        case ERROR_READ_FAULT:
+        case ERROR_LOCK_VIOLATION:
+            return false;
+        default:
+            return remote || file_error_CanReopen(error, remote);
     }
 }
 #else

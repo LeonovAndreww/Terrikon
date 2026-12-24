@@ -37,7 +37,9 @@ int main(int argc, char **argv)
     assert(file_error_CanRetry(ERROR_SEM_TIMEOUT, false));
     assert(file_error_CanRetry(ERROR_NETNAME_DELETED, true));
     assert(file_error_CanRetry(ERROR_CONNECTION_ABORTED, true));
+    assert(file_error_CanRetry(ERROR_UNEXP_NET_ERR, true));
     assert(!file_error_CanRetry(ERROR_NETNAME_DELETED, false));
+    assert(!file_error_CanRetry(ERROR_UNEXP_NET_ERR, false));
     assert(!file_error_CanRetry(ERROR_CONNECTION_ABORTED, false));
     assert(!file_error_CanRetry(ERROR_SUCCESS, true));
     assert(!file_error_CanRetry(ERROR_OPERATION_ABORTED, true));
@@ -68,6 +70,13 @@ int main(int argc, char **argv)
     assert(!file_error_CanReopen(ERROR_INVALID_NAME, true));
     assert(!file_error_CanReopen(ERROR_OPERATION_ABORTED, true));
     assert(!file_error_CanReopen(ERROR_SUCCESS, true));
+    assert(file_error_IsFileLost(ERROR_BAD_NETPATH, true));
+    assert(file_error_IsFileLost(ERROR_NETWORK_ACCESS_DENIED, true));
+    assert(file_error_IsFileLost(ERROR_NOT_READY, false));
+    assert(!file_error_IsFileLost(ERROR_CRC, false));
+    assert(!file_error_IsFileLost(ERROR_CRC, true));
+    assert(!file_error_IsFileLost(ERROR_LOCK_VIOLATION, true));
+    assert(!file_error_IsFileLost(ERROR_ACCESS_DENIED, false));
 
     int out = open("native", O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0600);
     assert(out >= 0 && write(out, "abcd", 4) == 4);

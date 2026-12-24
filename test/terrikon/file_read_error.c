@@ -52,6 +52,24 @@ static void WaitStopped(struct playback *p)
     assert(atomic_load(&p->stopped));
 }
 
+/* The stop time comes before the bad part, which the buffer has met by then */
+static void CheckStopTime(libvlc_instance_t *instance)
+{
+    struct playback p = { .reason = -1 };
+    libvlc_media_t *media = libvlc_media_new_location("terrikon-read-error://fault");
+    assert(media);
+    libvlc_media_add_option(media, "start-time=7");
+    libvlc_media_add_option(media, "stop-time=9");
+    libvlc_media_player_t *player = libvlc_media_player_new_from_media(
+        instance, media, &callbacks, &p);
+    assert(player && libvlc_media_player_play(player) == 0);
+    WaitStopped(&p);
+    printf("stop time: stopping reason=%d\n", atomic_load(&p.reason));
+    assert(atomic_load(&p.reason) == libvlc_stopping_reason_eos);
+    libvlc_media_player_release(player);
+    libvlc_media_release(media);
+}
+
 static void Check(libvlc_instance_t *instance, bool fault)
 {
     struct playback p = { .reason = -1 };
@@ -115,6 +133,7 @@ int main(void)
     libvlc_instance_t *instance = libvlc_new(sizeof(args) / sizeof(args[0]), args);
     assert(instance);
     Check(instance, false);
+    CheckStopTime(instance);
     Check(instance, true);
     libvlc_release(instance);
     return 0;
