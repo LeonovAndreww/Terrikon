@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2016-2017 Jean-Baptiste Kempf CC-0 -->
+
+<component type="desktop-application">
+    <id>io.github.leonovandreww.terrikon</id>
+    <launchable type="desktop-id">terrikon.desktop</launchable>
+    <metadata_license>CC0-1.0</metadata_license>
+    <name>Terrikon</name>
+    <summary>Media player based on VLC</summary>
+    <description>
+        <p>
+            Terrikon is a personal fork of VLC 4 with a new interface. It plays
+            the same files, discs and network streams, and can be installed
+            beside VLC.
+        </p>
+    </description>
+    <url type="homepage">https://github.com/LeonovAndreww/Terrikon</url>
+    <url type="bugtracker">https://github.com/LeonovAndreww/Terrikon/issues</url>
+    <releases>
+        <release version="@VERSION@" date="@VERSION_DATE@" />
+    </releases>
+    <provides>
+        <binary>terrikon</binary>
+    </provides>
+    <project_license>GPL-2.0-or-later</project_license>
+    <developer id="io.github.leonovandreww">
+        <name>LeonovAndreww</name>
+    </developer>
+    <content_rating type="oars-1.1" />
+</component>

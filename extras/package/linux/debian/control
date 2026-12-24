@@ -1,0 +1,70 @@
+Source: terrikon
+Section: video
+Priority: optional
+Maintainer: LeonovAndreww <LeonovAndreww@users.noreply.github.com>
+# TO VERIFY on each target: Qt must be 6.8 or later (Debian 13 or newer) and
+# medialibrary 0.15.x. Astra Linux 1.8 and Debian 12 are expected to need the
+# relocatable tree of make-relocatable.sh with their own Qt instead.
+Build-Depends: debhelper-compat (= 13),
+ bison,
+ flex,
+ gettext,
+ pkgconf,
+ desktop-file-utils,
+ libdbus-1-dev,
+ libgnutls28-dev (>= 3.7.0),
+ qt6-base-dev (>= 6.8),
+ qt6-base-private-dev,
+ qt6-declarative-dev,
+ qt6-declarative-private-dev,
+ qt6-shadertools-dev,
+ qt6-svg-dev,
+ libmedialibrary-dev,
+ libavcodec-dev,
+ libavformat-dev,
+ libswscale-dev,
+ libplacebo-dev,
+ libfreetype-dev,
+ libfribidi-dev,
+ libharfbuzz-dev,
+ libfontconfig-dev,
+ libass-dev,
+ libtag1-dev,
+ libasound2-dev,
+ libpulse-dev,
+ libpipewire-0.3-dev,
+ libxcb1-dev,
+ libxcb-composite0-dev,
+ libxcb-damage0-dev,
+ libxcb-keysyms1-dev,
+ libxcb-randr0-dev,
+ libxcb-render0-dev,
+ libxcb-shm0-dev,
+ libxcb-xfixes0-dev,
+ libwayland-dev,
+ wayland-protocols,
+ libva-dev,
+ liblua5.2-dev,
+ lua5.2
+Standards-Version: 4.7.0
+Homepage: https://github.com/LeonovAndreww/Terrikon
+Rules-Requires-Root: no
+
+Package: terrikon
+Architecture: any
+# TO VERIFY: the QML modules are loaded at run time, list those the interface
+# imports.
+Depends: ${shlibs:Depends}, ${misc:Depends},
+ qml6-module-qtquick,
+ qml6-module-qtquick-controls,
+ qml6-module-qtquick-layouts,
+ qml6-module-qtquick-templates,
+ qml6-module-qtquick-window,
+ qml6-module-qtqml-models
+Recommends: ffmpeg, yt-dlp
+Description: media player based on VLC
+ Terrikon is a personal fork of VLC 4 with a new interface: a home page, a
+ media library, a music player and clips.
+ .
+ It has its own directories, settings and desktop entry and can be installed
+ beside VLC.

@@ -545,6 +545,7 @@ foreach module : vlc_modules
         build_by_default: true,
         install: module.get('install', true),
         install_dir: plugin_dir,
+        install_rpath: vlc_plugins_rpath,
         kwargs: kwargs,
         shortname: shortname,
     )

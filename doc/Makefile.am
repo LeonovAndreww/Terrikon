@@ -88,8 +88,8 @@ CHANGELOGS = \
 	$(NULL)
 
 man1_MANS = \
-	   vlc.1 \
-	   vlc-wrapper.1
+	   terrikon.1 \
+	   terrikon-wrapper.1
 
 EXTRA_DIST = \
 	$(CHANGELOGS) \

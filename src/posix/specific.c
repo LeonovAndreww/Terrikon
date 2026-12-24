@@ -36,14 +36,40 @@ void system_Init (void)
 {
 }
 
+#ifdef HAVE_DBUS
+/* Sends a request to the running instance. Returns false if it did not
+ * accept it. */
+static bool dbus_CallInstance(libvlc_int_t *vlc, DBusConnection *conn,
+                              DBusMessage *req)
+{
+    DBusError err;
+    dbus_error_init(&err);
+
+    DBusMessage *reply = dbus_connection_send_with_reply_and_block(conn, req,
+                                                                   -1, &err);
+    dbus_message_unref(req);
+    if (reply == NULL)
+    {
+        msg_Err(vlc, "D-Bus error: %s", err.message);
+        dbus_error_free(&err);
+        return false;
+    }
+    dbus_message_unref(reply);
+    return true;
+}
+#endif
+
 static void system_ConfigureDbus(libvlc_int_t *vlc, int argc,
                                  const char *const argv[])
 {
 /* FIXME: could be replaced by using Unix sockets */
 #ifdef HAVE_DBUS
 # define MPRIS_APPEND "/org/mpris/MediaPlayer2/TrackList/Append"
-# define MPRIS_BUS_NAME "org.mpris.MediaPlayer2.vlc"
+/* The same name as in modules/control/dbus/dbus.c, and not the one of VLC:
+ * whoever owns it is given the files. */
+# define MPRIS_BUS_NAME "org.mpris.MediaPlayer2.terrikon"
 # define MPRIS_OBJECT_PATH "/org/mpris/MediaPlayer2"
+# define MPRIS_ROOT_INTERFACE "org.mpris.MediaPlayer2"
 # define MPRIS_TRACKLIST_INTERFACE "org.mpris.MediaPlayer2.TrackList"
 
     dbus_threads_init_default();
@@ -71,7 +97,7 @@ static void system_ConfigureDbus(libvlc_int_t *vlc, int argc,
         free(name);
         if (singleton)
         {
-            msg_Dbg(vlc, "no running VLC instance - continuing normally...");
+            msg_Dbg(vlc, "no running Terrikon instance - continuing normally...");
             return; /* This is the single instance */
         }
     }
@@ -90,7 +116,16 @@ static void system_ConfigureDbus(libvlc_int_t *vlc, int argc,
         return;
     }
 
-    msg_Warn(vlc, "running VLC instance - exiting...");
+    /* This process goes on if the running instance does not answer */
+    dbus_connection_set_exit_on_disconnect(conn, FALSE);
+
+    if (argc == 0)
+    {   /* Nothing to open: show the running instance */
+        DBusMessage *req = dbus_message_new_method_call(MPRIS_BUS_NAME,
+            MPRIS_OBJECT_PATH, MPRIS_ROOT_INTERFACE, "Raise");
+        if (unlikely(req == NULL) || !dbus_CallInstance(vlc, conn, req))
+            goto open_here;
+    }
 
     const dbus_bool_t play = !var_InheritBool(vlc, "playlist-enqueue");
 
@@ -99,7 +134,7 @@ static void system_ConfigureDbus(libvlc_int_t *vlc, int argc,
         DBusMessage *req = dbus_message_new_method_call(MPRIS_BUS_NAME,
             MPRIS_OBJECT_PATH, MPRIS_TRACKLIST_INTERFACE, "AddTrack");
         if (unlikely(req == NULL))
-            continue;
+            goto open_here;
 
         /* We need to resolve relative paths in this instance */
         char *mrlbuf = NULL;
@@ -113,7 +148,7 @@ static void system_ConfigureDbus(libvlc_int_t *vlc, int argc,
             if (unlikely(mrlbuf == NULL))
             {
                 dbus_message_unref(req);
-                continue;
+                goto open_here;
             }
             mrl = mrlbuf;
         }
@@ -130,25 +165,21 @@ static void system_ConfigureDbus(libvlc_int_t *vlc, int argc,
         if (unlikely(!ok))
         {
              dbus_message_unref(req);
-             continue;
+             goto open_here;
         }
 
-        /* send message and get a handle for a reply */
-        DBusMessage *reply = dbus_connection_send_with_reply_and_block(conn,
-                                                                req, -1, &err);
-        dbus_message_unref(req);
-        if (reply == NULL)
-        {
-            msg_Err(vlc, "D-Bus error: %s", err.message);
-            dbus_error_free(&err);
-            continue;
-        }
-        dbus_message_unref(reply);
+        if (!dbus_CallInstance(vlc, conn, req))
+            goto open_here;
     }
 
     /* we unreference the connection when we've finished with it */
+    msg_Warn(vlc, "running Terrikon instance - exiting...");
     dbus_connection_unref(conn);
     exit(0);
+
+open_here:
+    msg_Warn(vlc, "no running Terrikon instance answers - opening here");
+    dbus_connection_unref(conn);
 #else
     (void) vlc; (void) argc; (void) argv;
 #endif // HAVE_DBUS

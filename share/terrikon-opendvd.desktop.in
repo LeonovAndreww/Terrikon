@@ -1,10 +1,9 @@
 [Desktop Entry]
 Version=1.0
-Name=VLC media player (DVD)
-Name[fr]=Lecteur multimédia VLC (DVD)
+Name=Terrikon (DVD)
 NoDisplay=true
 Exec=@bindir@/terrikon --started-from-file dvd://%f
-Icon=vlc
+Icon=terrikon
 Terminal=false
 Type=Application
 MimeType=x-content/video-dvd

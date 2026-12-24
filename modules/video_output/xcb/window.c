@@ -923,7 +923,7 @@ static int OpenCommon(vlc_window_t *wnd, char *display, xcb_connection_t *conn,
 
     set_wm_hints(conn, window);
     xcb_change_property(conn, XCB_PROP_MODE_REPLACE, window, XA_WM_CLASS,
-                        XA_STRING, 8, 8, "vlc\0Vlc");
+                        XA_STRING, 8, 18, "terrikon\0Terrikon");
     set_hostname_prop(conn, window);
 
     /* EWMH */

@@ -1305,6 +1305,7 @@ if qt6_dep.found()
             cc.find_library('dwmapi'),
             cc.find_library('shell32'),
             cc.find_library('comctl32'),
+            cc.find_library('shlwapi'),
         ]
     endif
 

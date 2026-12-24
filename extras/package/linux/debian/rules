@@ -1,0 +1,43 @@
+#!/usr/bin/make -f
+# Draft, not built on Debian yet. Copy this directory to "debian" in the root
+# of an unpacked "make dist" tarball, then run dpkg-buildpackage -b. Nothing
+# is downloaded: the tarball has ./configure already.
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/architecture.mk
+PRIVATE = usr/lib/$(DEB_HOST_MULTIARCH)/terrikon
+
+%:
+	dh $@ --without autoreconf
+
+# The libraries go to $(PRIVATE). The package manager updates the player.
+override_dh_auto_configure:
+	dh_auto_configure -- \
+		--disable-static \
+		--disable-update-check \
+		--disable-rust \
+		--enable-qt \
+		--enable-dbus \
+		--with-kde-solid=/usr/share/solid/actions
+
+# Not a development package
+override_dh_auto_install:
+	dh_auto_install --destdir=debian/terrikon
+	rm -rf debian/terrikon/usr/include debian/terrikon/$(PRIVATE)/pkgconfig \
+		debian/terrikon/usr/share/doc/terrikon
+	find debian/terrikon \( -name '*.la' -o -name '*.a' \) -delete
+	find debian/terrikon/$(PRIVATE) -maxdepth 1 -name 'libvlc*.so' -type l -delete
+	rm -f debian/terrikon/$(PRIVATE)/vlc/plugins/plugins.dat
+	sh test/terrikon/check_unix_install.sh debian/terrikon
+
+# Made on the target by postinst: stripping invalidates one made here
+execute_after_dh_installdeb:
+	sed -i 's,@PRIVATE@,/$(PRIVATE),' \
+		debian/terrikon/DEBIAN/postinst debian/terrikon/DEBIAN/prerm
+
+# Private libraries: no shlibs file or trigger, they have the sonames of VLC
+override_dh_makeshlibs:
+
+override_dh_shlibdeps:
+	dh_shlibdeps -l$(CURDIR)/debian/terrikon/$(PRIVATE)
+
+override_dh_auto_test:

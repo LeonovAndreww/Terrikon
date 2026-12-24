@@ -96,12 +96,12 @@ terrikon_static_LDFLAGS = $(terrikon_LDFLAGS) -no-install -static
 if BUILD_VLC
 if !HAVE_WIN32
 if !HAVE_OS2
-bin_PROGRAMS += vlc-wrapper
+bin_PROGRAMS += terrikon-wrapper
 endif
 endif
 endif
-vlc_wrapper_SOURCES = rootwrap.c
-vlc_wrapper_LDADD = $(SOCKET_LIBS)
+terrikon_wrapper_SOURCES = rootwrap.c
+terrikon_wrapper_LDADD = $(SOCKET_LIBS)
 
 vlc_win32_rc.rc: $(top_builddir)/config.status vlc_win32_rc.rc.in
 	cd "$(top_builddir)" && \

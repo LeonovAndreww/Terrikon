@@ -2,7 +2,7 @@
 .\" First parameter, NAME, should be all caps
 .\" Second parameter, SECTION, should be 1-8, maybe w/ subsection
 .\" other parameters are allowed: see man(7), man(1)
-.TH VLC 1 "Feb 14, 2005"
+.TH TERRIKON 1 "Feb 14, 2005"
 .\" Please adjust this date whenever revising the manpage.
 .\"
 .\" Some roff macros, for reference:
@@ -16,30 +16,30 @@
 .\" .sp <n>    insert n+1 empty lines
 .\" for manpage-specific macros, see man(7)
 .SH NAME
-vlc, qvlc, svlc, nvlc, rvlc, cvlc \- the VLC media player
+terrikon, qterrikon, sterrikon, nterrikon, rterrikon, cterrikon \- media player based on VLC
 .SH SYNOPSIS
-.B vlc
+.B terrikon
 .RI [ OPTIONS ]
 .RI [ ITEMS ]...
 .SH DESCRIPTION
 This manual page documents briefly the
-.B VLC
+.B Terrikon
 multimedia player and server.
 
 .SH OPTIONS
-.B VLC
+.B Terrikon
 follows the usual GNU command line syntax, with long
 options starting with two dashes (`-').
-For a precise description of options, please use "vlc \-\-help".
+For a precise description of options, please use "terrikon \-\-help".
 
 The complete list of
-.B VLC
+.B Terrikon
 options depends on what plugins are installed because they automatically
-add their own options. Please use "vlc \-\-longhelp" for a
+add their own options. Please use "terrikon \-\-longhelp" for a
 complete list of available options.
 
 .SH ITEMS
-.B VLC
+.B Terrikon
 recognizes several URL-style items:
 .TP
 .B *.mpg, *.vob, *.avi, *.mp3, *.ogg, *.opus
@@ -87,12 +87,12 @@ used by the OSSv4 output plugin.
 
 .TP
 .B VLC_DATA_PATH
-The directory containing VLC run-time data files (e.g. /usr/share/vlc).
+The directory containing VLC run-time data files (e.g. /usr/share/terrikon).
 
 .TP
 .B VLC_LIB_PATH
 The directory containing VLC binary folder, which is used for the dynamically
-loaded libraries and architecture-dependant executables (e.g. /usr/lib/).
+loaded libraries and architecture-dependant executables (e.g. /usr/lib/terrikon/).
 
 .TP
 .B VLC_PLUGIN_PATH

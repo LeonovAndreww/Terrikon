@@ -177,8 +177,8 @@ X11Window::X11Window( intf_thread_t *pIntf, GenericWindow &rWindow,
 
     // initialize Class Hint
     XClassHint classhint;
-    classhint.res_name = (char*) "vlc";
-    classhint.res_class = (char*) "Vlc";
+    classhint.res_name = (char*) "terrikon";
+    classhint.res_class = (char*) "Terrikon";
     XSetClassHint( XDISPLAY, m_wnd, &classhint );
 
     // copies WM_HINTS from the main window

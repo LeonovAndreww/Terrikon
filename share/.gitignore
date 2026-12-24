@@ -1,4 +1,5 @@
-vlc.desktop
-vlc-*.desktop
-org.videolan.vlc.appdata.xml
-org.videolan.vlc.appdata.xml.in
+/terrikon.desktop
+/terrikon-*.desktop
+io.github.leonovandreww.terrikon.metainfo.xml
+io.github.leonovandreww.terrikon.metainfo.xml.in
+icons/*/terrikon.png

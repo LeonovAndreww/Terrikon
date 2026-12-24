@@ -1,10 +1,9 @@
 [Desktop Entry]
 Version=1.0
-Name=VLC media player (Blu-ray)
-Name[fr]=Lecteur multimédia VLC (Blu-ray)
+Name=Terrikon (Blu-ray)
 NoDisplay=true
 Exec=@bindir@/terrikon --started-from-file bluray://%f
-Icon=vlc
+Icon=terrikon
 Terminal=false
 Type=Application
 MimeType=x-content/video-bluray
