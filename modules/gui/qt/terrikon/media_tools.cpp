@@ -28,6 +28,7 @@
 #include "preview_cache_legacy.hpp"
 #include "windows_explorer.hpp"
 #include "clip_publish.hpp"
+#include "ffmpeg_errors.hpp"
 #include "gui_media_process.hpp"
 #include "clipboard_clips.hpp"
 #include "components.hpp"
@@ -1148,7 +1149,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     Plan p;
     if (cancelled && *cancelled)
     {
-        p.error = QStringLiteral("Cancelled.");
+        p.error = qtr("Cancelled.");
         return p;
     }
 
@@ -1160,14 +1161,15 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     const double start = params.value(QStringLiteral("start")).toDouble();
     const double end = params.value(QStringLiteral("end")).toDouble();
     const double length = end - start;
+    p.input = input;
     if (input.isEmpty() || !QFileInfo(input).isFile())
     {
-        p.error = QStringLiteral("The source file was not found.");
+        p.error = qtr("The source video was not found. It may have been moved or renamed.");
         return p;
     }
     if (!validClipRange(start, end))
     {
-        p.error = QStringLiteral("The clip must have a valid start and end time.");
+        p.error = qtr("Check the start and the end of the clip.");
         return p;
     }
 
@@ -1192,7 +1194,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     const double requestedBoost = params.value(QStringLiteral("boost"), 1.).toDouble();
     if (!std::isfinite(requestedBoost))
     {
-        p.error = QStringLiteral("The clip has an invalid volume.");
+        p.error = qtr("The volume of the clip is not valid. Set it again.");
         return p;
     }
     const double boost = trackList.isEmpty() ? 1. : std::clamp(requestedBoost, 1., 2.);
@@ -1209,7 +1211,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         const double rawVolume = track.value(QStringLiteral("volume"), 1.).toDouble();
         if (!ok || index < 0 || selectedAudio.contains(index) || !std::isfinite(rawVolume))
         {
-            p.error = QStringLiteral("The clip has an invalid audio track.");
+            p.error = qtr("A selected audio track is not in the file. Choose the tracks again.");
             return p;
         }
         selectedAudio.push_back(index);
@@ -1243,7 +1245,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         auto examined = subtitleOverlaps(input, start, end, cancelled.get());
         if (cancelled && *cancelled)
         {
-            p.error = QStringLiteral("Cancelled.");
+            p.error = qtr("Cancelled.");
             return p;
         }
         if (examined)
@@ -1269,7 +1271,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     }
     if (cancelled && *cancelled)
     {
-        p.error = QStringLiteral("Cancelled.");
+        p.error = qtr("Cancelled.");
         return p;
     }
     if (extension.isEmpty())
@@ -1281,7 +1283,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     else if ((extension == QLatin1String("mp4") && !mp4Capable)
             || (extension != QLatin1String("mp4") && extension != QLatin1String("mkv")))
     {
-        p.error = QStringLiteral("The selected format cannot contain this clip. Use an MKV file.");
+        p.error = qtr("The selected format cannot contain this clip. Use an MKV file.");
         return p;
     }
     if (output.isEmpty())
@@ -1330,7 +1332,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
 #endif
         if (!b.isEmpty() && a.compare(b, cs) == 0)
         {
-            p.error = QStringLiteral("The clip cannot replace the video it is made from.");
+            p.error = qtr("The clip cannot replace the video it is made from. Choose another name.");
             return p;
         }
     }
@@ -1364,7 +1366,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     const QString encoder = copyVideo ? QString() : videoEncoder(codec, probeEncoders(cancelled.get()));
     if (!copyVideo && encoder.isEmpty())
     {
-        p.error = QStringLiteral("This ffmpeg has no encoder for this codec.");
+        p.error = qtr("This FFmpeg has no encoder for the chosen codec. Choose another codec.");
         return p;
     }
 
@@ -1375,14 +1377,14 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         const auto channels = probeAudioChannels(input, cancelled.get());
         if (!channels)
         {
-            p.error = cancelled && *cancelled ? QStringLiteral("Cancelled.")
-                    : QStringLiteral("Could not read the clip audio channels.");
+            p.error = cancelled && *cancelled ? qtr("Cancelled.")
+                    : qtr("Could not read the sound of the video. Check that the file is not damaged.");
             return p;
         }
         if (std::any_of(selectedAudio.cbegin(), selectedAudio.cend(),
                         [&](int index) { return index >= channels->size(); }))
         {
-            p.error = QStringLiteral("The clip has an invalid audio track.");
+            p.error = qtr("A selected audio track is not in the file. Choose the tracks again.");
             return p;
         }
         rates = audioRates(*channels, selectedAudio, allAudio, merge, sizeAudio);
@@ -1398,7 +1400,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         const double rateScale = params.value(QStringLiteral("rateScale"), 1.).toDouble();
         if (!std::isfinite(target) || target <= 0. || target > 1e12 || !std::isfinite(rateScale))
         {
-            p.error = QStringLiteral("The clip has an invalid size limit.");
+            p.error = qtr("The size limit is not valid. Enter another one.");
             return p;
         }
         const double otherKbps = std::accumulate(rates.cbegin(), rates.cend(), 30);
@@ -1408,7 +1410,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         videoKbps = int(videoKbps * std::clamp(rateScale, .3, 1.));
         if (videoKbps < 150)
         {
-            p.error = QStringLiteral("The clip is too long for this file size.");
+            p.error = qtr("The clip is too long for this file size. Choose a larger size or a shorter part.");
             return p;
         }
     }
@@ -1546,7 +1548,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
                                          QDir(p.staging->path()), 1, cancelled.get());
         if (cancelled && *cancelled)
         {
-            p.error = QStringLiteral("Cancelled.");
+            p.error = qtr("Cancelled.");
             return p;
         }
         appendClipNote(p.note, subtitles.note);
@@ -1638,7 +1640,7 @@ bool ClipExporter::start(const QVariantMap &params)
 
     if (findTool(QStringLiteral("ffmpeg")).isEmpty())
     {
-        emit finished(false, {}, QStringLiteral("ffmpeg was not found."));
+        emit finished(false, {}, qtr("FFmpeg was not found. Get it in Tools > Components."));
         if (Components *components = Components::instance())
             QTimer::singleShot(0, components, [components] {
                 components->offer(QStringLiteral("ffmpeg"), qtr("Making a clip"));
@@ -1741,7 +1743,7 @@ void ClipExporter::runSmartClip()
         const bool subtitleTimingUnchecked = m_smart->subtitleTimingUnchecked;
         m_smart.reset();
         if (cancelled)
-            error = QStringLiteral("Cancelled.");
+            error = qtr("Cancelled.");
         else if (requiresMatroska)
         {
             if (m_plan.automaticContainer)
@@ -1759,7 +1761,7 @@ void ClipExporter::runSmartClip()
         }
         if (error.isEmpty())
             error = QFileInfo(m_plan.part).size() > 0
-                ? publish() : QStringLiteral("The clip contains no data.");
+                ? publish() : qtr("The clip came out empty. Choose another part and try again.");
         if (error.isEmpty())
         {
             if (subtitleTimingUnchecked)
@@ -2203,7 +2205,7 @@ void ClipExporter::cancel()
         if (m_planCancelled)
             *m_planCancelled = true;
         m_starting = false;
-        finish(false, QStringLiteral("Cancelled."));
+        finish(false, qtr("Cancelled."));
         return;
     }
     if (!m_process)
@@ -2220,9 +2222,7 @@ void ClipExporter::runPass()
     m_process->setArguments(m_plan.passes.at(m_pass));
     connect(m_process, &QProcess::readyReadStandardOutput, this, &ClipExporter::onOutput);
     connect(m_process, &QProcess::readyReadStandardError, this, [this] {
-        m_errors += m_process->readAllStandardError();
-        if (m_errors.size() > 4096)
-            m_errors = m_errors.right(4096);
+        appendFfmpegErrors(m_errors, m_process->readAllStandardError());
     });
     connect(m_process, &QProcess::finished, this, &ClipExporter::onFinished);
     connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -2231,7 +2231,7 @@ void ClipExporter::runPass()
             return;
         m_process->deleteLater();
         m_process = nullptr;
-        finish(false, QStringLiteral("ffmpeg could not be started."));
+        finish(false, qtr("Could not start FFmpeg. Check it in Tools > Components."));
     });
     m_elapsed.start();
     m_process->start();
@@ -2283,13 +2283,16 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
      * then, but the clip is not published either */
     if (m_cancelled)
     {
-        finish(false, QStringLiteral("Cancelled."));
+        finish(false, qtr("Cancelled."));
         return;
     }
     if (status != QProcess::NormalExit || exitCode != 0)
     {
-        const QString error = QString::fromUtf8(m_errors).trimmed();
-        finish(false, error.isEmpty() ? QStringLiteral("ffmpeg failed.") : error);
+        qWarning("Clip export: ffmpeg ended with code %d: %s", exitCode,
+                 qUtf8Printable(ffmpegErrorSummary(m_errors, m_plan.input, QFileInfo(m_plan.part).path())));
+        finish(false, m_errors.contains("No space left on device")
+            ? qtr("Could not write the clip. Check the free disk space and the access to the folder.")
+            : qtr("Could not make the clip. Check the video or choose other settings, and try again."));
         return;
     }
 
@@ -2305,7 +2308,7 @@ void ClipExporter::onFinished(int exitCode, QProcess::ExitStatus status)
     const qint64 size = QFileInfo(m_plan.part).size();
     if (size <= 0)
     {
-        finish(false, QStringLiteral("ffmpeg made an empty file."));
+        finish(false, qtr("The clip came out empty. Choose another part and try again."));
         return;
     }
     if (m_targetBytes > 0. && size > m_targetBytes && !m_retried)
@@ -2384,7 +2387,7 @@ QString ClipExporter::publish()
             .arg(QDir::toNativeSeparators(m_plan.output),
                  QDir::toNativeSeparators(QFileInfo(m_plan.part).absoluteFilePath()));
     }
-    return QStringLiteral("The clip could not be saved as %1.").arg(QDir::toNativeSeparators(m_plan.output));
+    return qtr("The clip could not be saved as %1. Choose another folder.").arg(QDir::toNativeSeparators(m_plan.output));
 }
 
 void ClipExporter::finish(bool ok, QString error)

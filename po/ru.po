@@ -46186,3 +46186,59 @@ msgstr "Повтор: %s"
 #: src/playlist/control.c
 msgid "One"
 msgstr "Один"
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "Cancelled."
+msgstr "Отменено."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "The source video was not found. It may have been moved or renamed."
+msgstr "Исходное видео не найдено. Возможно, его переместили или переименовали."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "Check the start and the end of the clip."
+msgstr "Проверьте начало и конец клипа."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "The volume of the clip is not valid. Set it again."
+msgstr "Недопустимая громкость клипа. Задайте её снова."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "The selected format cannot contain this clip. Use an MKV file."
+msgstr "Выбранный формат не подходит для этого клипа. Сохраните его в MKV."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "The clip cannot replace the video it is made from. Choose another name."
+msgstr "Нельзя сохранить клип поверх исходного видео. Выберите другое имя."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "This FFmpeg has no encoder for the chosen codec. Choose another codec."
+msgstr "В этой версии FFmpeg нет кодировщика для выбранного кодека. Выберите другой кодек."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "Could not read the sound of the video. Check that the file is not damaged."
+msgstr "Не удалось прочитать звук видео. Проверьте, что файл не повреждён."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "The size limit is not valid. Enter another one."
+msgstr "Недопустимый размер клипа. Укажите другой."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "The clip is too long for this file size. Choose a larger size or a shorter part."
+msgstr "Клип слишком длинный для такого размера. Увеличьте размер или сократите клип."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "FFmpeg was not found. Get it in Tools > Components."
+msgstr "FFmpeg не найден. Скачайте его в меню «Инструменты > Компоненты»."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "The clip came out empty. Choose another part and try again."
+msgstr "Клип получился пустым. Выберите другой фрагмент и повторите попытку."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "The clip could not be saved as %1. Choose another folder."
+msgstr "Не удалось сохранить клип как %1. Выберите другую папку."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "Could not make the clip. Check the video or choose other settings, and try again."
+msgstr "Не удалось создать клип. Проверьте видео или выберите другие настройки и повторите попытку."

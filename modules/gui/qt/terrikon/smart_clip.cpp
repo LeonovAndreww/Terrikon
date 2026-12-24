@@ -7,6 +7,7 @@
 
 #include "smart_clip.hpp"
 #include "clip_audio.hpp"
+#include "ffmpeg_errors.hpp"
 
 #ifdef TERRIKON_SMART_CLIP_AVFORMAT
 
@@ -53,7 +54,7 @@ enum class Problem
 struct Failure
 {
     Problem problem;
-    QString detail; // fixed texts only: no paths, no names from the media
+    QString detail; // no paths, no names from the media
 };
 
 QString failureText(Problem problem)
@@ -486,8 +487,7 @@ void runFfmpeg(const SmartClip &clip, const QStringList &args, SmartClipStatus &
             ffmpeg.waitForFinished(1000);
             checkCancelled(status);
         }
-        errors += ffmpeg.readAllStandardError();
-        errors = errors.right(2048);
+        appendFfmpegErrors(errors, ffmpeg.readAllStandardError());
         pending += ffmpeg.readAllStandardOutput();
         const auto lineEnd = pending.lastIndexOf('\n');
         if (lineEnd >= 0 && duration > 0.)
@@ -510,9 +510,9 @@ void runFfmpeg(const SmartClip &clip, const QStringList &args, SmartClipStatus &
     }
     if (ffmpeg.exitStatus() != QProcess::NormalExit || ffmpeg.exitCode() != 0)
     {
-        // Its own words can name files: use only what they say about the disk
         fail(errors.contains("No space left on device") ? Problem::Write : Problem::Convert,
-             u"%1 (ffmpeg ended with code %2)"_s.arg(action).arg(ffmpeg.exitCode()));
+             u"%1 (ffmpeg ended with code %2: %3)"_s.arg(action).arg(ffmpeg.exitCode())
+                 .arg(ffmpegErrorSummary(errors, clip.input, QFileInfo(clip.part).path())));
     }
     status.progress = progressEnd;
 }

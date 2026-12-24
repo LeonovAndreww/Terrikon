@@ -198,6 +198,7 @@ public:
     struct Plan
     {
         QList<QStringList> passes; /* ffmpeg arguments of each pass */
+        QString input;
         QString output;
         bool automaticContainer = false;
         QString part;   /* what ffmpeg writes, published when done */

@@ -19,12 +19,17 @@ for folder in ("terrikon", "style"):
 
 literal = r'"(?:\\.|[^"\\\n])*"'
 entries = dict(re.findall(rf"(?m)^msgid ({literal})\nmsgstr ({literal})$", (root / "po/ru.po").read_text(encoding="utf-8")))
-for name in ("terrikon/smart_clip.cpp", "style/surface_style.cpp", "style/surface_style_registry.cpp"):
+for name in ("terrikon/smart_clip.cpp", "terrikon/media_tools.cpp", "style/surface_style.cpp", "style/surface_style_registry.cpp"):
     for text in re.findall(rf"\bqtr\(({literal})\)", (qt / name).read_text(encoding="utf-8")):
         assert entries.get(text, '""') != '""', f"{name}: no Russian text for {text}"
 marked = (qt / "terrikon/marked_strings.h").read_text(encoding="utf-8")
 for text in re.findall(rf"^N_\(({literal})\)$", marked[marked.index("JSON files"):], re.M):
     assert entries.get(text, '""') != '""', f"no Russian text for {text}"
+
+# The reason of a failed clip is shown as it is
+clips = (qt / "terrikon/media_tools.cpp").read_text(encoding="utf-8")
+plain = re.findall(r'(?:\berror = |finish\(false, |finished\(false, {}, |[?:] |return )QStringLiteral\(("[A-Z][^"]* [^"]*\.")\)', clips)
+assert not plain, f"media_tools.cpp: errors without translation: {plain}"
 
 # Setup: messages come from the language files, and Russian has all of them
 nsis = root / "extras/package/win32/NSIS"

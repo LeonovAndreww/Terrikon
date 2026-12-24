@@ -149,7 +149,7 @@ QString Diagnostics::summarizeQtMessage(QtMsgType type, const QMessageLogContext
         summary = "binding loop";
     else if (message.startsWith(QLatin1String("qmlRegisterSingletonType()")))
         summary = "QML singleton registration";
-    // The clip exporter writes fixed texts there, without paths or names
+    // The clip exporter leaves paths and names out itself (ffmpeg_errors.hpp)
     const auto safe = category == "default" && message.startsWith(QLatin1String("Clip export: "))
         ? message : QStringLiteral("%1: %2").arg(QLatin1String(area), QLatin1String(summary));
     if (type != QtDebugMsg && type != QtInfoMsg)
