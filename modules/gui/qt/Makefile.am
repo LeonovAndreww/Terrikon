@@ -126,7 +126,7 @@ terrikon_media_sources = \
 	terrikon/link_resolver.cpp terrikon/link_resolver.hpp \
 	terrikon/media_task_limit.cpp \
 	terrikon/media_tools.cpp terrikon/media_tools.hpp \
-	terrikon/preview_cache_generation.hpp \
+	terrikon/preview_cache_generation.hpp terrikon/preview_cache_legacy.hpp \
 	terrikon/video_preview.cpp terrikon/video_preview.hpp
 
 terrikon_media_moc_sources = \

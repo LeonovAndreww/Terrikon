@@ -24,6 +24,7 @@
 #include "qt.hpp"
 #include "media_tools.hpp"
 #include "preview_cache_generation.hpp"
+#include "preview_cache_legacy.hpp"
 #include "windows_explorer.hpp"
 #include "clip_publish.hpp"
 #include "clipboard_clips.hpp"
@@ -950,12 +951,18 @@ bool writableSoon(const QString &file, const QString &folder)
     return state->known.value(file).writable;
 }
 
-static QString previewCacheRoot()
+static QString previewProfileRoot()
 {
     char *base = config_GetUserDir(VLC_CACHE_DIR);
     const QString root = base ? QString::fromUtf8(base) : QString();
     free(base);
-    return root.isEmpty() ? QString() : QDir(root).filePath(QStringLiteral("preview-cache-v3"));
+    return root;
+}
+
+static QString previewCacheRoot()
+{
+    const QString profile = previewProfileRoot();
+    return profile.isEmpty() ? QString() : QDir(profile).filePath(QStringLiteral("preview-cache-v3"));
 }
 
 bool clearPreviewCache()
@@ -965,8 +972,9 @@ bool clearPreviewCache()
         return false;
     // Rotation invalidates the old cache immediately. Reclaim can wait
     // until active readers release the previous generation.
-    PreviewCacheGeneration::collect(root);
-    return true;
+    const bool modern = PreviewCacheGeneration::collect(root);
+    const bool legacy = legacy_preview_cache::clear(previewProfileRoot());
+    return modern && legacy;
 }
 
 struct PreviewCacheLocation {

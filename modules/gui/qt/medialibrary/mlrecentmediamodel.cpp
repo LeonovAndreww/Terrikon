@@ -66,7 +66,7 @@ void MLRecentMediaModel::clearHistory()
             if (!result.history)
                 errors->pushError(qtr("Clear History"), qtr("Could not clear the playback history."));
             else if (!result.preview)
-                errors->pushError(qtr("Clear History"), qtr("Could not reset the generated preview cache."));
+                errors->pushError(qtr("Clear History"), qtr("Could not clear all generated preview files. Close other player instances and try again."));
         }
     });
 }
