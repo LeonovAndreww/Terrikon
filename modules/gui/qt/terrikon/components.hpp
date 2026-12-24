@@ -94,7 +94,7 @@ private:
     mutable QHash<QString, QString> m_versions;
     mutable QSet<QString> m_probing; /* versions being asked */
     QPointer<QDialog> m_dialog;
-    QHash<QString, bool> m_offered; /* once per run */
+    QSet<QString> m_offerInProgress; /* guard modal reentry only */
     static Components *s_instance;
 };
 

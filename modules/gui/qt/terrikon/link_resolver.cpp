@@ -24,7 +24,7 @@
 #include "link_resolver.hpp"
 #include "gui_media_process.hpp"
 #include "media_tools.hpp"
-#include "components.hpp"
+#include "qt.hpp"
 
 #include <vlc_common.h>
 #include <vlc_interface.h> /* EXTENSIONS_MEDIA */
@@ -228,9 +228,7 @@ private:
             QTimer::singleShot(0, this, [this, request] {
                 ResolvedLink link;
                 link.error = qtr("yt-dlp was not found.");
-                if (request.valid())
-                    if (Components *components = Components::instance())
-                        components->offer(QStringLiteral("yt-dlp"), qtr("Opening links to video sites"));
+                link.toolMissing = true;
                 finished(request, link);
             });
             return;

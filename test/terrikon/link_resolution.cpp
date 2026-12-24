@@ -8,7 +8,11 @@
 #include <cassert>
 
 namespace terrikon {
-QString findTool(const QString &) { return qEnvironmentVariable("TERRIKON_YTDLP_WRAPPER"); }
+QString findTool(const QString &)
+{
+    return qEnvironmentVariable("TERRIKON_RESOLUTION_CASE") == "missing-tool"
+        ? QString() : qEnvironmentVariable("TERRIKON_YTDLP_WRAPPER");
+}
 Components *Components::instance() { return nullptr; }
 void Components::offer(const QString &, const QString &) {}
 }
@@ -26,6 +30,11 @@ int main(int argc, char **argv)
     terrikon::resolveLink(&app, QUrl(QStringLiteral("https://example.invalid/fixture")),
                          [&](const terrikon::ResolvedLink &link) {
         qInfo("%s", qPrintable(link.error.isEmpty() ? link.mrl : link.error));
+        if (QByteArray(argv[2]) == "missing-tool")
+        {
+            app.exit(!link.toolMissing || link.error.isEmpty());
+            return;
+        }
         if (QByteArray(argv[2]) == "extractor-error")
         {
             app.exit(link.error.isEmpty() || link.error.contains(QStringLiteral("example.invalid"))

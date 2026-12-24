@@ -22,6 +22,7 @@
 
 #include "playlist_controller.hpp"
 #include "terrikon/link_resolver.hpp"
+#include "terrikon/components.hpp"
 #include "dialogs/dialogs/dialogmodel.hpp"
 #include "terrikon/library_append.hpp"
 #include "playlist_controller_p.hpp"
@@ -40,6 +41,7 @@
 #include <QFileInfo>
 #include "terrikon/windows_explorer.hpp"
 #include <QHash>
+#include <QTimer>
 #include <QSet>
 
 namespace vlc {
@@ -519,6 +521,7 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
         qsizetype next = 0;
         qsizetype outstanding = 0;
         bool errorReported = false;
+        bool componentOffered = false;
     };
     auto pending = std::make_shared<Pending>();
     const auto queue = selection ? selection->queueGeneration : m_playIntent.queueGeneration();
@@ -599,9 +602,17 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
     {
         const Media page = pending->runs[run].first();
         const QUrl url(QString::fromUtf8(page.raw()->psz_uri));
-        terrikon::resolveLink(this, url, [pending, flush, run, url, isCurrent, page](const terrikon::ResolvedLink &link) {
+        terrikon::resolveLink(this, url, [this, pending, flush, run, url, isCurrent, page](const terrikon::ResolvedLink &link) {
             if (!isCurrent())
                 return;
+            if (link.toolMissing && !pending->componentOffered)
+            {
+                pending->componentOffered = true;
+                QTimer::singleShot(0, this, [] {
+                    if (auto *components = terrikon::Components::instance())
+                        components->offer(QStringLiteral("yt-dlp"), qtr("Opening links to video sites"));
+                });
+            }
             if (!link.error.isEmpty() && !pending->errorReported)
             {
                 pending->errorReported = true;
