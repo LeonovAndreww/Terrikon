@@ -117,6 +117,10 @@ static void test(bool has_marker, bool other_player)
         check(L"portable\\terrikon\\ml\\mlstorage\\artwork\\cached.jpg", "old thumbnail");
     }
     assert(terrikon_ImportPortableProfile(profile, question, NULL) == TerrikonImportReady);
+    /* A clean start must stay clean while the originals exist. */
+    assert(DeleteFileW(new_config));
+    assert(terrikon_ImportPortableProfile(profile, question, NULL) == TerrikonImportReady);
+    assert(!exists(new_config));
     assert(prompts == (automatic ? 1 : 3));
     check(L"portable\\vlcrc", "qt-hold-speed=0\n");
     check(L"portable\\ml\\ml.db", "old catalog");
@@ -156,6 +160,15 @@ int main(int argc, char **argv)
            == TerrikonImportReady);
     check(L"portable\\terrikon\\vlcrc", "qt-hold-speed=0\n");
     assert(prompts == 1);
+
+    /* The same for a profile imported before the marker was introduced */
+    assert(DeleteFileW(L"portable\\terrikon\\.legacy-profile-imported"));
+    assert(terrikon_ImportPortableProfile(L".\\portable\\terrikon", question, NULL)
+           == TerrikonImportReady);
+    assert(DeleteFileW(L"portable\\terrikon\\vlcrc"));
+    assert(terrikon_ImportPortableProfile(L".\\portable\\terrikon", question, NULL)
+           == TerrikonImportReady);
+    assert(!exists(L"portable\\terrikon\\vlcrc") && prompts == 1);
 
     assert(SetCurrentDirectoryW(L".."));
     dir(L"known-settings");

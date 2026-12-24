@@ -302,13 +302,18 @@ unsigned terrikon_ImportPortableProfile(const wchar_t *profile,
     wchar_t *new_config = Join(profile, L"vlcrc");
     wchar_t *new_library = Join(profile, L"ml");
     wchar_t *skipped = Join(profile, L".legacy-profile-skipped");
+    wchar_t *imported = Join(profile, L".legacy-profile-imported");
     wchar_t *uncertain = Join(profile, L".legacy-profile-confirmation-required");
     unsigned result = failed;
-    if (!config || !library || !new_config || !new_library || !skipped || !uncertain)
+    if (!config || !library || !new_config || !new_library || !skipped
+     || !imported || !uncertain)
         goto done;
     result = Pending(config, library, new_config, new_library);
-    if (Kind(skipped) == Regular || !result)
+    if (Kind(skipped) == Regular || Kind(imported) == Regular || !result)
     {
+        /* Deleting the new files later must not bring the old ones back. */
+        if (!result && (Kind(config) != Missing || Kind(library) != Missing))
+            Mark(imported);
         result = TerrikonImportReady;
         goto done;
     }
@@ -375,6 +380,8 @@ unsigned terrikon_ImportPortableProfile(const wchar_t *profile,
                         if (automatic)
                             Mark(uncertain);
                     }
+                    else
+                        Mark(imported);
                 }
                 else if (choice == TerrikonImportSkip)
                 {
@@ -385,6 +392,8 @@ unsigned terrikon_ImportPortableProfile(const wchar_t *profile,
                 }
             }
         }
+        else if (Kind(config) != Missing)
+            Mark(imported);
     }
     if (private_dir != INVALID_HANDLE_VALUE)
         CloseHandle(private_dir);
@@ -395,6 +404,7 @@ unsigned terrikon_ImportPortableProfile(const wchar_t *profile,
 
 done:
     free(uncertain);
+    free(imported);
     free(skipped);
     free(new_library);
     free(new_config);
