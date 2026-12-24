@@ -55,7 +55,8 @@ QString findTool(const QString &name);
 
 /* Cache folder for "kind" data of a media file, keyed by its path, size and
  * modification time so an edited file gets fresh data. Created on demand. */
-bool clearPreviewCache();
+enum class PreviewCacheClearResult { Complete, Deferred, Incomplete, Failed };
+PreviewCacheClearResult clearPreviewCache();
 
 /* Keeps this plugin in memory until the process ends. For code that leaves
  * a thread behind: VLC unloads its plugins on the way out, and a thread

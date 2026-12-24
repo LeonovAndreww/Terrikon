@@ -54,7 +54,10 @@ QHash<int, QByteArray> MLRecentMediaModel::roleNames() const
 
 void MLRecentMediaModel::clearHistory()
 {
-    struct Result { bool history = false; bool preview = false; };
+    struct Result {
+        bool history = false;
+        terrikon::PreviewCacheClearResult preview = terrikon::PreviewCacheClearResult::Failed;
+    };
     m_mediaLib->runOnMLThread<Result>(m_mediaLib,
     [](vlc_medialibrary_t* ml, Result &result) {
         result.history = vlc_ml_clear_history(ml, VLC_ML_HISTORY_TYPE_GLOBAL) == VLC_SUCCESS;
@@ -65,7 +68,8 @@ void MLRecentMediaModel::clearHistory()
         {
             if (!result.history)
                 errors->pushError(qtr("Clear History"), qtr("Could not clear the playback history."));
-            else if (!result.preview)
+            else if (result.preview == terrikon::PreviewCacheClearResult::Failed ||
+                     result.preview == terrikon::PreviewCacheClearResult::Incomplete)
                 errors->pushError(qtr("Clear History"), qtr("Some generated preview files are still in use or could not be verified for removal. Stop playback, close other player instances and try again."));
         }
     });

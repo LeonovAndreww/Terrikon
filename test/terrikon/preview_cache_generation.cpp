@@ -193,6 +193,7 @@ int main(int argc,char **argv)
     assert(helper.waitForStarted() && helper.waitForReadyRead());
     assert(terrikon::preview_stage_producer::started(stage, helper.processId()));
     assert(!terrikon::preview_stage_producer::inactive(stage));
+    assert(terrikon::preview_stage_producer::status(stage) == terrikon::preview_stage_producer::StageStatus::Active);
     // Synthetic PID-reuse case: the numeric PID is live but the recorded
     // creation identity is another incarnation. No PID-only decision.
     const auto identity = terrikon::preview_stage_producer::identify(helper.processId());
@@ -207,10 +208,12 @@ int main(int argc,char **argv)
     assert(terrikon::preview_stage_producer::started(stage, helper.processId()));
     assert(PreviewCacheGeneration::rotate(orphanRoot));
     bool pending = false;
+    assert(PreviewCacheGeneration::collectStatus(orphanRoot) == PreviewCacheGeneration::CleanupStatus::Deferred);
     assert(PreviewCacheGeneration::collect(orphanRoot, &pending) && pending);
     assert(QFileInfo(stage).isDir());
     assert(helper.write("go\n") == 3 && helper.waitForFinished() && helper.exitCode() == 0);
     assert(terrikon::preview_stage_producer::inactive(stage));
+    assert(PreviewCacheGeneration::collectStatus(orphanRoot) == PreviewCacheGeneration::CleanupStatus::Complete);
     assert(PreviewCacheGeneration::collect(orphanRoot, &pending) && !pending);
     assert(!QFileInfo::exists(orphan));
     // A collection of tiny old previews should no longer churn at 32.

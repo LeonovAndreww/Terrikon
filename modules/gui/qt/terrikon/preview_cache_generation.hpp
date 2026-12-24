@@ -10,6 +10,7 @@
 #include <QLockFile>
 #include <QSaveFile>
 #include <QRegularExpression>
+#include <QSysInfo>
 #include <QUuid>
 #include <memory>
 #include <vector>
@@ -71,46 +72,66 @@ public:
         return guard.tryLock(100) && !newGeneration(base).isEmpty();
     }
 
-    // Only known UUID generations and lease files in the dedicated root are
-    // considered. Rename while locked; remove outside the profile lock.
+    enum class CleanupStatus { Complete, Deferred, Incomplete, Failed };
+
+    // Ordinary maintenance callers only need to know whether cleanup I/O
+    // failed. Explicit Clear also needs to distinguish live readers from
+    // unverified paths that may require action.
     static bool collect(const QString &root, bool *pending = nullptr)
     {
+        const auto status = collectStatus(root);
         if (pending)
-            *pending = false;
+            *pending = status == CleanupStatus::Deferred || status == CleanupStatus::Incomplete;
+        return status != CleanupStatus::Failed;
+    }
+
+    // Only known UUID generations and lease files in the dedicated root are
+    // considered. Rename while locked; remove outside the profile lock.
+    static CleanupStatus collectStatus(const QString &root)
+    {
         if (!prepare(root))
-            return false;
+            return CleanupStatus::Failed;
         QDir base(root);
         {
             QLockFile guard(base.filePath(QStringLiteral("rotation.lock")));
             guard.setStaleLockTime(0);
             if (!guard.tryLock(100) || readCurrent(base).isEmpty())
-                return false;
+                return CleanupStatus::Failed;
         }
-        bool ok = true;
-        for (const QFileInfo &info : base.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+        CleanupStatus result = CleanupStatus::Complete;
+        const auto note = [&result](CleanupStatus status) {
+            if (status > result)
+                result = status;
+        };
+        for (const QFileInfo &info : base.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot |
+                                                        QDir::Hidden | QDir::System))
         {
             const QString name = info.fileName();
             if (name.startsWith(QStringLiteral("retired-")) && validName(name.mid(8)))
             {
+                if (!info.isDir() || isLink(info))
+                {
+                    note(CleanupStatus::Incomplete);
+                    continue;
+                }
                 // The per-retired claim alone is sufficient once it has
                 // left the generation namespace. Scan/delete without the
                 // profile lock.
                 auto claim = claimRetired(base, name);
                 if (!claim.lock)
                 {
-                    if (pending)
-                        *pending = true;
+                    note(claim.status);
                     continue;
                 }
                 if (!QFileInfo::exists(claim.path))
                     continue;
                 if (!knownRetired(claim.path))
                 {
-                    if (pending)
-                        *pending = true;
+                    note(CleanupStatus::Incomplete);
                     continue;
                 }
-                ok = QDir(claim.path).removeRecursively() && ok;
+                if (!QDir(claim.path).removeRecursively())
+                    note(CleanupStatus::Failed);
                 continue;
             }
             if (!validName(name))
@@ -121,21 +142,31 @@ public:
                 QLockFile guard(base.filePath(QStringLiteral("rotation.lock")));
                 guard.setStaleLockTime(0);
                 if (!guard.tryLock(100))
-                    return false;
+                    return CleanupStatus::Failed;
                 const QString current = readCurrent(base);
                 if (current.isEmpty())
-                    return false;
+                    return CleanupStatus::Failed;
                 if (name == current)
                     continue;
                 const QFileInfo old(info.absoluteFilePath());
                 if (!old.exists())
                     continue;
-                if (isLink(old) || !old.isDir() ||
-                    !(maintenance = claimMaintenance(base, name)) ||
-                    leases(QDir(old.absoluteFilePath())) != LeaseStatus::Idle)
+                if (isLink(old) || !old.isDir())
                 {
-                    if (pending)
-                        *pending = true;
+                    note(CleanupStatus::Incomplete);
+                    continue;
+                }
+                CleanupStatus reason = CleanupStatus::Failed;
+                maintenance = claimMaintenance(base, name, &reason);
+                if (!maintenance)
+                {
+                    note(reason);
+                    continue;
+                }
+                const auto status = leases(QDir(old.absoluteFilePath()));
+                if (status != LeaseStatus::Idle)
+                {
+                    note(status == LeaseStatus::Busy ? CleanupStatus::Deferred : CleanupStatus::Incomplete);
                     continue;
                 }
             }
@@ -144,10 +175,15 @@ public:
             // maintenance claim prevents another collector or a prune scan
             // from moving this directory while its layout is inspected.
             const QDir old(info.absoluteFilePath());
-            if (containsThumbnailStage(old) || !knownGeneration(old))
+            const auto stages = thumbnailStageStatus(old);
+            if (stages != CleanupStatus::Complete)
             {
-                if (pending)
-                    *pending = true;
+                note(stages);
+                continue;
+            }
+            if (!knownGeneration(old))
+            {
+                note(CleanupStatus::Incomplete);
                 continue;
             }
             Retired retired;
@@ -155,34 +191,50 @@ public:
                 QLockFile guard(base.filePath(QStringLiteral("rotation.lock")));
                 guard.setStaleLockTime(0);
                 if (!guard.tryLock(100))
-                    return false;
+                    return CleanupStatus::Failed;
                 const QString current = readCurrent(base);
                 const QFileInfo oldInfo(old.absolutePath());
                 if (current.isEmpty())
-                    return false;
-                if (name == current || !oldInfo.isDir() || isLink(oldInfo) ||
-                    leases(old) != LeaseStatus::Idle)
+                    return CleanupStatus::Failed;
+                if (name == current)
                 {
-                    if (pending)
-                        *pending = true;
+                    note(CleanupStatus::Deferred);
+                    continue;
+                }
+                if (!oldInfo.isDir() || isLink(oldInfo))
+                {
+                    note(CleanupStatus::Incomplete);
+                    continue;
+                }
+                const auto status = leases(old);
+                if (status != LeaseStatus::Idle)
+                {
+                    note(status == LeaseStatus::Busy ? CleanupStatus::Deferred : CleanupStatus::Incomplete);
                     continue;
                 }
                 // A cancelled or crashed prune may have left its ticket.
                 if (!invalidateScan(base, name))
-                    return false;
+                    return CleanupStatus::Failed;
                 const QString trash = QStringLiteral("retired-") + uniqueName();
                 retired = claimRetired(base, trash);
-                if (!retired.lock || !base.rename(name, trash))
+                if (!retired.lock)
                 {
-                    if (pending)
-                        *pending = true;
+                    note(retired.status);
+                    continue;
+                }
+                if (!base.rename(name, trash))
+                {
+                    note(CleanupStatus::Failed);
                     continue;
                 }
             }
             // Always revalidate the claimed tree before physical deletion.
-            ok = knownRetired(retired.path) && QDir(retired.path).removeRecursively() && ok;
+            if (!knownRetired(retired.path))
+                note(CleanupStatus::Incomplete);
+            else if (!QDir(retired.path).removeRecursively())
+                note(CleanupStatus::Failed);
         }
-        return ok;
+        return result;
     }
 
     // Soft idle storage bound: least recently accessed entries first, only
@@ -351,6 +403,18 @@ private:
     }
     enum class LeaseStatus { Idle, Busy, Unknown };
 
+    static CleanupStatus lockStatus(const QLockFile &lock)
+    {
+        if (lock.error() != QLockFile::LockFailedError)
+            return CleanupStatus::Failed;
+        qint64 pid = 0;
+        QString host, application;
+        if (!lock.getLockInfo(&pid, &host, &application) || pid <= 0 ||
+            host != QSysInfo::machineHostName() || application.isEmpty())
+            return CleanupStatus::Incomplete;
+        return CleanupStatus::Deferred;
+    }
+
     static LeaseStatus leases(const QDir &generation)
     {
         for (const auto &file : generation.entryInfoList(
@@ -363,21 +427,30 @@ private:
             QLockFile lease(file.absoluteFilePath());
             lease.setStaleLockTime(0);
             if (!lease.tryLock(0))
-                return lease.error() == QLockFile::LockFailedError
+                return lockStatus(lease) == CleanupStatus::Deferred
                     ? LeaseStatus::Busy : LeaseStatus::Unknown;
         }
         return LeaseStatus::Idle;
     }
 
-    static std::unique_ptr<QLockFile> claimMaintenance(const QDir &base, const QString &generation)
+    static std::unique_ptr<QLockFile> claimMaintenance(const QDir &base, const QString &generation,
+                                                        CleanupStatus *reason = nullptr)
     {
         const QString path = base.filePath(QStringLiteral("maintenance-%1.lock").arg(generation));
         if (isLink(QFileInfo(path)))
+        {
+            if (reason)
+                *reason = CleanupStatus::Incomplete;
             return {};
+        }
         auto lock = std::make_unique<QLockFile>(path);
         lock->setStaleLockTime(0);
         if (!lock->tryLock(0))
+        {
+            if (reason)
+                *reason = lockStatus(*lock);
             return {};
+        }
         return lock;
     }
 
@@ -422,6 +495,7 @@ private:
     struct Retired {
         QString path;
         std::unique_ptr<QLockFile> lock;
+        CleanupStatus status = CleanupStatus::Failed;
     };
 
     // The lock lives beside the directory and is held until physical
@@ -431,12 +505,12 @@ private:
     {
         const QString path = base.filePath(name);
         if (isLink(QFileInfo(path)) || isLink(QFileInfo(path + QStringLiteral(".lock"))))
-            return {};
+            return {path, {}, CleanupStatus::Incomplete};
         auto lock = std::make_unique<QLockFile>(path + QStringLiteral(".lock"));
         lock->setStaleLockTime(0);
         if (!lock->tryLock(0))
-            return {};
-        return {path, std::move(lock)};
+            return {path, {}, lockStatus(*lock)};
+        return {path, std::move(lock), CleanupStatus::Complete};
     }
 
     static QFileInfoList children(const QDir &dir)
@@ -573,16 +647,31 @@ private:
     }
 
     static QString uniqueName() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
-    static bool containsThumbnailStage(const QDir &generation)
+    static CleanupStatus thumbnailStageStatus(const QDir &generation)
     {
         const QFileInfo folder(generation.filePath(QStringLiteral("thumbnails-v2")));
         if (isLink(folder))
-            return true;
+            return CleanupStatus::Incomplete;
+        CleanupStatus result = CleanupStatus::Complete;
         const QDir thumbnails(folder.absoluteFilePath());
         for (const auto &entry : thumbnails.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
-            if (isLink(entry) || preview_stage_producer::pendingIn(QDir(entry.absoluteFilePath())))
-                return true;
-        return false;
+        {
+            if (isLink(entry))
+                return CleanupStatus::Incomplete;
+            for (const auto &stage : QDir(entry.absoluteFilePath()).entryInfoList(
+                    {QStringLiteral("staging-*")}, QDir::AllEntries | QDir::NoDotAndDotDot |
+                                                  QDir::Hidden | QDir::System))
+            {
+                if (!stage.isDir() || isLink(stage))
+                    return CleanupStatus::Incomplete;
+                const auto status = preview_stage_producer::status(stage.absoluteFilePath());
+                if (status == preview_stage_producer::StageStatus::Unknown)
+                    return CleanupStatus::Incomplete;
+                if (status == preview_stage_producer::StageStatus::Active)
+                    result = CleanupStatus::Deferred;
+            }
+        }
+        return result;
     }
 
     static bool validEntry(const QString &name)

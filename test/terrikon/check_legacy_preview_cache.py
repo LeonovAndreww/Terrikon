@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 repo = Path(__file__).resolve().parents[2]
 src = Path(os.environ.get("PREVIEW_REPO", str(repo)))
 source = (src / "modules/gui/qt/terrikon/media_tools.cpp").read_text()
-a = source.index("bool clearPreviewCache()")
+structured = "PreviewCacheClearResult clearPreviewCache()" in source
+a = source.index("PreviewCacheClearResult clearPreviewCache()" if structured else "bool clearPreviewCache()")
 b = source.index("\n}\n", a) + 3
 fixture = r'''
 #include <QCoreApplication>
@@ -26,12 +27,17 @@ namespace terrikon {
 static QString profile;
 QString previewProfileRoot() { return profile; }
 QString previewCacheRoot() { return QDir(profile).filePath("preview-cache-v3"); }
+enum class PreviewCacheClearResult { Complete, Deferred, Incomplete, Failed };
 struct PreviewCacheGeneration {
+    enum class CleanupStatus { Complete, Deferred, Incomplete, Failed };
+    static CleanupStatus collectStatus(const QString&) { return CleanupStatus::Complete; }
     static bool rotate(const QString&) { return true; }
     static bool collect(const QString&, bool *pending = nullptr) { if (pending) *pending = false; return true; }
 };
 '''
 fixture += source[a:b]
+fixture += "\nbool clearSucceeded() { return clearPreviewCache()" + (
+    " == PreviewCacheClearResult::Complete; }\n" if structured else "; }\n")
 fixture += r'''
 }
 using namespace terrikon;
@@ -62,7 +68,7 @@ int main(int argc,char **argv)
         file(scanRoot.filePath(path + "/track-0.f32"));
     }
     const int beforeScans = legacy_preview_cache::testInventoryCalls;
-    assert(clearPreviewCache());
+    assert(clearSucceeded());
     assert(legacy_preview_cache::testInventoryCalls - beforeScans <= 6);
     assert(QDir(scanRoot.filePath("cache/waveforms-v2")).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
 
@@ -90,7 +96,7 @@ int main(int argc,char **argv)
     QProcess older;
     older.start(app.applicationFilePath(), {"child"});
     assert(older.waitForStarted() && older.waitForReadyRead());
-    assert(!clearPreviewCache()); // A legacy copy may still be reading/writing.
+    assert(!clearSucceeded()); // A legacy copy may still be reading/writing.
     assert(root.exists(waves) && root.exists(thumbs));
     assert(older.write("exit\n") == 5 && older.waitForFinished() && older.exitCode()==0);
 
@@ -106,20 +112,20 @@ int main(int argc,char **argv)
     QProcess helper;
     helper.start(helperPath, {"child"});
     assert(helper.waitForStarted() && helper.waitForReadyRead());
-    assert(!clearPreviewCache()); // stage and unknown content remain.
+    assert(!clearSucceeded()); // stage and unknown content remain.
     assert(!root.exists(waves) && !root.exists(thumbs));
     assert(root.exists(stage + "/sheet-001.jpg"));
     assert(root.exists(orphan + "/sheet-001.jpg"));
     assert(!root.exists(retired));
     assert(helper.write("exit\n") == 5 && helper.waitForFinished() && helper.exitCode()==0);
-    assert(!clearPreviewCache());
+    assert(!clearSucceeded());
     assert(!root.exists(orphan)); // exact legacy stage, no producer remains
     assert(root.exists(unknown + "/notes.txt"));
     assert(root.exists(foreign + "/leave.txt"));
     // Only the fixture removes its own synthetic unrecognized/staging data.
     assert(QDir(root.filePath(stage)).removeRecursively());
     assert(QFile::remove(root.filePath(unknown + "/notes.txt")));
-    assert(clearPreviewCache());
+    assert(clearSucceeded());
     assert(!root.exists(unknown) && root.exists(foreign + "/leave.txt"));
 }
 '''
