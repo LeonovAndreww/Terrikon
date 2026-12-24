@@ -744,6 +744,15 @@ FocusScope {
                     height: width
                 }
 
+                // The edge overlay shares the video surface's double-click
+                // action, rather than combining a queue jump with a seek.
+                function edgeDoubleClick(forward) {
+                    if (videoSurface.edgeDoubleClickSeek)
+                        videoSurface.edgeDoubleClicked(forward)
+                    else
+                        videoSurface.mouseDblClicked(0)
+                }
+
                 VideoSurface {
                     id: videoSurface
 
@@ -2829,8 +2838,14 @@ FocusScope {
         }
     }
 
+    // The queue may still cover the video during its closing animation.
+    readonly property bool _edgeQueueAvailable: MainCtx.hasEmbededVideo
+        && !rootPlayer._nativeVideo
+        && !(playlistpopup.active && (playlistVisibility.isPlaylistVisible
+                                     || (playlistpopup.visible && playlistpopup.width > 0)))
+
     // Previous and next video: a tall band at mid-height along each side.
-    // The arrow shows when the pointer comes near; the whole band clicks.
+    // Only a revealed button takes clicks; otherwise use the video surface.
     component EdgeZone: Item {
         id: zone
 
@@ -2845,8 +2860,11 @@ FocusScope {
         }
 
         signal activated()
+        signal doubleActivated(bool forward)
 
-        visible: MainCtx.playerAids.edgeQueue && available && !ClipSelection.active
+        visible: rootPlayer._edgeQueueAvailable
+                 && MainCtx.playerAids.edgeQueue && available && !ClipSelection.active
+        onVisibleChanged: if (!visible) singleClick.stop()
         width: VLCStyle.dp(96, VLCStyle.scale)
         height: parent.height / 3
         anchors.verticalCenter: parent.verticalCenter
@@ -2854,9 +2872,27 @@ FocusScope {
         // Takes the click only; the hover comes from the player (_pointer)
         MouseArea {
             anchors.fill: parent
+            enabled: zone._hot
             acceptedButtons: Qt.LeftButton
             cursorShape: VLCStyle.pointerCursor
-            onClicked: zone.activated()
+            onClicked: singleClick.restart()
+            onDoubleClicked: {
+                singleClick.stop()
+                zone.doubleActivated(zone.forward)
+            }
+        }
+
+        Timer {
+            id: singleClick
+            interval: Qt.styleHints.mouseDoubleClickInterval
+            onTriggered: if (zone.visible) zone.activated()
+        }
+
+        // Do not apply a deferred click to the next input if the old
+        // input ends or is replaced before the double-click interval.
+        Connections {
+            target: Player
+            function onInputChanged() { singleClick.stop() }
         }
 
         Rectangle {
@@ -2894,6 +2930,7 @@ FocusScope {
         forward: false
         available: MainPlaylistController.hasPrev
         onActivated: MainPlaylistController.prev()
+        onDoubleActivated: (forward) => playerSpecializationLoader.item?.edgeDoubleClick(forward)
     }
 
     EdgeZone {
@@ -2902,6 +2939,7 @@ FocusScope {
         forward: true
         available: MainPlaylistController.hasNext
         onActivated: MainPlaylistController.next()
+        onDoubleActivated: (forward) => playerSpecializationLoader.item?.edgeDoubleClick(forward)
     }
 
     Loader {
