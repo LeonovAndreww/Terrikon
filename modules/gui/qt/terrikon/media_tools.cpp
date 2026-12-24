@@ -1003,9 +1003,17 @@ static PreviewCacheLocation cacheDirFor(const QString &mediaPath, const QString 
     if (generation)
     {
         PreviewCacheGeneration::collect(root);
-        const QString dir = QDir(generation->path()).filePath(QStringLiteral("%1/%2").arg(kind, hash));
-        if (QDir().mkpath(dir))
+        const QString kindPath = QDir(generation->path()).filePath(kind);
+        const QString dir = QDir(kindPath).filePath(hash);
+        const QFileInfo kindInfo(kindPath), entryInfo(dir);
+        const bool existing = entryInfo.isDir();
+        if (!kindInfo.isSymLink() && !kindInfo.isJunction() &&
+            !entryInfo.isSymLink() && !entryInfo.isJunction() && QDir().mkpath(dir))
+        {
+            if (existing)
+                PreviewCacheGeneration::touch(dir);
             return {dir, std::move(generation)};
+        }
     }
     if (needsFiles)
     {
@@ -2749,7 +2757,10 @@ void WaveformLoader::onDecodeFinished(int exitCode, QProcess::ExitStatus status)
             {
                 const QString file = waveformCacheFile(m_cacheDir, track);
                 offThread(this, [file, peaks, lifetime = m_cacheLifetime] {
-                    return lifetime && writeWaveformPeaks(file, peaks);
+                    if (!lifetime || !writeWaveformPeaks(file, peaks))
+                        return false;
+                    PreviewCacheGeneration::touch(QFileInfo(file).absolutePath());
+                    return true;
                 }, [](bool) {});
             }
             emit trackLoaded(track);
@@ -3258,6 +3269,7 @@ void ThumbnailStrip::onFinished(int exitCode, QProcess::ExitStatus status)
         }
         if (readIndex(dir, cells))
         {
+            PreviewCacheGeneration::touch(m_cacheDir);
             m_ready = true;
             emit readyChanged();
         }
