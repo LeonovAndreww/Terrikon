@@ -143,6 +143,11 @@ struct Page : QWidget
             check(defaults.contains(QLatin1String(option)), QStringLiteral("option %1").arg(option));
             box->setChecked(defaults.value(QLatin1String(option)).toBool());
         };
+        addPlayerLook(*panel, &context, drafts, bind, [](const char *, QLabel *, QComboBox *combo) {
+            for (const auto &[text, data] : {std::pair{"Smooth line", "curve"}, {"Thin columns", "bars"},
+                 {"Mirrored", "mirror"}, {"Above and below the bar (two tracks)", "split"}, {"Off", "off"}})
+                combo->addItem(qtr(text), data);
+        });
         addAids(*panel, qtr("Gestures and hints"), false, bind);
         addAids(*panel, qtr("Playback and library aids"), true, bind);
         fillCombos();

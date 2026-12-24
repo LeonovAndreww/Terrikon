@@ -69,6 +69,54 @@ void addAids(QWidget &page, const QString &title, bool library, Bind bind)
     addToPage(page, group);
 }
 
+// Settings of the player that its own menus offer too, so that they do not
+// disappear together with a button removed from the control bar.
+// `bindList(option, label, combo)` attaches a VLC option with named values.
+template <typename Context, typename Bind, typename BindList>
+void addPlayerLook(QWidget &page, Context *ctx, DraftSettings &drafts, Bind bind, BindList bindList)
+{
+    auto *group = new QGroupBox(qtr("Player"), &page);
+    auto *grid = new QGridLayout(group);
+    grid->setColumnStretch(0, 1);
+    const auto addRow = [&](const char *name, const QString &text, QWidget *control) {
+        auto *label = new QLabel(text, group);
+        label->setWordWrap(true);
+        label->setBuddy(control);
+        control->setObjectName(QLatin1String(name));
+        const int row = grid->rowCount();
+        grid->addWidget(label, row, 0);
+        grid->addWidget(control, row, 1);
+        return label;
+    };
+    auto *waves = new QComboBox(group);
+    auto *wavesLabel = addRow("qt-waveform-style", qtr("Sound waves along the seek bar"), waves);
+    bindList("qt-waveform-style", wavesLabel, waves);
+
+    const auto addOpacity = [&](const char *name, const QString &text, double value, auto write) {
+        auto *spin = new QSpinBox(group);
+        spin->setRange(20, 100);
+        spin->setSuffix(QStringLiteral("%"));
+        spin->setValue(qRound(value * 100));
+        addRow(name, text, spin);
+        drafts.add(spin, [write](const QVariant &v) { write(v.toInt() / 100.); });
+    };
+    addOpacity("qt-overlay-opacity", qtr("Opacity of the see-through parts of the player"),
+               ctx->overlayOpacity(), [ctx](double v) { ctx->setOverlayOpacity(v); });
+    addOpacity("qt-panel-opacity", qtr("Opacity of the solid parts of the player"),
+               ctx->panelOpacity(), [ctx](double v) { ctx->setPanelOpacity(v); });
+
+    const auto addBox = [&](const char *option, const QString &text) {
+        auto *box = new PrefsWrapCheckBox(text, group);
+        box->setObjectName(QLatin1String(option));
+        grid->addWidget(box, grid->rowCount(), 0, 1, 2);
+        bind(option, box);
+    };
+    addBox("qt-seek-thumbnails", qtr("Thumbnails while seeking"));
+    addBox("qt-back-to-pip", qtr("Keep playing in a small view when leaving the player"));
+    addBox("qt-pip-rounded", qtr("Rounded corners for picture in picture"));
+    addToPage(page, group);
+}
+
 // The transparency of the window, below the scale and in the same columns.
 template <typename Context>
 void addWindowLook(QGridLayout &grid, int column, int spinColumn, Context *ctx, DraftSettings &drafts)

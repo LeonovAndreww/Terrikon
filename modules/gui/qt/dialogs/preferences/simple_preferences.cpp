@@ -753,6 +753,11 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             panel_label->setText( qtr("Interface Settings") );
             prefs::reflowInterface(ui, *panel);
             const auto bind = [this](const char *option, QAbstractButton *box) { configBool(option, box); };
+            if (p_intf->p_mi)
+                prefs::addPlayerLook(*panel, p_intf->p_mi, m_drafts, bind,
+                    [this](const char *option, QLabel *label, QComboBox *combo) {
+                        configGeneric<StringListConfigControl>(option, label, combo);
+                    });
             prefs::addAids(*panel, qtr("Gestures and hints"), false, bind);
             prefs::addAids(*panel, qtr("Playback and library aids"), true, bind);
 

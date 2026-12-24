@@ -85,6 +85,21 @@ const std::vector<SettingInfo> &settingsTable()
     {"accentColorMode", "qt-accent-color", P::Accent, Save,
      N_("The color of selected items, sliders and switches.")},
 
+    // The player
+    {"qt-waveform-style", "qt-waveform-style", P::Waveform, Save,
+     N_("Draws the loudness of the sound along the time line, so that quiet and loud places are easy to find."),
+     nullptr, 0, "off"},
+    {"qt-seek-thumbnails", "qt-seek-thumbnails", P::SeekThumbnails, Save,
+     N_("Shows a small picture from that moment when you point at the time line. The pictures are prepared in the background when a video from this computer is first played.")},
+    {"qt-overlay-opacity", "qt-overlay-opacity", P::MessageOpacity, Save,
+     N_("How solid the short messages over a video are."), nullptr, 0, "20"},
+    {"qt-panel-opacity", "qt-panel-opacity", P::PanelOpacity, Save,
+     N_("How solid the menus of the player, the queue and the clip panel are."), nullptr, 0, "20"},
+    {"qt-back-to-pip", "qt-back-to-pip", P::LeaveToPip, Save,
+     N_("The video goes on in a small view when you go back to the library. When off, it stops.")},
+    {"qt-pip-rounded", "qt-pip-rounded", P::RoundedPip, Next,
+     N_("Rounds the corners of the small window that stays on top. Windows 10 always draws them square.")},
+
     // Play queue and instances
     {"treePlaylist", "playlist-tree", P::NoEffect, Save,
      N_("This interface always shows the queue as a plain list, so this option changes nothing here.")},
