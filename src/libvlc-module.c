@@ -603,6 +603,12 @@ static const char *const ppsz_mouse_pause_policy_descriptions[] =
     "This defines the maximum input delay jitter that the synchronization " \
     "algorithms should try to compensate (in milliseconds)." )
 
+#define STALL_PAUSE_TEXT N_("Pause while a slow source catches up")
+#define STALL_PAUSE_LONGTEXT N_( \
+    "When reading falls behind and the caching reserve runs out, pause the " \
+    "sound and the picture until enough data is read, instead of dropping " \
+    "what comes late." )
+
 #define CLOCK_MASTER_TEXT N_("Clock master source")
 #define CLOCK_MASTER_LONGTEXT N_( "Select the clock master source:\n" \
     "auto: best clock source, input if the access can't be paced " \
@@ -2062,6 +2068,8 @@ vlc_module_begin ()
         change_integer_range( 0, 60000 )
         change_safe()
 
+    add_bool( "terrikon-stall-pause", true, STALL_PAUSE_TEXT,
+              STALL_PAUSE_LONGTEXT )
     add_integer( "cr-average", 40, CR_AVERAGE_TEXT,
                  CR_AVERAGE_LONGTEXT )
     add_integer( "clock-synchro", -1, CLOCK_SYNCHRO_TEXT,
