@@ -124,9 +124,10 @@ int main(int argc,char**argv){
   if(mode==2||mode==3){m.enabled=false;m.reloadFolderQueuePreference();}
   if(mode==3){m.enabled=true;m.reloadFolderQueuePreference();}
   if(mode==4||mode==6)m.beginPlaybackSelection();
-  if(mode==5)m.controller.intent.queueEdited();
-  if(mode==7)m.controller.intent.queueCleared();
+  if(mode==5){m.controller.queue<<"enqueued";m.controller.intent.queueEdited();}
+  if(mode==7||mode==8){m.controller.queue.clear();m.controller.intent.queueCleared();}
   m.finish();
+  if(mode==5)assert((m.controller.queue==QStringList{"existing","enqueued",QString::fromUtf8(uri)}));
   return std::tuple(m.controller.queue.size(),m.controller.appends,m.controller.replacements,m.ordinaryCalls,lookups,m.controller.last.replacesQueue,m.controller.played,m.controller.playOptions,terrikon::resumeCalls,terrikon::resumeKey);
  };
  auto check=[&](int scenarioId,int size,int append,int replace,int lookups,bool repl,bool play){
@@ -137,14 +138,29 @@ int main(int argc,char**argv){
   } else assert(played.isEmpty()&&resumed==0);
   assert(sz==size&&ap==append&&rp==replace&&ca==0&&sc==lookups&&rr==repl);
  };
+ check(5,3,1,0,1,false,true);
  check(0,2,1,0,1,false,true);
  check(1,3,0,1,1,true,true);
- check(2,2,1,0,1,true,true);
- check(3,2,1,0,1,true,true);
+ check(2,2,1,0,1,false,true);
+ check(3,2,1,0,1,false,true);
  check(4,1,0,0,1,false,false);
- check(5,1,0,0,1,false,false);
  check(6,2,1,0,1,false,false);
- check(7,1,0,0,1,false,false);
+ check(7,0,0,0,1,false,false);
+ check(8,0,0,0,1,false,false);
+ // A real later selection remains playing, even if the folder result
+ // arrives afterwards.
+ MediaLib newer;newer.ml.input=&clicked;terrikon::resumeCalls=0;
+ newer.playWithFolder({});
+ const auto next=newer.beginPlaybackSelection();
+ newer.controller.appendForSelection({vlc::playlist::Media("later.mp4",{}, {})},next);
+ newer.finish();
+ assert(newer.controller.played=="later.mp4"&&newer.controller.queue.size()==2&&terrikon::resumeCalls==0);
+ // A queue edit followed by a missing selected file still reports the
+ // current explicit intent's failure rather than silently choosing a sibling.
+ MediaLib editedGhost;Input absent(QUrl::fromLocalFile(dir+"/absent.mp4").toEncoded());
+ editedGhost.ml.input=&absent;editedGhost.playWithFolder({});
+ editedGhost.controller.intent.queueEdited();editedGhost.finish();
+ assert(editedGhost.unavailable==1&&editedGhost.controller.queue.size()==1);
  // Ghost selected item: only report failure, never select a sibling.
  MediaLib ghost;Input missing(QUrl::fromLocalFile(dir+"/absent.mp4").toEncoded());ghost.ml.input=&missing;
  ghost.playWithFolder({});ghost.finish();assert(ghost.unavailable==1&&ghost.controller.queue.size()==1);

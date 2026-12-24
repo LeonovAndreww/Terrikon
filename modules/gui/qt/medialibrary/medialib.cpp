@@ -354,11 +354,16 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
     },
     //UI thread
     [this, selection, revision, expand](quint64, Context& ctx){
-        if (expand ? !acceptsPlaybackSelection(selection) : !acceptsPlaybackAppend(selection))
+        // A queue edit can invalidate replacement without superseding
+        // the user's explicit play. Demote that same click to an append;
+        // never create a fresh token that would beat a later selection.
+        auto appendSelection = selection;
+        appendSelection.replacesQueue = false;
+        if (expand ? !acceptsPlaybackSelection(appendSelection) : !acceptsPlaybackAppend(appendSelection))
             return;
         if (!ctx.start)
         {
-            playbackSelectionUnavailable(selection);
+            playbackSelectionUnavailable(appendSelection);
             return;
         }
         terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
@@ -367,11 +372,11 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
             if (const double at = terrikon::VideoPreview::resumeTime(key, true); at > 0.)
                 selected.setMediaOptions({QStringLiteral(":start-time=%1").arg(at, 0, 'f', 2)});
         };
-        if (!expand || !m_folderQueuePreference.accepts(revision))
+        if (!expand || !m_folderQueuePreference.accepts(revision) || !acceptsPlaybackSelection(selection))
         {
-            // Keep ordinary append-and-play semantics, including the
-            // preview position of the exact selected video.
-            m_playlistController->appendForSelection({ctx.medias[*ctx.start]}, selection, prepareResume);
+            // A changed queue is no longer ours to replace. Keep its
+            // contents and append the exact selected video instead.
+            m_playlistController->appendForSelection({ctx.medias[*ctx.start]}, appendSelection, prepareResume);
             return;
         }
         m_playlistController->replaceAndPlay(ctx.medias, *ctx.start, selection, prepareResume);
