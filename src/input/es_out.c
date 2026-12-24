@@ -3883,9 +3883,10 @@ static int EsOutVaControlLocked(es_out_sys_t *p_sys, input_source_t *source,
         }
 
         vlc_tick_t i_previous_pcr = p_pgrm->i_last_pcr;
-        /* A step this long is not a burst of data but a gap in the stream */
+        /* A step this long is not a burst of data but a gap in the stream.
+         * With a very low bit rate 2 s from one PCR to the next are usual. */
         const bool b_gap = i_previous_pcr != VLC_TICK_INVALID
-                        && i_pcr - i_previous_pcr > VLC_TICK_FROM_SEC(1);
+                        && i_pcr - i_previous_pcr > VLC_TICK_FROM_SEC(3);
         p_pgrm->i_last_pcr = i_pcr;
 
         /* The first PCR after a stall is ahead by all that was gathered:

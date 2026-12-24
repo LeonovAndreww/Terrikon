@@ -801,6 +801,12 @@ static void test_stall(bool enabled, enum stall_end end)
             es_out_SetPCR(&out->out, pcr);
             assert(llabs(ConvertToSystem(dec->clock, pcr) - date
                          - VLC_TICK_FROM_MS(800)) < VLC_TICK_FROM_MS(50));
+
+            /* nor are the long steps of a very low bit rate */
+            pcr += VLC_TICK_FROM_SEC(2);
+            es_out_SetPCR(&out->out, pcr);
+            assert(llabs(ConvertToSystem(dec->clock, pcr) - date
+                         - VLC_TICK_FROM_MS(2800)) < VLC_TICK_FROM_MS(50));
         }
 
         /* A gap in the timestamps is not waited for */
