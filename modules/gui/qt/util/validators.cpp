@@ -23,6 +23,7 @@
 #endif
 
 #include "validators.hpp"
+#include "network_mrl.hpp"
 
 #include <QUrl>
 
@@ -34,6 +35,9 @@ QValidator::State UrlValidator::validate( QString& str, int& ) const
     if ( str.isEmpty() )
         return QValidator::Intermediate;
 
+    if (const auto mrl = terrikon::fixNetworkMrl(str))
+        return mrl->isEmpty() ? QValidator::Intermediate : QValidator::Acceptable;
+
     QUrl url( str );
     if ( url.scheme().isEmpty() )
         return QValidator::Intermediate;
@@ -44,6 +48,12 @@ QValidator::State UrlValidator::validate( QString& str, int& ) const
 void UrlValidator::fixup( QString & input ) const
 {
     input = input.trimmed();
+    if (const auto mrl = terrikon::fixNetworkMrl(input))
+    {
+        if (!mrl->isEmpty())
+            input = *mrl;
+        return;
+    }
     QUrl fixed( input, QUrl::TolerantMode );
     input = fixed.toString();
 }

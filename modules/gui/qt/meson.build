@@ -617,6 +617,7 @@ qt_plugin_sources = files(
     'util/soutchain.cpp',
     'util/soutchain.hpp',
     'util/validators.cpp',
+    'util/network_mrl.hpp',
     'util/validators.hpp',
     'util/varcommon_p.hpp',
     'util/varchoicemodel.cpp',

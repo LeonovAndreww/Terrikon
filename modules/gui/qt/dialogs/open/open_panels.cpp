@@ -38,6 +38,7 @@
 #include "dialogs/dialogs_provider.hpp" /* Open Subtitle file */
 #include "util/qt_dirs.hpp"
 #include "util/validators.hpp"
+#include "util/network_mrl.hpp"
 #include "util/colorizedsvgicon.hpp"
 #include <vlc_intf_strings.h>
 #include <vlc_modules.h>
@@ -770,7 +771,16 @@ void NetOpenPanel::updateMRL()
     if( url.isEmpty() )
         return;
 
-    if( url.contains( QLatin1String( "://" ) ) )
+    if (const auto mrl = terrikon::fixNetworkMrl(url))
+    {
+        if (mrl->isEmpty())
+        {
+            emit mrlUpdated({}, "");
+            return;
+        }
+        url = *mrl;
+    }
+    else if( url.contains( QLatin1String( "://" ) ) )
     {
         char *uri = vlc_uri_fixup( qtu( url ) );
         if( uri == NULL )

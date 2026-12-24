@@ -13,6 +13,7 @@
 #include "queue_snapshot.hpp"
 #include "terrikon/library_append.hpp"
 #include "util/model_recovery_snapshot.hpp"
+#include "util/network_mrl.hpp"
 #include "util/shared_input_item.hpp"
 
 namespace recovery
@@ -22,8 +23,14 @@ static QByteArray replayableUri(const QByteArray &original, const QString &snaps
                                 const QString &other)
 {
     const QString uri = QString::fromUtf8(original);
+    if (original.contains('\0') || uri.toUtf8() != original)
+        return {};
+    // Only the recognized network TS MRLs may bypass QUrl's scheme
+    // check. They cannot reference a local queue snapshot.
+    if (const auto network = terrikon::fixNetworkMrl(uri))
+        return network->isEmpty() ? QByteArray() : original;
     const QUrl url = recovery::mediaUrl(uri);
-    if (original.contains('\0') || uri.toUtf8() != original || !url.isValid()
+    if (!url.isValid()
         || url.scheme().isEmpty()
         || (url.isLocalFile() && url.toLocalFile().contains(QChar::Null))
         || recovery::referencesSnapshot(url, snapshot)
