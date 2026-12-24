@@ -38,8 +38,9 @@ int main()
     const auto release = [](QJsonArray a) { return QJsonObject{ { QStringLiteral("assets"), a } }; };
     const auto legacySetup = makeAsset(legacy, root + legacy, 60000000);
     const auto oldSetup = makeAsset(old, root + old, 62000000);
-    const auto assets = [&](QJsonArray list, Variant variant) {
-        return terrikon::windowsUpdateAssets(release(list), tag, variant);
+    const auto assets = [&](QJsonArray list, Variant variant,
+                            const QString &arch = QStringLiteral("win64")) {
+        return terrikon::windowsUpdateAssets(release(list), tag, variant, arch);
     };
     assert(assets({sha, setup, legacySetup, oldSetup}, Variant::Normal).setupName == installer);
     assert(assets({sha, setup, legacySetup, oldSetup}, Variant::Legacy).setupName == legacy);
@@ -56,4 +57,18 @@ int main()
     assert(assets({wrongRelease, sha}, Variant::Normal).size == 0);
     const auto oversized = makeAsset(installer, root + installer, terrikon::maxInstallerBytes + 1);
     assert(assets({oversized, sha}, Variant::Normal).size == 0);
+
+    // Each architecture only gets its own installer
+    const auto arm = QStringLiteral("winarm64");
+    const auto armInstaller = QStringLiteral("Terrikon-4.0.0-terrikon.5-winarm64-normal-setup.exe");
+    const auto armSetup = makeAsset(armInstaller, root + armInstaller, 61000000);
+    assert(assets({sha, setup, legacySetup, armSetup}, Variant::Normal).setupName == installer);
+    assert(assets({sha, setup, legacySetup, armSetup}, Variant::Normal, arm).setupName == armInstaller);
+    assert(assets({sha, armSetup}, Variant::Normal).size == 0);
+    assert(assets({sha, setup, oldSetup}, Variant::Normal, arm).size == 0);
+    assert(assets({sha, setup, armSetup}, Variant::Normal, QString()).size == 0);
+    // Without a name, the one of this build is used
+    assert(terrikon::windowsUpdateAssets(release({sha, setup, armSetup}), tag, Variant::Normal).setupName
+           == assets({sha, setup, armSetup}, Variant::Normal,
+                     QString::fromLatin1(terrikon::windowsArch)).setupName);
 }

@@ -31,6 +31,16 @@ inline const char releaseRoot[] = "https://github.com/LeonovAndreww/Terrikon/rel
  * invalid size cannot start an unbounded executable download. */
 constexpr qint64 maxInstallerBytes = 256 * 1024 * 1024;
 
+/* The architecture of this build, as in the names of the installers.
+ * Empty if there is none for it. */
+#if defined(Q_PROCESSOR_ARM_64)
+inline const char windowsArch[] = "winarm64";
+#elif defined(Q_PROCESSOR_X86_64)
+inline const char windowsArch[] = "win64";
+#else
+inline const char windowsArch[] = "";
+#endif
+
 enum class WindowsPackageVariant { Unknown, Normal, Legacy };
 
 inline WindowsPackageVariant windowsPackageVariant(const QString &name)
@@ -63,15 +73,17 @@ struct WindowsUpdateAssets
 };
 
 inline WindowsUpdateAssets windowsUpdateAssets(const QJsonObject &release, const QString &tag,
-                                               WindowsPackageVariant variant)
+                                               WindowsPackageVariant variant,
+                                               const QString &arch = QString::fromLatin1(windowsArch))
 {
-    if (variant == WindowsPackageVariant::Unknown)
+    if (variant == WindowsPackageVariant::Unknown || arch.isEmpty())
         return {};
     const auto profile = variant == WindowsPackageVariant::Legacy
                        ? QLatin1String("legacy") : QLatin1String("normal");
     const QString assetRoot = QString::fromLatin1(releaseRoot) + QStringLiteral("/download/") + tag
                             + QLatin1Char('/');
-    const QString setupName = QStringLiteral("Terrikon-%1-win64-%2-setup.exe").arg(tag.mid(1), profile);
+    const QString setupName = QStringLiteral("Terrikon-%1-%2-%3-setup.exe")
+                                  .arg(tag.mid(1), arch, profile);
     const QString checksumName = QStringLiteral("SHA256SUMS.txt");
     int setups = 0, checksums = 0;
     qint64 size = 0;
