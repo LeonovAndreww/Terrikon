@@ -453,13 +453,18 @@ static void vout_display_Reset(vout_display_t *vd)
 {
     vout_display_priv_t *osys = container_of(vd, vout_display_priv_t, display);
 
+    if (vd->ops->reset_pictures == NULL)
+    {
+        msg_Err(vd, "The display cannot reset its format");
+        return;
+    }
+
     if (osys->converter != NULL)
     {
         VoutConverterRelease(osys->converter);
         osys->converter = NULL;
     }
 
-    assert(vd->ops->reset_pictures);
     if (vd->ops->reset_pictures(vd, &osys->display_fmt) != VLC_SUCCESS
      || VoutConverterCreate(vd) != VLC_SUCCESS)
         msg_Err(vd, "Failed to adjust render format");
