@@ -73,6 +73,8 @@ typedef struct
     bool terminal_read_error;
     bool is_named_playback_file;
     int64_t read_offset; /* -1 if the current position is not known */
+#else
+    off_t failed_offset; /* where waiting for the drive did not help */
 #endif
 
     bool b_pace_control;
@@ -253,6 +255,8 @@ int FileOpen( vlc_object_t *p_this )
     p_access->p_sys = p_sys;
 #ifdef _WIN32
     p_sys->terminal_read_error = false;
+#else
+    p_sys->failed_offset = -1;
 #endif
     p_sys->fd = fd;
     // Only reopen a named regular file used for playback, not an fd or a
@@ -388,7 +392,13 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
         /* Allow a sleeping or temporarily disconnected drive to return.
          * Retry only transient errors and only while the same file returns.
          * The deadline limits retries, not time the OS spends in one call. */
-        if (p_sys->can_recover && pos != -1 && file_error_CanRetry(read_error, remote))
+        bool can_retry = p_sys->can_recover && pos != -1
+                      && file_error_CanRetry(read_error, remote);
+#ifndef _WIN32
+        /* Demuxers read a bad sector several times: wait for it only once. */
+        can_retry = can_retry && pos != p_sys->failed_offset;
+#endif
+        if (can_retry)
         {
             vlc_dialog_id *waiting = NULL;
             bool requested_dialog = false, interrupted = false;
@@ -566,6 +576,8 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
 #ifdef _WIN32
             if (interrupted)
                 msg_Dbg(p_access, "File recovery interrupted after releasing handle");
+#else
+            p_sys->failed_offset = pos;
 #endif
         }
 #ifdef _WIN32
