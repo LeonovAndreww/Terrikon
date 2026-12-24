@@ -30,6 +30,7 @@
 #include <cassert>
 
 #include <QAbstractListModel>
+#include <QVariant>
 
 #include "qt.hpp"
 
@@ -56,6 +57,7 @@ public:
 private:
     void setToDefault();
     void toggleBoolean();
+    QVariant value() const;
     /** Name shown in table entry, combining module name and option name */
     QString name;
     /** The displayed value text */
@@ -66,6 +68,8 @@ private:
     QString description;
     /** The local copy of the corresponding option */
     module_config_t *cfg_item;
+    /** Its value when it was read or last saved */
+    QVariant saved_value;
     /** Is item state different to the default value? */
     bool matches_default;
 };

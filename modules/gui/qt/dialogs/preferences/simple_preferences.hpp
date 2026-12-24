@@ -115,6 +115,8 @@ private:
     void updatePlayerStyleControls();
     QString selectedPlayerStyle() const;
     double playerStyleStrength() const;
+    // Whether the control holds another value than when the page was opened.
+    bool edited(const QWidget *control) const;
     template<typename T>
     void configGenericFile(const char* option, QLabel* label, QLineEdit* control, QPushButton* button);
 
@@ -162,6 +164,7 @@ private:
     QGroupBox *m_compatibilityGroup = nullptr;
     QList<std::pair<const char *, QComboBox *>> m_compatibilityOptions;
     prefs::DraftSettings m_drafts;
+    QHash<const QWidget *, QVariant> m_opened;
     Ui::SPrefsInterface m_interfaceUI;
     Ui::SPrefsVideo m_videoUI;
     Ui::SPrefsAudio m_audioUI;

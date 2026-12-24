@@ -1293,6 +1293,16 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
         setupSettingsPreview(*panel_layout);
     else
         panel_layout->addWidget(m_scroller);
+
+    for (auto *item : std::as_const(controls))
+        item->remember();
+    for (const auto *widget : findChildren<QWidget *>())
+        m_opened.insert(widget, prefs::controlValue(widget));
+}
+
+bool SPrefsPanel::edited(const QWidget *control) const
+{
+    return prefs::controlValue(control) != m_opened.value(control);
 }
 
 void SPrefsPanel::setupSettingsPreview(QVBoxLayout &layout)
@@ -1716,7 +1726,7 @@ void SPrefsPanel::apply()
     for( i = controls.cbegin() ; i != controls.cend() ; ++i )
     {
         ConfigControl *c = qobject_cast<ConfigControl *>(*i);
-        c->doApply();
+        c->applyChanges();
     }
 
     switch( number )
@@ -1725,7 +1735,7 @@ void SPrefsPanel::apply()
     {
         /* Device default selection */
         QByteArray devicepath = m_inputCodecUI.DVDDeviceComboBox->currentText().toUtf8();
-        if( devicepath.size() > 0 )
+        if( devicepath.size() > 0 && edited( m_inputCodecUI.DVDDeviceComboBox->lineEdit() ) )
         {
             config_PutPsz( "dvd", devicepath.constData() );
             config_PutPsz( "vcd", devicepath.constData() );
@@ -1737,7 +1747,7 @@ void SPrefsPanel::apply()
         /* Caching */
         QComboBox *cachingCombo = m_inputCodecUI.cachingCombo;
         int i_comboValue = cachingCombo->itemData( cachingCombo->currentIndex() ).toInt();
-        if( i_comboValue )
+        if( i_comboValue && edited( cachingCombo ) )
         {
             CaC( "file-caching", 1 );
             CaC( "network-caching", 10/3 );
@@ -1753,17 +1763,15 @@ void SPrefsPanel::apply()
     {
         m_drafts.save();
         for (const auto &[option, control] : m_compatibilityOptions)
-            config_PutInt(option, control->currentData().toInt());
+            if (edited(control))
+                config_PutInt(option, control->currentData().toInt());
         getSettings()->setValue("MainWindow/color-scheme-index", m_interfaceUI.colorSchemeComboBox->currentIndex());
-        if (const QString style = selectedPlayerStyle(); !style.isEmpty())
+        if (const QString style = selectedPlayerStyle(); !style.isEmpty() && edited(m_interfaceUI.playerStyleList))
             config_PutPsz("qt-player-surface-preset", qtu(style));
         if (m_accentEdited)
             config_PutPsz("qt-accent-color", qtu(accentOption()));
-        if( m_interfaceUI.skins->isChecked() )
-            config_PutPsz( "intf", "skins2,any" );
-        else
-        //if( m_interfaceUI.qt->isChecked() )
-            config_PutPsz( "intf", "" );
+        if( edited( m_interfaceUI.skins ) )
+            config_PutPsz( "intf", m_interfaceUI.skins->isChecked() ? "skins2,any" : "" );
 #if !defined( _WIN32)
         if ( m_interfaceUI.stylesCombo->currentIndex() > 0 )
             getSettings()->setValue( styleSettingsKey, m_interfaceUI.stylesCombo->currentData().toString() );
@@ -1782,7 +1790,8 @@ void SPrefsPanel::apply()
     case SPrefsVideo:
     {
         int i_fullscreenScreen =   m_videoUI.fullscreenScreenBox->currentData().toInt();
-        config_PutInt( "qt-fullscreen-screennumber", i_fullscreenScreen );
+        if( edited( m_videoUI.fullscreenScreenBox ) )
+            config_PutInt( "qt-fullscreen-screennumber", i_fullscreenScreen );
         break;
     }
 
@@ -1794,9 +1803,13 @@ void SPrefsPanel::apply()
         if( !b_checked && qs_filter.contains( "normvol" ) )
             qs_filter.removeAll( "normvol" );
 
-        config_PutPsz( "audio-filter", qtu( qs_filter.join( ":" ) ) );
+        if( edited( m_audioUI.volNormBox ) )
+            config_PutPsz( "audio-filter", qtu( qs_filter.join( ":" ) ) );
 
-        /* Default volume */
+        /* Default volume. Its controls belong to the chosen output. */
+        if( !edited( m_audioUI.defaultVolume ) && !edited( m_audioUI.resetVolumeCheckbox )
+            && !edited( m_audioUI.outputModule ) )
+            break;
         int i_volume = m_audioUI.defaultVolume->value();
         bool b_reset_volume = m_audioUI.resetVolumeCheckbox->isChecked();
         char *psz_aout = config_GetPsz( "aout" );
@@ -1836,20 +1849,14 @@ void SPrefsPanel::apply()
     }
     case SPrefsSubtitles:
     {
-        bool b_checked = m_subtitlesUI.shadowCheck->isChecked();
-        if( b_checked && config_GetInt( "freetype-shadow-opacity" ) == 0 ) {
-            config_PutInt( "freetype-shadow-opacity", 128 );
-        }
-        else if (!b_checked ) {
-            config_PutInt( "freetype-shadow-opacity", 0 );
-        }
-
-        b_checked = m_subtitlesUI.backgroundCheck->isChecked();
-        if( b_checked && config_GetInt( "freetype-background-opacity" ) == 0 ) {
-            config_PutInt( "freetype-background-opacity", 128 );
-        }
-        else if (!b_checked ) {
-            config_PutInt( "freetype-background-opacity", 0 );
+        const std::pair<QCheckBox *, const char *> boxes[] = {
+            { m_subtitlesUI.shadowCheck, "freetype-shadow-opacity" },
+            { m_subtitlesUI.backgroundCheck, "freetype-background-opacity" },
+        };
+        for( const auto &[box, option] : boxes )
+        {
+            if( edited( box ) && box->isChecked() != ( config_GetInt( option ) > 0 ) )
+                config_PutInt( option, box->isChecked() ? 128 : 0 );
         }
         break;
     }

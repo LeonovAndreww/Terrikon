@@ -1417,6 +1417,13 @@ void KeySelectorControl::finish()
 
     module_config_free (p_config);
 
+    for (QTreeWidgetItemIterator iter(table); *iter; ++iter)
+    {
+        KeyTableItem *item = static_cast<KeyTableItem *>( *iter );
+        item->normal.saved_keys = item->normal.keys;
+        item->global.saved_keys = item->global.keys;
+    }
+
     table->resizeColumnToContents( ACTION_COL );
     table->resizeColumnToContents( HOTKEY_COL );
 
@@ -1501,8 +1508,13 @@ void KeySelectorControl::doApply()
     {
         KeyTableItem *item = static_cast<KeyTableItem *>( *iter );
 
-        config_PutPsz( item->normal.config_name, qtu( item->normal.keys ) );
-        config_PutPsz( item->global.config_name, qtu( item->global.keys ) );
+        for( KeyItemAttr *attr : { &item->normal, &item->global } )
+        {
+            if( attr->keys == attr->saved_keys )
+                continue;
+            config_PutPsz( attr->config_name, qtu( attr->keys ) );
+            attr->saved_keys = attr->keys;
+        }
     }
 }
 

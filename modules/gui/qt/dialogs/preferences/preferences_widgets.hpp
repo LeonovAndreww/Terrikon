@@ -36,6 +36,7 @@
 #include <QLabel>
 #include <QDialog>
 #include <QSet>
+#include <QVariant>
 #include <QContextMenuEvent>
 
 class QWidget;
@@ -96,11 +97,25 @@ public:
     /** Inserts control into an existing box layout */
     virtual void insertInto( QBoxLayout*, int index = 0 ) { Q_UNUSED( index ); }
     virtual void doApply() = 0;
+    /** Takes the present value as the one that needs no saving */
+    void remember() { m_saved = currentValue(); }
+    /** Applies the value if it was changed since remember() */
+    void applyChanges()
+    {
+        const QVariant value = currentValue();
+        if( !value.isValid() || value != m_saved )
+            doApply();
+        m_saved = value;
+    }
     virtual void storeValue() = 0;
 protected:
     ConfigControl( module_config_t *_p_conf ) : p_item( _p_conf ) {}
     virtual void changeVisibility( bool ) { }
+    /** Invalid for a control whose doApply() itself skips what is unchanged */
+    virtual QVariant currentValue() const { return {}; }
     module_config_t *p_item;
+private:
+    QVariant m_saved;
 signals:
     void changed();
 };
@@ -117,6 +132,7 @@ public:
     void storeValue() override;
 protected:
     VIntConfigControl( module_config_t *i ) : ConfigControl(i) {}
+    QVariant currentValue() const override { return getValue(); }
 };
 
 class IntegerConfigControl : public VIntConfigControl
@@ -228,6 +244,7 @@ public:
     void storeValue() override;
 protected:
     VFloatConfigControl( module_config_t *i ) : ConfigControl(i) {}
+    QVariant currentValue() const override { return getValue(); }
 };
 
 class FloatConfigControl : public VFloatConfigControl
@@ -271,6 +288,7 @@ public:
     void storeValue() override;
 protected:
     VStringConfigControl( module_config_t *i ) : ConfigControl(i) {}
+    QVariant currentValue() const override { return getValue(); }
 };
 
 class StringConfigControl : public VStringConfigControl
@@ -470,6 +488,7 @@ struct KeyItemAttr
     const char *config_name;
     QString default_keys;
     QString keys;
+    QString saved_keys;
     bool matches_default;
 };
 
