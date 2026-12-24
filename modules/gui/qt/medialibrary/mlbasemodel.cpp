@@ -356,6 +356,7 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
         return;
     const QPointer<MediaLib> library(m_mediaLib);
     const auto selection = library->beginPlaybackSelection();
+    const bool strict = list.size() == 1 || selectedIdentity.isValid();
     QVariantList ids;
     ids.reserve(list.size());
     QVector<int> uncachedRows;
@@ -365,7 +366,7 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
         const auto &index = list[i];
         if (!index.isValid() || index.model() != this)
         {
-            if (i == 0)
+            if (i == 0 && strict)
             {
                 library->playbackSelectionUnavailable(selection);
                 return;
@@ -387,7 +388,7 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
         {
             if (item->getId().isValid())
                 ids.push_back(QVariant::fromValue(item->getId()));
-            else if (i == 0)
+            else if (i == 0 && strict)
             {
                 library->playbackSelectionUnavailable(selection);
                 return;
@@ -404,11 +405,14 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
     }
     if (uncachedRows.isEmpty())
     {
-        library->addAndPlay(ids, options, selection);
+        if (ids.isEmpty())
+            library->playbackSelectionUnavailable(selection);
+        else
+            library->addAndPlay(ids, options, selection, strict);
         return;
     }
 
-    loadItems(uncachedRows, [this, library, selection, options,
+    loadItems(uncachedRows, [this, library, selection, options, strict,
                              ids = std::move(ids), uncachedPositions](quint64,
                                 std::vector<std::unique_ptr<MLItem>> &items) mutable {
         if (!library || m_mediaLib != library || !library->acceptsPlaybackAppend(selection))
@@ -416,7 +420,7 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
         for (size_t i = 0; i < items.size() && i < size_t(uncachedPositions.size()); ++i)
             if (items[i] && items[i]->getId().isValid())
                 ids[uncachedPositions[i]] = QVariant::fromValue(items[i]->getId());
-        if (ids.isEmpty() || !ids.front().isValid())
+        if (strict && (ids.isEmpty() || !ids.front().isValid()))
         {
             library->playbackSelectionUnavailable(selection);
             return;
@@ -424,7 +428,10 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
         ids.erase(std::remove_if(ids.begin(), ids.end(), [](const QVariant &id) {
             return !id.isValid();
         }), ids.end());
-        library->addAndPlay(ids, options, selection);
+        if (ids.isEmpty())
+            library->playbackSelectionUnavailable(selection);
+        else
+            library->addAndPlay(ids, options, selection, strict);
     });
 }
 

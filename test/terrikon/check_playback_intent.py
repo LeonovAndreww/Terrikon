@@ -330,14 +330,16 @@ def library_test(source):
     struct MediaLib : public QObject {
         int selected = 0, generation = 0;
         QVariantList played, appended;
+        bool strictSelection = false;
         int beginPlaybackSelection() { return ++generation; }
         bool acceptsPlaybackSelection(int token) const { return token == generation; }
         bool acceptsPlaybackAppend(int token) const { return token != 0; }
         void playbackSelectionUnavailable(int token) { if (acceptsPlaybackSelection(token)) selected = -1; }
-        void addAndPlay(const QVariantList &ids, const QStringList &, int token)
+        void addAndPlay(const QVariantList &ids, const QStringList &, int token, bool strict)
         {
             if (!acceptsPlaybackAppend(token)) return;
             appended = ids;
+            strictSelection = strict;
             if (!acceptsPlaybackSelection(token)) return;
             selected = ids.first().value<Id>().id;
             played = ids;
@@ -422,13 +424,13 @@ def library_test(source):
         assert(library.selected == 1 && library.played.size() == 300);
         model.addAndPlay(all, {});
         model.complete(0);
-        assert(library.selected == -1); // never start a neighboring row
+        assert(library.selected == 2 && library.played.size() == 299); // bulk skips missing row
         // Double-click's visible delegate ID wins even if row zero has shifted.
         model.hideFirst = false;
         model.displayed.id = 999;
         model.addAndPlay(all, {}, QVariant::fromValue(Id{1}));
         model.complete();
-        assert(library.selected == 1);
+        assert(library.selected == 1 && library.strictSelection);
         model.displayed.id = 1;
 
         // A later explicit play selection supersedes the old async lookup.
@@ -440,7 +442,7 @@ def library_test(source):
         assert(library.appended.size() == 300 && library.appended.first().value<Id>().id == 1);
 
         model.displayed.id = 0;
-        model.addAndPlay(all, {});
+        model.addAndPlay({{&model}}, {});
         if (library.selected != -1)
             return 2;
         qInfo("ML action loads unseen rows, retains displayed selected identity, and rejects missing selection");

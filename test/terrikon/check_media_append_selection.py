@@ -80,9 +80,9 @@ public:
         worker(&ml, ctx);
         ui(1, ctx);
     }
-    void addAndPlay(const QVariantList &, const QStringList &, PlayToken);
+    void addAndPlay(const QVariantList &, const QStringList &, PlayToken, bool);
 };
-""" + method("void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &options, PlayToken selection)") + r"""
+""" + method("void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &options, PlayToken selection, bool strict)") + r"""
 
 int main(int argc, char **argv)
 {
@@ -103,14 +103,21 @@ int main(int argc, char **argv)
     const auto id = [](int n) { return QVariant::fromValue(MLItemId{n}); };
 
     // Selected identity gone from the DB, or points to a missing file.
-    ml.addAndPlay({id(1), id(2)}, {}, 1);
+    ml.addAndPlay({id(1), id(2)}, {}, 1, true);
     assert(ml.failures == 1 && ml.controller.played.isEmpty());
-    ml.addAndPlay({id(3), id(2)}, {}, 1);
+    ml.addAndPlay({id(3), id(2)}, {}, 1, true);
     assert(ml.failures == 2 && ml.controller.played.isEmpty());
 
+    QVariantList bulk{id(3)};
+    for (int i = 0; i < 49; ++i) bulk << id(2);
+    ml.addAndPlay(bulk, {}, 1, false);
+    assert(ml.failures == 2 && ml.controller.played.size() == 49);
+    ml.addAndPlay({id(1), id(3)}, {}, 1, false);
+    assert(ml.failures == 3);
+
     // A missing nonselected row must not prevent legitimate playback.
-    ml.addAndPlay({id(4), id(1), id(2)}, {}, 1);
-    assert(ml.failures == 2 && ml.controller.played.size() == 2);
+    ml.addAndPlay({id(4), id(1), id(2)}, {}, 1, true);
+    assert(ml.failures == 3 && ml.controller.played.size() == 2);
     assert(QUrl(qfu(ml.controller.played.first().raw()->psz_uri)).toLocalFile() == first);
     assert(QUrl(qfu(ml.controller.played.last().raw()->psz_uri)).toLocalFile() == other);
 }

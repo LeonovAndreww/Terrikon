@@ -435,10 +435,10 @@ void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &opt
 {
     if (itemIdList.isEmpty())
         return;
-    addAndPlay(itemIdList, options, beginPlaybackSelection());
+    addAndPlay(itemIdList, options, beginPlaybackSelection(), itemIdList.size() == 1);
 }
 
-void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &options, PlayToken selection)
+void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &options, PlayToken selection, bool strict)
 {
     if (itemIdList.isEmpty() || !acceptsPlaybackAppend(selection))
         return;
@@ -447,23 +447,24 @@ void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &opt
     };
     runOnMLThread<Context>(this,
     //ML thread
-    [itemIdList, options]
+    [itemIdList, options, strict]
     (vlc_medialibrary_t* ml, Context& ctx)
     {
-        // The first identity is the selected item. If it disappeared,
-        // do not start a later item that happens to resolve successfully.
-        const auto &selected = itemIdList.front();
-        convertQVariantListToPlaylistMedias(ml, {selected}, options, ctx.medias);
-        if (ctx.medias.isEmpty())
-            return;
-        if (selected.canConvert<MLItemId>()
-            && selected.value<MLItemId>().type == VLC_ML_PARENT_UNKNOWN
-            && !selectedMediaExists(QUrl(qfu(ctx.medias.front().raw()->psz_uri))))
+        // Single selection and a delegate's explicit click must not fall
+        // through to a neighbor. A bulk selection has no such anchor.
+        for (qsizetype i = 0; i < itemIdList.size(); ++i)
         {
-            ctx.medias.clear();
-            return;
+            const auto &id = itemIdList[i];
+            QVector<vlc::playlist::Media> entry;
+            convertQVariantListToPlaylistMedias(ml, {id}, options, entry);
+            if (!entry.isEmpty() && id.canConvert<MLItemId>()
+                && id.value<MLItemId>().type == VLC_ML_PARENT_UNKNOWN
+                && !selectedMediaExists(QUrl(qfu(entry.front().raw()->psz_uri))))
+                entry.clear();
+            if (entry.isEmpty() && strict && i == 0)
+                return;
+            ctx.medias += entry;
         }
-        convertQVariantListToPlaylistMedias(ml, itemIdList.mid(1), options, ctx.medias);
     },
     //UI thread
     [this, selection](quint64, Context& ctx){
