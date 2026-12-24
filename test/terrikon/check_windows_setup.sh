@@ -43,8 +43,51 @@ static BOOL CALLBACK print_text(HWND window, LPARAM unused)
         puts(text);
     return TRUE;
 }
+/* Go through the pages: pick an entry of a list, choose an option, press the
+ * default button (in the uninstaller the one given) until setup has ended. */
+static const char *option;
+static int list_entry, button;
+static BOOL CALLBACK choose(HWND window, LPARAM unused)
+{
+    char text[256] = "", name[32];
+    (void)unused;
+    GetClassNameA(window, name, sizeof(name));
+    GetWindowTextA(GetParent(window), text, sizeof(text));
+    if (!strcmp(name, "ComboBox") && !strcmp(text, "Terrikon"))
+        SendMessageA(window, CB_SETCURSEL, list_entry, 0);
+    text[0] = 0;
+    SendMessageA(window, WM_GETTEXT, sizeof(text), (LPARAM)text);
+    if (!strcmp(name, "Button") && !strcmp(text, option))
+        SendMessageA(window, BM_CLICK, 0, 0);
+    return TRUE;
+}
+static BOOL CALLBACK go_on(HWND window, LPARAM unused)
+{
+    char name[32], title[64] = "";
+    (void)unused;
+    GetClassNameA(window, name, sizeof(name));
+    GetWindowTextA(window, title, sizeof(title));
+    HWND next = GetDlgItem(window, strstr(title, "Uninstall") ? button : 1);
+    if (!strcmp(name, "#32770") && IsWindowVisible(window) && next && IsWindowEnabled(next))
+    {
+        printf("%s\n", title);
+        EnumChildWindows(window, choose, 0);
+        EnumChildWindows(window, print_text, 0);
+        fflush(stdout);
+        PostMessageA(next, BM_CLICK, 0, 0);
+    }
+    return TRUE;
+}
 int main(int argc, char **argv)
 {
+    if (argc == 5 && !strcmp(argv[1], "pages"))
+    {
+        option = argv[2];
+        list_entry = atoi(argv[3]);
+        button = atoi(argv[4]);
+        for (;; Sleep(700))
+            EnumWindows(go_on, 0);
+    }
     if (argc == 4 && !strcmp(argv[1], "hold"))
     {
         HANDLE file = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -311,5 +354,20 @@ for i in 1 2 3; do
 done
 run "$scratch/normal.exe" /S
 test "$status" = 0 || fail "exit code $status"
+
+pages() # option, list entry, button; the setup to run
+{
+    timeout 100 wine "$scratch/helper.exe" pages "$1" "$2" "$3" >"$scratch/pages" 2>/dev/null & pressing=$!
+    run "$4"
+    kill "$pressing" 2>/dev/null || :
+    wait "$pressing" 2>/dev/null || :
+}
+
+echo 'Uninstall Terrikon, chosen in the setup of the same version'
+pages 'Uninstall Terrikon' 0 2 "$scratch/normal.exe" # Cancel in the uninstaller's window
+present uninstall.exe terrikon.exe
+pages 'Uninstall Terrikon' 0 1 "$scratch/normal.exe"
+grep -q '%LOCALAPPDATA%' "$scratch/pages" || fail 'the uninstaller did not start'
+test ! -e "$app" || { ls -R "$app"; fail 'Terrikon was not removed'; }
 
 echo 'Windows setup passed'

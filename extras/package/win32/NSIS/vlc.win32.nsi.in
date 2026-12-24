@@ -197,7 +197,7 @@ ${MementoSection} "$(Name_Section01)" SEC01
   ${If} $32bitPath != ""
     ; Run uninstaller
     ClearErrors
-    ExecWait '"$32bitUninstaller" /S _?=$32bitPath'
+    ExecWait '$32bitUninstaller /S _?=$32bitPath' ; the value is quoted
 
     ; If uninstall was not successfull, do not continue.
     ; This happens for example if the user cancels the uninstaller.
@@ -205,8 +205,8 @@ ${MementoSection} "$(Name_Section01)" SEC01
       Goto skip_uninstall32_cleanup
     ${EndIf}
 
-    ${If} ${FileExists} "$32bitUninstaller"
-      Delete "$32bitUninstaller"
+    ${If} ${FileExists} "$32bitPath\uninstall.exe"
+      Delete "$32bitPath\uninstall.exe"
       RMDir "$32bitPath"
     ${EndIf}
   ${EndIf}
@@ -698,24 +698,16 @@ Function PageLeaveReinstall
 FunctionEnd
 
 Function RunUninstaller
-  ReadRegStr $R1 ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "UninstallString"
-  ${If} $R1 == ""
-    Return
-  ${EndIf}
-
-  ;Run uninstaller
+  ; UninstallString is already quoted; in another pair of quotes it did not run.
   HideWindow
   ClearErrors
+  ExecWait '"$INSTDIR\uninstall.exe" _?=$INSTDIR' $R0
+  IfErrors done
+  StrCmp $R0 0 0 done ; cancelled
 
-  ExecWait '"$R1" _?=$INSTDIR'
-
-  IfErrors no_remove_uninstaller
-
-  IfFileExists "$INSTDIR\uninstall.exe" 0 no_remove_uninstaller
-    Delete "$R1"
-    RMDir "$INSTDIR"
-
-  no_remove_uninstaller:
+  Delete "$INSTDIR\uninstall.exe"
+  Call RemoveInstallFolder
+  done:
 FunctionEnd
 
 Function PageSkipPre
@@ -868,11 +860,7 @@ Section "un.$(Name_Section91)" SEC91
   ${If} $R5 == 0
     Delete "$INSTDIR\uninstall.log"
   ${EndIf}
-  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i .r0'
-  IntOp $0 $0 & 0x400
-  ${If} $0 == 0 ; not a junction to a folder on another disk
-    RMDir "$INSTDIR"
-  ${EndIf}
+  Call un.RemoveInstallFolder
 
 
   DeleteRegKey HKCR Applications\terrikon.exe

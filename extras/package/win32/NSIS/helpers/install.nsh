@@ -103,6 +103,15 @@ Function ${UN}RemoveEmptyParents
   Pop $0
 FunctionEnd
 
+; Not a junction: RMDir would remove it even if files are left behind it.
+Function ${UN}RemoveInstallFolder
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i .r0'
+  IntOp $0 $0 & 0x400
+  ${If} $0 == 0
+    RMDir "$INSTDIR"
+  ${EndIf}
+FunctionEnd
+
 !macroend
 !insertmacro LogEntryFunctions ""
 !insertmacro LogEntryFunctions "un."
