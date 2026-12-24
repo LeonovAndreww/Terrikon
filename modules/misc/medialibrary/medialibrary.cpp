@@ -361,14 +361,20 @@ void* MediaLibrary::forgetGoneExternalMedia( void* data )
             }
         }
     }
+    bool forgotten = false;
     for ( auto& media : gone )
     {
         if ( self->m_closing.load() )
             break;
         msg_Dbg( self->m_vlc_ml, "forgetting %s: the file is gone",
                  media->title().c_str() );
-        self->m_ml->removeExternalMedia( media );
+        if ( self->m_ml->removeExternalMedia( media ) )
+            forgotten = true;
     }
+    /* The library reports removed media only, which the history views do not
+     * follow: they reload for this event, whatever its type. */
+    if ( forgotten )
+        self->onHistoryChanged( medialibrary::HistoryType::Local );
     self->m_goneRunning.store( false );
     return nullptr;
 }
