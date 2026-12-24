@@ -617,7 +617,9 @@ static void MainLoopDemux( input_thread_t *p_input, bool *pb_changed )
                                memory_order_relaxed );
     }
 
-    if (atomic_load(&p_priv->fatal_access_read))
+    /* The access may fail well ahead of the demuxer, in the prefetch buffer:
+     * play what was read, and report the error where it ends. */
+    if (i_ret == VLC_DEMUXER_EOF && atomic_load(&p_priv->fatal_access_read))
         i_ret = VLC_DEMUXER_EGENERIC;
 
     if( i_ret != VLC_DEMUXER_BUFFERING )
@@ -769,12 +771,6 @@ static void MainLoop( input_thread_t *p_input, bool b_interactive )
 
     while( !input_Stopped( p_input ) && input_priv(p_input)->i_state != ERROR_S )
     {
-        if (atomic_load(&input_priv(p_input)->fatal_access_read))
-        {
-            if (!input_Stopped(p_input))
-                input_ChangeState(p_input, ERROR_S, VLC_TICK_INVALID);
-            break;
-        }
         vlc_tick_t i_wakeup = -1;
         bool b_paused = input_priv(p_input)->i_state == PAUSE_S;
         /* FIXME if input_priv(p_input)->i_state == PAUSE_S the access/access_demux
@@ -846,13 +842,6 @@ static void MainLoop( input_thread_t *p_input, bool b_interactive )
                 }
             }
 
-            if (atomic_load(&input_priv(p_input)->fatal_access_read))
-            {
-                if (!input_Stopped(p_input))
-                    input_ChangeState(p_input, ERROR_S, VLC_TICK_INVALID);
-                break;
-            }
-
             /* Update interface and statistics */
             vlc_tick_t now = vlc_tick_now();
             if( now >= i_intf_update )
@@ -888,9 +877,9 @@ static void MainLoop( input_thread_t *p_input, bool b_interactive )
 
             if( ControlPop( p_input, &i_type, &param, i_deadline, b_postpone ) )
             {
-                if( b_postpone && !atomic_load(&input_priv(p_input)->fatal_access_read) )
+                if( b_postpone )
                     continue;
-                break; /* Wake-up time reached, or terminal access error */
+                break; /* Wake-up time reached */
             }
 
             const bool resume = i_type == INPUT_CONTROL_SET_STATE
@@ -1727,7 +1716,7 @@ static inline int ControlPop( input_thread_t *p_input,
     while( p_sys->i_control <= 0 ||
            ( b_postpone_seek && ControlIsSeekRequest( p_sys->control[0].i_type ) ) )
     {
-        if( p_sys->is_stopped || atomic_load(&p_sys->fatal_access_read) )
+        if( p_sys->is_stopped )
         {
             vlc_mutex_unlock( &p_sys->lock_control );
             return VLC_EGENERIC;
@@ -1744,12 +1733,6 @@ static inline int ControlPop( input_thread_t *p_input,
         }
         else
             vlc_cond_wait( &p_sys->wait_control, &p_sys->lock_control );
-    }
-
-    if (atomic_load(&p_sys->fatal_access_read))
-    {
-        vlc_mutex_unlock(&p_sys->lock_control);
-        return VLC_EGENERIC;
     }
 
     /* */

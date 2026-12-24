@@ -78,7 +78,9 @@ static void Check(libvlc_instance_t *instance, bool fault)
     assert(atomic_load(&p.stopping_count) == 1);
     if (fault)
     {
-        assert(position > 0 && position < 1000);
+        /* The read fails half way, but the prefetch buffer meets that at once:
+         * what it holds is played first. */
+        assert(position > 400 && position < 1000);
         libvlc_media_t *current = libvlc_media_player_get_media(player);
         assert(current == media);
         libvlc_media_release(current);
