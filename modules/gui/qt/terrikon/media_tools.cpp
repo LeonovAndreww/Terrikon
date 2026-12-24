@@ -23,6 +23,7 @@
 
 #include "qt.hpp"
 #include "media_tools.hpp"
+#include "windows_explorer.hpp"
 #include "clip_publish.hpp"
 #include "components.hpp"
 #include "dialogs/dialogs/dialogmodel.hpp"
@@ -2106,12 +2107,7 @@ void ClipExporter::reveal(const QString &path) const
     if (path.isEmpty())
         return;
 #ifdef _WIN32
-    /* Explorer wants the path quoted after the comma, not the whole
-     * argument, so bypass QProcess quoting */
-    QProcess explorer;
-    explorer.setProgram(QStringLiteral("explorer.exe"));
-    explorer.setNativeArguments(QStringLiteral("/select,\"%1\"").arg(QDir::toNativeSeparators(path)));
-    explorer.startDetached();
+    startWindowsExplorer(path, ExplorerMode::Reveal);
 #else
     QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
 #endif

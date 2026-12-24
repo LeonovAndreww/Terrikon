@@ -27,7 +27,7 @@
 #include "media_tools.hpp"
 
 #include <QCursor>
-#include <QProcess>
+#include "windows_explorer.hpp"
 #include <QDesktopServices>
 #include <QDir>
 #include <QGuiApplication>
@@ -239,12 +239,7 @@ void MediaFolders::revealFile(const QUrl &url) const
         return;
     const QString path = url.toLocalFile();
 #ifdef _WIN32
-    /* Explorer wants the path quoted after the comma, not the whole
-     * argument, so bypass QProcess quoting */
-    QProcess explorer;
-    explorer.setProgram(QStringLiteral("explorer.exe"));
-    explorer.setNativeArguments(QStringLiteral("/select,\"%1\"").arg(QDir::toNativeSeparators(path)));
-    explorer.startDetached();
+    startWindowsExplorer(path, ExplorerMode::Reveal);
 #else
     QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
 #endif
@@ -290,7 +285,7 @@ int MediaFolders::folderMenu(const QUrl &folder) const
         const QString path = QDir::toNativeSeparators(folder.toLocalFile());
 #ifdef _WIN32
         if (!path.isEmpty())
-            QProcess::startDetached(QStringLiteral("explorer.exe"), { path });
+            startWindowsExplorer(path, ExplorerMode::Open);
 #else
         QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 #endif

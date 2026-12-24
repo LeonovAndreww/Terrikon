@@ -35,8 +35,8 @@
 #include <QVariant>
 #include <QVariantMap>
 #include <QDesktopServices>
-#include <QProcess>
-#include <QDir>
+#include <QFileInfo>
+#include "terrikon/windows_explorer.hpp"
 #include <QHash>
 #include <QSet>
 
@@ -841,13 +841,8 @@ void PlaylistController::explore(const PlaylistItem& pItem)
                 return;
 
 #ifdef _WIN32
-            /* Terrikon: the file selected in its folder, as the explorer
-             * does (the path quoted after the comma, not as a whole) */
-            QProcess explorer;
-            explorer.setProgram( QStringLiteral("explorer.exe") );
-            explorer.setNativeArguments( QStringLiteral("/select,\"%1\"")
-                                         .arg( QDir::toNativeSeparators( QString::fromUtf8( path.get() ) ) ) );
-            if( explorer.startDetached() )
+            if (terrikon::startWindowsExplorer(QString::fromUtf8(path.get()),
+                                               terrikon::ExplorerMode::Reveal))
                 return;
 #endif
             QDesktopServices::openUrl( file );
