@@ -630,8 +630,10 @@ void WinTaskbarWidget::createTaskBarButtons()
 
     try
     {
-        // made in place: a temporary would leave COM as it is destroyed
-        m_comHolder.emplace();
+        // A new taskbar can request registration while the previous COM
+        // interface is still held. Keep its apartment initialized.
+        if (!m_comHolder)
+            m_comHolder.emplace();
     }
     catch( const std::exception& exception )
     {

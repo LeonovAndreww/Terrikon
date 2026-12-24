@@ -42,6 +42,23 @@ namespace terrikon {
 #ifdef _WIN32
 namespace {
 
+class ComApartment
+{
+public:
+    ComApartment() = default;
+    ComApartment(const ComApartment &) = delete;
+    ComApartment &operator=(const ComApartment &) = delete;
+    ~ComApartment() { if (SUCCEEDED(m_status)) CoUninitialize(); }
+
+    bool available() const
+    {
+        return SUCCEEDED(m_status) || m_status == RPC_E_CHANGED_MODE;
+    }
+
+private:
+    const HRESULT m_status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+};
+
 template <typename T> struct Com
 {
     T *p = nullptr;
@@ -111,7 +128,9 @@ bool viewOrder(IDispatch *window, const QString &want, QStringList &out)
 QStringList explorerOrder(const QString &folder)
 {
     QStringList out;
-    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const ComApartment apartment;
+    if (!apartment.available())
+        return out;
 
     Com<IShellWindows> windows;
     if (SUCCEEDED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL,
@@ -134,8 +153,6 @@ QStringList explorerOrder(const QString &folder)
         }
     }
 
-    if (SUCCEEDED(init))
-        CoUninitialize();
     return out;
 }
 #else

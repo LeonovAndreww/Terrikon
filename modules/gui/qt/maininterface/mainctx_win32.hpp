@@ -55,7 +55,6 @@ private slots:
 private:
     qt_intf_t* p_intf = nullptr;
     HIMAGELIST himl = nullptr;
-    Microsoft::WRL::ComPtr<ITaskbarList3> p_taskbl;
     UINT taskbar_wmsg = 0;
     QPointer<QWindow> m_window;
     NativeEventFilterRegistration m_nativeEvents;
@@ -76,6 +75,7 @@ private:
     };
 
     std::optional<ComHolder> m_comHolder;
+    Microsoft::WRL::ComPtr<ITaskbarList3> p_taskbl;
 };
 
 
