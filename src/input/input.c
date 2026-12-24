@@ -2219,7 +2219,8 @@ static void SeekFramePrevious(input_thread_t *input, vlc_tick_t pts,
     es_out_PrivControl(priv->p_es_out, ES_OUT_PRIV_RESET_PCR_FRAME_PREV,
                        buffering_duration);
 
-    int ret = ControlSetTime(input, pts, false);
+    /* pts counts from the start of the media, not from the start time */
+    int ret = ControlSetTime(input, pts - priv->i_start, false);
     if (ret == VLC_SUCCESS)
         return; /* The decoder will send the status */
 

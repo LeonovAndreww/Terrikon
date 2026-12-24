@@ -931,7 +931,10 @@ static int EsOutDrain(es_out_sys_t *p_sys)
     if( p_sys->b_buffering )
     {
         EsOutDecodersStopBuffering(p_sys, true);
-        if( p_sys->b_buffering )
+        /* A step back near the end can seek past the last data of the
+         * demuxer. The decoder must learn that nothing comes, to have the
+         * demuxer go further back. */
+        if( p_sys->b_buffering && p_sys->p_next_frame_es == NULL )
             return VLC_EGENERIC;
     }
 

@@ -673,6 +673,9 @@ enum vlc_ml_control
     /* Defer LAN discovery before starting the media library, or allow it
      * when the user opens the network browser. The preference still applies. */
     VLC_ML_DEFER_NETWORK_DISCOVERY, /**< arg1: int (boolean) */
+
+    /* Whether an entry point is on a network share, reachable or not */
+    VLC_ML_HAS_NETWORK_ENTRY_POINTS, /**< arg1 (out): bool*; can fail */
 };
 
 /**
@@ -1078,6 +1081,25 @@ static inline int vlc_ml_is_indexed( vlc_medialibrary_t* p_ml,
 static inline int vlc_ml_defer_network_discovery( vlc_medialibrary_t* p_ml, bool defer )
 {
     return vlc_ml_control( p_ml, VLC_ML_DEFER_NETWORK_DISCOVERY, (int)defer );
+}
+
+/**
+ * Tells whether the user added a folder of a network share to the library
+ *
+ * The list of entry points does not tell that before the share was
+ * discovered: until then the folder has no MRL, like one on an unplugged
+ * drive. Use it when discovery is deferred, and allow discovery if the result
+ * is true, for the media of the share to become available.
+ *
+ * It only reads the database and starts no discovery. It opens the database if
+ * that was not done yet: do not call it from a thread that must not wait.
+ *
+ * \param[out] p_res false too if network discovery is disabled
+ * \return VLC_SUCCESS, or an error if the library cannot be opened
+ */
+static inline int vlc_ml_has_network_entry_points( vlc_medialibrary_t* p_ml, bool* p_res )
+{
+    return vlc_ml_control( p_ml, VLC_ML_HAS_NETWORK_ENTRY_POINTS, p_res );
 }
 
 static inline int vlc_ml_reload_folder( vlc_medialibrary_t* p_ml, const char* psz_mrl )

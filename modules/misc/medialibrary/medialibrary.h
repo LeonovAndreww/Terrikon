@@ -151,6 +151,7 @@ public:
     int Control( int query, va_list args );
     int List( int query, const vlc_ml_query_params_t* params, va_list args );
     void* Get( int query, va_list args );
+    bool hasNetworkEntryPoints() const;
 
 private:
     int controlMedia( int query, va_list args );
