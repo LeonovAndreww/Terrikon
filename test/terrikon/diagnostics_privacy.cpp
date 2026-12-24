@@ -3,6 +3,7 @@
 #include "terrikon/diagnostics.hpp"
 #ifndef LEGACY_JOURNAL
 # include "util/vlcqtmessagehandler.hpp"
+# include "terrikon/diagnostics_journal.hpp"
 #else
 # include "player/player_controller.hpp"
 #endif
@@ -60,6 +61,35 @@ QByteArray contents(const QDir &dir)
     return all;
 }
 
+#ifndef LEGACY_JOURNAL
+void checkWatchdog()
+{
+    using Watchdog = terrikon::journal::Watchdog;
+    using Event = Watchdog::Event;
+    Watchdog monitor;
+    assert(monitor.observe(1000, 0, true).event == Event::None);
+    assert(monitor.observe(2000, 1500, true).event == Event::None);
+    assert(monitor.observe(3000, 2500, true).event == Event::None);
+    // An hour asleep, and worker awakened before the GUI's next beat.
+    assert(monitor.observe(3603000, 2500, true).event == Event::None);
+    assert(monitor.observe(3604000, 2500, true).event == Event::None);
+    assert(monitor.observe(3605000, 3604500, true).event == Event::None);
+    // A genuine stall: a continually scheduled observer and no GUI beat.
+    for (qint64 n = 3606000; n < 3609000; n += 1000)
+        assert(monitor.observe(n, 3604500, true).event == Event::None);
+    const auto stall = monitor.observe(3609000, 3604500, true);
+    assert(stall.event == Event::Frozen && stall.duration == 4500);
+    assert(monitor.observe(3610000, 3604500, true).event == Event::None);
+    assert(monitor.observe(3611000, 3610700, true).event == Event::Recovered);
+    // Sleep during a stall, or disabled journals, cannot leak prior state.
+    for (qint64 n = 3612000; n <= 3616000; n += 1000)
+        (void)monitor.observe(n, 3610700, true);
+    assert(monitor.observe(7216000, 3610700, true).event == Event::None);
+    assert(monitor.observe(7217000, 3610700, false).event == Event::None);
+    assert(monitor.observe(7218000, 3610700, true).event == Event::None);
+}
+#endif
+
 void useInputs()
 {
     QLineEdit widget;
@@ -115,6 +145,16 @@ int main(int argc, char **argv)
     assert(var_Create(intf, "qt-verbose", VLC_VAR_BOOL) == VLC_SUCCESS);
 
 #ifndef LEGACY_JOURNAL
+    checkWatchdog();
+    const QDir dumpDir(root.filePath(QStringLiteral("terrikon/crashes")));
+    assert(QDir().mkpath(dumpDir.path()));
+    const QString hang = dumpDir.filePath(QStringLiteral("hang-20260403-020100.dmp"));
+    const QString crash = dumpDir.filePath(QStringLiteral("terrikon-20260403-020100-001-1.dmp"));
+    const QString unknownDump = dumpDir.filePath(QStringLiteral("hang-20260403-020100.dmp.backup"));
+    const QString outsideDump = root.filePath(QStringLiteral("outside.dmp"));
+    const QString linkedDump = dumpDir.filePath(QStringLiteral("hang-20260403-020101.dmp"));
+    put(hang); put(crash); put(unknownDump); put(outsideDump);
+    assert(QFile::link(outsideDump, linkedDump));
     const QString oldName = QStringLiteral("2026-04-03_02-01-00.log");
     const QString linkedName = QStringLiteral("2026-04-03_02-01-01.log");
     const QString other = dir.filePath(QStringLiteral("unrelated.log"));
@@ -152,6 +192,16 @@ int main(int argc, char **argv)
     qWarning("another fixture while disabled");
     assert(contents(dir) == log);
     assert(journal->clearJournals() && contents(dir).isEmpty() && QFile::exists(other));
+    assert(!QFile::exists(hang) && QFile::exists(crash) && QFile::exists(unknownDump));
+    assert(QFileInfo(linkedDump).isSymLink() && QFile::exists(outsideDump));
+    const QString movedDumps = root.filePath(QStringLiteral("movedDumps"));
+    assert(QDir().rename(dumpDir.path(), movedDumps));
+    assert(QFile::link(movedDumps, dumpDir.path()));
+    const QString residualDump = QDir(movedDumps).filePath(QStringLiteral("hang-20260403-020102.dmp"));
+    put(residualDump);
+    assert(!journal->clearJournals() && QFile::exists(residualDump));
+    assert(QFile::remove(dumpDir.path()) && QDir().rename(movedDumps, dumpDir.path()));
+    assert(journal->clearJournals() && !QFile::exists(dumpDir.filePath(QStringLiteral("hang-20260403-020102.dmp"))));
     journal->setJournalEnabled(true);
     journal->playerState(2, 1.);
     assert(!contents(dir).isEmpty());

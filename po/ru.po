@@ -45099,30 +45099,30 @@ msgstr "Вести локальный журнал диагностики"
 
 #: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
 msgid ""
-"Records player events and warning types, not typed text or media addresses. "
+"The journal records player events and warning types, not typed text or media addresses. Windows hang dumps may contain parts of process memory, including private data. Windows crash dumps may also contain such data and are created independently of this setting. "
 "Nothing is sent automatically."
 msgstr ""
-"Записывает события плеера и типы предупреждений, но не введённый текст и не адреса файлов. "
+"Журнал записывает события плеера и типы предупреждений, но не введённый текст и не адреса файлов. Дампы зависаний в Windows могут содержать части памяти процесса, в том числе личные данные. Дампы аварий в Windows также могут содержать эти данные и создаются независимо от этой настройки. "
 "Ничего не отправляется автоматически."
 
 #: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
-msgid "Delete journals"
-msgstr "Удалить журналы"
+msgid "Delete journals and hang dumps"
+msgstr "Удалить журналы и дампы зависаний"
 
 #: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
 msgid ""
-"Journals deleted. "
+"Journals and hang dumps deleted. Crash dumps are not deleted. "
 "If recording is on, the next event starts a new journal."
 msgstr ""
-"Журналы удалены. "
+"Журналы и дампы зависаний удалены. Дампы аварий не удалены. "
 "Если запись включена, следующее событие начнёт новый журнал."
 
 #: modules/gui/qt/dialogs/preferences/simple_preferences.cpp
 msgid ""
-"Some journals could not be deleted. "
+"Some journals or hang dumps could not be deleted. "
 "Close other Terrikon windows and try again."
 msgstr ""
-"Не удалось удалить некоторые журналы. "
+"Не удалось удалить некоторые журналы или дампы зависаний. "
 "Закройте другие окна Terrikon и повторите попытку."
 
 #: modules/gui/qt/dialogs/preferences/simple_preferences.cpp

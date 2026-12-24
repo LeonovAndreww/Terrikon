@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <algorithm>
 
 #ifdef _WIN32
 # include <windows.h>
@@ -26,7 +27,8 @@ inline bool isLink(const QFileInfo &entry)
 
 enum class Folder { Safe, Missing, Unsafe };
 
-inline Folder folderState(const QString &base, bool create)
+inline Folder folderState(const QString &base, bool create,
+                          const QString &kind = QStringLiteral("logs"))
 {
     if (base.isEmpty() || !QDir::isAbsolutePath(base))
         return Folder::Unsafe;
@@ -36,7 +38,7 @@ inline Folder folderState(const QString &base, bool create)
     if (!root.exists() && (!create || !QDir().mkpath(base)))
         return create ? Folder::Unsafe : Folder::Missing;
     QString path = base;
-    for (const auto &name : { QStringLiteral("terrikon"), QStringLiteral("logs") })
+    for (const auto &name : { QStringLiteral("terrikon"), kind })
     {
         const QDir parent(path);
         path = parent.filePath(name);
@@ -96,6 +98,85 @@ inline bool prune(const QString &base, bool clearCurrent)
     }
     return ok;
 }
+
+
+inline QString dumpPath(const QString &base)
+{
+    return base.isEmpty() ? QString() : QDir(base).filePath(QStringLiteral("terrikon/crashes"));
+}
+
+// Qt hang dumps use exactly this name. Crash-handler dumps and other files
+// in the shared directory do not belong to the journal.
+inline bool pruneHangDumps(const QString &base, bool clear)
+{
+    const auto kind = QStringLiteral("crashes");
+    const auto state = folderState(base, false, kind);
+    if (state != Folder::Safe)
+        return state == Folder::Missing;
+    QDir dir(dumpPath(base));
+    if (!dir.isReadable())
+        return false;
+    static const QRegularExpression name(QStringLiteral(
+        "\\Ahang-[0-9]{8}-[0-9]{6}\\.dmp\\z"));
+    bool ok = true;
+    unsigned kept = 0;
+    for (const auto &entry : dir.entryInfoList({QStringLiteral("*.dmp")},
+             QDir::Files | QDir::Hidden | QDir::System, QDir::Time))
+    {
+        if (!name.match(entry.fileName()).hasMatch() || isLink(entry) || !entry.isFile())
+            continue;
+        if (!clear && ++kept <= 10)
+            continue;
+        if (folderState(base, false, kind) != Folder::Safe)
+            return false;
+        const QFileInfo current(dir.filePath(entry.fileName()));
+        if (isLink(current) || !current.isFile())
+            continue;
+        if (!dir.remove(entry.fileName()) && QFileInfo::exists(current.absoluteFilePath()))
+            ok = false;
+    }
+    return ok;
+}
+
+// Both observer and GUI must have been scheduled for an actual stall.
+// A long observer gap (suspend, clock jump or descheduling) invalidates
+// the old observation; allow a full new hang interval after resumption.
+class Watchdog
+{
+public:
+    enum class Event { None, Frozen, Recovered };
+    struct Observation { Event event = Event::None; qint64 duration = 0; };
+    Observation observe(qint64 now, qint64 heartbeat, bool enabled)
+    {
+        if (m_last == 0 || now < m_last || now - m_last > 3000 || !enabled || heartbeat == 0)
+        {
+            m_frozen = false;
+            m_epoch = now;
+            m_last = now;
+            return {};
+        }
+        m_last = now;
+        const qint64 since = std::max(heartbeat, m_epoch);
+        const qint64 late = now - since;
+        if (!m_frozen && late > 4000)
+        {
+            m_frozen = true;
+            m_since = since;
+            return {Event::Frozen, late};
+        }
+        if (m_frozen && late < 1000)
+        {
+            m_frozen = false;
+            return {Event::Recovered, now - m_since};
+        }
+        return {};
+    }
+private:
+    qint64 m_last = 0;
+    qint64 m_epoch = 0;
+    qint64 m_since = 0;
+    bool m_frozen = false;
+};
 
 }
 #endif

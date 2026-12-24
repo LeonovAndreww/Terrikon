@@ -82,6 +82,7 @@ struct Diagnostics::Private
     std::atomic<qint64> heartbeat{0};
     std::atomic<bool> stopping{false};
     std::mutex wakeLock;
+    std::mutex dumpLock;
     std::condition_variable wake;
     std::thread watchdog;
     QTimer beat;
@@ -167,16 +168,16 @@ QString Diagnostics::summarizeQtMessage(QtMsgType type, const QMessageLogContext
 #ifdef _WIN32
 /* A dump of the process as it is, from another thread: where the
  * interface thread is stuck */
-static QString writeDump(const QString &reason)
+static QString writeDump(const QString &base)
 {
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-                      + QStringLiteral("/terrikon/crashes");
-    QDir().mkpath(dir);
+    if (journal::folderState(base, true, QStringLiteral("crashes")) != journal::Folder::Safe)
+        return {};
+    const QString dir = journal::dumpPath(base);
     const QString path = dir + QStringLiteral("/hang-")
                        + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))
                        + QStringLiteral(".dmp");
     HANDLE file = CreateFileW(reinterpret_cast<const wchar_t *>(QDir::toNativeSeparators(path).utf16()),
-                              GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                              GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
         return {};
     HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll");
@@ -184,10 +185,13 @@ static QString writeDump(const QString &reason)
                                PMINIDUMP_USER_STREAM_INFORMATION, PMINIDUMP_CALLBACK_INFORMATION);
     Fn dump = dbghelp ? reinterpret_cast<Fn>(reinterpret_cast<void (*)(void)>(GetProcAddress(dbghelp, "MiniDumpWriteDump"))) : nullptr;
     const bool ok = dump && dump(GetCurrentProcess(), GetCurrentProcessId(), file,
-                                 MINIDUMP_TYPE(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory),
+                                 MiniDumpNormal,
                                  nullptr, nullptr, nullptr);
     CloseHandle(file);
-    (void) reason;
+    if (dbghelp)
+        FreeLibrary(dbghelp);
+    if (!ok)
+        QFile::remove(path);
     return ok ? path : QString();
 }
 #endif
@@ -206,12 +210,8 @@ Diagnostics::Diagnostics(qt_intf_t *intf, QObject *parent)
         d->settings->sync();
     }
     d->enabled = d->settings && d->settings->value(QStringLiteral("Diagnostics/JournalEnabled"), false).toBool();
-    /* the dumps of crashes and hangs, several MB each: the last ten too */
-    QDir dumps(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-               + QStringLiteral("/terrikon/crashes"));
-    const QFileInfoList oldDumps = dumps.entryInfoList({ QStringLiteral("*.dmp") }, QDir::Files, QDir::Time);
-    for (int i = 10; i < oldDumps.size(); ++i)
-        QFile::remove(oldDumps[i].filePath());
+    // Retain only our ten most recent hang dumps; the crash handler owns its files.
+    journal::pruneHangDumps(d->base, false);
 }
 
 Diagnostics::~Diagnostics()
@@ -263,7 +263,11 @@ bool Diagnostics::clearJournals()
     std::lock_guard<std::recursive_mutex> lock(d->fileLock);
     const QScopedValueRollback clearing(d->editingFile, true);
     d->file.reset();
-    return journal::prune(d->base, true);
+    const bool logs = journal::prune(d->base, true);
+    // Do not delete an in-progress dump or wait on DbgHelp from the UI.
+    std::unique_lock<std::mutex> dumpLock(d->dumpLock, std::try_to_lock);
+    const bool dumps = dumpLock.owns_lock() && journal::pruneHangDumps(d->base, true);
+    return logs && dumps;
 }
 
 void Diagnostics::pictureInPicture(PictureInPicture action, int restore)
@@ -380,11 +384,10 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
                               , skipHangDump
 #endif
     ] {
-        bool frozen = false;
+        journal::Watchdog watchdog;
 #ifdef _WIN32
         bool dumped = false;
 #endif
-        qint64 since = 0;
         for (;;)
         {
             {
@@ -393,33 +396,28 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
             }
             if (d->stopping)
                 return;
-            if (d->heartbeat == 0 || !d->enabled)
+            const qint64 heartbeat = d->heartbeat;
+            const auto state = watchdog.observe(nowMs(), heartbeat, d->enabled);
+            if (state.event == journal::Watchdog::Event::Frozen)
             {
-                frozen = false;
-                continue;
-            } /* still starting */
-            const qint64 late = nowMs() - d->heartbeat;
-            if (!frozen && late > 4000)
-            {
-                frozen = true;
-                since = d->heartbeat;
                 QString dump;
 #ifdef _WIN32
                 /* one dump a run is enough to see where it sticks */
                 if (!dumped && !skipHangDump)
                 {
-                    dumped = true;
-                    dump = writeDump(QStringLiteral("hang"));
+                    std::lock_guard<std::mutex> lock(d->dumpLock);
+                    if (d->enabled && !d->stopping)
+                    {
+                        dumped = true;
+                        dump = writeDump(d->base);
+                    }
                 }
 #endif
-                d->write(QStringLiteral("NOT RESPONDING for %1 s%2").arg(late / 1000)
+                d->write(QStringLiteral("NOT RESPONDING for %1 s%2").arg(state.duration / 1000)
                              .arg(dump.isEmpty() ? QString() : QStringLiteral(", dump saved")));
             }
-            else if (frozen && late < 1000)
-            {
-                frozen = false;
-                d->write(QStringLiteral("responding again after %1 s").arg((nowMs() - since) / 1000));
-            }
+            else if (state.event == journal::Watchdog::Event::Recovered)
+                d->write(QStringLiteral("responding again after %1 s").arg(state.duration / 1000));
         }
     });
     return self;

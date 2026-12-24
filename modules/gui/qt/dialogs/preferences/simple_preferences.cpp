@@ -784,9 +784,9 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 auto *enabled = new PrefsWrapCheckBox(qtr("Keep a local diagnostics journal"), group);
                 enabled->setChecked(diagnostics->journalEnabled());
                 connect(enabled, &QCheckBox::toggled, diagnostics, &terrikon::Diagnostics::setJournalEnabled);
-                auto *help = new QLabel(qtr("Records player events and warning types, not typed text or media addresses. Nothing is sent automatically."), group);
+                auto *help = new QLabel(qtr("The journal records player events and warning types, not typed text or media addresses. Windows hang dumps may contain parts of process memory, including private data. Windows crash dumps may also contain such data and are created independently of this setting. Nothing is sent automatically."), group);
                 help->setWordWrap(true);
-                auto *clear = new QPushButton(qtr("Delete journals"), group);
+                auto *clear = new QPushButton(qtr("Delete journals and hang dumps"), group);
                 auto *status = new QLabel(group);
                 status->setWordWrap(true);
                 layout->addWidget(enabled);
@@ -795,8 +795,8 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 layout->addWidget(status);
                 connect(clear, &QPushButton::clicked, status, [diagnostics, status] {
                     status->setText(diagnostics->clearJournals()
-                        ? qtr("Journals deleted. If recording is on, the next event starts a new journal.")
-                        : qtr("Some journals could not be deleted. Close other Terrikon windows and try again."));
+                        ? qtr("Journals and hang dumps deleted. Crash dumps are not deleted. If recording is on, the next event starts a new journal.")
+                        : qtr("Some journals or hang dumps could not be deleted. Close other Terrikon windows and try again."));
                 });
                 if (auto *panelLayout = qobject_cast<QBoxLayout *>(panel->layout()))
                     panelLayout->insertWidget(panelLayout->count() - 1, group);
