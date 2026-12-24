@@ -53,6 +53,7 @@
 # include "terrikon/update_assets.hpp"
 # include "terrikon/update_installer_guard.hpp"
 # include <QUrl>
+# include <algorithm>
 # include <atomic>
 # include <memory>
 # include <thread>
@@ -60,6 +61,7 @@
 # ifdef _WIN32
 #  include <windows.h>
 #  include <shellapi.h>
+#  include <aclapi.h>
 # endif
 #endif
 
@@ -244,8 +246,115 @@ void AboutDialog::showEvent( QShowEvent *event )
 namespace {
 
 const char latestRelease[] = "https://api.github.com/repos/LeonovAndreww/Terrikon/releases/latest";
-// The elevated installer can run as another administrator. QTemporaryDir
-// makes owner-only directories; an ordinary child inherits TEMP's ACL.
+#ifdef _WIN32
+// A staging directory is created with its final ACL, never hardened after
+// creation. Alternate elevated administrators must still be able to read
+// the verified installer and the current user must be able to clean it up.
+class UpdateDirectorySecurity
+{
+public:
+    UpdateDirectorySecurity()
+    {
+        HANDLE token = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+            return;
+        DWORD size = 0;
+        GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+        m_user.resize(size);
+        const BOOL read = size && GetTokenInformation(token, TokenUser, m_user.data(), size, &size);
+        CloseHandle(token);
+        if (!read)
+            return;
+
+        PSID user = reinterpret_cast<TOKEN_USER *>(m_user.data())->User.Sid;
+        DWORD systemSize = sizeof(m_system), adminSize = sizeof(m_admin);
+        if (!IsValidSid(user)
+            || !CreateWellKnownSid(WinLocalSystemSid, nullptr, m_system, &systemSize)
+            || !CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, m_admin, &adminSize))
+            return;
+        for (PSID sid : {user, static_cast<PSID>(m_system), static_cast<PSID>(m_admin)})
+            if (std::none_of(m_sids.cbegin(), m_sids.cend(),
+                             [sid](PSID existing) { return EqualSid(existing, sid); }))
+                m_sids.push_back(sid);
+
+        DWORD aclSize = sizeof(ACL);
+        for (PSID sid : m_sids)
+            aclSize += sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(sid);
+        m_acl.resize(aclSize);
+        auto *acl = reinterpret_cast<PACL>(m_acl.data());
+        if (!InitializeAcl(acl, aclSize, ACL_REVISION))
+            return;
+        for (PSID sid : m_sids)
+            if (!AddAccessAllowedAceEx(acl, ACL_REVISION, inheritFlags, FILE_ALL_ACCESS, sid))
+                return;
+
+        if (!InitializeSecurityDescriptor(&m_descriptor, SECURITY_DESCRIPTOR_REVISION)
+            || !SetSecurityDescriptorOwner(&m_descriptor, user, FALSE)
+            || !SetSecurityDescriptorDacl(&m_descriptor, TRUE, acl, FALSE)
+            || !SetSecurityDescriptorControl(&m_descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED))
+            return;
+        m_ready = true;
+    }
+
+    Q_DISABLE_COPY_MOVE(UpdateDirectorySecurity)
+
+    bool isValid() const { return m_ready; }
+    SECURITY_ATTRIBUTES attributes()
+    {
+        return {sizeof(SECURITY_ATTRIBUTES), &m_descriptor, FALSE};
+    }
+
+    bool matches(HANDLE directory) const
+    {
+        PSID owner = nullptr;
+        PACL acl = nullptr;
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        const DWORD result = GetSecurityInfo(directory, SE_FILE_OBJECT,
+                            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                            &owner, nullptr, &acl, nullptr, &descriptor);
+        bool valid = result == ERROR_SUCCESS && descriptor && owner && acl
+                  && EqualSid(owner, m_sids.front()) && acl->AceCount == m_sids.size();
+        SECURITY_DESCRIPTOR_CONTROL control = 0;
+        DWORD revision = 0;
+        valid = valid && GetSecurityDescriptorControl(descriptor, &control, &revision)
+                      && (control & SE_DACL_PROTECTED);
+        std::vector<bool> found(m_sids.size());
+        for (DWORD i = 0; valid && i < acl->AceCount; ++i)
+        {
+            void *raw = nullptr;
+            valid = GetAce(acl, i, &raw) && raw;
+            if (!valid)
+                break;
+            const auto *header = static_cast<const ACE_HEADER *>(raw);
+            valid = header->AceType == ACCESS_ALLOWED_ACE_TYPE && header->AceFlags == inheritFlags;
+            if (!valid)
+                break;
+            auto *ace = static_cast<ACCESS_ALLOWED_ACE *>(raw);
+            PSID sid = &ace->SidStart;
+            valid = ace->Mask == FILE_ALL_ACCESS && IsValidSid(sid);
+            if (!valid)
+                break;
+            const auto it = std::find_if(m_sids.cbegin(), m_sids.cend(),
+                                         [sid](PSID allowed) { return EqualSid(allowed, sid); });
+            valid = it != m_sids.cend() && !found[it - m_sids.cbegin()];
+            if (valid)
+                found[it - m_sids.cbegin()] = true;
+        }
+        if (descriptor)
+            LocalFree(descriptor);
+        return valid;
+    }
+
+private:
+    static constexpr DWORD inheritFlags = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+    bool m_ready = false;
+    std::vector<BYTE> m_user, m_acl;
+    alignas(DWORD) BYTE m_system[SECURITY_MAX_SID_SIZE], m_admin[SECURITY_MAX_SID_SIZE];
+    std::vector<PSID> m_sids;
+    SECURITY_DESCRIPTOR m_descriptor{};
+};
+#endif
+
 // mkdir must actually create a new directory, never reuse an existing one.
 class UpdateStaging
 {
@@ -254,19 +363,73 @@ public:
     {
         if (setupName.isEmpty() || QFileInfo(setupName).fileName() != setupName)
             return;
+#ifdef _WIN32
+        UpdateDirectorySecurity security;
+        if (!security.isValid())
+            return;
+        auto attributes = security.attributes();
+#endif
         for (int attempt = 0; attempt < 8; ++attempt)
         {
             const QString name = QStringLiteral("Terrikon-update-")
                                + QUuid::createUuid().toString(QUuid::Id128);
+#ifdef _WIN32
+            const QString path = temp.absoluteFilePath(name);
+            const auto native = QDir::toNativeSeparators(path).toStdWString();
+            if (!CreateDirectoryW(native.c_str(), &attributes))
+            {
+                if (GetLastError() == ERROR_ALREADY_EXISTS)
+                    continue;
+                return;
+            }
+            // Pin the directory itself: the parent can have delete-child
+            // permission. Never follow a substituted reparse point.
+            const HANDLE handle = CreateFileW(native.c_str(),
+                         READ_CONTROL | FILE_READ_ATTRIBUTES | DELETE,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (handle == INVALID_HANDLE_VALUE)
+                return;
+            BY_HANDLE_FILE_INFORMATION info{};
+            if (!GetFileInformationByHandle(handle, &info)
+                || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+                || !security.matches(handle))
+            {
+                // Neither use nor remove a directory we cannot verify.
+                CloseHandle(handle);
+                return;
+            }
+            m_directory = handle;
+            m_path = path;
+            return;
+#else
             if (temp.mkdir(name))
             {
                 m_path = temp.absoluteFilePath(name);
                 return;
             }
+#endif
         }
     }
+
     ~UpdateStaging()
     {
+#ifdef _WIN32
+        if (m_directory == INVALID_HANDLE_VALUE)
+            return;
+        if (m_remove)
+        {
+            // Handoff destroys its installer file handle first. Keep the
+            // directory pinned during cleanup and delete the original empty
+            // directory by handle, rather than by name after closing it.
+            QFile::remove(filePath(m_name));
+            QFile::remove(filePath(QStringLiteral(".installer-handoff")));
+            FILE_DISPOSITION_INFO remove{TRUE};
+            SetFileInformationByHandle(m_directory, FileDispositionInfo, &remove, sizeof(remove));
+        }
+        CloseHandle(m_directory);
+#else
         if (!m_remove || m_path.isEmpty())
             return;
         const QFileInfo info(m_path);
@@ -275,7 +438,9 @@ public:
         QFile::remove(filePath(m_name));
         QFile::remove(filePath(QStringLiteral(".installer-handoff")));
         QDir().rmdir(m_path);
+#endif
     }
+
     Q_DISABLE_COPY_MOVE(UpdateStaging)
     bool isValid() const { return !m_path.isEmpty(); }
     QString filePath(const QString &name) const { return QDir(m_path).filePath(name); }
@@ -285,6 +450,9 @@ private:
     QString m_name;
     QString m_path;
     bool m_remove = true;
+#ifdef _WIN32
+    HANDLE m_directory = INVALID_HANDLE_VALUE;
+#endif
 };
 
 /* Only collect previously handed-off installers, not an active job or
