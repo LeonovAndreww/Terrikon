@@ -157,24 +157,27 @@ static ResolvedLink parse(const QByteArray &json, const QUrl &original)
     ResolvedLink result;
     const auto entries = info.value(QStringLiteral("entries")).toArray();
     const int expected = info.value(QStringLiteral("playlist_count")).toInt();
-    // No partial playlist: if even one selected entry is unavailable,
-    // keep the original URL and allow VLC to try it instead.
-    if (entries.isEmpty() || entries.size() > 100 || expected > entries.size())
+    // Preserve the valid entries from a complete playlist response,
+    // but never silently accept an over-limit or entirely unavailable list.
+    if (entries.isEmpty() || entries.size() > 100 || expected > 100)
     {
         result.error = qtr("The complete playlist could not be resolved.");
         return result;
     }
+    if (expected > entries.size())
+        result.skippedPlaylistEntries = expected - int(entries.size());
     for (const auto &entry : entries)
     {
         const auto item = parseItem(entry.toObject(), QUrl());
         if (!item.error.isEmpty() || item.passthrough || item.mrl.isEmpty())
         {
-            result.playlist.clear();
-            result.error = qtr("The complete playlist could not be resolved.");
-            return result;
+            ++result.skippedPlaylistEntries;
+            continue;
         }
         result.playlist.push_back({item.mrl, item.title, item.options});
     }
+    if (result.playlist.isEmpty())
+        result.error = qtr("The complete playlist could not be resolved.");
     return result;
 }
 
@@ -256,14 +259,22 @@ private:
             }
             if (*timedOut)
                 link.error = qtr("yt-dlp took too long.");
-            else if (status != QProcess::NormalExit || code != 0)
+            else if (status == QProcess::NormalExit)
             {
-                // Extractor stderr can contain full signed URLs and local
-                // paths. Do not put that output into the UI or the log.
-                link.error = qtr("yt-dlp could not resolve the link.");
+                // An extractor may report failure for one inaccessible
+                // entry but emit a valid final playlist JSON document.
+                // Accept that partial playlist only when omissions are
+                // known. A single failed link or broken JSON still falls
+                // back to the original input.
+                const auto parsed = parse(process->readAllStandardOutput(), request.url);
+                if (code == 0 || (parsed.error.isEmpty() && !parsed.playlist.isEmpty()
+                                  && parsed.skippedPlaylistEntries > 0))
+                    link = parsed;
+                else
+                    link.error = qtr("yt-dlp could not resolve the link.");
             }
             else
-                link = parse(process->readAllStandardOutput(), request.url);
+                link.error = qtr("yt-dlp could not resolve the link.");
             finish(link);
         });
         connect(process, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
@@ -299,7 +310,7 @@ private:
             process->closeWriteChannel();
         });
         process->setStandardErrorFile(QProcess::nullDevice());
-        process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--no-warnings"),
+        process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--ignore-errors"), QStringLiteral("--no-warnings"),
                                 QStringLiteral("--format-sort-force"), QStringLiteral("-S"), QStringLiteral("res:1080,ie_pref"),
                                 QStringLiteral("-f"), QStringLiteral("bv*+ba/b"),
                                 // --no-playlist keeps watch links with a collection parameter

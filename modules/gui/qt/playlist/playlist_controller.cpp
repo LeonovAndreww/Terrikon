@@ -22,6 +22,7 @@
 
 #include "playlist_controller.hpp"
 #include "terrikon/link_resolver.hpp"
+#include "dialogs/dialogs/dialogmodel.hpp"
 #include "terrikon/library_append.hpp"
 #include "playlist_controller_p.hpp"
 #include <vlc_player.h>
@@ -518,6 +519,8 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
         qsizetype next = 0;
         qsizetype outstanding = 0;
         bool fallbackLogged = false;
+        int skippedPlaylistEntries = 0;
+        bool playlistNoteReported = false;
     };
     auto pending = std::make_shared<Pending>();
     const auto queue = selection ? selection->queueGeneration : m_playIntent.queueGeneration();
@@ -553,7 +556,17 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
         ++pending->sourceCounts.last();
     }
     pending->outstanding = pages.size();
-    const auto flush = [this, pending, isCurrent, fromLibrary, selection, replace, ready] {
+    const auto reportPartialPlaylist = [pending] {
+        if (!pending->playlistNoteReported && pending->skippedPlaylistEntries > 0
+            && pending->outstanding == 0 && pending->next == pending->runs.size())
+        {
+            pending->playlistNoteReported = true;
+            if (auto *errors = DialogErrorModel::getInstance())
+                errors->pushError(qtr("Playlist partially added"),
+                    qtr("Unavailable playlist entries skipped: %1").arg(pending->skippedPlaylistEntries));
+        }
+    };
+    const auto flush = [this, pending, isCurrent, fromLibrary, selection, replace, ready, reportPartialPlaylist] {
         if (!isCurrent())
             return;
         const terrikon::LibraryAppend origin(getPlaylist().m_playlist, fromLibrary);
@@ -579,6 +592,7 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
                 ready(all[*selected]);
             pending->next = pending->runs.size();
             appendNow(all, selected, true);
+            reportPartialPlaylist();
         }
         else
         {
@@ -592,6 +606,7 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
                     ready(pending->runs[at].front());
                 appendNow(pending->runs[at], play ? std::optional<int>(0) : std::nullopt, false);
             }
+            reportPartialPlaylist();
         }
     };
     for (qsizetype run : pages)
@@ -625,6 +640,7 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
                     for (const auto &entry : link.playlist)
                         add(entry.mrl, entry.title, entry.options);
                 pending->runs[run] = std::move(resolved);
+                pending->skippedPlaylistEntries += link.skippedPlaylistEntries;
             }
             pending->ready[run] = true;
             --pending->outstanding;

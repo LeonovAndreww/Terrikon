@@ -100,7 +100,7 @@ def playlist_test(src):
     struct LibraryAppend { LibraryAppend(void *, bool = true) {} static bool active(void *) { return false; } };
     bool isWebPage(const QUrl &url) { return url.host() == QStringLiteral("local.fixture"); }
     struct ResolvedMedia { QString mrl, title; QStringList options; };
-    struct ResolvedLink { QString error, title, mrl; QStringList options; bool passthrough = false; QVector<ResolvedMedia> playlist; bool toolMissing = false; };
+    struct ResolvedLink { QString error, title, mrl; QStringList options; bool passthrough = false; QVector<ResolvedMedia> playlist; bool toolMissing = false; int skippedPlaylistEntries = 0; };
     struct Components {
         int offers = 0;
         static Components* instance() { static Components c; return &c; }
@@ -281,6 +281,18 @@ def playlist_test(src):
         assert(controller.playing == radio.mrl());
         assert(controller.queue.last().options() == radio.options());
         assert(components->offers == priorOffers && errors->count == before);
+        const int partialBefore = errors->count;
+        controller.append({collection, collection}, false);
+        auto partial = terrikon::pending.takeFirst();
+        partial({{}, {}, {}, {}, false, {{"one.mp4", "Part one", {}}}, false, 2});
+        assert(errors->count == partialBefore); // wait for the whole submission
+        partial = terrikon::pending.takeFirst();
+        partial({{}, {}, {}, {}, false, {{"two.mp4", "Part two", {}}}, false, 1});
+        assert(errors->count == partialBefore + 1 && errors->last.contains("3"));
+        assert(controller.queue.at(controller.queue.size()-2).mrl() == "one.mp4");
+        assert(controller.queue.last().mrl() == "two.mp4");
+        assert(controller.queue.last().options().contains(":no-video"));
+        qInfo("Partial playlists retain valid order/options and one aggregate omission note");
         qInfo("Speculative resolver failures never open Components or report playback failure, original radio/queue preserved");
         qInfo("Playlist expansion preserves selected item identity and original options, incomplete keeps original URL");
         qInfo("Generic passthrough retains Media options; opt-out skips resolver; opt-in still resolves");

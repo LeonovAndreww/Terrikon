@@ -7,6 +7,7 @@ qt="$src/modules/gui/qt"
 headers=${RESOLVER_HEADERS:-$src}
 playlist=
 if grep -q 'QVector<ResolvedMedia> playlist' "$qt/terrikon/link_resolver.hpp"; then playlist=-DWITH_PLAYLIST; fi
+if grep -q skippedPlaylistEntries "$qt/terrikon/link_resolver.hpp"; then playlist="$playlist -DWITH_PARTIAL_PLAYLIST"; fi
 : "${VLC_BUILD:?set VLC_BUILD to the local VLC build directory}"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -23,7 +24,14 @@ TERRIKON_RESOLUTION_CASE=stdin-credentials "$scratch/check" stream combined
 TERRIKON_RESOLUTION_CASE=missing-tool "$scratch/check" unused missing-tool
 TERRIKON_RESOLUTION_CASE=extractor-error "$scratch/check" unused extractor-error
 TERRIKON_RESOLUTION_CASE=playlist "$scratch/check" unused playlist
-TERRIKON_RESOLUTION_CASE=incomplete-playlist "$scratch/check" unused incomplete-playlist
+TERRIKON_RESOLUTION_CASE=incomplete-playlist "$scratch/check" unused partial-one
+TERRIKON_RESOLUTION_CASE=omitted-playlist "$scratch/check" unused partial-two
+TERRIKON_RESOLUTION_CASE=nonzero-playlist "$scratch/check" unused partial-one
+TERRIKON_RESOLUTION_CASE=empty-playlist "$scratch/check" unused playlist-failed
+TERRIKON_RESOLUTION_CASE=oversize-playlist "$scratch/check" unused playlist-failed
+TERRIKON_RESOLUTION_CASE=oversize-entries "$scratch/check" unused playlist-failed
+TERRIKON_RESOLUTION_CASE=truncated-playlist "$scratch/check" unused playlist-failed
+TERRIKON_RESOLUTION_CASE=nonzero-single "$scratch/check" unused playlist-failed
 TERRIKON_RESOLUTION_CASE=generic-embedded "$scratch/check" stream combined
 TERRIKON_RESOLUTION_CASE=generic "$scratch/check" unused passthrough
 TERRIKON_RESOLUTION_CASE=generic-key "$scratch/check" unused passthrough
