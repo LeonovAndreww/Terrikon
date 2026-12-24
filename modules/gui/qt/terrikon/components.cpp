@@ -53,6 +53,10 @@
 #include <QStandardPaths>
 #include <QTimer>
 
+#ifdef _WIN32
+# include <windows.h>
+#endif
+
 namespace terrikon {
 
 Components *Components::s_instance = nullptr;
@@ -204,6 +208,10 @@ struct Components::InstallJob
     std::unique_ptr<QTemporaryDir> stage;
     QPointer<QProcess> process; // only touched on the interface thread
     std::atomic_bool cancelled{false};
+    // GUI thread only. Pending verification has not opened the archive;
+    // running verification retains the stage until its result is delivered.
+    enum class Verification { None, Waiting, Running };
+    Verification verification = Verification::None;
 
     void stop()
     {
@@ -418,6 +426,7 @@ void Components::install(const QString &id)
     // on the next launch, even if the download fails or is cancelled.
     componentSettings().setValue(noOfferKey(id), true);
     m_errors.remove(id);
+    m_removeErrors.remove(id);
     if (const QString block = downloadBlock(*spec); !block.isEmpty())
     {
         finish(id, block);
@@ -540,10 +549,15 @@ void Components::install(const QString &id)
             completeInstall(id, job, error.isEmpty() ? qtr("The download failed.") : error);
             return;
         }
-        offThread(this, [download, checksum, spec, job] {
+        job->verification = InstallJob::Verification::Waiting;
+        emit changed(id);
+        const auto scope = id == QLatin1String("ffmpeg")
+            ? MediaTaskScope::FFmpegVerification : MediaTaskScope::YtdlpVerification;
+        offThreadLatest(this, scope, [download, checksum, spec, job] {
             return matchesComponentChecksum(download, checksum, QByteArray(spec->asset),
                                             spec->bareHash, &job->cancelled);
         }, [this, id, spec, download, job, watch](bool verified) {
+            job->verification = InstallJob::Verification::None;
             if (job->cancelled.load(std::memory_order_relaxed))
             {
                 completeInstall(id, job);
@@ -616,8 +630,14 @@ void Components::install(const QString &id)
                 completeInstall(id, job, error);
             });
             tar->start();
+            emit changed(id);
         }, MediaTaskLane::User, [this, id, job] {
+            return m_installs.value(id) == job;
+        }, [this, id, job] {
             completeInstall(id, job, mediaTasksBusyText());
+        }, [this, id, job] {
+            job->verification = InstallJob::Verification::Running;
+            emit changed(id);
         });
     });
     curl->start();
@@ -629,6 +649,13 @@ void Components::cancelInstall(const QString &id)
     if (const auto job = m_installs.value(id))
     {
         job->stop();
+        if (job->verification == InstallJob::Verification::Waiting)
+        {
+            // No verification worker owns the stage. Invalidate the
+            // queued request and release its component lock immediately.
+            completeInstall(id, job);
+            return;
+        }
         emit changed(id);
     }
 }
@@ -694,19 +721,139 @@ bool Components::ownCopy(const QString &id) const
     return !tool.isEmpty() && QFileInfo(tool).absolutePath() == QFileInfo(toolsDir()).absoluteFilePath();
 }
 
+// Open every member for deletion before changing any of them. On Windows
+// keep the exact handles, so a competing process cannot replace a pathname
+// between the check and deletion. FileDispositionInfo is available on Win7.
+static QString removeFiles(const QStringList &paths, bool &changed)
+{
+    const auto failure = [](const QString &path) {
+        return qtr("Could not remove %1. Close programs using this component and try again.")
+            .arg(QFileInfo(path).fileName());
+    };
+#ifdef _WIN32
+    QList<QPair<QString, HANDLE>> handles;
+    QString error;
+    for (const QString &path : paths)
+    {
+        HANDLE file = CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()),
+                                  DELETE | FILE_READ_ATTRIBUTES,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            const DWORD code = GetLastError();
+            if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND)
+                continue;
+            error = failure(path);
+            break;
+        }
+        BY_HANDLE_FILE_INFORMATION info;
+        if (!GetFileInformationByHandle(file, &info) ||
+            (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        {
+            CloseHandle(file);
+            error = failure(path);
+            break;
+        }
+        handles.append({path, file});
+    }
+
+    qsizetype marked = 0;
+    if (error.isEmpty())
+    {
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        for (const auto &item : handles)
+        {
+            if (!SetFileInformationByHandle(item.second, FileDispositionInfo,
+                                            &disposition, sizeof(disposition)))
+            {
+                error = failure(item.first);
+                break;
+            }
+            ++marked;
+        }
+    }
+    if (!error.isEmpty())
+    {
+        // The handles are still open: undo pending deletions if a later
+        // member could not be removed (for example a mapped executable).
+        FILE_DISPOSITION_INFO disposition{FALSE};
+        while (marked > 0)
+        {
+            const auto &item = handles[--marked];
+            if (!SetFileInformationByHandle(item.second, FileDispositionInfo,
+                                            &disposition, sizeof(disposition)))
+            {
+                changed = true;
+                error = qtr("Could not restore every component file after a failed removal.");
+            }
+        }
+    }
+    else
+        changed = !handles.isEmpty();
+    for (const auto &item : handles)
+        CloseHandle(item.second);
+    return error;
+#else
+    QStringList present;
+    for (const QString &path : paths)
+    {
+        const QFileInfo info(path);
+        if (!info.exists() && !info.isSymLink())
+            continue;
+        if (!info.isFile() && !info.isSymLink())
+            return failure(path);
+        present.append(path);
+    }
+    for (const QString &path : present)
+    {
+        if (!QFile::remove(path))
+            return failure(path);
+        changed = true;
+    }
+    return {};
+#endif
+}
+
 void Components::remove(const QString &id)
 {
     const Spec *spec = specOf(id);
-    if (!spec || m_busy.contains(id))
+    if (!spec)
         return;
-    QLockFile lock(QDir(toolsDir()).filePath(id + QStringLiteral(".lock")));
+    const auto fail = [this, &id](const QString &error) {
+        m_removeErrors.insert(id, error);
+        msg_Warn(m_intf, "%s could not be removed: %s", qtu(id), qtu(error));
+        emit failed(id, error);
+        emit changed(id);
+    };
+    if (m_busy.contains(id))
+    {
+        fail(qtr("This component is being changed. Try again when it is ready."));
+        return;
+    }
+    const QDir tools(toolsDir());
+    QLockFile lock(tools.filePath(id + QStringLiteral(".lock")));
     lock.setStaleLockTime(0);
     if (!lock.tryLock(0))
+    {
+        fail(qtr("This component is being changed by another Terrikon instance."));
         return;
+    }
+    QStringList paths;
     for (const QString &exe : spec->exes)
-        QFile::remove(QDir(toolsDir()).filePath(exe));
-    m_versions.remove(id);
-    emit changed(id);
+        paths.append(tools.filePath(exe));
+    bool changed = false;
+    const QString error = removeFiles(paths, changed);
+    if (changed || error.isEmpty())
+        m_versions.remove(id);
+    if (!error.isEmpty())
+    {
+        fail(error);
+        return;
+    }
+    m_removeErrors.remove(id);
+    m_errors.remove(id);
+    emit this->changed(id);
 }
 
 
@@ -851,11 +998,14 @@ void Components::showDialog()
                     bar->setValue(int(p * 1000));
                 const QString text = progressText(id);
                 state->setText(cancelling ? qtr("Cancelling download…")
-                                         : text.isEmpty() ? qtr("Downloading…") : qtr("Downloading… %1").arg(text));
+                    : job && job->verification == InstallJob::Verification::Waiting ? qtr("Waiting to verify the download…")
+                    : job && job->verification == InstallJob::Verification::Running ? qtr("Verifying download…")
+                    : text.isEmpty() ? qtr("Downloading…") : qtr("Downloading… %1").arg(text));
                 action->setText(job ? qtr("Cancel") : qtr("Downloading"));
                 return;
             }
             const auto error = m_errors.value(id);
+            const auto removeError = m_removeErrors.value(id);
             if (installed(id))
             {
                 const QString where = ownCopy(id) ? qtr("downloaded by Terrikon")
@@ -866,6 +1016,8 @@ void Components::showDialog()
                     status += QLatin1Char('\n') + helperNotice;
                 if (!error.isEmpty())
                     status += QLatin1Char('\n') + qtr("Could not download: %1").arg(error);
+                if (!removeError.isEmpty())
+                    status += QLatin1Char('\n') + qtr("Could not remove: %1").arg(removeError);
                 state->setText(status);
                 action->setText(ownCopy(id) ? qtr("Update") : qtr("Download a copy"));
             }
@@ -874,6 +1026,8 @@ void Components::showDialog()
                 QString status = helperNotice.isEmpty() ? qtr("Not installed") : helperNotice;
                 if (!error.isEmpty())
                     status += QLatin1Char('\n') + qtr("Could not download: %1").arg(error);
+                if (!removeError.isEmpty())
+                    status += QLatin1Char('\n') + qtr("Could not remove: %1").arg(removeError);
                 state->setText(status);
                 action->setText(qtr("Download"));
             }

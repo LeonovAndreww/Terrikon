@@ -388,7 +388,7 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
     ] {
         journal::Watchdog watchdog;
 #ifdef _WIN32
-        bool dumped = false;
+        journal::HangDumpTask dumpTask;
 #endif
         for (;;)
         {
@@ -402,21 +402,26 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
             const auto state = watchdog.observe(nowMs(), heartbeat, d->enabled);
             if (state.event == journal::Watchdog::Event::Frozen)
             {
-                QString dump;
+                d->write(QStringLiteral("NOT RESPONDING for %1 s").arg(state.duration / 1000));
 #ifdef _WIN32
-                /* one dump a run is enough to see where it sticks */
-                if (!dumped && !skipHangDump)
+                // Keep sampling while DbgHelp writes. A long callback must
+                // not look like a suspend gap to the observer.
+                if (!dumpTask.attempted() && !skipHangDump && d->enabled && !d->stopping)
                 {
-                    std::lock_guard<std::mutex> lock(d->dumpLock);
-                    if (d->enabled && !d->stopping)
-                    {
-                        dumped = true;
-                        dump = writeDump(d->base);
-                    }
+                    if (!dumpTask.start([d] {
+                        QString dump;
+                        {
+                            std::lock_guard<std::mutex> lock(d->dumpLock);
+                            if (!d->enabled || d->stopping)
+                                return;
+                            dump = writeDump(d->base);
+                        }
+                        d->write(dump.isEmpty() ? QStringLiteral("hang dump failed")
+                                                : QStringLiteral("hang dump saved"));
+                    }))
+                        d->write(QStringLiteral("hang dump could not be started"));
                 }
 #endif
-                d->write(QStringLiteral("NOT RESPONDING for %1 s%2").arg(state.duration / 1000)
-                             .arg(dump.isEmpty() ? QString() : QStringLiteral(", dump saved")));
             }
             else if (state.event == journal::Watchdog::Event::Recovered)
                 d->write(QStringLiteral("responding again after %1 s").arg(state.duration / 1000));

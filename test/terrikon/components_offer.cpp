@@ -20,6 +20,8 @@ namespace terrikon {
 QString findTool(const QString &) { return {}; }
 void keepPluginLoaded() {}
 bool launchMediaTask(MediaTaskLane, std::function<void ()>) { assert(false); return false; }
+MediaTaskStart tryLaunchMediaTask(MediaTaskLane, std::function<void ()>)
+{ assert(false); return MediaTaskStart::Unavailable; }
 QString mediaTasksBusyText() { return QStringLiteral("busy"); }
 }
 int main(int argc, char **argv)

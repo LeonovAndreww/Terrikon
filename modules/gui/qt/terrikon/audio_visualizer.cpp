@@ -112,6 +112,7 @@ Visualizer::Visualizer(qt_intf_t *intf, QObject *parent)
         readCoverColor();
         // The audio output may only come with the first playback.
         connect(player, &PlayerController::playingStateChanged, this, &Visualizer::listen);
+        connect(player, &PlayerController::inputChanged, this, &Visualizer::listen);
     }
 
     if (auto *ctx = m_intf->p_mi)
@@ -138,9 +139,7 @@ void Visualizer::setAnalysisEnabled(bool enabled)
     if (m_analysisEnabled == enabled)
         return;
     m_analysisEnabled = enabled;
-    terrikon_tap_SetEnabled(m_tap, enabled);
-    if (enabled)
-        listen();
+    listen();
     emit analysisEnabledChanged();
 }
 
@@ -475,12 +474,37 @@ QStringList Visualizer::backgroundNames() const
     return { qtr("Background: blurred cover"), qtr("Background: black"), qtr("Background: cover") };
 }
 
+void Visualizer::setAnalysisDemand(const AudioVisualizer *item, bool wanted)
+{
+    const bool changed = wanted != m_analysisUsers.contains(item);
+    if (wanted)
+        m_analysisUsers.insert(item);
+    else
+        m_analysisUsers.remove(item);
+    // The output may not have been ready when first asked. A visible
+    // renderer's idle poll can retry, without rebuilding an installed chain.
+    if (changed || (wanted && m_analysisEnabled && !m_analysisActive))
+        listen();
+}
+
 void Visualizer::listen()
 {
     // Removing it would restart the filter chain and interrupt the sound.
     // Once installed, an inactive tap instead passes blocks through.
-    if (m_analysisEnabled && m_intf->p_mainPlayerController)
-        vlc_player_aout_EnableFilter(m_intf->p_mainPlayerController->getPlayer(), tapFilter, true);
+    auto *controller = m_intf->p_mainPlayerController;
+    bool active = false;
+    if (m_analysisEnabled && !m_analysisUsers.isEmpty() && controller)
+    {
+        const auto state = controller->getPlayingState();
+        if (state == PlayerController::PLAYING_STATE_STARTED
+            || state == PlayerController::PLAYING_STATE_PLAYING)
+        {
+            auto *player = controller->getPlayer();
+            active = player && vlc_player_aout_EnableFilter(player, tapFilter, true) == 0;
+        }
+    }
+    m_analysisActive = active;
+    terrikon_tap_SetEnabled(m_tap, active);
 }
 
 /* Triangles with a colour at each corner, colours premultiplied */
@@ -641,6 +665,7 @@ AudioVisualizer::AudioVisualizer(QQuickItem *parent)
     connect(m_kick, &QTimer::timeout, this, [this] {
         if (!canDraw())
         {
+            updateAnalysisDemand(false);
             chooseFrameMode(FrameMode::Off);
             return;
         }
@@ -660,7 +685,8 @@ AudioVisualizer::AudioVisualizer(QQuickItem *parent)
         }
         tick();
     });
-    if (auto *settings = Visualizer::instance())
+    m_settings = Visualizer::instance();
+    if (auto *settings = m_settings.data())
     {
         connect(settings, &Visualizer::economyModeChanged, this, &AudioVisualizer::updateEconomyRendering);
         connect(settings, &Visualizer::echoesChanged, this, &AudioVisualizer::refreshFrames);
@@ -679,6 +705,7 @@ AudioVisualizer::~AudioVisualizer()
     // QQuickItem can emit windowChanged while its base destructor runs.
     // Stop the render callbacks before the derived state disappears.
     disconnect(this, nullptr, this, nullptr);
+    updateAnalysisDemand(false);
     if (m_cover)
         disconnect(m_cover, nullptr, this, nullptr);
     if (m_observedWindow)
@@ -837,7 +864,10 @@ void AudioVisualizer::observeRenderer(QQuickWindow *win)
     }
     updateEconomyRendering();
     if (!win)
+    {
+        refreshFrames();
         return;
+    }
 
     // At synchronization the render thread owns the graphics context and
     // Qt blocks the GUI thread. Publish the result to QML on the GUI thread.
@@ -915,8 +945,16 @@ bool AudioVisualizer::eventFilter(QObject *object, QEvent *event)
 
 bool AudioVisualizer::canDraw() const
 {
-    return window() && window()->isExposed() && window()->visibility() != QWindow::Minimized
+    return window() && window()->isVisible() && window()->isExposed()
+        && window()->visibility() != QWindow::Minimized
         && isVisible() && m_style != Visualizer::Off && width() > 0 && height() > 0;
+}
+
+void AudioVisualizer::updateAnalysisDemand(bool wanted)
+{
+    m_analysisWanted = wanted;
+    if (m_settings)
+        m_settings->setAnalysisDemand(this, wanted);
 }
 
 void AudioVisualizer::chooseFrameMode(FrameMode mode)
@@ -967,7 +1005,9 @@ void AudioVisualizer::refreshFrames()
 
 void AudioVisualizer::tick(bool redraw)
 {
-    if (!canDraw())
+    const bool drawable = canDraw();
+    updateAnalysisDemand(drawable);
+    if (!drawable)
     {
         chooseFrameMode(FrameMode::Off);
         return;

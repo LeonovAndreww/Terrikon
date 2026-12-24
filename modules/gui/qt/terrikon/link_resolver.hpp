@@ -23,6 +23,7 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <QVector>
 
 #include <functional>
 
@@ -34,6 +35,13 @@ namespace terrikon {
  * Bilibili...): not a file of a known media or playlist type */
 bool isWebPage(const QUrl &url);
 
+struct ResolvedMedia
+{
+    QString mrl;
+    QString title;
+    QStringList options;
+};
+
 struct ResolvedLink
 {
     QString mrl;          /* the video (or the only) stream */
@@ -41,13 +49,18 @@ struct ResolvedLink
     QStringList options;  /* audio as an input-slave, http headers */
     QString error;        /* empty when resolved or passed through */
     bool passthrough = false; /* preserve the original Media and its options */
+    QVector<ResolvedMedia> playlist; /* nonempty only for complete playlists */
 };
 
 /* Asks yt-dlp (next to the player, in its "tools" folder, or in PATH) for
  * the streams of a page; done() runs on context's thread, unless context
  * is gone by then. */
 void resolveLink(QObject *context, const QUrl &url,
-                 const std::function<void(const ResolvedLink &)> &done);
+                 const std::function<void(const ResolvedLink &)> &done,
+                 std::function<bool()> current = {});
+
+/* Clear the shared queue after GuiMediaProcess::shutdownAll on the GUI thread. */
+void shutdownLinkResolver();
 
 }
 

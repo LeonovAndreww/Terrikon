@@ -37,10 +37,13 @@
 #include <QStringList>
 #include <QUrl>
 #include <QVector>
+#include <QSet>
 
 struct terrikon_tap;
 
 namespace terrikon {
+
+class AudioVisualizer;
 
 /* Which visualizer and which background, kept between runs. While a style
  * is chosen, the tap provides audio analysis when enabled. */
@@ -223,6 +226,8 @@ private:
     int m_softBlur = SoftBlurAsk;
     bool m_onTimeLine = true;
     qreal m_bottomGap = 0;
+    friend class AudioVisualizer;
+    void setAnalysisDemand(const AudioVisualizer *item, bool wanted);
     void listen();
     void setAnalysisEnabled(bool enabled);
     void readCoverColor();
@@ -235,6 +240,8 @@ private:
     int m_background = BlurredCover;
     bool m_economyMode = false;
     bool m_analysisEnabled = false;
+    bool m_analysisActive = false;
+    QSet<const AudioVisualizer *> m_analysisUsers;
     bool m_miniWindow = false;
     QPoint m_miniPosition;
     bool m_hasMiniPosition = false;
@@ -321,6 +328,7 @@ protected:
     };
     virtual AudioFrame readFrame() const;
     void refreshFrames();
+    bool analysisWanted() const { return m_analysisWanted; }
 
 private slots:
     void refreshCover();
@@ -328,6 +336,7 @@ private slots:
 private:
     enum class FrameMode { Off, Animate, Poll };
     bool canDraw() const;
+    void updateAnalysisDemand(bool wanted);
     void onFrame();
     void chooseFrameMode(FrameMode mode);
     void updateEconomyRendering();
@@ -335,6 +344,8 @@ private:
     void tick(bool redraw = false);
     bool sample(const AudioFrame &audio);
 
+    QPointer<Visualizer> m_settings;
+    bool m_analysisWanted = false;
     int m_style = 0;
     QColor m_color = QColor(255, 136, 0);
     QColor m_color2 = QColor(255, 220, 160);

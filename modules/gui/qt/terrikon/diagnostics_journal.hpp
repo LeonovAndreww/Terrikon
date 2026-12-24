@@ -6,6 +6,9 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <algorithm>
+#include <system_error>
+#include <thread>
+#include <utility>
 
 #ifdef _WIN32
 # include <windows.h>
@@ -141,6 +144,42 @@ inline bool pruneDumps(const QString &base, bool clearHangOnly)
     }
     return ok;
 }
+
+// DbgHelp can take longer than the observer's sampling interval. Keep
+// the observer alive while the one permitted dump is being written. The
+// owner joins the task before releasing diagnostic state.
+class HangDumpTask
+{
+public:
+    ~HangDumpTask()
+    {
+        if (m_worker.joinable())
+            m_worker.join();
+    }
+
+    bool attempted() const { return m_attempted; }
+
+    template <typename Fn>
+    bool start(Fn &&write)
+    {
+        if (m_attempted)
+            return false;
+        m_attempted = true;
+        try
+        {
+            m_worker = std::thread(std::forward<Fn>(write));
+            return true;
+        }
+        catch (const std::system_error &)
+        {
+            return false;
+        }
+    }
+
+private:
+    std::thread m_worker;
+    bool m_attempted = false;
+};
 
 // Both observer and GUI must have been scheduled for an actual stall.
 // A long observer gap (suspend, clock jump or descheduling) invalidates

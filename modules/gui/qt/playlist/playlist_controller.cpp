@@ -22,6 +22,7 @@
 
 #include "playlist_controller.hpp"
 #include "terrikon/link_resolver.hpp"
+#include "dialogs/dialogs/dialogmodel.hpp"
 #include "terrikon/library_append.hpp"
 #include "playlist_controller_p.hpp"
 #include <vlc_player.h>
@@ -513,8 +514,10 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
     struct Pending {
         QVector<QVector<Media>> runs;
         QVector<bool> ready;
+        QVector<qsizetype> sourceCounts;
         qsizetype next = 0;
         qsizetype outstanding = 0;
+        bool errorReported = false;
     };
     auto pending = std::make_shared<Pending>();
     const auto queue = selection ? selection->queueGeneration : m_playIntent.queueGeneration();
@@ -542,10 +545,12 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
         {
             pending->runs.append(QVector<Media>{});
             pending->ready.append(!page);
+            pending->sourceCounts.append(0);
             if (page)
                 pages.append(pending->runs.size() - 1);
         }
         pending->runs.last() << m;
+        ++pending->sourceCounts.last();
     }
     pending->outstanding = pages.size();
     const auto flush = [this, pending, isCurrent, fromLibrary, selection, replace, ready] {
@@ -557,12 +562,23 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
             if (pending->outstanding != 0 || pending->next != 0)
                 return;
             QVector<Media> all;
-            for (const auto &run : std::as_const(pending->runs))
+            qsizetype sourceOffset = 0;
+            std::optional<int> selected;
+            for (qsizetype i = 0; i < pending->runs.size(); ++i)
+            {
+                const auto &run = pending->runs[i];
+                const auto count = pending->sourceCounts[i];
+                if (*replace >= sourceOffset && *replace < sourceOffset + count)
+                    selected = int(all.size() + *replace - sourceOffset);
+                sourceOffset += count;
                 all += run;
+            }
+            if (!selected || *selected >= all.size())
+                return;
             if (ready)
-                ready(all[*replace]);
+                ready(all[*selected]);
             pending->next = pending->runs.size();
-            appendNow(all, replace, true);
+            appendNow(all, selected, true);
         }
         else
         {
@@ -578,20 +594,37 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
     {
         const Media page = pending->runs[run].first();
         const QUrl url(QString::fromUtf8(page.raw()->psz_uri));
-        terrikon::resolveLink(this, url, [pending, flush, run, url, isCurrent](const terrikon::ResolvedLink &link) {
+        terrikon::resolveLink(this, url, [pending, flush, run, url, isCurrent, page](const terrikon::ResolvedLink &link) {
             if (!isCurrent())
                 return;
-            if (!link.error.isEmpty())
-                qWarning("Terrikon: %s: %s", qUtf8Printable(url.toString()), qUtf8Printable(link.error));
-            else if (!link.passthrough)
+            if (!link.error.isEmpty() && !pending->errorReported)
             {
-                const QString name = link.title.isEmpty() ? url.toString() : link.title;
-                pending->runs[run] = QVector<Media>{ Media(link.mrl, name, link.options) };
+                pending->errorReported = true;
+                qWarning("Terrikon: link resolution failed; original link retained");
+                if (auto *errors = DialogErrorModel::getInstance())
+                    errors->pushError(qtr("Link resolution failed"),
+                        link.error + QLatin1Char(' ') +
+                        qtr("The original link was kept for VLC to open."));
+            }
+            else if (link.error.isEmpty() && !link.passthrough)
+            {
+                QVector<Media> resolved;
+                const auto add = [&](const QString &mrl, const QString &title, const QStringList &options) {
+                    Media item(mrl, title.isEmpty() ? url.toString() : title, options);
+                    input_item_CopyOptions(item.raw(), page.raw());
+                    resolved.append(std::move(item));
+                };
+                if (link.playlist.isEmpty())
+                    add(link.mrl, link.title, link.options);
+                else
+                    for (const auto &entry : link.playlist)
+                        add(entry.mrl, entry.title, entry.options);
+                pending->runs[run] = std::move(resolved);
             }
             pending->ready[run] = true;
             --pending->outstanding;
             flush();
-        });
+        }, isCurrent);
     }
     flush();
 }

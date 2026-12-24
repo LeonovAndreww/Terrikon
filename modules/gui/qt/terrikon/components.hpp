@@ -90,6 +90,7 @@ private:
     QHash<QString, double> m_progress;
     QHash<QString, QString> m_progressText;
     QHash<QString, QString> m_errors;
+    QHash<QString, QString> m_removeErrors;
     mutable QHash<QString, QString> m_versions;
     mutable QSet<QString> m_probing; /* versions being asked */
     QPointer<QDialog> m_dialog;

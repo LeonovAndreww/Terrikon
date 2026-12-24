@@ -8,13 +8,24 @@ using terrikon::PreviewCacheGeneration;
 int main(int argc,char **argv)
 {
     QCoreApplication app(argc,argv);
+    if (argc == 3) {
+        QLockFile collector(QString::fromUtf8(argv[2]));
+        collector.setStaleLockTime(0);
+        assert(collector.tryLock());
+        std::cout << "ready" << std::endl;
+        std::string go;
+        std::getline(std::cin, go);
+        return 0;
+    }
     if (argc == 2) {
         auto lease = PreviewCacheGeneration::acquire(QString::fromUtf8(argv[1]));
         assert(lease);
         std::cout << lease->path().toStdString() << std::endl;
         std::string go;
         std::getline(std::cin,go);
-        QFile sample(QDir(lease->path()).filePath(QStringLiteral("sample")));
+        QDir generation(lease->path());
+        assert(generation.mkpath("waveforms-v2/0123456789abcdef"));
+        QFile sample(generation.filePath(QStringLiteral("waveforms-v2/0123456789abcdef/track-0.f32")));
         assert(sample.open(QIODevice::WriteOnly));
         assert(sample.write("old") == 3);
         return 0;
@@ -22,6 +33,62 @@ int main(int argc,char **argv)
     QTemporaryDir tmp;
     assert(tmp.isValid());
     const auto root = tmp.filePath("cache");
+    // External cache cleanup must not leave a permanently dead marker.
+    const auto repairRoot = tmp.filePath("repair");
+    QString removed;
+    {
+        auto first = PreviewCacheGeneration::acquire(repairRoot);
+        assert(first);
+        removed = first->path();
+    }
+    assert(QDir(removed).removeRecursively());
+    auto repaired = PreviewCacheGeneration::acquire(repairRoot);
+    assert(repaired && repaired->path() != removed);
+    const auto good = repaired->path();
+    repaired.reset();
+    QFile corrupt(QDir(repairRoot).filePath("current"));
+    assert(corrupt.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    assert(corrupt.write("broken-marker") == 13);
+    corrupt.close();
+    repaired = PreviewCacheGeneration::acquire(repairRoot);
+    assert(repaired && repaired->path() != good);
+    assert(QFileInfo(good).isDir()); // No deletion by acquisition.
+    const auto obstruction = tmp.filePath("marker-directory");
+    assert(QDir().mkpath(obstruction + "/current"));
+    assert(!PreviewCacheGeneration::acquire(obstruction));
+    const auto linked = tmp.filePath("marker-link");
+    assert(QDir().mkpath(linked));
+    QFile target(tmp.filePath("outside-marker"));
+    assert(target.open(QIODevice::WriteOnly));
+    assert(target.write("keep") == 4);
+    target.close();
+#ifndef Q_OS_WIN
+    assert(QFile::link(target.fileName(), QDir(linked).filePath("current")));
+    assert(!PreviewCacheGeneration::acquire(linked));
+    assert(target.open(QIODevice::ReadOnly) && target.readAll() == "keep");
+    target.close();
+#endif
+    const auto retiredRoot = tmp.filePath("retired-cache");
+    auto currentLease = PreviewCacheGeneration::acquire(retiredRoot);
+    assert(currentLease);
+    const auto retired = QDir(retiredRoot).filePath("retired-12345678-1234-1234-1234-123456789abc");
+    const auto unknownRetired = QDir(retiredRoot).filePath("retired-22345678-1234-1234-1234-123456789abc");
+    assert(QDir().mkpath(retired + "/thumbnails-v2/0123456789abcdef/key"));
+    assert(QDir().mkpath(unknownRetired));
+    QFile unknownFile(unknownRetired + "/keep.txt");
+    assert(unknownFile.open(QIODevice::WriteOnly));
+    unknownFile.write("unknown"); unknownFile.close();
+    QProcess collector;
+    collector.start(app.applicationFilePath(), {"--collector", retired + ".lock"});
+    assert(collector.waitForStarted() && collector.waitForReadyRead());
+    bool pendingRetired = false;
+    assert(PreviewCacheGeneration::collect(retiredRoot, &pendingRetired) && pendingRetired);
+    assert(QFileInfo(retired).isDir());
+    collector.kill();
+    assert(collector.waitForFinished());
+    assert(PreviewCacheGeneration::collect(retiredRoot, &pendingRetired) && pendingRetired);
+    assert(!QFileInfo::exists(retired));
+    assert(QFileInfo(unknownRetired + "/keep.txt").isFile());
     assert(!PreviewCacheGeneration::acquire(QString()));
     assert(!PreviewCacheGeneration::rotate(QString()));
     const auto unknown = QDir(root).filePath("do-not-touch");
@@ -40,7 +107,7 @@ int main(int argc,char **argv)
     assert(QFileInfo(old).isDir());
     assert(process.write("go\n") == 3);
     assert(process.waitForFinished() && process.exitCode()==0);
-    assert(QFileInfo(QDir(old).filePath("sample")).isFile());
+    assert(QFileInfo(QDir(old).filePath("waveforms-v2/0123456789abcdef/track-0.f32")).isFile());
     assert(PreviewCacheGeneration::collect(root));
     assert(!QFileInfo::exists(old));
     assert(QFileInfo(active->path()).isDir());
@@ -100,6 +167,10 @@ int main(int argc,char **argv)
     assert(PreviewCacheGeneration::collect(idleRoot));
     assert(idleEntries.exists("0000000000000000/staging-local"));
     assert(idleEntries.rmdir("0000000000000000/staging-local"));
+    // Unknown child directories no longer disappear as collateral cleanup.
+    assert(PreviewCacheGeneration::collect(idleRoot));
+    assert(idleEntries.exists("unrelated"));
+    assert(idleEntries.rmdir("unrelated"));
     assert(PreviewCacheGeneration::collect(idleRoot));
     assert(!QFileInfo::exists(idle));
 

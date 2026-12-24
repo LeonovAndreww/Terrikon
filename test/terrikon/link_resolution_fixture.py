@@ -31,6 +31,18 @@ cases = {
 args = sys.argv[1:]
 assert args[-2:] == ["--", "https://example.invalid/fixture"]
 case = os.environ["TERRIKON_RESOLUTION_CASE"]
+if case == "extractor-error":
+    print("test error https://example.invalid/fixture?sample=1", file=sys.stderr)
+    sys.exit(1)
+if case in ("playlist", "incomplete-playlist"):
+    entries = [
+        {"extractor": "fixture", "title": "Part one", "url": "https://example.invalid/one"},
+        {"extractor": "fixture", "title": "Part two", "url": "https://example.invalid/two"},
+    ]
+    if case == "incomplete-playlist":
+        entries[1] = None
+    print(json.dumps({"_type": "playlist", "playlist_count": 2, "entries": entries}))
+    sys.exit(0)
 if case in ("generic", "generic-key", "generic-embedded", "generic-hls",
             "generic-direct-hls", "generic-query", "generic-split", "supported"):
     extractor = {"extractor_key": "Generic"} if case == "generic-key" else {

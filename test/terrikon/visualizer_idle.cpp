@@ -17,6 +17,7 @@ void PlayerController::playingStateChanged(PlayingState) {}
 void PlayerController::inputChanged(bool) {}
 void PlayerController::currentMetaChanged(input_item_t *) {}
 vlc_player_t *PlayerController::getPlayer() const { return nullptr; }
+PlayerController::PlayingState PlayerController::getPlayingState() const { return PLAYING_STATE_STOPPED; }
 QUrl PlayerController::getArtwork() const { return {}; }
 namespace terrikon {
 Diagnostics *Diagnostics::instance() { return nullptr; }
@@ -29,6 +30,9 @@ class VisualizerFixture : public terrikon::AudioVisualizer
 public:
     using AudioVisualizer::AudioVisualizer;
     std::atomic_uint paints{0};
+#ifndef LEGACY_VISUALIZER
+    bool wantsAnalysis() const { return analysisWanted(); }
+#endif
 
 #ifndef LEGACY_VISUALIZER
     void playback(bool playing)
@@ -93,13 +97,52 @@ int main(int argc, char **argv)
     QGuiApplication app(argc, argv);
     QQuickWindow window;
     window.resize(320, 200);
-    VisualizerFixture visualizer(window.contentItem());
+    QQuickItem container(window.contentItem());
+    VisualizerFixture visualizer(&container);
     visualizer.setWidth(280);
     visualizer.setHeight(160);
     visualizer.setStyle(terrikon::Visualizer::Hills);
     window.show();
     assert(QTest::qWaitForWindowExposed(&window));
     assert(waitFor([&] { return visualizer.paints > 0; }));
+#ifndef LEGACY_VISUALIZER
+    assert(waitFor([&] { return visualizer.wantsAnalysis(); }));
+    {
+        QQuickWindow mini;
+        mini.resize(120, 100);
+        VisualizerFixture second(mini.contentItem());
+        second.setWidth(100);
+        second.setHeight(80);
+        second.setStyle(terrikon::Visualizer::Bars);
+        assert(!second.wantsAnalysis());
+        mini.show();
+        assert(QTest::qWaitForWindowExposed(&mini));
+        assert(waitFor([&] { return second.wantsAnalysis() && visualizer.wantsAnalysis(); }));
+        visualizer.setVisible(false);
+        assert(waitFor([&] { return !visualizer.wantsAnalysis() && second.wantsAnalysis(); }));
+        mini.hide();
+        assert(waitFor([&] { return !second.wantsAnalysis(); }));
+        visualizer.setVisible(true);
+        assert(waitFor([&] { return visualizer.wantsAnalysis(); }));
+        visualizer.setStyle(terrikon::Visualizer::Off);
+        assert(waitFor([&] { return !visualizer.wantsAnalysis(); }));
+        visualizer.setStyle(terrikon::Visualizer::Hills);
+        assert(waitFor([&] { return visualizer.wantsAnalysis(); }));
+        visualizer.setWidth(0);
+        assert(waitFor([&] { return !visualizer.wantsAnalysis(); }));
+        visualizer.setWidth(280);
+        assert(waitFor([&] { return visualizer.wantsAnalysis(); }));
+        container.setVisible(false);
+        assert(waitFor([&] { return !visualizer.wantsAnalysis(); }));
+        container.setVisible(true);
+        assert(waitFor([&] { return visualizer.wantsAnalysis(); }));
+        window.showMinimized();
+        assert(waitFor([&] { return !visualizer.wantsAnalysis(); }));
+        window.showNormal();
+        assert(QTest::qWaitForWindowExposed(&window));
+        assert(waitFor([&] { return visualizer.wantsAnalysis(); }));
+    }
+#endif
     QTest::qWait(180);
     assert(noMorePaints(visualizer)); // paused/stopped with no audio
 #ifndef LEGACY_VISUALIZER
@@ -137,6 +180,7 @@ int main(int argc, char **argv)
     visualizer.sound(true);
     assert(waitFor([&] { return visualizer.level() > 0.2; }, 1200));
     window.hide();
+    assert(waitFor([&] { return !visualizer.wantsAnalysis(); }));
     QTest::qWait(200);
     assert(noMorePaints(visualizer));
     before = visualizer.paints;

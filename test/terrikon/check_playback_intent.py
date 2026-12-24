@@ -28,21 +28,28 @@ def playlist_test(src):
     #include <memory>
     #include "terrikon/queue_selection.hpp"
 
-    struct input_item_t { const char *psz_uri; };
+    struct input_item_t { const char *psz_uri; QStringList options; };
+    void input_item_CopyOptions(input_item_t* child, input_item_t* parent) { child->options += parent->options; }
     class Media {
     public:
-        Media(QString mrl, QString name = {}, QStringList options = {}) : m_link(mrl.toUtf8()), m_name(name), m_options(options) {}
+        Media(QString mrl, QString name = {}, QStringList options = {}) : m_link(mrl.toUtf8()), m_name(name) { m_item.options = options; }
         input_item_t *raw() const { m_item.psz_uri=m_link.constData(); return &m_item; }
         QString mrl() const { return QString::fromUtf8(m_link); }
         QString name() const { return m_name; }
-        QStringList options() const { return m_options; }
+        QStringList options() const { return m_item.options; }
     private:
         QByteArray m_link;
         QString m_name;
-        QStringList m_options;
         mutable input_item_t m_item;
     };
     struct Queue { void *m_playlist = nullptr; };
+    QString qtr(const char* text) { return QString::fromUtf8(text); }
+    struct DialogErrorModel {
+        int count = 0;
+        QString last;
+        static DialogErrorModel* getInstance() { static DialogErrorModel model; return &model; }
+        void pushError(const QString&, const QString& text) { ++count; last = text; }
+    };
     struct vlc_playlist_locker { explicit vlc_playlist_locker(void *) {} };
     void vlc_playlist_Pause(void *);
     void vlc_playlist_Next(void *);
@@ -91,10 +98,12 @@ def playlist_test(src):
     namespace terrikon {
     struct LibraryAppend { LibraryAppend(void *, bool = true) {} static bool active(void *) { return false; } };
     bool isWebPage(const QUrl &url) { return url.host() == QStringLiteral("local.fixture"); }
-    struct ResolvedLink { QString error, title, mrl; QStringList options; bool passthrough = false; };
+    struct ResolvedMedia { QString mrl, title; QStringList options; };
+    struct ResolvedLink { QString error, title, mrl; QStringList options; bool passthrough = false; QVector<ResolvedMedia> playlist; };
     static QVector<std::function<void(const ResolvedLink &)>> pending;
-    void resolveLink(QObject *, const QUrl &, std::function<void(const ResolvedLink &)> done)
-    { pending.append(std::move(done)); }
+    static std::function<bool()> lastValidity;
+    void resolveLink(QObject *, const QUrl &, std::function<void(const ResolvedLink &)> done, std::function<bool()> current = {})
+    { lastValidity = std::move(current); pending.append(std::move(done)); }
     }
     ''')
     for name in ['append', 'appendForSelection', 'replaceAndPlay', 'submitMedia', 'pause', 'next', 'stop', 'clear']:
@@ -124,6 +133,7 @@ def playlist_test(src):
             PlaylistController p;
             p.append({Media("http://local.fixture/pending"), Media("local-tail.mp4")}, true);
             (p.*action)();
+            assert(terrikon::lastValidity && terrikon::lastValidity());
             finish();
             assert(p.playing == state && p.starts == 0 && p.queue.size() == 2);
             assert(p.queue[0].mrl() == "resolved.mp4" && p.queue[1].mrl() == "local-tail.mp4");
@@ -155,6 +165,7 @@ def playlist_test(src):
         PlaylistController cleared;
         cleared.append({Media("http://local.fixture/cleared")}, true);
         cleared.clear();
+        assert(terrikon::lastValidity && !terrikon::lastValidity());
         finish();
         assert(cleared.queue.isEmpty() && cleared.starts == 0);
 
@@ -164,6 +175,7 @@ def playlist_test(src):
         replacement.replaceAndPlay({Media("http://local.fixture/replacement")}, 0,
                                    replacement.beginPlaybackSelection(true));
         replacement.stop();
+        assert(terrikon::lastValidity && !terrikon::lastValidity());
         finish();
         assert(replacement.queue.size() == 1 && replacement.queue[0].mrl() == "original.mp4");
         assert(replacement.playing == "stopped");
@@ -199,6 +211,36 @@ def playlist_test(src):
         assert(terrikon::pending.size() == 1);
         finish();
         assert(controller.playing == "resolved.mp4");
+        const Media collection("http://local.fixture/playlist", "Parts", {":no-video"});
+        controller.replaceAndPlay({collection, Media("chosen.mp4")}, 1,
+                                  controller.beginPlaybackSelection(true), [&](Media &m) { assert(m.mrl() == "chosen.mp4"); });
+        auto expanded = terrikon::pending.takeFirst();
+        expanded({{}, {}, {}, {}, false, {{"one.mp4", "Part one", {}},{"two.mp4", "Part two", {}}}});
+        assert(controller.queue.size() == 3 && controller.playing == "chosen.mp4");
+        assert(controller.queue.first().options().contains(":no-video"));
+        controller.replaceAndPlay({collection, Media("next.mp4")}, 0,
+                                  controller.beginPlaybackSelection(true), {});
+        expanded = terrikon::pending.takeFirst();
+        expanded({{}, {}, {}, {}, false, {{"one.mp4", "Part one", {}},{"two.mp4", "Part two", {}}}});
+        assert(controller.playing == "one.mp4" && controller.queue.size() == 3);
+        controller.replaceAndPlay({collection, Media("next.mp4")}, 0,
+                                  controller.beginPlaybackSelection(true), {});
+        expanded = terrikon::pending.takeFirst();
+        expanded({"incomplete playlist", {}, {}, {}, false, {}});
+        assert(controller.playing == collection.mrl() && controller.queue.size() == 2);
+        auto *errors = DialogErrorModel::getInstance();
+        const int before = errors->count;
+        const Media failed1("http://local.fixture/fail1"), failed2("http://local.fixture/fail2");
+        controller.append({failed1, failed2}, false);
+        auto failed = terrikon::pending.takeFirst();
+        failed({"yt-dlp could not resolve the link.", {}, {}, {}, false, {}});
+        failed = terrikon::pending.takeFirst();
+        failed({"yt-dlp could not resolve the link.", {}, {}, {}, false, {}});
+        assert(errors->count == before + 1 && errors->last.contains("original link"));
+        assert(controller.queue.at(controller.queue.size() - 2).mrl() == failed1.mrl());
+        assert(controller.queue.last().mrl() == failed2.mrl());
+        qInfo("Visible one-per-submission error, all original items retained");
+        qInfo("Playlist expansion preserves selected item identity and original options, incomplete keeps original URL");
         qInfo("Generic passthrough retains Media options; opt-out skips resolver; opt-in still resolves");
         qInfo("Later playback wins; enqueue survives; replacement consumes only selected media");
     ''')

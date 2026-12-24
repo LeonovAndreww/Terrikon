@@ -35,6 +35,9 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QTimer>
+#include <QCoreApplication>
+#include <QPointer>
+#include <QQueue>
 
 namespace terrikon {
 
@@ -93,13 +96,12 @@ static bool directGeneric(const QJsonObject &info, const QUrl &original,
         suffix == QLatin1String("m3u8") || directManifest;
 }
 
-static ResolvedLink parse(const QByteArray &json, const QUrl &original)
+static ResolvedLink parseItem(const QJsonObject &info, const QUrl &original)
 {
     ResolvedLink link;
-    const QJsonObject info = QJsonDocument::fromJson(json).object();
     if (info.isEmpty())
     {
-        link.error = QStringLiteral("yt-dlp gave nothing to play.");
+        link.error = qtr("yt-dlp gave nothing to play.");
         return link;
     }
     const bool generic = info.value(QStringLiteral("extractor")).toString().compare(QLatin1String("generic"), Qt::CaseInsensitive) == 0
@@ -143,72 +145,197 @@ static ResolvedLink parse(const QByteArray &json, const QUrl &original)
         return link;
     }
     if (link.mrl.isEmpty())
-        link.error = QStringLiteral("yt-dlp found no stream.");
+        link.error = qtr("yt-dlp found no stream.");
     return link;
 }
 
-void resolveLink(QObject *context, const QUrl &url,
-                 const std::function<void(const ResolvedLink &)> &done)
+static ResolvedLink parse(const QByteArray &json, const QUrl &original)
 {
-    const QString ytdlp = findTool(QStringLiteral("yt-dlp"));
-    if (ytdlp.isEmpty())
+    const auto info = QJsonDocument::fromJson(json).object();
+    if (info.value(QStringLiteral("_type")).toString() != QLatin1String("playlist"))
+        return parseItem(info, original);
+    ResolvedLink result;
+    const auto entries = info.value(QStringLiteral("entries")).toArray();
+    const int expected = info.value(QStringLiteral("playlist_count")).toInt();
+    // No partial playlist: if even one selected entry is unavailable,
+    // keep the original URL and allow VLC to try it instead.
+    if (entries.isEmpty() || entries.size() > 100 || expected > entries.size())
     {
-        ResolvedLink link;
-        link.error = QStringLiteral("yt-dlp was not found.");
-        QTimer::singleShot(0, context, [done, link] { done(link); });
-        if (Components *components = Components::instance())
-            QTimer::singleShot(0, components, [components] {
-                components->offer(QStringLiteral("yt-dlp"), qtr("Opening links to video sites"));
-            });
-        return;
+        result.error = qtr("The complete playlist could not be resolved.");
+        return result;
+    }
+    for (const auto &entry : entries)
+    {
+        const auto item = parseItem(entry.toObject(), QUrl());
+        if (!item.error.isEmpty() || item.passthrough || item.mrl.isEmpty())
+        {
+            result.playlist.clear();
+            result.error = qtr("The complete playlist could not be resolved.");
+            return result;
+        }
+        result.playlist.push_back({item.mrl, item.title, item.options});
+    }
+    return result;
+}
+
+namespace {
+struct Request
+{
+    QPointer<QObject> context;
+    QUrl url;
+    std::function<void(const ResolvedLink &)> done;
+    std::function<bool()> current;
+    bool valid() const { return context && (!current || current()); }
+};
+
+class ResolverQueue : public QObject
+{
+public:
+    using QObject::QObject;
+
+    void enqueue(Request request)
+    {
+        m_pending.enqueue(std::move(request));
+        pump();
     }
 
-    auto process = new GuiMediaProcess(context);
-    auto finished = std::make_shared<bool>(false);
-    auto finish = [process, done, finished](const ResolvedLink &link) {
-        if (*finished)
-            return;
-        *finished = true;
-        process->deleteLater();
-        done(link);
-    };
-    QObject::connect(process, &QProcess::finished, context,
-                     [process, finish, url](int code, QProcess::ExitStatus status) {
-        ResolvedLink link;
-        if (status != QProcess::NormalExit || code != 0)
+private:
+    void pump()
+    {
+        while (m_active < 2 && !m_pending.isEmpty())
         {
-            link.error = QString::fromUtf8(process->readAllStandardError()).trimmed().section(QLatin1Char('\n'), -1);
-            if (link.error.isEmpty())
-                link.error = QStringLiteral("yt-dlp failed.");
+            Request request = m_pending.dequeue();
+            if (!request.valid())
+                continue;
+            ++m_active;
+            start(std::move(request));
         }
-        else
-            link = parse(process->readAllStandardOutput(), url);
-        finish(link);
-    });
-    QObject::connect(process, &QProcess::errorOccurred, context, [finish](QProcess::ProcessError error) {
-        if (error != QProcess::FailedToStart)
-            return;
-        ResolvedLink link;
-        link.error = QStringLiteral("yt-dlp could not be started.");
-        finish(link);
-    }, Qt::QueuedConnection);
-    /* A site that does not answer: the link goes to VLC as it is */
-    QTimer::singleShot(30000, process, [process, finish] {
-        process->kill();
-        ResolvedLink link;
-        link.error = QStringLiteral("yt-dlp took too long.");
-        finish(link);
-    });
+    }
 
-    // A failed start can be reported inside start() on Windows. Install
-    // all handlers first, and deliver that reply after start() returns.
-    /* Prefer at most 1080 pixels on the short side, even for a portrait
-     * video. If nothing fits, pick the smallest available resolution.
-     * Keep the extractor's preference as a tie-breaker at equal sizes. */
-    process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--no-warnings"),
-                            QStringLiteral("--format-sort-force"), QStringLiteral("-S"), QStringLiteral("res:1080,ie_pref"),
-                            QStringLiteral("-f"), QStringLiteral("bv*+ba/b"),
-                            QStringLiteral("-j"), QStringLiteral("--"), url.toString(QUrl::FullyEncoded) });
+    void finished(const Request &request, const ResolvedLink &link)
+    {
+        --m_active;
+        if (request.valid())
+            request.done(link);
+        QTimer::singleShot(0, this, [this] { pump(); });
+    }
+
+    void start(Request request)
+    {
+        const QString ytdlp = findTool(QStringLiteral("yt-dlp"));
+        if (ytdlp.isEmpty())
+        {
+            QTimer::singleShot(0, this, [this, request] {
+                ResolvedLink link;
+                link.error = qtr("yt-dlp was not found.");
+                if (request.valid())
+                    if (Components *components = Components::instance())
+                        components->offer(QStringLiteral("yt-dlp"), qtr("Opening links to video sites"));
+                finished(request, link);
+            });
+            return;
+        }
+
+        auto *process = new GuiMediaProcess(this);
+        auto completed = std::make_shared<bool>(false);
+        auto timedOut = std::make_shared<bool>(false);
+        const auto finish = [this, process, request, completed](const ResolvedLink &link) {
+            if (*completed)
+                return;
+            *completed = true;
+            process->deleteLater();
+            // Release the slot only after the child has exited (or failed
+            // to start), not just after sending kill().
+            finished(request, link);
+        };
+        connect(process, &QProcess::finished, this,
+                [process, finish, timedOut, request](int code, QProcess::ExitStatus status) {
+            ResolvedLink link;
+            if (!request.valid())
+            {
+                finish(link);
+                return;
+            }
+            if (*timedOut)
+                link.error = qtr("yt-dlp took too long.");
+            else if (status != QProcess::NormalExit || code != 0)
+            {
+                // Extractor stderr can contain full signed URLs and local
+                // paths. Do not put that output into the UI or the log.
+                link.error = qtr("yt-dlp could not resolve the link.");
+            }
+            else
+                link = parse(process->readAllStandardOutput(), request.url);
+            finish(link);
+        });
+        connect(process, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart)
+                return;
+            ResolvedLink link;
+            link.error = qtr("yt-dlp could not be started.");
+            finish(link);
+        }, Qt::QueuedConnection);
+        QTimer::singleShot(30000, process, [process, timedOut] {
+            *timedOut = true;
+            process->kill();
+        });
+        auto *check = new QTimer(process);
+        connect(check, &QTimer::timeout, process, [process, request] {
+            if (!request.valid())
+                process->kill();
+        });
+        check->start(250);
+        connect(request.context.data(), &QObject::destroyed, process, [process] { process->kill(); });
+        process->setStandardInputFile(QProcess::nullDevice());
+        process->setStandardErrorFile(QProcess::nullDevice());
+        process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--no-warnings"),
+                                QStringLiteral("--format-sort-force"), QStringLiteral("-S"), QStringLiteral("res:1080,ie_pref"),
+                                QStringLiteral("-f"), QStringLiteral("bv*+ba/b"),
+                                // --no-playlist keeps watch links with a collection parameter
+                                // as a single video. Bare playlist URLs still emit an entries object.
+                                QStringLiteral("--playlist-end"), QStringLiteral("101"),
+                                QStringLiteral("-J"), QStringLiteral("--"), request.url.toString(QUrl::FullyEncoded) });
+    }
+
+    QQueue<Request> m_pending;
+    int m_active = 0;
+};
+
+QPointer<ResolverQueue> &resolverQueue()
+{
+    static QPointer<ResolverQueue> queue;
+    return queue;
+}
+} // namespace
+
+void resolveLink(QObject *context, const QUrl &url,
+                 const std::function<void(const ResolvedLink &)> &done,
+                 std::function<bool()> current)
+{
+    // All current callers submit from the UI thread. Sharing a queue across
+    // controller instances keeps the number of children bounded globally.
+    auto &queue = resolverQueue();
+    if (!queue)
+        queue = new ResolverQueue(QCoreApplication::instance());
+    queue->enqueue({context, url, done, std::move(current)});
+}
+
+void shutdownLinkResolver()
+{
+    // ThreadCleanup has already reaped all managed processes using the
+    // common deadline and blocked their completion callbacks. The resolver
+    // lives under QApp, which can survive interface-only unload. Discard
+    // pending requests and the old active count before an interface reopens.
+    auto &queue = resolverQueue();
+    if (queue)
+    {
+        const auto children = queue->findChildren<QProcess *>(QString(), Qt::FindDirectChildrenOnly);
+        // Already stopped by the common drain. If called outside that
+        // contract, still never destroy a running QProcess; grant no
+        // second normal budget.
+        GuiMediaProcess::stop(children, 0);
+        delete queue.data();
+    }
 }
 
 }

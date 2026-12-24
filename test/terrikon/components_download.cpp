@@ -7,11 +7,14 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
+#include <QLabel>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QThread>
 
 #include <cassert>
+#include <atomic>
 #include <memory>
 
 extern "C" {
@@ -60,6 +63,54 @@ QByteArray readFile(const QString &path)
     assert(file.open(QIODevice::ReadOnly));
     return file.readAll();
 }
+
+struct BlockedWorkers
+{
+    struct Gate {
+        std::atomic_bool released{false};
+        std::atomic_int started{0};
+        std::atomic_int ended{0};
+    };
+    std::shared_ptr<Gate> gate = std::make_shared<Gate>();
+    int count;
+
+    BlockedWorkers(terrikon::MediaTaskLane lane, int count) : count(count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            bool launched = false;
+            assert(await([&] {
+                if (!launched)
+                    launched = terrikon::launchMediaTask(lane, [g = gate] {
+                        ++g->started;
+                        while (!g->released)
+                            QThread::msleep(5);
+                        ++g->ended;
+                    });
+                return launched;
+            }));
+        }
+        assert(await([&] { return gate->started == count; }));
+    }
+
+    void release()
+    {
+        gate->released = true;
+        assert(await([&] { return gate->ended == count; }));
+    }
+
+    ~BlockedWorkers() { release(); }
+};
+
+bool waitingForVerification()
+{
+    for (auto *window : QApplication::topLevelWidgets())
+        if (window->isVisible())
+            for (auto *label : window->findChildren<QLabel *>())
+                if (label->text() == QStringLiteral("Waiting to verify the download…"))
+                    return true;
+    return false;
+}
 }
 
 int main(int argc, char **argv)
@@ -88,6 +139,47 @@ int main(int argc, char **argv)
             && readFile(tools.filePath(QStringLiteral("ffprobe"))) == QByteArray("fixture ffprobe");
     };
     manager->showDialog();
+    {
+        // Background work must not take the User lane's permits.
+        BlockedWorkers background(terrikon::MediaTaskLane::Background, 3);
+        manager->install(ffmpeg);
+        assert(await([&] { return !manager->busy(ffmpeg); }));
+        assert(!failed && installed() && noStage());
+    }
+
+    {
+        BlockedWorkers user(terrikon::MediaTaskLane::User, 2);
+        qputenv("TERRIKON_FIXTURE_PHASE", "queued");
+        const auto awaitStaged = [&] {
+            assert(await([&] { return !manager->busy(ffmpeg) || waitingForVerification(); }));
+            assert(manager->busy(ffmpeg) && !failed && waitingForVerification());
+            const auto stages = tools.entryList({QStringLiteral(".component-*")}, QDir::Dirs | QDir::Hidden);
+            assert(stages.size() == 1 && tools.exists(QStringLiteral("ffmpeg.lock")));
+            const QDir stage(tools.filePath(stages.first()));
+            assert(QFileInfo(stage.filePath(QStringLiteral("download"))).size() > 0);
+            assert(QFileInfo(stage.filePath(QStringLiteral("sha256"))).size() > 0);
+            assert(installed());
+        };
+
+        manager->install(ffmpeg);
+        awaitStaged();
+        assert(cancelButton());
+        cancelButton()->click();
+        assert(await([&] { return !manager->busy(ffmpeg); }));
+        assert(!failed && installed() && noStage());
+
+        // Retry while the lane is still occupied. The cancelled request
+        // must not keep the lock or publish anything when a worker frees.
+        manager->install(ffmpeg);
+        awaitStaged();
+        user.release();
+        assert(await([&] { return !manager->busy(ffmpeg); }));
+        assert(!failed && noStage());
+        assert(readFile(tools.filePath(ffmpeg)) == QByteArray("candidate ffmpeg"));
+        assert(readFile(tools.filePath(QStringLiteral("ffprobe"))) == QByteArray("candidate ffprobe"));
+    }
+
+    qunsetenv("TERRIKON_FIXTURE_PHASE");
     manager->install(ffmpeg);
     assert(await([&] { return !manager->busy(ffmpeg); }));
     assert(!failed && installed() && noStage());

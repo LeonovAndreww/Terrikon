@@ -198,6 +198,29 @@ static int keycmp( const void *a, const void *b )
     return *q - m->qt;
 }
 
+#if defined(Q_OS_LINUX)
+/* Qt XCB and Wayland XKB both supply XKB keycodes (evdev + 8
+ * for the standard Linux keyboard). Map Cyrillic letter positions
+ * onto the US Latin keys used by the default VLC hotkeys. */
+static Qt::Key layoutIndependentXkbKey(Qt::Key key, quint32 code,
+                                      const QString &platform)
+{
+    if (key < 0x0400 || key > 0x04ff
+        || (platform != QLatin1String("xcb") && !platform.startsWith(QLatin1String("wayland"))))
+        return key;
+
+    if (code >= 24 && code <= 35)
+        return Qt::Key("QWERTYUIOP[]"[code - 24]);
+    if (code >= 38 && code <= 48)
+        return Qt::Key("ASDFGHJKL;'"[code - 38]);
+    if (code == 49)
+        return Qt::Key_QuoteLeft;
+    if (code >= 52 && code <= 61)
+        return Qt::Key("ZXCVBNM,./"[code - 52]);
+    return key;
+}
+#endif
+
 Qt::Key layoutIndependentKey( Qt::Key key, quint32 nativeScanCode )
 {
     /* Latin layouts, AZERTY included, keep their own letters; special
@@ -231,6 +254,8 @@ Qt::Key layoutIndependentKey( Qt::Key key, quint32 nativeScanCode )
         case VK_OEM_5:      return Qt::Key_Backslash;
         default:            break;
     }
+#elif defined(Q_OS_LINUX)
+    return layoutIndependentXkbKey(key, nativeScanCode, QGuiApplication::platformName());
 #else
     Q_UNUSED( nativeScanCode );
 #endif

@@ -5,6 +5,8 @@ repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 src=${RESOLVER_REPO:-$repo}
 qt="$src/modules/gui/qt"
 headers=${RESOLVER_HEADERS:-$src}
+playlist=
+if grep -q 'QVector<ResolvedMedia> playlist' "$qt/terrikon/link_resolver.hpp"; then playlist=-DWITH_PLAYLIST; fi
 : "${VLC_BUILD:?set VLC_BUILD to the local VLC build directory}"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -13,10 +15,13 @@ export TERRIKON_YTDLP_WRAPPER="$scratch/yt-dlp-fixture"
 printf '#!/bin/sh\nexec python3 "%s" "$@"\n' \
     "$repo/test/terrikon/link_resolution_fixture.py" >"$TERRIKON_YTDLP_WRAPPER"
 chmod +x "$TERRIKON_YTDLP_WRAPPER"
-${CXX:-c++} -std=c++17 -fPIC -Wall -Wextra -Werror -DHAVE_CONFIG_H -I"$VLC_BUILD" -I"$qt" -I"$headers/modules/gui/qt" -I"$headers/modules/gui/qt/terrikon" -I"$headers/include" \
+${CXX:-c++} -std=c++17 -fPIC -Wall -Wextra -Werror -DHAVE_CONFIG_H $playlist -I"$VLC_BUILD" -I"$qt" -I"$headers/modules/gui/qt" -I"$headers/modules/gui/qt/terrikon" -I"$headers/include" \
     ${QT_CFLAGS:-$(pkg-config --cflags Qt6Widgets)} \
     "$qt/terrikon/link_resolver.cpp" "$repo/test/terrikon/link_resolution.cpp" \
     ${QT_LIBS:-$(pkg-config --libs Qt6Widgets)} -o "$scratch/check"
+TERRIKON_RESOLUTION_CASE=extractor-error "$scratch/check" unused extractor-error
+TERRIKON_RESOLUTION_CASE=playlist "$scratch/check" unused playlist
+TERRIKON_RESOLUTION_CASE=incomplete-playlist "$scratch/check" unused incomplete-playlist
 TERRIKON_RESOLUTION_CASE=generic-embedded "$scratch/check" stream combined
 TERRIKON_RESOLUTION_CASE=generic "$scratch/check" unused passthrough
 TERRIKON_RESOLUTION_CASE=generic-key "$scratch/check" unused passthrough

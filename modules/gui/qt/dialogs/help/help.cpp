@@ -1115,9 +1115,12 @@ void UpdateDialog::updateUI( )
         ui.stackedWidget->setCurrentWidget( ui.updateRequestPage );
         break;
     case UpdateModel::Downloading:
-    case UpdateModel::Installing:
         ui.stackedWidget->setCurrentWidget( ui.updateDialogPage );
         ui.updateDialogLabel->setText( qtr( "Downloading the update..." ) );
+        break;
+    case UpdateModel::Installing:
+        ui.stackedWidget->setCurrentWidget( ui.updateDialogPage );
+        ui.updateDialogLabel->setText( qtr( "Installing the update..." ) );
         break;
     }
 
