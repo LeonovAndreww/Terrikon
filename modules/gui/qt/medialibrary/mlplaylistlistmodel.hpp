@@ -22,6 +22,8 @@
 // MediaLibrary includes
 #include "mlbasemodel.hpp"
 #include <QQmlEngine>
+#include <atomic>
+#include <memory>
 
 // Forward declarations
 struct vlc_medialibrary_t;
@@ -70,6 +72,7 @@ public:
 
 public:
     explicit MLPlaylistListModel(QObject * parent = nullptr);
+    ~MLPlaylistListModel() override;
 
 public: // Interface
     Q_INVOKABLE void create(const QString & name, const QVariantList& initialItems);
@@ -134,6 +137,7 @@ private: // Variables
 
     bool m_transactionPending = false;
     bool m_resetAfterTransaction = false;
+    std::shared_ptr<std::atomic_bool> m_appendCancelled;
 
 private:
     struct Loader : public MLListCacheLoader::MLOp

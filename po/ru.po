@@ -45372,3 +45372,6 @@ msgstr "Обрабатывать ссылки на видеосайты с по�
 
 msgid "Use yt-dlp for supported video sites. When disabled, links go directly to VLC."
 msgstr "Использовать yt-dlp для поддерживаемых видеосайтов. Если отключено, ссылки открываются напрямую в VLC."
+
+msgid "Could not add the complete selection to the playlist."
+msgstr "Не удалось добавить в плейлист все выбранные записи."

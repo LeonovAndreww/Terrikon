@@ -205,6 +205,22 @@ QString folderKey(const char *mrl);
 /* Calls fn on the media of a folder, then on those of its subfolders (in
  * the order of their names), down to the bottom, until fn returns false.
  * To be called on the media library thread. */
+struct FolderMediaWalk
+{
+    static constexpr size_t maxFolders = 4096;
+    static constexpr size_t maxMedia = 100000;
+    QSet<int64_t> folders;
+    size_t media = 0;
+    std::function<bool()> cancelled;
+    bool stopped() const { return cancelled && cancelled(); }
+};
+
+// Bounded variant for a user transaction. False means incomplete; do not
+// publish a partial selection. Share the walk across selected folders.
+bool forEachFolderMedia(vlc_medialibrary_t *ml, int64_t folderId,
+                        const std::function<bool(const vlc_ml_media_t &)> &fn,
+                        FolderMediaWalk &walk);
+
 void forEachFolderMedia(vlc_medialibrary_t *ml, int64_t folderId,
                         const std::function<bool(const vlc_ml_media_t &)> &fn);
 

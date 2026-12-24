@@ -33,6 +33,9 @@
 #include "mlhelper.hpp"
 #include "mlcustomcover.hpp"
 #include "mlplaylist.hpp"
+#include "terrikon/folder_tree.hpp"
+#include "dialogs/dialogs/dialogmodel.hpp"
+#include <algorithm>
 
 //-------------------------------------------------------------------------------------------------
 // Static variables
@@ -47,12 +50,80 @@ const int MLPLAYLISTMODEL_COVER_HEIGHT = 162 * 3;
 const int PLAYLIST_COVERX = 2;
 const int PLAYLIST_COVERY = 2;
 
-void appendMediaIntoPlaylist(vlc_medialibrary_t* ml, int64_t playlistId, const std::vector<MLItemId>& itemList)
+bool appendMediaIntoPlaylist(vlc_medialibrary_t* ml, int64_t playlistId, const std::vector<MLItemId>& itemList,
+                             const std::atomic_bool &cancelled)
 {
+    if (std::any_of(itemList.cbegin(), itemList.cend(), [](const MLItemId &id) {
+            return id.type == VLC_ML_PARENT_FOLDER;
+        }))
+    {
+        terrikon::FolderMediaWalk walk;
+        walk.cancelled = [&cancelled] { return cancelled.load(); };
+        QSet<int64_t> seen;
+        std::vector<int64_t> selected;
+        const auto add = [&](int64_t id) {
+            if (walk.stopped())
+                return false;
+            if (seen.contains(id))
+                return true;
+            if (selected.size() >= walk.maxMedia)
+                return false;
+            seen.insert(id);
+            selected.push_back(id);
+            return true;
+        };
+        vlc_ml_query_params_t query = vlc_ml_query_params_create();
+        for (const auto &itemId : itemList)
+        {
+            if (walk.stopped())
+                return false;
+            if (itemId.type == VLC_ML_PARENT_FOLDER)
+            {
+                if (!terrikon::forEachFolderMedia(ml, itemId.id,
+                        [&](const vlc_ml_media_t &m) {
+                            // Match the Videos folder playback selection.
+                            return m.i_type == VLC_ML_MEDIA_TYPE_AUDIO || add(m.i_id);
+                        }, walk))
+                    return false;
+            }
+            else if (itemId.type == VLC_ML_PARENT_UNKNOWN)
+            {
+                if (!add(itemId.id))
+                    return false;
+            }
+            else
+            {
+                query.i_nbResults = 256;
+                query.i_offset = 0;
+                for (;;)
+                {
+                    if (walk.stopped())
+                        return false;
+                    ml_unique_ptr<vlc_ml_media_list_t> list(vlc_ml_list_media_of(ml, &query, itemId.type, itemId.id));
+                    if (!list)
+                        return false;
+                    for (const vlc_ml_media_t &m : ml_range_iterate<vlc_ml_media_t>(list))
+                    {
+                        if (walk.media >= walk.maxMedia || !add(m.i_id))
+                            return false;
+                        ++walk.media;
+                    }
+                    if (list->i_nb_items < query.i_nbResults)
+                        break;
+                    query.i_offset += query.i_nbResults;
+                }
+            }
+        }
+        return !walk.stopped() && (selected.empty() ||
+            vlc_ml_playlist_append(ml, playlistId, selected.data(), selected.size()) == VLC_SUCCESS);
+    }
+
     vlc_ml_query_params_t query = vlc_ml_query_params_create();
 
     for (auto itemId : itemList)
     {
+        if (cancelled)
+            return false;
         // NOTE: When we have a parent it's a collection of media(s).
         if (itemId.type != VLC_ML_PARENT_UNKNOWN)
         {
@@ -70,6 +141,56 @@ void appendMediaIntoPlaylist(vlc_medialibrary_t* ml, int64_t playlistId, const s
         else
             vlc_ml_playlist_append(ml, playlistId, &itemId.id, 1);
     }
+    return true;
+}
+
+bool appendSelectionToPlaylist(vlc_medialibrary_t *ml, int64_t playlistId,
+                               const QVariantList &ids, const std::atomic_bool &cancelled)
+{
+    if (ids.isEmpty())
+        return true;
+    std::vector<MLItemId> mlItemIdVector;
+    mlItemIdVector.reserve(ids.size());
+
+    if (ids.at(0).canConvert<MLItemId>())
+    {
+        for (const QVariant& id : ids)
+        {
+            // Do not mix types. This is currently not possible
+            // in the application anyway.
+            assert(id.canConvert<MLItemId>());
+
+            mlItemIdVector.push_back(id.value<MLItemId>());
+        }
+
+        return appendMediaIntoPlaylist(ml, playlistId, mlItemIdVector, cancelled);
+    }
+    else
+    {
+        QVector<vlc::playlist::Media> medias = vlc::playlist::toMediaList(ids);
+
+        for (const auto& media : medias)
+        {
+            if (cancelled)
+                return false;
+            assert(media.raw());
+
+            const char * const uri = media.raw()->psz_uri;
+
+            vlc_ml_media_t * ml_media = vlc_ml_get_media_by_mrl(ml, uri);
+
+            if (ml_media == nullptr)
+            {
+                ml_media = vlc_ml_new_external_media(ml, uri);
+                if (ml_media == nullptr)
+                    continue;
+            }
+
+            vlc_ml_playlist_append(ml, playlistId, &ml_media->i_id, 1);
+            vlc_ml_media_release(ml_media);
+        }
+    }
+    return true;
 }
 
 } //anonymous namespace
@@ -82,36 +203,46 @@ void appendMediaIntoPlaylist(vlc_medialibrary_t* ml, int64_t playlistId, const s
     : MLBaseModel(parent)
     , m_coverSize(MLPLAYLISTMODEL_COVER_WIDTH, MLPLAYLISTMODEL_COVER_HEIGHT) {}
 
+MLPlaylistListModel::~MLPlaylistListModel()
+{
+    if (m_appendCancelled)
+        *m_appendCancelled = true;
+}
+
 //-------------------------------------------------------------------------------------------------
 
 /* Q_INVOKABLE */ void MLPlaylistListModel::create(const QString & name, const QVariantList& initialItems)
 {
     assert(m_mediaLib);
 
-    struct Ctx {
-        MLItemId createdPlaylistId;
-    };
+    if (!setTransactionPending(true))
+        return;
 
-    setTransactionPending(true);
-
+    const auto cancelled = m_appendCancelled = std::make_shared<std::atomic_bool>(false);
+    struct Ctx { bool success = true; };
     m_mediaLib->runOnMLThread<Ctx>(this,
-    //ML thread
-    [name](vlc_medialibrary_t* ml, Ctx& ctx)
+    [name, initialItems, cancelled](vlc_medialibrary_t* ml, Ctx& ctx)
     {
+        if (*cancelled)
+            return;
         vlc_ml_playlist_t * playlist = vlc_ml_playlist_create(ml, qtu(name));
-        if (playlist)
+        if (!playlist)
         {
-            ctx.createdPlaylistId = MLItemId(playlist->i_id, VLC_ML_PARENT_UNKNOWN);
-            vlc_ml_playlist_release(playlist);
+            ctx.success = false;
+            return;
         }
+        const int64_t id = playlist->i_id;
+        vlc_ml_playlist_release(playlist);
+        // Keep the transaction pending across creation and insertion. The
+        // dialog closes (and deletes its model) when the signal turns false.
+        ctx.success = appendSelectionToPlaylist(ml, id, initialItems, *cancelled);
     },
-    [this, initialItems](quint64, const Ctx& ctx) {
-        endTransaction(); // this is intentionally called here and not after `append()`
-
-        if (ctx.createdPlaylistId.id)
-        {
-            append(ctx.createdPlaylistId, initialItems);
-        }
+    [this](quint64, const Ctx& ctx) {
+        m_appendCancelled.reset();
+        if (!ctx.success)
+            if (auto *errors = DialogErrorModel::getInstance())
+                errors->pushError(qtr("Playlist"), qtr("Could not add the complete selection to the playlist."));
+        endTransaction();
     });
 }
 
@@ -124,51 +255,19 @@ void appendMediaIntoPlaylist(vlc_medialibrary_t* ml, int64_t playlistId, const s
     if (unlikely(!setTransactionPending(true)))
         return;
 
-    m_mediaLib->runOnMLThread(this,
+    const auto cancelled = m_appendCancelled = std::make_shared<std::atomic_bool>(false);
+    struct Ctx { bool success = true; };
+    m_mediaLib->runOnMLThread<Ctx>(this,
     //ML thread
-    [playlistId, ids](vlc_medialibrary_t* ml) {
-        std::vector<MLItemId> mlItemIdVector;
-        mlItemIdVector.reserve(ids.size());
-
-        if (ids.at(0).canConvert<MLItemId>())
-        {
-            for (const QVariant& id : ids)
-            {
-                // Do not mix types. This is currently not possible
-                // in the application anyway.
-                assert(id.canConvert<MLItemId>());
-
-                mlItemIdVector.push_back(id.value<MLItemId>());
-            }
-
-            appendMediaIntoPlaylist(ml, playlistId.id, mlItemIdVector);
-        }
-        else
-        {
-            QVector<vlc::playlist::Media> medias = vlc::playlist::toMediaList(ids);
-
-            for (const auto& media : medias)
-            {
-                assert(media.raw());
-
-                const char * const uri = media.raw()->psz_uri;
-
-                vlc_ml_media_t * ml_media = vlc_ml_get_media_by_mrl(ml, uri);
-
-                if (ml_media == nullptr)
-                {
-                    ml_media = vlc_ml_new_external_media(ml, uri);
-                    if (ml_media == nullptr)
-                        continue;
-                }
-
-                vlc_ml_playlist_append(ml, playlistId.id, &ml_media->i_id, 1);
-                vlc_ml_media_release(ml_media);
-            }
-        }
+    [playlistId, ids, cancelled](vlc_medialibrary_t* ml, Ctx& ctx) {
+        ctx.success = appendSelectionToPlaylist(ml, playlistId.id, ids, *cancelled);
     },
     //UI thread
-    [this]() {
+    [this](quint64, const Ctx& ctx) {
+        m_appendCancelled.reset();
+        if (!ctx.success)
+            if (auto *errors = DialogErrorModel::getInstance())
+                errors->pushError(qtr("Playlist"), qtr("Could not add the complete selection to the playlist."));
         endTransaction();
     });
 }
