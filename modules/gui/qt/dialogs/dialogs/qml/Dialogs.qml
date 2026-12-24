@@ -92,7 +92,8 @@ Item {
         if (next) {
             if (compactMode)
                 _showCompact = true
-            if (!next.visible)
+            // visible stays true while the previous request is exiting.
+            if (!next.opened)
                 next.open()
         }
     }
