@@ -28,7 +28,7 @@ QString previewProfileRoot() { return profile; }
 QString previewCacheRoot() { return QDir(profile).filePath("preview-cache-v3"); }
 struct PreviewCacheGeneration {
     static bool rotate(const QString&) { return true; }
-    static bool collect(const QString&) { return true; }
+    static bool collect(const QString&, bool *pending = nullptr) { if (pending) *pending = false; return true; }
 };
 '''
 fixture += source[a:b]

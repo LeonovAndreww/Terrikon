@@ -24,6 +24,7 @@
 #include "qt.hpp"
 #include "media_tools.hpp"
 #include "preview_cache_generation.hpp"
+#include "preview_stage_producer.hpp"
 #include "preview_cache_legacy.hpp"
 #include "windows_explorer.hpp"
 #include "clip_publish.hpp"
@@ -972,9 +973,10 @@ bool clearPreviewCache()
         return false;
     // Rotation invalidates the old cache immediately. Reclaim can wait
     // until active readers release the previous generation.
-    const bool modern = PreviewCacheGeneration::collect(root);
+    bool pending = false;
+    const bool modern = PreviewCacheGeneration::collect(root, &pending);
     const bool legacy = legacy_preview_cache::clear(previewProfileRoot());
-    return modern && legacy;
+    return modern && !pending && legacy;
 }
 
 struct PreviewCacheLocation {
@@ -2979,6 +2981,23 @@ void ThumbnailStrip::startQuickBatch(const QString &ffmpeg, int batch)
     m_process->setArguments(args);
     inBackground(m_process, false);
     m_process->setStandardOutputFile(QProcess::nullDevice());
+    if (!preview_stage_producer::starting(m_stage->path()))
+    {
+        delete m_process;
+        m_process = nullptr;
+        m_stage.reset();
+        return;
+    }
+    // The retiring QProcess keeps the stage until its actual exit. These
+    // self-context callbacks survive disconnecting the old view.
+    auto *producer = m_process;
+    const auto stage = m_stage;
+    connect(producer, &QProcess::started, producer, [producer, stage] {
+        preview_stage_producer::started(stage->path(), producer->processId());
+    });
+    connect(producer, &QProcess::finished, producer, [stage] {
+        preview_stage_producer::finished(stage->path());
+    });
     connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
     connect(m_process, &QProcess::finished, this, &ThumbnailStrip::onFinished);
     m_process->start();
@@ -3075,6 +3094,23 @@ void ThumbnailStrip::startPass(bool dense)
     /* The preview should never slow playback down */
     inBackground(m_process, false);
     m_process->setStandardOutputFile(QProcess::nullDevice());
+    if (!preview_stage_producer::starting(m_stage->path()))
+    {
+        delete m_process;
+        m_process = nullptr;
+        m_stage.reset();
+        return;
+    }
+    // The retiring QProcess keeps the stage until its actual exit. These
+    // self-context callbacks survive disconnecting the old view.
+    auto *producer = m_process;
+    const auto stage = m_stage;
+    connect(producer, &QProcess::started, producer, [producer, stage] {
+        preview_stage_producer::started(stage->path(), producer->processId());
+    });
+    connect(producer, &QProcess::finished, producer, [stage] {
+        preview_stage_producer::finished(stage->path());
+    });
     connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
     connect(m_process, &QProcess::finished, this, &ThumbnailStrip::onFinished);
     m_process->start();
@@ -3176,7 +3212,10 @@ void ThumbnailStrip::onFinished(int exitCode, QProcess::ExitStatus status)
                     QDir().rename(dir, corrupt.filePath(QStringLiteral("entry")));
             }
             if (QDir().rename(stage->path(), dir))
+            {
                 stage->setAutoRemove(false);
+                QFile::remove(preview_stage_producer::marker(dir));
+            }
         }
         if (readIndex(dir, cells))
         {

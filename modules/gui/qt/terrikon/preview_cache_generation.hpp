@@ -2,6 +2,7 @@
 #ifndef TERRIKON_PREVIEW_CACHE_GENERATION_HPP
 #define TERRIKON_PREVIEW_CACHE_GENERATION_HPP
 
+#include "preview_stage_producer.hpp"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -66,8 +67,10 @@ public:
 
     // Only known UUID generations and lease files in the dedicated root are
     // considered. Rename while locked; remove outside the profile lock.
-    static bool collect(const QString &root)
+    static bool collect(const QString &root, bool *pending = nullptr)
     {
+        if (pending)
+            *pending = false;
         if (!prepare(root))
             return false;
         QDir base(root);
@@ -83,8 +86,22 @@ public:
             for (const QFileInfo &info : base.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
             {
                 const QString name = info.fileName();
-                if (isLink(info) || name == current || !validName(name))
+                if (name.startsWith(QStringLiteral("retired-")) && validName(name.mid(8)))
+                {
+                    // A previous deletion may have failed or be in progress.
+                    // Do not claim physical erasure in either case.
+                    if (pending)
+                        *pending = true;
                     continue;
+                }
+                if (name == current || !validName(name))
+                    continue;
+                if (isLink(info))
+                {
+                    if (pending)
+                        *pending = true;
+                    continue;
+                }
                 const QDir old(info.absoluteFilePath());
                 std::vector<std::unique_ptr<QLockFile>> leases;
                 bool busy = false;
@@ -108,13 +125,19 @@ public:
                 // A lagging helper of an abruptly terminated instance may
                 // still hold a stage even after that instance's lease is stale.
                 if (busy || containsThumbnailStage(old))
+                {
+                    if (pending)
+                        *pending = true;
                     continue;
+                }
                 const QString trash = QStringLiteral("retired-") + uniqueName();
                 // Removing stale lease files before rename is safe: every
                 // acquisition must first read current while holding guard.
                 leases.clear();
                 if (base.rename(name, trash))
                     retired << base.filePath(trash);
+                else if (pending)
+                    *pending = true;
             }
         }
         bool ok = true;
@@ -185,8 +208,7 @@ public:
                         continue;
                     // Conservatively retain private stages: a child helper
                     // from an abruptly terminated player may still exist.
-                    if (!QDir(entry.absoluteFilePath()).entryList(
-                            {QStringLiteral("staging-*")}, QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
+                    if (preview_stage_producer::pendingIn(QDir(entry.absoluteFilePath())))
                         continue;
                     const QString trash = base.filePath(QStringLiteral("retired-") + uniqueName());
                     if (QDir().rename(entry.absoluteFilePath(), trash))
@@ -235,8 +257,7 @@ private:
             return true;
         const QDir thumbnails(folder.absoluteFilePath());
         for (const auto &entry : thumbnails.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
-            if (isLink(entry) || !QDir(entry.absoluteFilePath()).entryList(
-                    {QStringLiteral("staging-*")}, QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
+            if (isLink(entry) || preview_stage_producer::pendingIn(QDir(entry.absoluteFilePath())))
                 return true;
         return false;
     }
