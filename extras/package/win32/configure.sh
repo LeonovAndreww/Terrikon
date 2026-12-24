@@ -8,7 +8,6 @@ OPTIONS="
       --enable-libass
       --enable-shout
       --enable-goom
-      --enable-sse
       --enable-vpx
       --enable-zvbi --disable-telx"
 
