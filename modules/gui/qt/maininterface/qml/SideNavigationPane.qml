@@ -310,7 +310,7 @@ T.Pane {
                         required property var url
                         required property bool banned
 
-                        readonly property string _name: decodeURIComponent(String(display_url))
+                        readonly property string _name: String(display_url)
                             .replace(/[\\\/]+$/, "").split(/[\\\/]/).pop()
 
                         visible: !banned && index < 6
@@ -356,7 +356,7 @@ T.Pane {
                         }
 
                         T.ToolTip.visible: folderMouse.containsMouse
-                        T.ToolTip.text: decodeURIComponent(String(display_url)).replace(/^file:\/\//, "")
+                        T.ToolTip.text: String(display_url).replace(/^file:\/\//, "")
                         T.ToolTip.delay: 600
                     }
                 }
