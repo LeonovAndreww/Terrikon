@@ -818,6 +818,39 @@ static void test_stall(bool enabled, enum stall_end end)
     can_pace_control = false;
 }
 
+/* A step back near the end seeks past the last data: the demuxer has nothing
+ * to give, and the decoder must be told for it to ask for an earlier seek */
+static void test_frame_previous_at_end(void)
+{
+    can_pace_control = true;
+
+    struct test_ctx ctx;
+    test_ctx_Init(&ctx, 1.f, VLC_TICK_FROM_MS(300));
+    struct vlc_input_es_out *out = ctx.out;
+
+    es_out_id_t *video_track = AddVideoTrack(out);
+    SendBlock(out, video_track);
+    for (unsigned ms = 0; ms <= 300; ms += 100)
+        es_out_SetPCR(&out->out, VLC_TICK_0 + VLC_TICK_FROM_MS(ms));
+
+    struct vlc_input_decoder_t *dec =
+        vlc_list_first_entry_or_null(&opened_decoders,
+                                     struct vlc_input_decoder_t, node);
+    assert(dec != NULL && dec->started);
+
+    es_out_SetPauseState(out, true, true, vlc_tick_now());
+    es_out_SetFramePrevious(out);
+    es_out_PrivControl(out, ES_OUT_PRIV_RESET_PCR_FRAME_PREV,
+                       VLC_TICK_FROM_MS(200));
+    dec->drained = false;
+    es_out_Eos(out);
+    assert(dec->drained);
+
+    es_out_Del(&out->out, video_track);
+    test_ctx_Destroy(&ctx);
+    can_pace_control = false;
+}
+
 /* The outputs are paused shortly before they run dry, at any speed */
 static void test_stall_rate(float rate)
 {
@@ -870,6 +903,8 @@ int main(void)
     test_pcr_while_paused(VLC_TICK_FROM_MS(300), VLC_TICK_FROM_MS(300), false);
     test_pcr_while_paused(VLC_TICK_FROM_MS(300), VLC_TICK_FROM_MS(500), false);
     test_pcr_while_paused(VLC_TICK_FROM_MS(300), VLC_TICK_FROM_MS(300), true);
+
+    test_frame_previous_at_end();
 
     test_stall(true, STALL_GOES_ON);
     test_stall(true, STALL_RESTARTS);
