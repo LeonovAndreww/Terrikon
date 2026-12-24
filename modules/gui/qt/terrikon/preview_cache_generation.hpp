@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <QLockFile>
 #include <QSaveFile>
+#include <QRegularExpression>
 #include <QUuid>
 #include <memory>
 #include <vector>
@@ -74,7 +75,7 @@ public:
         if (!prepare(root))
             return false;
         QDir base(root);
-        QStringList retired;
+        std::vector<Retired> retired;
         {
             QLockFile guard(base.filePath(QStringLiteral("rotation.lock")));
             guard.setStaleLockTime(0);
@@ -88,9 +89,10 @@ public:
                 const QString name = info.fileName();
                 if (name.startsWith(QStringLiteral("retired-")) && validName(name.mid(8)))
                 {
-                    // A previous deletion may have failed or be in progress.
-                    // Do not claim physical erasure in either case.
-                    if (pending)
+                    auto claim = claimRetired(base, name);
+                    if (claim.lock && knownRetired(info.absoluteFilePath()))
+                        retired.push_back(std::move(claim));
+                    else if (pending)
                         *pending = true;
                     continue;
                 }
@@ -124,7 +126,7 @@ public:
                 }
                 // A lagging helper of an abruptly terminated instance may
                 // still hold a stage even after that instance's lease is stale.
-                if (busy || containsThumbnailStage(old))
+                if (busy || containsThumbnailStage(old) || !knownGeneration(old))
                 {
                     if (pending)
                         *pending = true;
@@ -134,15 +136,16 @@ public:
                 // Removing stale lease files before rename is safe: every
                 // acquisition must first read current while holding guard.
                 leases.clear();
-                if (base.rename(name, trash))
-                    retired << base.filePath(trash);
+                auto claim = claimRetired(base, trash);
+                if (claim.lock && base.rename(name, trash))
+                    retired.push_back(std::move(claim));
                 else if (pending)
                     *pending = true;
             }
         }
         bool ok = true;
-        for (const QString &path : retired)
-            ok = safeTree(path) && QDir(path).removeRecursively() && ok;
+        for (const auto &entry : retired)
+            ok = knownRetired(entry.path) && QDir(entry.path).removeRecursively() && ok;
         return ok;
     }
 
@@ -154,7 +157,7 @@ public:
         if (!prepare(root))
             return false;
         QDir base(root);
-        QStringList retired;
+        std::vector<Retired> retired;
         {
             QLockFile guard(base.filePath(QStringLiteral("rotation.lock")));
             guard.setStaleLockTime(0);
@@ -208,20 +211,21 @@ public:
                         continue;
                     // Conservatively retain private stages: a child helper
                     // from an abruptly terminated player may still exist.
-                    if (preview_stage_producer::pendingIn(QDir(entry.absoluteFilePath())))
+                    if (!knownEntry(QDir(entry.absoluteFilePath()), kind.first == QStringLiteral("waveforms-v2")))
                         continue;
-                    const QString trash = base.filePath(QStringLiteral("retired-") + uniqueName());
-                    if (QDir().rename(entry.absoluteFilePath(), trash))
+                    const QString trash = QStringLiteral("retired-") + uniqueName();
+                    auto claim = claimRetired(base, trash);
+                    if (claim.lock && QDir().rename(entry.absoluteFilePath(), claim.path))
                     {
-                        retired << trash;
+                        retired.push_back(std::move(claim));
                         --remaining;
                     }
                 }
             }
         }
         bool ok = true;
-        for (const QString &path : retired)
-            ok = safeTree(path) && QDir(path).removeRecursively() && ok;
+        for (const auto &entry : retired)
+            ok = knownRetired(entry.path) && QDir(entry.path).removeRecursively() && ok;
         return ok;
     }
 
@@ -234,19 +238,136 @@ private:
     {
         return info.isSymLink() || info.isJunction();
     }
-    // The namespace is owned by the preview cache. Do not remove arbitrary
-    // directory links/junctions even if found inside one of our generations.
-    static bool safeTree(const QString &path)
+    struct Retired {
+        QString path;
+        std::unique_ptr<QLockFile> lock;
+    };
+
+    // The lock lives beside the directory and is held until physical
+    // removal finishes outside the profile lock. A crashed collector's
+    // stale lock can be recovered by a later pass.
+    static Retired claimRetired(const QDir &base, const QString &name)
     {
-        if (isLink(QFileInfo(path)))
+        const QString path = base.filePath(name);
+        if (isLink(QFileInfo(path)) || isLink(QFileInfo(path + QStringLiteral(".lock"))))
+            return {};
+        auto lock = std::make_unique<QLockFile>(path + QStringLiteral(".lock"));
+        lock->setStaleLockTime(0);
+        if (!lock->tryLock(0))
+            return {};
+        return {path, std::move(lock)};
+    }
+
+    static QFileInfoList children(const QDir &dir)
+    {
+        return dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+    }
+
+    static bool knownPass(const QDir &dir)
+    {
+        static const QRegularExpression sheet(QStringLiteral("^sheet-[0-9]{3,5}\\.jpg$"));
+        for (const auto &file : children(dir))
+            if (isLink(file) || !file.isFile() ||
+                (file.fileName() != QStringLiteral("index.txt") &&
+                 file.fileName() != QStringLiteral("producer.json") &&
+                 !sheet.match(file.fileName()).hasMatch()))
+                return false;
+        return true;
+    }
+
+    static bool knownEntry(const QDir &dir, bool waves)
+    {
+        if (isLink(QFileInfo(dir.absolutePath())))
             return false;
-        for (const QFileInfo &info : QDir(path).entryInfoList(
-                QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System))
+        static const QRegularExpression track(QStringLiteral("^track-(0|[1-9][0-9]?)\\.f32$"));
+        const QStringList passes{QStringLiteral("quick"), QStringLiteral("quick-rows"),
+                                 QStringLiteral("key"), QStringLiteral("dense")};
+        for (const auto &file : children(dir))
         {
-            if (isLink(info) || (info.isDir() && !safeTree(info.absoluteFilePath())))
+            const QString name = file.fileName();
+            if (isLink(file))
+                return false;
+            if (name == QStringLiteral("last-used") && file.isFile())
+                continue;
+            if (waves)
+            {
+                const auto match = track.match(name);
+                if (!file.isFile() || !match.hasMatch() || match.captured(1).toInt() >= 64)
+                    return false;
+            }
+            else if (file.isDir() && passes.contains(name))
+            {
+                if (!knownPass(QDir(file.absoluteFilePath())))
+                    return false;
+            }
+            else if (file.isDir() && name.startsWith(QStringLiteral("staging-")))
+            {
+                if (!preview_stage_producer::inactive(file.absoluteFilePath()) ||
+                    !knownPass(QDir(file.absoluteFilePath())))
+                    return false;
+            }
+            else if (file.isDir() && name.startsWith(QStringLiteral("corrupt-")))
+            {
+                const QDir corrupt(file.absoluteFilePath());
+                const auto contents = children(corrupt);
+                if (contents.size() != 1 || contents.first().fileName() != QStringLiteral("entry")
+                    || isLink(contents.first()) || !contents.first().isDir()
+                    || !knownPass(QDir(contents.first().absoluteFilePath())))
+                    return false;
+            }
+            else if (file.isFile() && name.endsWith(QStringLiteral(".lock")) &&
+                     passes.contains(name.chopped(5)))
+            {
+                QLockFile lock(file.absoluteFilePath());
+                lock.setStaleLockTime(0);
+                if (!lock.tryLock(0))
+                    return false;
+            }
+            else
                 return false;
         }
         return true;
+    }
+
+    static bool knownGeneration(const QDir &generation)
+    {
+        for (const auto &kind : children(generation))
+        {
+            const QString name = kind.fileName();
+            if (isLink(kind))
+                return false;
+            if (kind.isFile() && name.startsWith(QStringLiteral("lease-")) &&
+                    name.endsWith(QStringLiteral(".lock")) && validName(name.mid(6, name.size() - 11)))
+                continue; // The caller has checked active leases.
+            const bool waves = name == QStringLiteral("waveforms-v2");
+            if (!kind.isDir() || (!waves && name != QStringLiteral("thumbnails-v2")))
+                return false;
+            for (const auto &entry : children(QDir(kind.absoluteFilePath())))
+                if (!entry.isDir() || !validEntry(entry.fileName()) ||
+                    !knownEntry(QDir(entry.absoluteFilePath()), waves))
+                    return false;
+        }
+        return true;
+    }
+
+    static bool knownRetired(const QString &path)
+    {
+        if (isLink(QFileInfo(path)))
+            return false;
+        const QDir dir(path);
+        for (const auto &lease : dir.entryInfoList({QStringLiteral("lease-*.lock")}, QDir::Files))
+        {
+            if (isLink(lease) || !validName(lease.fileName().mid(6, lease.fileName().size() - 11)))
+                return false;
+            QLockFile lock(lease.absoluteFilePath());
+            lock.setStaleLockTime(0);
+            if (!lock.tryLock(0))
+                return false;
+        }
+        // Old generations and individual entries share the retired prefix.
+        // Partial deletion is fine, but unknown names and active stages
+        // prevent reclamation.
+        return knownGeneration(dir) || knownEntry(dir, true) || knownEntry(dir, false);
     }
 
     static QString uniqueName() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
