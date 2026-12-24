@@ -12,6 +12,8 @@
 #include <QLabel>
 #include <QStyleHints>
 
+#include <algorithm>
+
 namespace prefs
 {
 
@@ -61,10 +63,27 @@ SettingsPageModel::SettingsPageModel(QWidget *page, const Defaults &defaults, QO
                          ? QVariant(info.fallback != 0) : QVariant(info.fallback);
         m_rows << row;
         watch(m_rows.size() - 1);
-        if (control->accessibleDescription().isEmpty())
-            control->setAccessibleDescription(text(m_rows.size() - 1) + QLatin1Char(' ')
-                                              + appliesText(m_rows.size() - 1));
+        // The first stop of the keyboard can be a slider or a browse button.
+        for (auto *widget : std::as_const(row.widgets))
+            if (widget->focusPolicy() != Qt::NoFocus && widget->accessibleDescription().isEmpty())
+                widget->setAccessibleDescription(text(m_rows.size() - 1) + QLatin1Char(' ')
+                                                 + appliesText(m_rows.size() - 1));
     }
+
+    // A layout is a set of values of these options, and their defaults are
+    // not always one of the two that have a button.
+    for (int i = 0; i < m_rows.size(); ++i)
+        for (const char *name : {"menuBarCheck", "titleBarCheckBox", "pinVideoControlsCheckbox"})
+            if (m_rows.at(i).control->objectName() == QLatin1String(name))
+                m_layoutOptions << i;
+    for (auto &row : m_rows)
+        if (row.info->picture == SettingPicture::Layout)
+        {
+            const auto on = [this](int i) { return defaultValue(i).toBool(); };
+            const int count = std::count_if(m_layoutOptions.cbegin(), m_layoutOptions.cend(), on);
+            row.defaultValue = !count ? 0 : count == m_layoutOptions.size() ? 1 : -1;
+            m_skinsAtOpen = value(&row - m_rows.data()) == SkinsLayout;
+        }
 }
 
 void SettingsPageModel::watch(int row)
@@ -117,9 +136,25 @@ QString SettingsPageModel::text(int row) const
     return qtr(info(row).text);
 }
 
+bool SettingsPageModel::isDefault(int row) const
+{
+    if (info(row).picture != SettingPicture::Layout)
+        return value(row) == defaultValue(row);
+    return value(row) != SkinsLayout
+        && std::all_of(m_layoutOptions.cbegin(), m_layoutOptions.cend(), [this](int i) { return isDefault(i); });
+}
+
+SettingApplies SettingsPageModel::applies(int row) const
+{
+    // Skins are another interface, chosen when the player starts.
+    if (info(row).picture == SettingPicture::Layout && (value(row) == SkinsLayout) != m_skinsAtOpen)
+        return SettingApplies::Restart;
+    return info(row).applies;
+}
+
 QString SettingsPageModel::appliesText(int row) const
 {
-    switch (info(row).applies)
+    switch (applies(row))
     {
     case SettingApplies::Restart:   return qtr("Needs a restart of the player.");
     case SettingApplies::NextMedia: return qtr("No restart needed. Works from the next file you open.");
@@ -160,8 +195,12 @@ void SettingsPageModel::reset(int index)
 {
     const Row &row = m_rows.at(index);
     if (row.info->picture == SettingPicture::Layout)
-        // A click, because the page sets the options of a layout then.
+    {
+        // The click also leaves the skins.
         qobject_cast<QAbstractButton *>(m_layouts.first())->click();
+        for (int i : m_layoutOptions)
+            reset(i);
+    }
     else
         setControlValue(row.control, row.defaultValue);
 }
@@ -204,8 +243,6 @@ SettingsPageModel::Comparison SettingsPageModel::comparison(int index) const
         return Side {value, pictureValue(row, value), valueText(index, value), value == current};
     };
 
-    if (info.picture == SettingPicture::NoEffect)
-        return {side(current), {}};
     if (info.picture == SettingPicture::Layout)
         return {side(0), side(1)};
     if (qobject_cast<QAbstractButton *>(row.control))

@@ -78,8 +78,19 @@ ExpertPrefsTableItem::ExpertPrefsTableItem( module_config_t *config,
     title = QString( "%1 :: %2" ).arg( mod_name_pretty ).arg( config->psz_text );
     description = QString(); /* We'll use lazy creation */
 
+    saved_value = value();
     updateMatchesDefault();
     updateValueDisplayString();
+}
+
+QVariant ExpertPrefsTableItem::value() const
+{
+    switch ( CONFIG_CLASS( getType() ) )
+    {
+        case CONFIG_ITEM_FLOAT:  return cfg_item->value.f;
+        case CONFIG_ITEM_STRING: return qfu( cfg_item->value.psz );
+        default:                 return qlonglong( cfg_item->value.i );
+    }
 }
 
 ExpertPrefsTableItem::~ExpertPrefsTableItem()
@@ -421,6 +432,11 @@ bool ExpertPrefsTableModel::submit()
     for( int i= 0 ; i < items.count(); i++ )
     {
         ExpertPrefsTableItem *item = items[i];
+
+        const QVariant value = item->value();
+        if( value == item->saved_value )
+            continue;
+        item->saved_value = value;
 
         /* save from copy to actual */
         switch ( CONFIG_CLASS( item->getType() ) )

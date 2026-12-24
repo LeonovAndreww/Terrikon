@@ -657,12 +657,15 @@ AdvPrefsPanel::AdvPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
     scroller->setWidgetResizable( true );
     global_layout->addWidget( scroller );
     setLayout( global_layout );
+
+    foreach ( ConfigControl *cfg, controls )
+        cfg->remember();
 }
 
 void AdvPrefsPanel::apply()
 {
     foreach ( ConfigControl *cfg, controls )
-        cfg->doApply();
+        cfg->applyChanges();
 }
 
 void AdvPrefsPanel::clean()

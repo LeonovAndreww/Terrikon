@@ -426,6 +426,21 @@ void MainCtx::setWindowTransparency(double transparency)
     emit windowTransparencyChanged();
 }
 
+void MainCtx::setWindowLookPreview(std::optional<WindowLook> look)
+{
+    const WindowLook old {windowTransparency(), windowContentTransparency(), windowBlurType(),
+                          windowBlur(), windowTransparentUnfocused()};
+    m_windowLookPreview = std::move(look);
+    if (old.transparency != windowTransparency())
+        emit windowTransparencyChanged();
+    if (old.contentTransparency != windowContentTransparency())
+        emit windowContentTransparencyChanged();
+    if (old.blurType != windowBlurType() || old.blur != windowBlur())
+        emit windowBlurChanged();
+    if (old.transparentUnfocused != windowTransparentUnfocused())
+        emit windowTransparentUnfocusedChanged();
+}
+
 void MainCtx::setOverlayOpacity(double opacity)
 {
     config_PutFloat("qt-overlay-opacity", opacity);

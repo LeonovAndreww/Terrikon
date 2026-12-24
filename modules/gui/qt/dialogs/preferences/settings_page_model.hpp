@@ -36,7 +36,7 @@ public:
     };
     struct Comparison
     {
-        Side before, after; // no `after` value: nothing to compare
+        Side before, after;
     };
 
     SettingsPageModel(QWidget *page, const Defaults &defaults, QObject *parent = nullptr);
@@ -50,15 +50,19 @@ public:
 
     QString name(int row) const;
     QString text(int row) const;
+    SettingApplies applies(int row) const;
     QString appliesText(int row) const;
     QString valueText(int row, const QVariant &value) const;
 
     QVariant value(int row) const;
     QVariant defaultValue(int row) const { return m_rows.at(row).defaultValue; }
-    bool isDefault(int row) const { return value(row) == defaultValue(row); }
+    bool isDefault(int row) const;
     void reset(int row);
 
     Comparison comparison(int row) const;
+
+    // For a change that the signals of the control do not tell.
+    void notifyChanged(const QWidget *control) { if (const int row = indexOf(control); row >= 0) emit valueChanged(row); }
 
 signals:
     void valueChanged(int row);
@@ -76,7 +80,10 @@ private:
     void watch(int row);
 
     QList<Row> m_rows;
+    enum { SkinsLayout = 2 }; // its place in m_layouts
     QList<QWidget *> m_layouts; // the radio buttons of the window layouts
+    QList<int> m_layoutOptions; // the rows that a layout changes
+    bool m_skinsAtOpen = false;
 };
 
 }

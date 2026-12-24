@@ -1326,7 +1326,8 @@ static const char *const psz_recursive_list_text[] = {
 #define PLTREE_TEXT N_("Display play queue tree")
 #define PLTREE_LONGTEXT N_( \
     "The play queue can use a tree to categorize some items, like the " \
-    "contents of a directory." )
+    "contents of a directory. The standard interface always shows a plain " \
+    "list and ignores this option." )
 
 #define BOOKMARK1_TEXT N_("Play queue bookmark 1")
 #define BOOKMARK2_TEXT N_("Play queue bookmark 2")

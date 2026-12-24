@@ -395,24 +395,25 @@ void PrefsDialog::changeExpertDesc( const QModelIndex &current, const QModelInde
 /* Actual apply and save for the preferences */
 void PrefsDialog::save()
 {
-    if( simple->isChecked() && simple_tree->isVisible() )
-    {
-        msg_Dbg( p_intf, "Saving the simple preferences" );
-        for( int i = 0 ; i< SPrefsMax; i++ ){
-            if( simple_panels_stack->widget(i) )
-                qobject_cast<SPrefsPanel *>(simple_panels_stack->widget(i))->apply();
+    // Every view that was opened may hold edits, and writes only those. The
+    // one on screen comes last: it wins where two views changed one option.
+    const auto apply = [this]( int view ) {
+        if( view == SIMPLE )
+        {
+            for( auto *panel : simple_panels )
+                if( panel )
+                    panel->apply();
         }
-    }
-    else if( all->isChecked() && advanced_tree->isVisible() )
-    {
-        msg_Dbg( p_intf, "Saving the advanced preferences" );
-        advanced_tree->applyAll();
-    }
-    else if( expert->isChecked() && expert_table->isVisible() )
-    {
-        msg_Dbg( p_intf, "Saving the expert preferences" );
-        expert_table->applyAll();
-    }
+        else if( view == ADVANCED && advanced_tree )
+            advanced_tree->applyAll();
+        else if( view == EXPERT && expert_table )
+            expert_table->applyAll();
+    };
+    const int shown = stack->currentIndex();
+    for( int view : { SIMPLE, ADVANCED, EXPERT } )
+        if( view != shown )
+            apply( view );
+    apply( shown );
 
     /* Save to file */
     if( config_SaveConfigFile( p_intf ) != 0 )
