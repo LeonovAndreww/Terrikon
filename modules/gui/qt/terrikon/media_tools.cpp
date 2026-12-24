@@ -2298,6 +2298,13 @@ QString ClipExporter::publish()
         if (result != ClipPublish::Occupied)
             break;
     }
+    if (m_plan.staging)
+    {
+        preserveFinishedClip(*m_plan.staging);
+        return qtr("The clip could not be saved as %1. The finished clip was kept at %2.")
+            .arg(QDir::toNativeSeparators(m_plan.output),
+                 QDir::toNativeSeparators(QFileInfo(m_plan.part).absoluteFilePath()));
+    }
     return QStringLiteral("The clip could not be saved as %1.").arg(QDir::toNativeSeparators(m_plan.output));
 }
 

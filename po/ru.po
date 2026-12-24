@@ -45362,3 +45362,7 @@ msgstr "Показывать прошлую позицию на шкале во�
 
 msgid "Show a clickable marker for where you stopped. This does not change automatic resume."
 msgstr "Показывать метку, по которой можно вернуться к месту остановки. Настройка не меняет автоматическое продолжение."
+
+#: modules/gui/qt/terrikon/media_tools.cpp
+msgid "The clip could not be saved as %1. The finished clip was kept at %2."
+msgstr "Не удалось сохранить клип как %1. Готовый клип остался здесь: %2."

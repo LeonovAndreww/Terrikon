@@ -23,14 +23,76 @@
 
 #include <filesystem>
 #include <system_error>
+#include <cerrno>
+#include <QTemporaryDir>
 
 #ifdef _WIN32
 # include <windows.h>
+#elif defined(__linux__)
+# include <fcntl.h>
+# include <linux/fs.h>
+# include <sys/syscall.h>
+# include <unistd.h>
 #endif
 
 namespace terrikon {
 
 enum class ClipPublish { Published, Occupied, Failed };
+
+#ifndef _WIN32
+namespace detail {
+
+// Keep the two primitives separate from policy, including the distinction
+// between unsupported flags and a genuine collision or publication error.
+inline std::error_code renameNoReplace(const std::filesystem::path &part,
+                                      const std::filesystem::path &output)
+{
+#if defined(__linux__) && defined(SYS_renameat2) && defined(RENAME_NOREPLACE)
+    if (syscall(SYS_renameat2, AT_FDCWD, part.c_str(), AT_FDCWD, output.c_str(),
+                RENAME_NOREPLACE) == 0)
+        return {};
+    return {errno, std::generic_category()};
+#else
+    (void)part;
+    (void)output;
+    return std::make_error_code(std::errc::function_not_supported);
+#endif
+}
+
+inline std::error_code linkNoReplace(const std::filesystem::path &part,
+                                    const std::filesystem::path &output)
+{
+    std::error_code error;
+    std::filesystem::create_hard_link(part, output, error);
+    return error;
+}
+
+template<class Rename, class Link>
+ClipPublish publishPosix(const std::filesystem::path &part,
+                         const std::filesystem::path &output,
+                         Rename rename, Link link)
+{
+    auto error = rename(part, output);
+    if (error == std::errc::function_not_supported ||
+        error == std::errc::operation_not_supported ||
+        error == std::errc::invalid_argument)
+    {
+        // Linux reports EINVAL when the filesystem does not support the
+        // rename flag. A hard link is still atomic and cannot replace a file.
+        error = link(part, output);
+    }
+    if (!error)
+        return ClipPublish::Published;
+    return error == std::errc::file_exists ? ClipPublish::Occupied : ClipPublish::Failed;
+}
+}
+#endif
+
+// Called only after encoding succeeded and atomic publication failed.
+inline void preserveFinishedClip(QTemporaryDir &staging)
+{
+    staging.setAutoRemove(false);
+}
 
 /* Both paths are on the destination volume. Do not use QFile::rename:
  * its copy fallback can publish an incomplete clip, and checking whether
@@ -45,11 +107,8 @@ inline ClipPublish publishNewClip(const std::filesystem::path &part,
     return error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS
         ? ClipPublish::Occupied : ClipPublish::Failed;
 #else
-    std::error_code error;
-    std::filesystem::create_hard_link(part, output, error);
-    if (!error)
-        return ClipPublish::Published; /* private staging owner removes the old name */
-    return error == std::errc::file_exists ? ClipPublish::Occupied : ClipPublish::Failed;
+    return detail::publishPosix(part, output, detail::renameNoReplace,
+                                detail::linkNoReplace);
 #endif
 }
 
