@@ -1044,6 +1044,14 @@ cdata.set_quoted('VLC_COMPILE_HOST',    '[not implemented with meson]') # TODO
 prefix_path = get_option('prefix')
 vlc_pkg_suffix = meson.project_name().to_lower()
 
+# On Linux and other Unix desktops the libraries, plugins, data and
+# translations have directories of their own: they have the names and sonames
+# of VLC, but not its ABI. Terrikon can then be installed in the same prefix.
+# The bundles of the other systems are separate already.
+terrikon_private_dirs = host_system not in ['windows', 'darwin', 'os/2', 'emscripten', 'android']
+vlc_install_rpath = ''
+vlc_plugins_rpath = ''
+
 sysdatadir_path = prefix_path / get_option('datadir')
 pkgdatadir_path = sysdatadir_path / vlc_pkg_suffix
 if host_system == 'windows'
@@ -1066,8 +1074,30 @@ else
     localedir_path = prefix_path / get_option('localedir')
 endif
 libvlc_header_path = vlc_sdk_path / 'include' / vlc_pkg_suffix
-plugins_header_path = vlc_sdk_path / 'include' / vlc_pkg_suffix / 'plugins'
 vlccore_lib_path = vlc_sdk_path / 'lib'
+vlc_include_subdir = '.'
+if terrikon_private_dirs
+    if not libdir_path.endswith('/terrikon')
+        libdir_path = libdir_path / 'terrikon'
+    endif
+    pkglibdir_path = libdir_path / vlc_pkg_suffix
+    plugins_path = pkglibdir_path / 'plugins'
+    vlccore_lib_path = libdir_path
+    if not libexecdir_path.endswith('/terrikon')
+        libexecdir_path = libexecdir_path / 'terrikon'
+    endif
+    pkglibexecdir_path = libexecdir_path / vlc_pkg_suffix
+    pkgdatadir_path = sysdatadir_path / 'terrikon'
+    if get_option('localedir') == 'share/locale'
+        localedir_path = pkgdatadir_path / 'locale'
+    endif
+    vlc_include_subdir = 'terrikon'
+    libvlc_header_path = vlc_sdk_path / 'include' / vlc_include_subdir / vlc_pkg_suffix
+    vlc_install_rpath = libdir_path
+    # some plugins have helper libraries
+    vlc_plugins_rpath = libdir_path + ':' + pkglibdir_path
+endif
+plugins_header_path = libvlc_header_path / 'plugins'
 
 cdata.set_quoted('LIBDIR', libdir_path)
 cdata.set_quoted('PKGLIBDIR', pkglibdir_path)

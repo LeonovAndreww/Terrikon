@@ -61,6 +61,7 @@ libvlc = library('vlc',
     dependencies: [libvlccore_dep, m_lib, threads_dep],
     install: true,
     install_dir: libdir_path,
+    install_rpath: vlc_install_rpath,
     kwargs: libvlc_kwargs,
 )
 
@@ -76,6 +77,7 @@ pkg.generate(libvlc,
     name: 'libvlc', # name of the .pc file in addition to Name: variable / 'LibVLC control API',
     description: 'VLC media player external control library',
     version: meson.project_version(),
+    subdirs: vlc_include_subdir,
     install_dir: vlccore_lib_path / 'pkgconfig')
 
 meson.override_dependency('libvlc', libvlc_dep)

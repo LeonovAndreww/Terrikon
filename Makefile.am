@@ -19,7 +19,8 @@ EXTRA_DIST = \
 	extras/include/x86/x86util.asm \
 	extras/package/macosx/package.mak \
 	extras/package/win32/package.mak \
-	extras/package/npapi.am
+	extras/package/npapi.am \
+	test/terrikon/check_unix_install.sh
 
 dist_noinst_SCRIPTS = bootstrap
 nodist_noinst_SCRIPTS = compile
@@ -126,7 +127,7 @@ doc:
 # Building aliases
 ###############################################################################
 
-ALL_ALIASES = cvlc rvlc svlc qvlc nvlc
+ALL_ALIASES = cterrikon rterrikon sterrikon qterrikon nterrikon
 if BUILD_VLC
 bin_SCRIPTS = $(ALIASES)
 endif
@@ -137,19 +138,19 @@ dist_noinst_SCRIPTS += make-alias
 
 MKALIAS = bindir="$(bindir)" transform="$(transform)" program_prefix="$(program_prefix)" program_suffix="$(program_suffix)" $(top_srcdir)/make-alias $@
 
-cvlc: make-alias Makefile
+cterrikon: make-alias Makefile
 	$(AM_V_GEN)$(MKALIAS) dummy
 
-rvlc: make-alias Makefile
+rterrikon: make-alias Makefile
 	$(AM_V_GEN)$(MKALIAS) rc
 
-svlc: make-alias Makefile
+sterrikon: make-alias Makefile
 	$(AM_V_GEN)$(MKALIAS) skins2
 
-qvlc: make-alias Makefile
+qterrikon: make-alias Makefile
 	$(AM_V_GEN)$(MKALIAS) qt
 
-nvlc: make-alias Makefile
+nterrikon: make-alias Makefile
 	$(AM_V_GEN)$(MKALIAS) ncurses
 
 if BUILD_VLC

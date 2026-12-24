@@ -8,7 +8,7 @@ if libcompat_sources.length() > 0
         dependencies: [m_lib],
         pic: true,
         install: host_system != 'windows',
-        install_dir: get_option('libdir') / 'vlc'
+        install_dir: pkglibdir_path
     )
 endif
 

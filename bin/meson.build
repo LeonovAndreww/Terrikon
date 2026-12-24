@@ -54,6 +54,7 @@ if build_vlc and (host_system != 'darwin' or have_osx) and not have_win_store an
         dependencies: vlc_deps,
         install: true,
         install_dir: bindir_path,
+        install_rpath: vlc_install_rpath,
         win_subsystem: 'windows'
     )
 
@@ -78,6 +79,7 @@ if build_vlc and (host_system != 'darwin' or have_osx) and not have_win_store an
         include_directories: [vlc_include_dirs],
         install: true,
         install_dir: pkglibexecdir_path,
+        install_rpath: vlc_install_rpath,
     )
 
     if not meson.is_cross_build() or find_program('exe_wrapper', required: false).found()
@@ -108,6 +110,7 @@ if build_vlc and (host_system != 'darwin' or have_osx) and not have_win_store an
         dependencies: vlc_deps,
         install: true,
         install_dir: pkglibexecdir_path,
+        install_rpath: vlc_install_rpath,
         win_subsystem: 'windows'
     )
 
@@ -120,6 +123,7 @@ if build_vlc and (host_system != 'darwin' or have_osx) and not have_win_store an
         c_args: [vlc_top_builddir_def, vlc_top_srcdir_def],
         objc_args: [vlc_top_builddir_def, vlc_top_srcdir_def],
         install_dir: pkglibexecdir_path,
+        install_rpath: vlc_install_rpath,
         win_subsystem: 'windows'
     )
 

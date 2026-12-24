@@ -1750,7 +1750,7 @@ AC_SUBST(LIBEXECINFO)
 dnl
 dnl  default modules
 dnl
-ALIASES="${ALIASES} cvlc rvlc"
+ALIASES="${ALIASES} cterrikon rterrikon"
 
 dnl
 dnl  Accelerated modules
@@ -4606,7 +4606,7 @@ AC_ARG_ENABLE([qt-qml-debug],
 AM_CONDITIONAL(QT_QML_DEBUG, [test "${enable_qt_qml_debug}" = "yes"])
 
 AS_IF([test "${enable_qt}" != "no"], [
-  ALIASES="${ALIASES} qvlc"
+  ALIASES="${ALIASES} qterrikon"
 ])
 AC_SUBST([QT_ARCHDATA_DIRECTORY])
 AC_SUBST([QT_QML_DIRECTORY])
@@ -4682,7 +4682,7 @@ AS_IF([test "${enable_skins2}" != "no"], [
     ])
     enable_skins2="no"
   ], [
-    ALIASES="${ALIASES} svlc"
+    ALIASES="${ALIASES} sterrikon"
     enable_skins2="yes"
   ])
 ])
@@ -4911,7 +4911,7 @@ have_ncurses="no"
 AS_IF([test "${enable_ncurses}" != "no"] ,[
   PKG_CHECK_MODULES([NCURSES], [ncursesw], [
     have_ncurses="yes"
-    ALIASES="${ALIASES} nvlc"
+    ALIASES="${ALIASES} nterrikon"
   ], [
     AS_IF([test -n "${enable_ncurses}"], [
       AC_MSG_ERROR([${NCURSES_PKG_ERRORS}.])
@@ -5314,6 +5314,27 @@ AS_IF([test "${SYS}" = "mingw32"], [
     esac
   done
 ])
+
+dnl
+dnl  Directories of its own on Linux and other Unix desktops
+dnl
+dnl The libraries, plug-ins, data and translations have the names and sonames
+dnl of VLC, but not its ABI. In directories of its own Terrikon can be
+dnl installed in the same prefix as VLC; libtool adds the library directory
+dnl to the run path of the programs. The bundles of the other systems are
+dnl separate already.
+pkgdatadir='${datadir}/vlc'
+AS_CASE([${SYS}:${VENDOR}], [mingw32:*|darwin:*|os2:*|emscripten:*|*:android], [], [
+  AS_CASE([${libdir}], [*/terrikon], [], [libdir="${libdir}/terrikon"])
+  AS_CASE([${libexecdir}], [*/terrikon], [], [libexecdir="${libexecdir}/terrikon"])
+  AS_CASE([${includedir}], [*/terrikon], [], [includedir="${includedir}/terrikon"])
+  pkgdatadir='${datadir}/terrikon'
+  AS_IF([test "${localedir}" = '${datarootdir}/locale'],
+    [localedir='${datadir}/terrikon/locale'])
+  AS_IF([test "${docdir}" = '${datarootdir}/doc/${PACKAGE_TARNAME}'],
+    [docdir='${datarootdir}/doc/terrikon'])
+])
+AC_SUBST([pkgdatadir])
 
 dnl
 dnl  Configuration is finished
