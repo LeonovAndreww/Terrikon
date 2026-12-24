@@ -38,6 +38,7 @@
 #include "fs/fs.h"
 #include "fs/devicelister.h"
 
+#include <medialibrary/filesystem/Errors.h>
 #include <medialibrary/IMedia.h>
 #include <medialibrary/IAlbum.h>
 #include <medialibrary/IArtist.h>
@@ -52,6 +53,7 @@
 #include <algorithm>
 #include <sstream>
 #include <initializer_list>
+#include <optional>
 
 class Logger : public medialibrary::ILogger
 {
@@ -617,6 +619,55 @@ bool MediaLibrary::Init()
     return true;
 }
 
+/* The library does not tell where a folder is that has no MRL for now, but it
+ * does for the files in it. */
+static std::optional<bool> isAbsentFolderOnNetwork( const medialibrary::IFolder& folder )
+{
+    medialibrary::QueryParameters params{};
+    params.includeMissing = true;
+
+    const auto media = folder.media( medialibrary::IMedia::Type::Unknown, &params );
+    if ( media != nullptr )
+        for ( const auto& m : media->items( 1, 0 ) )
+            for ( const auto& file : m->files() )
+                if ( file->isMain() )
+                    return file->isNetwork();
+
+    const auto subfolders = folder.subfolders( &params );
+    if ( subfolders != nullptr )
+        for ( const auto& subfolder : subfolders->all() )
+        {
+            const auto network = isAbsentFolderOnNetwork( *subfolder );
+            if ( network.has_value() )
+                return network;
+        }
+    return std::nullopt;
+}
+
+bool MediaLibrary::hasNetworkEntryPoints() const
+{
+    if ( !m_ml->isDiscoverNetworkEnabled() )
+        return false;
+    const auto query = m_ml->roots( nullptr );
+    if ( query == nullptr )
+        return false;
+    for ( const auto& folder : query->all() )
+    {
+        try
+        {
+            if ( folder->mrl().compare( 0, 6, "smb://" ) == 0 )
+                return true;
+        }
+        catch ( const medialibrary::fs::errors::DeviceRemoved& )
+        {
+            /* Without any file it could be either */
+            if ( isAbsentFolderOnNetwork( *folder ).value_or( true ) )
+                return true;
+        }
+    }
+    return false;
+}
+
 int MediaLibrary::Control( int query, va_list args )
 {
     /*
@@ -646,6 +697,7 @@ int MediaLibrary::Control( int query, va_list args )
         case VLC_ML_NEW_STREAM:
         case VLC_ML_REMOVE_STREAM:
         case VLC_ML_MEDIA_GENERATE_THUMBNAIL:
+        case VLC_ML_HAS_NETWORK_ENTRY_POINTS:
         {
             /* These operations require the media library to be started
              * ie. that the background threads are started */
@@ -661,6 +713,9 @@ int MediaLibrary::Control( int query, va_list args )
     {
         case VLC_ML_DEFER_NETWORK_DISCOVERY:
             m_deviceLister->setDiscoveryDeferred( va_arg( args, int ) != 0 );
+            break;
+        case VLC_ML_HAS_NETWORK_ENTRY_POINTS:
+            *va_arg( args, bool* ) = hasNetworkEntryPoints();
             break;
         case VLC_ML_ADD_FOLDER:
         case VLC_ML_REMOVE_FOLDER:
