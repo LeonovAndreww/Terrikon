@@ -193,6 +193,20 @@ if [ -n "$DISABLEGUI" ]; then
     I18N=""
 fi
 
+# The setup program is a 32-bit x86 one on all architectures but x86_64, and
+# loads a plugin that is built here. Autotools and Meson use this compiler.
+if [ "$ARCH" = aarch64 ] && [ -z "$WINSTORE" ] \
+        && [ "$CONTRIB_ONLY" != yes ] && [ "$INTERACTIVE" != yes ]; then
+    case "$INSTALLER" in
+        n|r|u)
+            if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
+                echo "Install i686-w64-mingw32-gcc: the setup program for ARM64 needs it." >&2
+                exit 1
+            fi
+            ;;
+    esac
+fi
+
 # Meson only creates the portable ZIP target when zip is available.
 if [ "$BUILD_MESON" = yes ] && [ -z "$WINSTORE" ] \
         && [ "$CONTRIB_ONLY" != yes ] && [ "$INTERACTIVE" != yes ]; then
@@ -215,8 +229,20 @@ BUILD_PATH="$(pwd -P)"
 : ${JOBS:=$(getconf _NPROCESSORS_ONLN 2>&1)}
 TRIPLET=$ARCH-w64-mingw32
 
-# Check if compiling with clang
 CC=${CC:-$TRIPLET-gcc}
+
+# CC may still name the compiler of another architecture
+case $ARCH in
+    i686) CPU_MACRO=__i386__ ;;
+    armv7) CPU_MACRO=__arm__ ;;
+    *) CPU_MACRO=__${ARCH}__ ;;
+esac
+if ! printf "#ifndef $CPU_MACRO\n#error\n#endif" | $CC -E - >/dev/null 2>&1; then
+    echo "$CC is missing or does not compile for $ARCH." >&2
+    exit 1
+fi
+
+# Check if compiling with clang
 if ! printf "#ifdef __clang__\n#error CLANG\n#endif" | $CC -E - 1>/dev/null 2>/dev/null; then
     if ! printf "#if __clang_major__ >= 14\n#error CLANG\n#endif" | $CC -E - 1>/dev/null 2>/dev/null; then
         COMPILING_WITH_CLANG14=1
@@ -599,7 +625,7 @@ fi
 MCONFIGFLAGS="-Dlua=enabled -Dflac=enabled -Dtheoradec=enabled -Dtheoraenc=enabled \
     -Davcodec=enabled -Dmerge-ffmpeg=true \
     -Dlibass=enabled -Dshout=enabled -Dgoom2=enabled \
-    -Dsse=enabled -Dvpx=enabled -Dzvbi=enabled -Dtelx=disabled $MCONFIGFLAGS"
+    -Dvpx=enabled -Dzvbi=enabled -Dtelx=disabled $MCONFIGFLAGS"
 
 MCONFIGFLAGS="$MCONFIGFLAGS --prefer-static"
 PACKAGE_VARIANT=normal

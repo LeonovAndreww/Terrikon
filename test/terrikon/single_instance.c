@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Two roles on a private session bus:
- *   serve NAME ok|refuse   another player, which prints the requests it gets
+ *   serve NAME ok|refuse|hang   another player, which prints the requests it
+ *                          gets; it never answers with "hang"
  *   start [FILES]          the start of Terrikon with --started-from-file;
  *                          exits with 0 after handing over, 42 to open here */
 #include <vlc_common.h>
@@ -26,8 +27,9 @@
 #define msg_Dbg(o, ...) ((void)(o))
 #include "../../src/posix/specific.c"
 
-static int serve(const char *name, bool refuse)
+static int serve(const char *name, const char *mode)
 {
+    const bool refuse = !strcmp(mode, "refuse"), hang = !strcmp(mode, "hang");
     DBusConnection *conn = dbus_bus_get(DBUS_BUS_SESSION, NULL);
     if (conn == NULL || dbus_bus_request_name(conn, name,
             DBUS_NAME_FLAG_DO_NOT_QUEUE, NULL)
@@ -52,6 +54,8 @@ static int serve(const char *name, bool refuse)
                 continue;
             printf("%s %s\n", dbus_message_get_member(req), mrl);
             fflush(stdout);
+            if (hang)
+                continue;
             reply = refuse
                 ? dbus_message_new_error(req, "org.example.Refused", "no")
                 : dbus_message_new_method_return(req);
@@ -64,7 +68,7 @@ static int serve(const char *name, bool refuse)
 int main(int argc, char *argv[])
 {
     if (argc == 4 && !strcmp(argv[1], "serve"))
-        return serve(argv[2], !strcmp(argv[3], "refuse"));
+        return serve(argv[2], argv[3]);
     system_Configure(NULL, argc - 2, (const char *const *)argv + 2);
     return 42;
 }

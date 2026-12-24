@@ -466,6 +466,11 @@ ${MementoSectionRestore}
 @HAVE_WIN64_TRUE@    SetErrorLevel 2
 @HAVE_WIN64_TRUE@    Quit
 @HAVE_WIN64_TRUE@ ${EndUnless}
+@HAVE_ARM64_TRUE@ ${Unless} ${IsNativeARM64}
+@HAVE_ARM64_TRUE@    MessageBox MB_OK|MB_ICONSTOP "This version of Terrikon only runs on Windows for ARM64.$\nPlease get the win64 version and try again." /SD IDOK
+@HAVE_ARM64_TRUE@    SetErrorLevel 2
+@HAVE_ARM64_TRUE@    Quit
+@HAVE_ARM64_TRUE@ ${EndUnless}
 ${IfNot} ${AtLeastWin7}
     Goto WinTooOld
 ${Endif}

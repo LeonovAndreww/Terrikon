@@ -294,7 +294,7 @@ void collectOldInstallers()
 {
     const auto temp = QDir::temp();
     static const QRegularExpression directory(QStringLiteral("^Terrikon-update-(?:[A-Za-z0-9]{6}|[a-f0-9]{32})$"));
-    static const QRegularExpression installer(QStringLiteral("^Terrikon-4\\.0\\.0-terrikon\\.[0-9]+-win64(?:-normal|-legacy)?-setup\\.exe$"));
+    static const QRegularExpression installer(QStringLiteral("^Terrikon-4\\.0\\.0-terrikon\\.[0-9]+-win(?:arm)?64(?:-normal|-legacy)?-setup\\.exe$"));
     const auto now = QDateTime::currentDateTimeUtc();
     for (const auto &candidate : temp.entryInfoList({QStringLiteral("Terrikon-update-*")},
                                                     QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot))
@@ -306,7 +306,7 @@ void collectOldInstallers()
         const QFileInfo receipt(marker);
         if (receipt.isSymLink() || !receipt.isFile() || receipt.lastModified().secsTo(now) < 7 * 86400)
             continue;
-        const auto files = staging.entryInfoList({QStringLiteral("Terrikon-*-win64*-setup.exe")},
+        const auto files = staging.entryInfoList({QStringLiteral("Terrikon-*-win*64*-setup.exe")},
                                                  QDir::Files | QDir::NoSymLinks);
         if (files.size() == 1 && installer.match(files.front().fileName()).hasMatch()
                 && QFile::remove(files.front().absoluteFilePath()))
@@ -327,7 +327,7 @@ struct WindowsUpdateTarget
 
 WindowsUpdateTarget windowsUpdateTarget()
 {
-#if defined(_WIN64) && defined(Q_PROCESSOR_X86_64)
+#if defined(_WIN64) && (defined(Q_PROCESSOR_X86_64) || defined(Q_PROCESSOR_ARM_64))
     const QSettings registry(QStringLiteral("HKEY_LOCAL_MACHINE\\Software\\Terrikon"),
                              QSettings::Registry64Format);
     const QString install = registry.value(QStringLiteral("InstallDir")).toString();

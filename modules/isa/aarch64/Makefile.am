@@ -10,7 +10,7 @@ endif
 libdeinterlace_aarch64_plugin_la_SOURCES = \
 	isa/aarch64/simd/deinterlace.c isa/aarch64/simd/merge.S
 
-if HAVE_ARM64
+if HAVE_NEON64
 aarch64_PLUGINS += \
 	libdeinterlace_aarch64_plugin.la
 endif

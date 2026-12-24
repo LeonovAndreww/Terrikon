@@ -1999,7 +1999,8 @@ asm volatile("uhadd v0.8b, v0.8b, v1.8b":::"v0");
   VLC_RESTORE_FLAGS
 ])
 AM_CONDITIONAL([HAVE_NEON], [test "${ac_cv_arm_neon}" = "32"])
-AM_CONDITIONAL([HAVE_ARM64], [test "${ac_cv_arm_neon}" = "64"])
+AM_CONDITIONAL([HAVE_NEON64], [test "${ac_cv_arm_neon}" = "64"])
+AM_CONDITIONAL([HAVE_ARM64], [test "${host_cpu}" = "aarch64"])
 
 AC_ARG_ENABLE([sve],
   AS_HELP_STRING([--disable-sve],

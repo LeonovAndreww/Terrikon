@@ -37,8 +37,11 @@ void system_Init (void)
 }
 
 #ifdef HAVE_DBUS
+/* The default of 25 seconds looks like a start that failed */
+# define DBUS_WAIT_MS 5000
+
 /* Sends a request to the running instance. Returns false if it did not
- * accept it. */
+ * accept it in time. */
 static bool dbus_CallInstance(libvlc_int_t *vlc, DBusConnection *conn,
                               DBusMessage *req)
 {
@@ -46,7 +49,8 @@ static bool dbus_CallInstance(libvlc_int_t *vlc, DBusConnection *conn,
     dbus_error_init(&err);
 
     DBusMessage *reply = dbus_connection_send_with_reply_and_block(conn, req,
-                                                                   -1, &err);
+                                                                   DBUS_WAIT_MS,
+                                                                   &err);
     dbus_message_unref(req);
     if (reply == NULL)
     {

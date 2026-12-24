@@ -65,12 +65,16 @@ if [ -n "$bundle" ]; then
     fi
     # Drivers, display server, sound server and libc come from the system.
     # TO VERIFY on a clean system of each kind.
-    system='^(ld-linux.*|lib(c|m|dl|rt|pthread|resolv|util|nsl|gcc_s|stdc\+\+|GL|GLX|EGL|OpenGL|GLdispatch|GLESv2|gbm|drm.*|vulkan|va.*|vdpau|X.*|x.*|wayland-.*|dbus-1|systemd|udev|asound|pulse.*|pipewire.*|fontconfig|freetype|z|glib-2\.0|gobject-2\.0|gio-2\.0))\.so'
+    system='^(ld-linux.*|lib(c|m|dl|rt|pthread|resolv|util|nsl|gcc_s|stdc\+\+|GL|GLX|EGL|OpenGL|GLdispatch|GLESv2|gbm|drm.*|vulkan|va(-.*)?|vdpau|X.*|xcb.*|xkbcommon.*|xshmfence|wayland-.*|dbus-1|systemd|udev|asound|pulse.*|pipewire.*|fontconfig|freetype|z|glib-2\.0|gobject-2\.0|gio-2\.0))\.so'
+    here=$(cd "$out" && pwd -P)
     for file in $(elfs); do
-        LD_LIBRARY_PATH="$out/lib/terrikon" ldd "$file" 2>/dev/null || :
+        LD_LIBRARY_PATH="$out/lib/terrikon:$out/lib/terrikon/vlc" ldd "$file" 2>/dev/null || :
     done | sort -u | awk '/not found/ { print "missing: " $1 } $2 == "=>" && $3 ~ /^\// { print $3 }' \
         | sort -u | while read -r lib; do
-            case $lib in missing:*) echo "$lib" >&2; exit 1 ;; esac
+            case $lib in
+                missing:*) echo "$lib" >&2; exit 1 ;;
+                "$here"/*) continue ;;
+            esac
             name=${lib##*/}
             if [ ! -e "$out/lib/terrikon/$name" ] && ! echo "$name" | grep -qE "$system"; then
                 cp -L "$lib" "$out/lib/terrikon/"
