@@ -135,6 +135,11 @@ static inline bool file_error_CanRetry(file_read_error_t error, bool remote)
         case ERROR_NETNAME_DELETED:
         case ERROR_CONNECTION_ABORTED:
         case ERROR_UNEXP_NET_ERR:
+        case ERROR_BAD_NETPATH:
+        case ERROR_BAD_NET_NAME:
+        case ERROR_NETWORK_UNREACHABLE:
+        case ERROR_HOST_UNREACHABLE:
+        case ERROR_NO_NETWORK:
             return remote;
         default:
             return false;
@@ -143,8 +148,8 @@ static inline bool file_error_CanRetry(file_read_error_t error, bool remote)
 
 // These open failures are meaningful only after a confirmed transient
 // read from an identified, already-open file. A returning drive or share
-// may temporarily have no path. PATH_NOT_FOUND and the network/path
-// errors below are not retryable reads or ordinary opens.
+// may temporarily have no path. The path errors below are not retryable
+// reads or ordinary opens.
 static inline bool file_error_CanReopen(file_read_error_t error, bool remote)
 {
     if (file_error_CanRetry(error, remote))
@@ -154,12 +159,6 @@ static inline bool file_error_CanReopen(file_read_error_t error, bool remote)
         case ERROR_PATH_NOT_FOUND:
         case ERROR_INVALID_DRIVE:
             return true;
-        case ERROR_BAD_NETPATH:
-        case ERROR_BAD_NET_NAME:
-        case ERROR_NETWORK_UNREACHABLE:
-        case ERROR_HOST_UNREACHABLE:
-        case ERROR_NO_NETWORK:
-            return remote;
         default:
             return false;
     }
