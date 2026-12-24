@@ -32,7 +32,7 @@ Widgets.ImageToolButton {
 
     // a video goes to picture in picture; music to its mini window
     readonly property bool _music: Player.videoTracks.count === 0 && Player.isStarted
-    enabled: Player.hasVideoOutput || _music
+    enabled: (Player.hasVideoOutput && !MainCtx.nativeVideoChild) || _music
     imageSource: SVGColorImage.colorize("qrc:///icons/compact_player.svg")
                      .color1(pipBtn.colorContext.fg.primary).uri()
     // as bright as the font icons next to it

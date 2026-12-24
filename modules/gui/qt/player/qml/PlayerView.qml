@@ -94,9 +94,11 @@ FocusScope {
     }
     Component.onDestruction: {
         MainCtx.preferHotkeys = false
-        // whatever the way out (mouse back button, history gesture...):
-        // a video left playing without its surface stalls
-        _pauseVideoLeft()
+        // MinimalView owns a VideoSurface too. The CompactPlayer may not
+        // have marked itself active yet while the Loader replaces this view.
+        // Only leaving the video without a surface can require pausing.
+        if (MainCtx.effectiveMainInterfaceMode !== MainCtx.MAININTERFACE_MODE_MINIMAL)
+            _pauseVideoLeft()
     }
 
     // Terrikon keys (clip, marks, picture in picture) are VLC hotkeys,

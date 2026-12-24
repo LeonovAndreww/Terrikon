@@ -115,7 +115,9 @@ CompactPlayer::Restore CompactPlayer::restoreFor(Qt::WindowStates states, unsign
 void CompactPlayer::enter()
 {
     QWindow *window = m_ctx->intfMainWindow();
-    if (m_active || !window)
+    // Native video children cannot be overlaid by the compact controls.
+    // Reject before changing geometry, visibility, or the loaded view.
+    if (m_active || !window || m_ctx->nativeVideoChild())
         return;
 
     m_restore = restoreFor(window->windowStates(), fullscreenSources(window));
@@ -179,7 +181,9 @@ void CompactPlayer::enter()
 void CompactPlayer::enterFromMinimized(Qt::WindowStates before)
 {
     QWindow *window = m_ctx->intfMainWindow();
-    if (m_active || !window)
+    // Native video children cannot be overlaid by the compact controls.
+    // Reject before changing geometry, visibility, or the loaded view.
+    if (m_active || !window || m_ctx->nativeVideoChild())
         return;
     const unsigned holds = fullscreenSources(window);
     /* Full screen nobody asked for is a maximized window over the whole

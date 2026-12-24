@@ -265,7 +265,8 @@ bool InterfaceWindowHandler::eventFilter(QObject*, QEvent* event)
             /* Terrikon: a video goes on in picture in picture instead of
              * leaving the screen; music shows the mini window (from QML) */
             terrikon::CompactPlayer *compact = terrikon::CompactPlayer::instance();
-            if( compact && !compact->active() && m_mainCtx->pipOnMinimizeVideo() &&
+            if( compact && !compact->active() && !m_mainCtx->nativeVideoChild() &&
+                m_mainCtx->pipOnMinimizeVideo() &&
                 THEMIM->getPlayingState() == PlayerController::PLAYING_STATE_PLAYING &&
                 THEMIM->hasVideoOutput() && THEMIM->getVideoTracks()->getCount() > 0 )
             {
@@ -277,6 +278,19 @@ bool InterfaceWindowHandler::eventFilter(QObject*, QEvent* event)
                     if( !( m_window->windowStates() & Qt::WindowMinimized ) || compact->active() ||
                         THEMIM->getPlayingState() != PlayerController::PLAYING_STATE_PLAYING )
                         return;
+                    // Composition may have changed while this was queued.
+                    // Fall back to ordinary minimize and its explicit pause
+                    // preference rather than entering an unsupported view.
+                    if (m_mainCtx->nativeVideoChild())
+                    {
+                        if (THEMIM->hasVideoOutput() && !THEMIM->hasAudioVisualization() &&
+                            m_pauseOnMinimize)
+                        {
+                            m_hasPausedWhenMinimized = true;
+                            THEMPL->pause();
+                        }
+                        return;
+                    }
                     compact->enterFromMinimized(before);
                 }, Qt::QueuedConnection);
                 break;
