@@ -9,18 +9,19 @@ Timer {
     property real currentRate: 1
     property real heldRate: 0
     property double endedAt: 0
-    signal rateRequested(real rate)
+    signal holdRequested()
+    signal restoreRequested(bool inputChanged)
 
     function press() {
         if (allowed && playing && heldRate === 0)
             restart()
     }
 
-    function release() {
+    function release(inputChanged = false) {
         stop()
-        if (heldRate > 0) {
+        if (heldRate !== 0) {
             endedAt = Date.now()
-            rateRequested(heldRate)
+            restoreRequested(inputChanged)
             heldRate = 0
         }
     }
@@ -32,6 +33,6 @@ Timer {
         if (!allowed || !playing)
             return
         heldRate = currentRate
-        rateRequested(2)
+        holdRequested()
     }
 }

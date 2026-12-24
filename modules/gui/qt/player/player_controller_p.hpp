@@ -101,6 +101,7 @@ public:
     QString         m_name;
     float           m_buffering = 0.f;
     float           m_rate = 1.f;
+    std::optional<float> m_rateBeforeHold;
 
     VLCTime      m_time;
     VLCDuration  m_remainingTime;

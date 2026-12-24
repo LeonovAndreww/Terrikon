@@ -303,6 +303,8 @@ public slots:
     float getBuffering() const;
     float getRate() const;
     void setRate( float );
+    float beginHoldSpeed();
+    void endHoldSpeed(bool inputChanged = false);
     VLCTime getTime() const;
     void setTime(VLCTime);
     VLCDuration getRemainingTime() const;

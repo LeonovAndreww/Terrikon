@@ -44,6 +44,8 @@
 #endif
 
 #include <cassert>
+#include <cmath>
+#include <utility>
 
 #define POSITION_MIN_UPDATE_INTERVAL VLC_TICK_FROM_MS(15)
 
@@ -1333,6 +1335,7 @@ void PlayerController::reverse()
     if ( vlc_player_CanChangeRate( d->m_player ) )
     {
         float f_rate_ = vlc_player_GetRate( d->m_player );
+        d->m_rateBeforeHold.reset();
         vlc_player_ChangeRate( d->m_player, -f_rate_ );
     }
 }
@@ -1349,6 +1352,7 @@ void PlayerController::setRate( float new_rate )
         vlc_player_locker lock{ d->m_player };
         if ( !vlc_player_CanChangeRate( d->m_player ) )
             return;
+        d->m_rateBeforeHold.reset();
         vlc_player_ChangeRate( d->m_player, new_rate );
 
         // Until the timer notifies the change, we need to still change
@@ -1362,13 +1366,62 @@ void PlayerController::setRate( float new_rate )
     emit rateChanged(d->m_rate);
 }
 
+float PlayerController::beginHoldSpeed()
+{
+    Q_D(PlayerController);
+    float previous;
+    {
+        vlc_player_locker lock{ d->m_player };
+        if (d->m_rateBeforeHold || !d->isCurrentItemSynced()
+            || vlc_player_GetState(d->m_player) != VLC_PLAYER_STATE_PLAYING
+            || !vlc_player_CanChangeRate(d->m_player))
+            return 0.f;
+        previous = vlc_player_GetRate(d->m_player);
+        if (!std::isfinite(previous) || previous == 0.f)
+            return 0.f;
+        d->m_rateBeforeHold = previous;
+        vlc_player_ChangeRate(d->m_player, 2.f);
+        d->m_rate = 2.f;
+    }
+    emit rateChanged(2.f);
+    return previous;
+}
+
+void PlayerController::endHoldSpeed(bool inputChanged)
+{
+    Q_D(PlayerController);
+    float previous;
+    {
+        vlc_player_locker lock{ d->m_player };
+        if (!d->m_rateBeforeHold)
+            return;
+        previous = *std::exchange(d->m_rateBeforeHold, std::nullopt);
+        const float current = vlc_player_GetRate(d->m_player);
+        // An immediately released hold may not have reached the input yet.
+        // A newly created input also initially reports 1 before processing
+        // its rate control. Neither case is a deliberate new rate.
+        const bool opening = (inputChanged || !d->isCurrentItemSynced())
+            && !vlc_player_CanChangeRate(d->m_player) && current == 1.f;
+        if (current != 2.f && current != previous && !opening)
+            return;
+        // Only this paired hold restore bypasses the input capability check:
+        // the rate is a global preference even when there is no active input.
+        vlc_player_ChangeRate(d->m_player, previous);
+        d->m_rate = previous;
+    }
+    emit rateChanged(previous);
+}
+
 void PlayerController::slower()
 {
     Q_D(PlayerController);
     msg_Dbg( d->p_intf, "slower");
     vlc_player_locker lock{ d->m_player };
     if ( vlc_player_CanChangeRate( d->m_player ) )
+    {
+        d->m_rateBeforeHold.reset();
         vlc_player_DecrementRate( d->m_player );
+    }
 }
 
 void PlayerController::faster()
@@ -1377,13 +1430,21 @@ void PlayerController::faster()
     msg_Dbg( d->p_intf, "faster");
     vlc_player_locker lock{ d->m_player };
     if ( vlc_player_CanChangeRate( d->m_player ) )
+    {
+        d->m_rateBeforeHold.reset();
         vlc_player_IncrementRate( d->m_player );
+    }
 }
 
 void PlayerController::littlefaster()
 {
     Q_D(PlayerController);
     msg_Dbg( d->p_intf, "littlefaster");
+    {
+        vlc_player_locker lock{ d->m_player };
+        if (vlc_player_CanChangeRate(d->m_player))
+            d->m_rateBeforeHold.reset();
+    }
     var_SetInteger( vlc_object_instance(d->p_intf), "key-action", ACTIONID_RATE_FASTER_FINE );
 }
 
@@ -1391,6 +1452,11 @@ void PlayerController::littleslower()
 {
     Q_D(PlayerController);
     msg_Dbg( d->p_intf, "littleslower");
+    {
+        vlc_player_locker lock{ d->m_player };
+        if (vlc_player_CanChangeRate(d->m_player))
+            d->m_rateBeforeHold.reset();
+    }
     var_SetInteger( vlc_object_instance(d->p_intf), "key-action", ACTIONID_RATE_SLOWER_FINE );
 }
 
@@ -1400,7 +1466,10 @@ void PlayerController::normalRate()
     msg_Dbg( d->p_intf, "normalRate");
     vlc_player_locker lock{ d->m_player };
     if ( vlc_player_CanChangeRate( d->m_player ) )
+    {
+        d->m_rateBeforeHold.reset();
         vlc_player_ChangeRate( d->m_player, 1.0f );
+    }
 }
 
 

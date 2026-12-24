@@ -823,12 +823,18 @@ FocusScope {
                         playing: Player.playingState === Player.PLAYING_STATE_PLAYING
                         currentRate: Player.rate
 
-                        onRateRequested: (rate) => {
+                        onHoldRequested: heldRate = Player ? Player.beginHoldSpeed() : 0
+                        onRestoreRequested: (inputChanged) => {
                             if (Player)
-                                Player.rate = rate
+                                Player.endHoldSpeed(inputChanged)
                         }
                         onHeldRateChanged: if (rootPlayer) rootPlayer._heldRate = heldRate
                         onEndedAtChanged: if (rootPlayer) rootPlayer._holdEndedAt = endedAt
+                    }
+
+                    Connections {
+                        target: Player
+                        function onInputChanged() { holdTimer.release(true) }
                     }
 
                     // The release does not always arrive when the
@@ -2804,7 +2810,7 @@ FocusScope {
         }
         function onRateChanged() {
             // press and hold has its own badge
-            if (rootPlayer._heldRate > 0 || Date.now() - rootPlayer._holdEndedAt < 600)
+            if (rootPlayer._heldRate !== 0 || Date.now() - rootPlayer._holdEndedAt < 600)
                 return
             osdToast.show(qsTr("Speed %1×").arg(+Player.rate.toFixed(2)))
         }
@@ -2822,7 +2828,7 @@ FocusScope {
         anchors.top: parent.top
         anchors.topMargin: VLCStyle.margin_xlarge
 
-        visible: rootPlayer._heldRate > 0
+        visible: rootPlayer._heldRate !== 0
         width: speedLabel.implicitWidth + VLCStyle.margin_normal * 2
         height: speedLabel.implicitHeight + VLCStyle.margin_xsmall * 2
         radius: height / 2
