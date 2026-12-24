@@ -204,6 +204,10 @@ struct Components::InstallJob
     std::unique_ptr<QTemporaryDir> stage;
     QPointer<QProcess> process; // only touched on the interface thread
     std::atomic_bool cancelled{false};
+    // GUI thread only. Pending verification has not opened the archive;
+    // running verification retains the stage until its result is delivered.
+    enum class Verification { None, Waiting, Running };
+    Verification verification = Verification::None;
 
     void stop()
     {
@@ -540,10 +544,15 @@ void Components::install(const QString &id)
             completeInstall(id, job, error.isEmpty() ? qtr("The download failed.") : error);
             return;
         }
-        offThread(this, [download, checksum, spec, job] {
+        job->verification = InstallJob::Verification::Waiting;
+        emit changed(id);
+        const auto scope = id == QLatin1String("ffmpeg")
+            ? MediaTaskScope::FFmpegVerification : MediaTaskScope::YtdlpVerification;
+        offThreadLatest(this, scope, [download, checksum, spec, job] {
             return matchesComponentChecksum(download, checksum, QByteArray(spec->asset),
                                             spec->bareHash, &job->cancelled);
         }, [this, id, spec, download, job, watch](bool verified) {
+            job->verification = InstallJob::Verification::None;
             if (job->cancelled.load(std::memory_order_relaxed))
             {
                 completeInstall(id, job);
@@ -616,8 +625,14 @@ void Components::install(const QString &id)
                 completeInstall(id, job, error);
             });
             tar->start();
+            emit changed(id);
         }, MediaTaskLane::User, [this, id, job] {
+            return m_installs.value(id) == job;
+        }, [this, id, job] {
             completeInstall(id, job, mediaTasksBusyText());
+        }, [this, id, job] {
+            job->verification = InstallJob::Verification::Running;
+            emit changed(id);
         });
     });
     curl->start();
@@ -629,6 +644,13 @@ void Components::cancelInstall(const QString &id)
     if (const auto job = m_installs.value(id))
     {
         job->stop();
+        if (job->verification == InstallJob::Verification::Waiting)
+        {
+            // No verification worker owns the stage. Invalidate the
+            // queued request and release its component lock immediately.
+            completeInstall(id, job);
+            return;
+        }
         emit changed(id);
     }
 }
@@ -851,7 +873,9 @@ void Components::showDialog()
                     bar->setValue(int(p * 1000));
                 const QString text = progressText(id);
                 state->setText(cancelling ? qtr("Cancelling download…")
-                                         : text.isEmpty() ? qtr("Downloading…") : qtr("Downloading… %1").arg(text));
+                    : job && job->verification == InstallJob::Verification::Waiting ? qtr("Waiting to verify the download…")
+                    : job && job->verification == InstallJob::Verification::Running ? qtr("Verifying download…")
+                    : text.isEmpty() ? qtr("Downloading…") : qtr("Downloading… %1").arg(text));
                 action->setText(job ? qtr("Cancel") : qtr("Downloading"));
                 return;
             }

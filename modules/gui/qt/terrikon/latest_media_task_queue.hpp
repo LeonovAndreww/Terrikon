@@ -14,7 +14,8 @@ namespace terrikon {
 
 enum class MediaTaskScope {
     EncoderProbe, SourceSize, ClipSample, Waveform, Thumbnail,
-    FolderQueue, PreviewDiagnosis, Marks, Lyrics
+    FolderQueue, PreviewDiagnosis, Marks, Lyrics,
+    FFmpegVerification, YtdlpVerification
 };
 
 // GUI-owned pending requests. Worker threads only post a coalesced wakeup

@@ -94,10 +94,11 @@ void offThread(QObject *context, Work work, Done done, MediaTaskLane lane = Medi
 // Automatic requests wait for real capacity, coalesced by context/scope.
 template<class Work, class Done, class Current>
 void offThreadLatest(QObject *context, MediaTaskScope scope, Work work, Done done,
-                     MediaTaskLane lane, Current current, std::function<void()> unavailable = {})
+                     MediaTaskLane lane, Current current, std::function<void()> unavailable = {},
+                     std::function<void()> admitted = {})
 {
     LatestMediaTaskQueue::submit(context, scope, lane, current,
-        [context, work = std::move(work), done, current, lane](const LatestMediaTaskQueue::Token &token) mutable {
+        [context, work = std::move(work), done, current, lane, admitted](const LatestMediaTaskQueue::Token &token) mutable {
             auto *receiver = new WorkerReply(context);
             auto inbox = receiver->inbox();
             const auto started = tryLaunchMediaTask(lane, [inbox, work, done, current, token]() mutable {
@@ -111,6 +112,8 @@ void offThreadLatest(QObject *context, MediaTaskScope scope, Work work, Done don
             });
             if (started != MediaTaskStart::Started)
                 delete receiver;
+            else if (admitted)
+                admitted();
             return started;
         }, std::move(unavailable));
 }
