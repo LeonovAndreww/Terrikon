@@ -86,12 +86,19 @@ void config_ResetAll() {
     ctx.unfocused=false; ctx.type=0;
 }
 void config_SaveConfigFile(Intf*) {}
+bool journal = true;
+namespace terrikon {
+bool saveWindowsLanguage(const QString &) { return true; }
+struct Diagnostics {
+    static Diagnostics *instance() { static Diagnostics d; return &d; }
+    void setJournalEnabled(bool on) { journal = on; }
+}; }
 struct QVLCTools {
     static void saveWidgetPosition(Intf*, const char*, QWidget*) {}
 };
 
 @RESETTER@
-constexpr int SPrefsInterface = 0, SPrefsMax = 1, SPrefsDefaultCat = 0;
+constexpr int SPrefsInterface = 0, SPrefsMax = 3, SPrefsDefaultCat = 0;
 struct SPrefsPanel : QWidget {
     QSlider slider{Qt::Horizontal, this};
     QSpinBox spin{this};
@@ -122,7 +129,8 @@ struct PrefsDialog : QDialog {
     SPrefsPanel *simple_panels[SPrefsMax] = {};
     struct Tree {
         PrefsDialog *dialog;
-        void switchPanel(int i) { dialog->changeSimplePanel(i); }
+        int checked = 0; // the category button that looks pressed
+        void switchPanel(int i) { checked = i; dialog->changeSimplePanel(i); }
     } tree{this}, *simple_tree=&tree;
     QTreeWidget *advanced_tree=nullptr;
     QLineEdit *tree_filter=nullptr, *expert_table_filter=nullptr;
@@ -143,7 +151,7 @@ struct PrefsDialog : QDialog {
         }
         simple_panels_stack->setCurrentWidget(simple_panels[i]);
     }
-    void setSimple(){changeSimplePanel(0);stack->setCurrentIndex(SIMPLE);}
+    void setSimple(){if(!simple_panels[SPrefsDefaultCat])changeSimplePanel(SPrefsDefaultCat);stack->setCurrentIndex(SIMPLE);}
     void setAdvanced(){stack->setCurrentIndex(ADVANCED);}
     void setExpert(){stack->setCurrentIndex(EXPERT);}
     void reset();
@@ -165,6 +173,29 @@ int main(int argc,char **argv) {
         dlg.cancel();
     }
     require(ctx.config==20,"ordinary cancel failed");
+    // Reset keeps the category and the view on screen, and the page belongs to
+    // the button that looks pressed, also after a look at the other views.
+    for (int category = 0; category < SPrefsMax; ++category)
+        for (int view = PrefsDialog::SIMPLE; view <= PrefsDialog::EXPERT; ++view)
+        {
+            PrefsDialog dlg;
+            dlg.show();
+            dlg.simple_tree->switchPanel(category);
+            dlg.stack->setCurrentIndex(view);
+            QTimer::singleShot(0,[] {
+                auto *box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                if (!box) std::abort();
+                box->button(QMessageBox::Ok)->click();
+            });
+            dlg.reset();
+            require(dlg.stack->currentIndex()==view,"reset left the view");
+            dlg.setSimple();
+            require(dlg.tree.checked==category &&
+                dlg.simple_panels_stack->currentWidget()==dlg.simple_panels[category],
+                "reset shows another category than the selected one");
+        }
+    ctx = MainCtx();
+    intf.preferencesResetPending = false;
     // Click the actual Reset handler, confirm its QMessageBox, then check
     // that config, renderer and visible controls use the same new baseline.
     {

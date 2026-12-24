@@ -562,7 +562,12 @@ void PrefsDialog::reset()
         // Recreate the same visible category from the new baseline, so
         // subsequent edits still have ordinary Cancel semantics.
         if (simple_tree)
+        {
+            // This rebuilds the default category and shows it, so it has to
+            // come before the return to the category on screen.
+            setSimple();
             simple_tree->switchPanel(category);
+        }
         if (view == ADVANCED)
             setAdvanced();
         else if (view == EXPERT)
