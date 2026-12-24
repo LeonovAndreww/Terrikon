@@ -143,6 +143,16 @@ fi
 
 case "${TERRIKON_PACKAGE_VERSION:-}" in
     .*|*.|*[!A-Za-z0-9._+-]*) echo "Invalid TERRIKON_PACKAGE_VERSION" >&2; exit 1 ;;
+    *-terrikon.*)
+        # An older number would offer the installed release to itself as an update.
+        RELEASE=$(sed -n 's/^#define TERRIKON_RELEASE \([0-9]*\).*/\1/p' \
+            "$(dirname "$0")/../../../modules/gui/qt/terrikon/release.h")
+        PACKAGE_RELEASE=${TERRIKON_PACKAGE_VERSION##*-terrikon.}
+        if [ "${PACKAGE_RELEASE%%[!0-9]*}" != "$RELEASE" ]; then
+            echo "TERRIKON_PACKAGE_VERSION is $TERRIKON_PACKAGE_VERSION, but TERRIKON_RELEASE is ${RELEASE:-missing}" >&2
+            exit 1
+        fi
+        ;;
 esac
 
 if [ "$WIN7_PACKAGE" = "yes" ]; then

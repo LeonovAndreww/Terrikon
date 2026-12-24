@@ -75,3 +75,17 @@ PY
 
 test -f "$stage/spad-setup.exe" && test -f "$stage/portable/vlcrc"
 test "$(cat "$stage/plugins/plugins.dat")" = 'old cache'
+
+# The package version must match the release number the updater compares.
+release=$(sed -n 's/^#define TERRIKON_RELEASE //p' "$repo/modules/gui/qt/terrikon/release.h")
+build="$repo/extras/package/win32/build.sh"
+build_error() # version; no such architecture, so an accepted version stops there
+{
+    TERRIKON_PACKAGE_VERSION=$1 sh "$build" -a none 2>&1 >/dev/null || :
+}
+for version in "4.0.0-terrikon.$((release + 1))" 4.0.0-terrikon.x; do
+    build_error "$version" | grep -q 'TERRIKON_RELEASE is'
+done
+for version in "4.0.0-terrikon.$release" "4.0.0-terrikon.$release-rc1" 4.0.0-dev; do
+    if build_error "$version" | grep 'TERRIKON_RELEASE is'; then exit 1; fi
+done
