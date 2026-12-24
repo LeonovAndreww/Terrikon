@@ -783,8 +783,11 @@ static int SetDisplaySize(vout_display_t *vd, unsigned width, unsigned height)
     CommonDisplaySizeChanged(sys->video_wnd);
 #endif /* WINAPI_PARTITION_DESKTOP */
 
+    /* A failure (a lost device, for example) is not reported: there is no
+     * reset_pictures to recover with. Nothing is drawn until format_ready,
+     * and place_changed stays set, so the next change tries again. */
     if (sys->place_changed)
-        return UpdateSize(vd);
+        UpdateSize(vd);
     return VLC_SUCCESS;
 }
 
@@ -840,7 +843,7 @@ static int UpdateSource(vout_display_t *vd, bool force_placement)
     }
 
     if (sys->place_changed)
-        return UpdateSize(vd);
+        UpdateSize(vd); /* a failure is not reported, see SetDisplaySize() */
 
     return VLC_SUCCESS;
 }

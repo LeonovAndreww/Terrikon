@@ -195,11 +195,12 @@ private:
     std::atomic_flag m_started = ATOMIC_FLAG_INIT;
 
     /* Media opened directly (external) are never rescanned: those whose
-     * local file is gone are removed once the background tasks of a reload
+     * local file is certainly gone are removed once the background tasks of a reload
      * are done (a reload of everything sends no "discovery completed"), on
      * a thread of their own, as the disk may be slow to answer. */
     static void* forgetGoneExternalMedia( void* data );
     void startForgettingGone();
+    std::atomic<bool> m_closing{ false };
     std::atomic<bool> m_goneWanted{ false };
     vlc_thread_t m_goneThread;
     bool m_goneStarted = false;            /* protected by m_mutex */

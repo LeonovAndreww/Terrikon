@@ -47,7 +47,7 @@ typedef struct Player {
 } vlc_player_t;
 struct vlc_player_input {
     vlc_player_t *player, *thread;
-    bool eof_held, eof_released, paused_at_eof, recording;
+    bool eof_held, eof_released, paused_at_eof, stepped_back_from_eof, recording;
     unsigned capabilities;
 };
 static void vlc_player_assert_seek_params(enum vlc_player_seek_speed speed,

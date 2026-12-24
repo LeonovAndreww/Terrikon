@@ -161,6 +161,7 @@ vlc_player_input_SeekByPos(struct vlc_player_input *input, double position,
         return false;
 
     input->eof_held = false;
+    input->stepped_back_from_eof = false;
     vlc_player_UpdateTimerSeekState(player, VLC_TICK_INVALID, position);
     vlc_player_osd_Position(player, input, VLC_TICK_INVALID, position);
     return true;
@@ -193,6 +194,7 @@ vlc_player_input_SeekByTime(struct vlc_player_input *input, vlc_tick_t time,
         return false;
 
     input->eof_held = false;
+    input->stepped_back_from_eof = false;
     vlc_player_UpdateTimerSeekState(player, time, -1);
     vlc_player_osd_Position(player, input, time, -1);
     return true;
@@ -987,6 +989,13 @@ vlc_player_input_FramePreviousStatus(struct vlc_player_input *input, int status)
 {
     vlc_player_t *player = input->player;
 
+    /* Stepped back from the end: playing goes on from that frame */
+    if (status == 0 && input->paused_at_eof)
+    {
+        input->paused_at_eof = false;
+        input->stepped_back_from_eof = true;
+    }
+
     unsigned count;
     vlc_player_SendEventCount(player, on_prev_frame_status, count, status);
 
@@ -1297,6 +1306,7 @@ vlc_player_input_New(vlc_player_t *player, input_item_t *item)
     input->position = 0.f;
 
     input->paused_at_eof = false;
+    input->stepped_back_from_eof = false;
     input->recording = false;
 
     input->cache = 0.f;

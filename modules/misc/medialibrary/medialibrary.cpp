@@ -30,11 +30,11 @@
 #include <vlc_dialog.h>
 #include <vlc_fs.h>
 
-#include <sys/stat.h>
 #ifdef _WIN32
-# include <windows.h>
+# include <vlc_charset.h>
 #endif
 #include "medialibrary.h"
+#include "gone_media.h"
 #include "fs/fs.h"
 #include "fs/devicelister.h"
 
@@ -299,7 +299,7 @@ void MediaLibrary::onDiscoveryCompleted()
 void MediaLibrary::startForgettingGone()
 {
     vlc::threads::mutex_locker lock( m_mutex );
-    if ( m_goneRunning.load() )
+    if ( m_closing.load() || m_goneRunning.load() )
         return;
     if ( m_goneStarted )
     {
@@ -318,12 +318,24 @@ void* MediaLibrary::forgetGoneExternalMedia( void* data )
     auto self = static_cast<MediaLibrary*>( data );
     vlc_thread_set_name( "vlc-ml-gone" );
 
+#ifdef _WIN32
+    wchar_t systemFolder[MAX_PATH];
+    if ( GetWindowsDirectoryW( systemFolder, MAX_PATH ) == 0 )
+        systemFolder[0] = L'\0';
+#else
+    char* userHome = config_GetUserDir( VLC_HOME_DIR );
+    const std::string home = userHome != nullptr ? userHome : "";
+    free( userHome );
+#endif
+
     std::vector<medialibrary::MediaPtr> gone;
     auto query = self->m_ml->history( medialibrary::HistoryType::Local );
     if ( query != nullptr )
     {
         for ( const auto& media : query->all() )
         {
+            if ( self->m_closing.load() )
+                break;
             if ( !media->isExternalMedia() )
                 continue;
             for ( const auto& file : media->files() )
@@ -334,52 +346,25 @@ void* MediaLibrary::forgetGoneExternalMedia( void* data )
                 if ( mrl.compare( 0, 7, "file://" ) != 0 )
                     continue;
                 char* path = vlc_uri2path( mrl.c_str() );
-                /* never a share: its host may not answer */
-#ifdef _WIN32
-                if ( path == nullptr || path[0] == '\\' || path[0] == '/' )
-#else
                 if ( path == nullptr )
-#endif
-                {
-                    free( path );
                     continue;
-                }
 #ifdef _WIN32
-                /* nor a drive letter given to one; the join on closing would
-                 * wait for it too */
-                const char root[] = { path[0], ':', '\\', '\0' };
-                if ( path[1] != ':' || GetDriveTypeA( root ) == DRIVE_REMOTE )
-                {
-                    free( path );
-                    continue;
-                }
-#endif
-                struct stat st;
-                if ( vlc_stat( path, &st ) != 0 && errno == ENOENT )
-                {
-                    /* the file only: a folder gone may be a drive unplugged */
-#ifdef _WIN32
-                    char* sep = strrchr( path, '\\' );
-                    char* const root_end = path + 2;
+                wchar_t* wide = ToWide( path );
+                if ( wide != nullptr && terrikon::isFileGone( wide, systemFolder[0] ) )
+                    gone.push_back( media );
+                free( wide );
 #else
-                    char* sep = strrchr( path, '/' );
-                    char* const root_end = path;
+                if ( terrikon::isFileGone( path, home ) )
+                    gone.push_back( media );
 #endif
-                    if ( sep != nullptr )
-                    {
-                        /* no separator at the end, which stat() refuses,
-                         * but for the root of the drive */
-                        sep[sep == root_end ? 1 : 0] = '\0';
-                        if ( vlc_stat( path, &st ) == 0 )
-                            gone.push_back( media );
-                    }
-                }
                 free( path );
             }
         }
     }
     for ( auto& media : gone )
     {
+        if ( self->m_closing.load() )
+            break;
         msg_Dbg( self->m_vlc_ml, "forgetting %s: the file is gone",
                  media->title().c_str() );
         self->m_ml->removeExternalMedia( media );
@@ -390,9 +375,15 @@ void* MediaLibrary::forgetGoneExternalMedia( void* data )
 
 MediaLibrary::~MediaLibrary()
 {
-    vlc::threads::mutex_locker lock( m_mutex );
-    if ( m_goneStarted )
-        vlc_join( m_goneThread, nullptr );
+    m_closing.store( true );
+    {
+        vlc::threads::mutex_locker lock( m_mutex );
+        if ( m_goneStarted )
+            vlc_join( m_goneThread, nullptr );
+    }
+    /* Its workers call back until they are stopped, "idle" included: end them
+     * while the members declared after it are still there. */
+    m_ml.reset();
 }
 
 void MediaLibrary::onDiscoveryFailed( const std::string& entryPoint )
@@ -455,7 +446,8 @@ void MediaLibrary::onBackgroundTasksIdleChanged( bool idle )
     ev.background_idle_changed.b_idle = idle;
     m_vlc_ml->cbs->pf_send_event( m_vlc_ml, &ev );
 
-    if ( idle && m_goneWanted.exchange( false ) )
+    if ( idle && m_goneWanted.exchange( false )
+      && var_InheritBool( m_vlc_ml, "ml-forget-deleted" ) )
         startForgettingGone();
 }
 
@@ -2830,6 +2822,11 @@ static void Close( vlc_object_t* obj )
 
 #define ML_VERBOSE _( "Extra verbose media library logs" )
 #define ML_NETWORK_DISCOVERY N_( "Discover network shares" )
+#define ML_FORGET_DELETED N_( "Forget the history of deleted files" )
+#define ML_FORGET_DELETED_LONGTEXT N_( "When the library is updated, remove files " \
+    "that were opened directly and have been deleted since from the history. " \
+    "Files on other drives than that of the system or the home folder are kept, " \
+    "as such a drive may only be away." )
 
 vlc_module_begin()
     set_shortname(N_("media library"))
@@ -2839,4 +2836,5 @@ vlc_module_begin()
     set_callbacks(Open, Close)
     add_bool( "ml-verbose", false, ML_VERBOSE, nullptr )
     add_bool( "ml-network-discovery", true, ML_NETWORK_DISCOVERY, nullptr )
+    add_bool( "ml-forget-deleted", true, ML_FORGET_DELETED, ML_FORGET_DELETED_LONGTEXT )
 vlc_module_end()

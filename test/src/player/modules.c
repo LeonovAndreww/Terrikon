@@ -20,7 +20,32 @@ struct aout_sys
     vlc_tick_t pos;
 
     struct ctx *ctx;
+    struct test_aout *test;
 };
+
+static int aout_SetVolume(audio_output_t *aout, float volume)
+{
+    struct aout_sys *sys = aout->sys;
+    atomic_store(&sys->test->volume, volume);
+    aout_VolumeReport(aout, volume);
+    return 0;
+}
+
+static int aout_SetMute(audio_output_t *aout, bool mute)
+{
+    struct aout_sys *sys = aout->sys;
+    atomic_store(&sys->test->muted, mute);
+    aout_MuteReport(aout, mute);
+    return 0;
+}
+
+static int aout_SelectDevice(audio_output_t *aout, const char *id)
+{
+    struct aout_sys *sys = aout->sys;
+    atomic_store(&sys->test->device, id != NULL ? id[0] : '\0');
+    aout_DeviceReport(aout, id);
+    return 0;
+}
 
 static void aout_Play(audio_output_t *aout, block_t *block, vlc_tick_t date)
 {
@@ -94,7 +119,10 @@ static void
 aout_Close(vlc_object_t *obj)
 {
     audio_output_t *aout = (audio_output_t *)obj;
-    free(aout->sys);
+    struct aout_sys *sys = aout->sys;
+    if (sys->test != NULL)
+        atomic_store(&sys->test->opened, false);
+    free(sys);
 }
 
 static int aout_Open(vlc_object_t *obj)
@@ -117,6 +145,21 @@ static int aout_Open(vlc_object_t *obj)
 
     if (sys->ctx->flags & AUDIO_INSTANT_DRAIN)
         aout->drain = aout_InstantDrain;
+
+    sys->test = NULL;
+    if (sys->ctx->flags & AUDIO_VOLUME)
+    {
+        size_t i = 0;
+        while (atomic_exchange(&sys->ctx->aouts[i].opened, true))
+            assert(++i < ARRAY_SIZE(sys->ctx->aouts));
+        sys->test = &sys->ctx->aouts[i];
+        atomic_store(&sys->test->device, '\0');
+        aout->volume_set = aout_SetVolume;
+        aout->mute_set = aout_SetMute;
+        aout->device_select = aout_SelectDevice;
+        aout_SetVolume(aout, 1.f);
+        aout_SetMute(aout, false);
+    }
 
     aout_Flush(aout);
 

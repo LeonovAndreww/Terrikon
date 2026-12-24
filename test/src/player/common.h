@@ -236,6 +236,16 @@ struct media_params
 #define DISABLE_AUDIO        (1 << 3)
 #define AUDIO_INSTANT_DRAIN  (1 << 4)
 #define CLOCK_MASTER_MONOTONIC (1 << 5)
+#define AUDIO_VOLUME         (1 << 6)
+
+/* State of the outputs opened with AUDIO_VOLUME */
+struct test_aout
+{
+    atomic_bool opened;
+    _Atomic float volume;
+    atomic_bool muted;
+    atomic_char device;
+};
 
 struct ctx
 {
@@ -254,6 +264,8 @@ struct ctx
     float rate;
 
     size_t last_state_idx;
+
+    struct test_aout aouts[4];
 
     vlc_cond_t wait;
     struct reports report;

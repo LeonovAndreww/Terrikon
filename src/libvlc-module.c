@@ -603,6 +603,12 @@ static const char *const ppsz_mouse_pause_policy_descriptions[] =
     "This defines the maximum input delay jitter that the synchronization " \
     "algorithms should try to compensate (in milliseconds)." )
 
+#define STALL_PAUSE_TEXT N_("Pause while a slow source catches up")
+#define STALL_PAUSE_LONGTEXT N_( \
+    "When reading falls behind and the caching reserve runs out, pause the " \
+    "sound and the picture until enough data is read, instead of dropping " \
+    "what comes late." )
+
 #define CLOCK_MASTER_TEXT N_("Clock master source")
 #define CLOCK_MASTER_LONGTEXT N_( "Select the clock master source:\n" \
     "auto: best clock source, input if the access can't be paced " \
@@ -1175,6 +1181,11 @@ static const char * const ppsz_spu_fill_mode_text[] = {
 
 #define ONEINSTANCEWHENSTARTEDFROMFILE_TEXT N_( \
     "Use only one instance when started from file manager")
+
+#define RAISERUNNING_TEXT N_("Bring the running player to the front")
+#define RAISERUNNING_LONGTEXT N_( \
+    "Starting the player without a file shows the one already running " \
+    "instead of opening a second one." )
 
 #define HPRIORITY_TEXT N_("Increase the priority of the process")
 #define HPRIORITY_LONGTEXT N_( \
@@ -2062,6 +2073,8 @@ vlc_module_begin ()
         change_integer_range( 0, 60000 )
         change_safe()
 
+    add_bool( "terrikon-stall-pause", true, STALL_PAUSE_TEXT,
+              STALL_PAUSE_LONGTEXT )
     add_integer( "cr-average", 40, CR_AVERAGE_TEXT,
                  CR_AVERAGE_LONGTEXT )
     add_integer( "clock-synchro", -1, CLOCK_SYNCHRO_TEXT,
@@ -2224,6 +2237,10 @@ vlc_module_begin ()
     add_bool( "terrikon-player", false, NULL, NULL )
         change_volatile ()
         change_private ()
+#ifdef _WIN32
+    add_bool( "terrikon-raise-running", true, RAISERUNNING_TEXT,
+              RAISERUNNING_LONGTEXT )
+#endif
     add_bool( "one-instance-when-started-from-file", true,
               ONEINSTANCEWHENSTARTEDFROMFILE_TEXT, NULL )
     add_bool( "playlist-enqueue", false, PLAYLISTENQUEUE_TEXT,
