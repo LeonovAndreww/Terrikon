@@ -9,7 +9,7 @@ scratch=$(mktemp -d)
 server=
 trap '[ -z "$server" ] || kill "$server" 2>/dev/null || :; rm -rf "$scratch"' EXIT HUP INT TERM
 
-# run LABEL OWNER ok|refuse EXPECTED_STATUS EXPECTED_REQUESTS [FILES]
+# run LABEL OWNER ok|refuse|hang EXPECTED_STATUS EXPECTED_REQUESTS [FILES]
 run()
 {
     label=$1 owner=$2 mode=$3 status=$4 requests=$5
@@ -23,7 +23,7 @@ run()
         sleep 0.05
     done
     got=0
-    "$check" start "$@" 2>"$scratch/errors" || got=$?
+    timeout 12 "$check" start "$@" 2>"$scratch/errors" || got=$?
     kill "$server"
     wait "$server" 2>/dev/null || :
     server=
@@ -44,3 +44,4 @@ run "Terrikon running, files" $ours ok 0 \
 run "Terrikon running, no file" $ours ok 0 "Raise ;"
 run "Terrikon refuses a file" $ours refuse 42 "AddTrack file:///a.mkv;" file:///a.mkv
 run "Terrikon refuses to show" $ours refuse 42 "Raise ;"
+run "Terrikon hangs, a file" $ours hang 42 "AddTrack file:///a.mkv;" file:///a.mkv
