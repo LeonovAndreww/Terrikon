@@ -219,7 +219,8 @@ FunctionEnd
 ; Wait for the player to close, without killing it ;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-Function CheckRunningProcesses
+!macro CheckRunningProcesses UN
+Function ${UN}CheckRunningProcesses
   ; The launcher exits after Windows starts the elevated installer.
   ; Check immediately, then wait up to 30 seconds for that shutdown.
   StrCpy $R1 120
@@ -240,3 +241,6 @@ Function CheckRunningProcesses
     BringToFront
     !insertmacro RetryOrStop "$(MessageBox_CloseBeforeSetup)" retry
 FunctionEnd
+!macroend
+!insertmacro CheckRunningProcesses ""
+!insertmacro CheckRunningProcesses "un."

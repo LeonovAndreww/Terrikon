@@ -800,6 +800,9 @@ Section "un.$(Name_Section91)" SEC91
   SectionIn 1 2 3 RO
   SetShellVarContext all
 
+  ; Its files could not be deleted, and nothing would be left to remove them.
+  Call un.CheckRunningProcesses
+
   !insertmacro MacroAllExtensions DeleteContextMenu
   !insertmacro MacroAllExtensions UnRegisterExtensionSection
   !insertmacro MacroSkinExtensions UnRegisterExtensionSection

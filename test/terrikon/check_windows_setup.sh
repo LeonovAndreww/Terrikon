@@ -355,6 +355,21 @@ done
 run "$scratch/normal.exe" /S
 test "$status" = 0 || fail "exit code $status"
 
+echo 'The uninstaller waits for the player to be closed'
+hold_player()
+{
+    rm -f "$WINEPREFIX/drive_c/release"
+    wine "$scratch/other/terrikon.exe" hold "C:\\windows\\win.ini" 'C:\release' >/dev/null 2>&1 & player=$!
+    sleep 2
+}
+hold_player
+run "$app/uninstall.exe" /S
+sleep 5
+present terrikon.exe uninstall.exe uninstall.log
+version 8
+release
+wait "$player" || :
+
 pages() # option, list entry, button; the setup to run
 {
     timeout 100 wine "$scratch/helper.exe" pages "$1" "$2" "$3" >"$scratch/pages" 2>/dev/null & pressing=$!
