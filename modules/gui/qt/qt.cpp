@@ -901,7 +901,11 @@ static void *Thread( void *obj )
 
     auto vlcQtMessageHandler = VlcQtMessageHandlerRegisterer{VLC_OBJECT(p_intf)};
 
+#ifdef Q_OS_LINUX
+    char vlc_name[] = "terrikon"; /* WM_CLASS */
+#else
     char vlc_name[] = "vlc"; /* for WM_CLASS */
+#endif
     char *argv[3] = { nullptr };
     int argc = 0;
 
@@ -1437,7 +1441,11 @@ static void *Thread( void *obj )
     /* Terrikon's own icon, not the "vlc" one of the desktop icon theme */
     app.setWindowIcon( QIcon( ":/logo/vlc256.png" ) );
 
+#ifdef Q_OS_LINUX
+    app.setDesktopFileName( QStringLiteral("terrikon") );
+#else
     app.setDesktopFileName( PACKAGE );
+#endif
 
     terrikon::openMediaTasks();
     DialogErrorModel::createInstance( p_intf );
