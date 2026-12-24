@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Exercise the real drop callbacks with a local, deterministic chooser."""
+import os
+from pathlib import Path
+import subprocess
+
+repo = Path(__file__).resolve().parents[2]
+source = (repo / "modules/gui/qt/maininterface/qml/MainInterface.qml").read_text()
+start=source.index('                function onDropClassified(urls, folders) {')
+end=source.index('\n                }',start)+len('\n                }')
+test = r'''
+const assert = require("node:assert/strict");
+const calls = [];
+let choose = true;
+let available = true;
+let action = 1;
+let duringDialog = () => {};
+const dropFolders = { get item() { return available ? {} : null; } };
+const dropArea = { get chooseFolderAction() { return choose && available; } };
+const MainCtx = { get mediaLibrary() { return available ? {
+    lookUpFolder(url) { calls.push(["folder", url]); }
+} : null; } };
+const MainPlaylistController = { append(urls) { calls.push(["play", ...urls]); } };
+const MediaFolders = { askDropAction() { calls.push(["ask"]); duringDialog(); return action; } };
+const later = [];
+const Qt = { callLater(f) { later.push(f); } };
+const urls = ["file:///folder", "file:///ordinary.mp4"];
+const folders = ["file:///folder"];
+function run() { while (later.length) later.shift()(); }
+onDropClassified(urls, folders);
+duringDialog = () => { choose = false };
+run();
+assert.deepEqual(calls.splice(0), [["ask"],["folder",folders[0]],["play",urls[1]]]);
+
+// The preference now controls the next drop, not the explicit prior choice.
+onDropClassified(urls, folders);
+run();
+assert.deepEqual(calls.splice(0), [["play",...urls]]);
+choose = true;
+duringDialog = () => { available = false; };
+onDropClassified(urls, folders);
+run();
+assert.deepEqual(calls.splice(0), [["ask"],["play",urls[1]]]);
+available = true;
+duringDialog = () => {};
+action = -1;
+onDropClassified(urls, folders);
+run();
+assert.deepEqual(calls.splice(0), [["ask"]]);
+console.log("An open chooser honors the decision; the next drop uses the new setting");
+'''
+subprocess.run([os.getenv('NODE', 'node')], input=source[start:end] + test,
+               text=True, check=True)

@@ -322,13 +322,12 @@ Item {
                             return
                         }
                         const action = MediaFolders.askDropAction()
-                        if (action === 1 && (!dropArea.chooseFolderAction || !dropFolders.item))
-                            return
                         const isDir = new Set(folders.map(String))
-                        if (action === 1)
-                            // a folder already in the library (or inside one
-                            // of its folders) is opened, the others added
-                            folders.forEach(u => MainCtx.mediaLibrary.lookUpFolder(u))
+                        // The preference governs showing the chooser, not a
+                        // decision the user has already made in it.
+                        const library = dropFolders.item ? MainCtx.mediaLibrary : null
+                        if (action === 1 && library)
+                            folders.forEach(u => library.lookUpFolder(u))
                         if (action === 0 || (action === 1 && folders.length < urls.length))
                             MainPlaylistController.append(action === 0 ? urls
                                 : urls.filter(u => !isDir.has(String(u))), true)
