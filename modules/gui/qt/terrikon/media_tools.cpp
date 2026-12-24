@@ -1777,6 +1777,10 @@ void ClipExporter::stopMeasuring()
         meter->deleteLater();
         return;
     }
+    // The view can go away before QProcess delivers its final signal.
+    // Keep reaping it in the GUI thread without blocking the view.
+    if (auto *app = QCoreApplication::instance())
+        meter->setParent(app);
     connect(meter, &QProcess::finished, meter, [meter, scratch] { meter->deleteLater(); });
     connect(meter, &QProcess::errorOccurred, meter, [meter](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart)
@@ -2371,6 +2375,14 @@ void WaveformLoader::stop()
         process->deleteLater();
         return;
     }
+    // The view can go away before QProcess delivers its final signal.
+    // Keep reaping it in the GUI thread without blocking the view.
+    if (auto *app = QCoreApplication::instance())
+        process->setParent(app);
+    connect(process, &QProcess::errorOccurred, process, [process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            process->deleteLater();
+    });
     connect(process, &QProcess::finished, process, &QObject::deleteLater);
     connect(process, &QProcess::readyReadStandardOutput, process, [process] {
         process->readAllStandardOutput();
@@ -2729,19 +2741,32 @@ void ThumbnailStrip::stop()
         process->deleteLater();
         return;
     }
+    // The view can go away before QProcess delivers its final signal.
+    // Keep reaping it in the GUI thread without blocking the view.
+    if (auto *app = QCoreApplication::instance())
+        process->setParent(app);
     /* No second dense pass on the same disk and GPU before this one is gone */
     if (m_densePass)
     {
         m_denseExiting = process;
-        connect(process, &QProcess::finished, this, [this, process] {
+        auto complete = [this, process] {
             if (m_denseExiting == process)
                 m_denseExiting = nullptr;
             tryDensePass();
+        };
+        connect(process, &QProcess::finished, this, complete);
+        connect(process, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                complete();
         });
     }
     /* Keep private sheets alive until the old writer actually exits.
      * Changing media never waits for a process blocked on its input. */
     connect(process, &QProcess::finished, process, [process, stage] { process->deleteLater(); });
+    connect(process, &QProcess::errorOccurred, process, [process, stage](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            process->deleteLater();
+    });
     connect(process, &QProcess::readyReadStandardError, process, [process] { process->readAllStandardError(); });
     process->kill();
 }
