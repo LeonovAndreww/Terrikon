@@ -31734,7 +31734,7 @@ msgstr "%1 с"
 
 #: modules/gui/qt/terrikon/terrikon_actions.cpp:165
 msgid "Subtitles off"
-msgstr "Без субтитров"
+msgstr "Субтитры выключены"
 
 #: modules/gui/qt/terrikon/terrikon_actions.cpp:165
 msgid "Subtitles: %1"
@@ -44289,10 +44289,6 @@ msgid "Subtitles on / off"
 msgstr "Субтитры вкл / выкл"
 
 #: terrikon
-msgid "Subtitles on"
-msgstr "Включить субтитры"
-
-#: terrikon
 msgid "On air"
 msgstr "В эфире"
 
@@ -45763,3 +45759,11 @@ msgstr "Почти непрозрачные слои, сквозь которы�
 #: modules/gui/qt/terrikon/marked_strings.h
 msgid "Opaque black and white, with neutral editing sheets."
 msgstr "Непрозрачный чёрно-белый стиль с нейтральными панелями настройки."
+
+#: modules/gui/qt/player/qml/controlbarcontrols/SubtitleButton.qml
+msgid "Turn subtitles off"
+msgstr "Выключить субтитры"
+
+#: modules/gui/qt/player/qml/controlbarcontrols/SubtitleButton.qml
+msgid "Turn subtitles on"
+msgstr "Включить субтитры"
