@@ -7,7 +7,14 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 Function AppExecAs
-    Exec '"$WINDIR\explorer.exe" "$INSTDIR\terrikon.exe"'
+    ; Explorer drops the elevation only for its own user. If somebody else's
+    ; password approved the setup, the player would open with their profile.
+    ${nsProcess::ShellIsOurs} $R0
+    ${If} $R0 == 1
+        Exec '"$WINDIR\explorer.exe" "$INSTDIR\terrikon.exe"'
+    ${Else}
+        MessageBox MB_OK|MB_ICONINFORMATION|MB_SETFOREGROUND|MB_TOPMOST "$(MessageBox_OpenManually)"
+    ${EndIf}
 FunctionEnd
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

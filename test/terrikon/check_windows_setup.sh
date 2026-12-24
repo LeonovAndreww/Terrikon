@@ -22,7 +22,8 @@ cp "$repo/share/icons/vlc.ico" "$stage/"
 $CC "$nsis/nsProcess/nsProcess.c" "$nsis/nsProcess/nsis/pluginapi.c" -shared \
     -o "$stage/NSIS/nsProcess.dll" -static-libgcc -D_WIN32_IE=0x0601 -D_UNICODE=1 -DUNICODE=1
 cat >"$scratch/stub.c" <<'STUB'
-int main(void) { return 0; }
+#include <stdio.h>
+int main(void) { return fopen("C:\\started", "w") == NULL; }
 STUB
 $CC "$scratch/stub.c" -o "$stage/terrikon.exe"
 cp "$stage/terrikon.exe" "$stage/vlc-preparser.exe"
@@ -199,6 +200,8 @@ version 8
 absent vlc-help.txt plugins/codec/librav1e_plugin.dll
 present notes.txt lua/playlist/mine.lua
 grep -q '^new' "$app/README.txt" || fail 'README.txt was not replaced'
+for i in 1 2 3 4 5 6 7 8 9 10; do test -e "$WINEPREFIX/drive_c/started" || sleep 1; done
+test -e "$WINEPREFIX/drive_c/started" || fail 'the player was not opened after the update'
 test "$(wc -c <"$app/uninstall.exe")" -gt 1000 || fail 'the uninstaller was not replaced'
 
 echo 'A second Terrikon window does not stop the update silently'

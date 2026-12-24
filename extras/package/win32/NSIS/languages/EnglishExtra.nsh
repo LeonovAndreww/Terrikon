@@ -83,6 +83,7 @@ ${LangFileString} MessageBox_CloseBeforeSetup "Close any running Terrikon window
 ${LangFileString} MessageBox_FileInUse "Setup cannot replace this file:$\n$INSTDIR\$R0$\n$\nClose the programs that may be using it, then select Retry. Setup has not changed the program files."
 ${LangFileString} MessageBox_NotEnoughSpace "Setup needs $1 MB of free space in this folder:$\n$0$\n$\nFree some space, then select Retry. Setup has not changed the program files."
 ${LangFileString} MessageBox_InstallIncomplete "Terrikon was not installed completely and may not start. Check the free disk space, then download the installer and open it manually:$\n${PRODUCT_WEB_SITE}/releases"
+${LangFileString} MessageBox_OpenManually "Terrikon is installed. Setup was run by another user, so it does not open the player. Open Terrikon yourself."
 ${LangFileString} MessageBox_UpdateTargetUnavailable "No older registered Terrikon installation was found. Download the installer and open it manually."
 
 ${LangFileString} MessageBox_NormalWindows "This installer requires Windows 10 or newer. Use the legacy installer for this version of Windows."

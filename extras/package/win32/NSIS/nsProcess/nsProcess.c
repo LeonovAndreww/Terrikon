@@ -68,6 +68,53 @@ void __declspec(dllexport) _CloseProcess(HWND hwndParent, int string_size,
   }
 }
 
+typedef union
+{
+  TOKEN_USER user;
+  BYTE space[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+} process_user;
+
+static BOOL GetProcessUser(HANDLE hProc, process_user *info)
+{
+  HANDLE hToken;
+  DWORD size;
+  BOOL ok;
+
+  if (!OpenProcessToken(hProc, TOKEN_QUERY, &hToken))
+    return FALSE;
+  ok = GetTokenInformation(hToken, TokenUser, info, sizeof(*info), &size);
+  CloseHandle(hToken);
+  return ok;
+}
+
+void __declspec(dllexport) _ShellIsOurs(HWND hwndParent, int string_size,
+                                      TCHAR *variables, stack_t **stacktop, extra_parameters *extra)
+{
+  (void)hwndParent;
+  (void)extra;
+  EXDLL_INIT();
+  {
+    process_user shell, own;
+    BOOL same = FALSE;
+    DWORD pid = 0;
+    HANDLE hProc = NULL;
+    HWND hwnd = GetShellWindow();
+
+    if (hwnd != NULL)
+      GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != 0)
+      hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (hProc != NULL)
+    {
+      same = GetProcessUser(hProc, &shell)
+          && GetProcessUser(GetCurrentProcess(), &own)
+          && EqualSid(shell.user.User.Sid, own.user.User.Sid);
+      CloseHandle(hProc);
+    }
+    pushint(same ? 1 : 0);
+  }
+}
+
 struct win_id
 {
     DWORD proc_id;
