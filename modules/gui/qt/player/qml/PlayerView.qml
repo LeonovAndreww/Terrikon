@@ -717,7 +717,7 @@ FocusScope {
                 // Terrikon: the visualization over the video, as for music;
                 // the ring takes the video cut to a circle, made smaller to
                 // fit in it, on the background chosen
-                readonly property bool _visOn: Visualizer.style !== 0
+                readonly property bool _visOn: !rootPlayer._nativeVideo && Visualizer.style !== 0
                 readonly property bool _ring: !rootPlayer._nativeVideo && _visOn && Visualizer.style === 1
                 property size _videoSize: TerrikonActions.videoSize()
                 readonly property real _aspect: _videoSize.width > 0 && _videoSize.height > 0
