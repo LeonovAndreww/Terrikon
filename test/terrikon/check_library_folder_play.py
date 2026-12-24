@@ -40,7 +40,9 @@ prefix=r'''
 namespace terrikon{
  POLICY
  struct LibraryAppend {explicit LibraryAppend(void*){}};
- struct VideoPreview{static double resumeTime(const QString&,bool){return 0.;}};
+ static QString resumeKey;
+ static int resumeCalls=0;
+ struct VideoPreview{static double resumeTime(const QString&key,bool take){assert(take);resumeKey=key;++resumeCalls;return 12.34;}};
 }
 struct Input{QByteArray uri;const char* psz_uri;explicit Input(const QByteArray& u):uri(u),psz_uri(uri.constData()){}};
 struct vlc_medialibrary_t{Input *input=nullptr;};
@@ -49,9 +51,9 @@ struct SharedInputItem{Input*p;SharedInputItem(Input*x,bool):p(x){};explicit ope
 struct MLItemId{int64_t id=1;};
 namespace vlc::playlist{
 struct Media{
- QString url;explicit Media(Input*i):url(QString::fromUtf8(i->psz_uri)){}
+ QString url;QStringList options;explicit Media(Input*i):url(QString::fromUtf8(i->psz_uri)){}
  Media(const QString& u,const QString&,const QStringList&):url(u){}
- void setMediaOptions(const QStringList&){}
+ void setMediaOptions(const QStringList&v){options=v;}
 };
 }
 bool var_InheritBool(bool *value,const char*name){assert(QString::fromLatin1(name)=="qt-queue-folder-neighbors");return *value;}
@@ -60,17 +62,23 @@ struct Controller{
  struct Playlist{void*m_playlist=nullptr;};
  Playlist getPlaylist(){return {};}
  terrikon::PlaylistPlayIntent intent;
- QStringList queue{"existing"};QString played;
+ QStringList queue{"existing"};QString played;QStringList playOptions;
  terrikon::PlaylistPlayIntent::Token last{};
  int appends=0,replacements=0;
- void appendForSelection(const QVector<vlc::playlist::Media>& media,terrikon::PlaylistPlayIntent::Token token){
-  assert(intent.accepts(token));last=token;appends++;
-  for(auto&m:media)queue<<m.url;played=media.front().url;
+ using Prepare=std::function<void(vlc::playlist::Media&)>;
+ void appendForSelection(const QVector<vlc::playlist::Media>& media,terrikon::PlaylistPlayIntent::Token token,Prepare prepare={}){
+  assert(intent.acceptsAppend(token));last=token;appends++;
+  auto staged=media;
+  if(intent.accepts(token)){
+   if(prepare)prepare(staged.front());
+   played=staged.front().url;playOptions=staged.front().options;
+  }
+  for(auto&m:staged)queue<<m.url;
  }
  template<class Fn>void replaceAndPlay(const QVector<vlc::playlist::Media>& media,int start,terrikon::PlaylistPlayIntent::Token token,Fn fn){
   assert(intent.accepts(token));last=token;replacements++;
   queue.clear();for(auto&m:media)queue<<m.url;played=media[start].url;
-  auto selected=media[start];fn(selected);
+  auto selected=media[start];fn(selected);playOptions=selected.options;
  }
 };
 class MediaLib {
@@ -84,6 +92,7 @@ class MediaLib {
  using Token=terrikon::PlaylistPlayIntent::Token;
  Token beginPlaybackSelection(bool replace=false){return controller.intent.begin(replace);}
  bool acceptsPlaybackSelection(Token t){return controller.intent.accepts(t);}
+ bool acceptsPlaybackAppend(Token t){return controller.intent.acceptsAppend(t);}
  void playbackSelectionUnavailable(Token t){if(acceptsPlaybackSelection(t))unavailable++;}
  void addAndPlay(const MLItemId& item){ordinaryCalls++;auto token=beginPlaybackSelection();
   if(ml.input && selectedMediaExists(QUrl(QString::fromUtf8(ml.input->psz_uri))))
@@ -108,31 +117,38 @@ int main(int argc,char**argv){
  const auto uri=QUrl::fromLocalFile(dir+"/v2.mp4").toEncoded();Input clicked(uri);
  auto scenario=[&](int mode){
   MediaLib m;m.ml.input=&clicked;
-  if(mode==0){m.enabled=false;m.reloadFolderQueuePreference();}
+  terrikon::resumeCalls=0;terrikon::resumeKey.clear();
+  if(mode==0||mode==6||mode==7){m.enabled=false;m.reloadFolderQueuePreference();}
   m.playWithFolder({});
-  const int scans=m.scans;
+  const int lookups=m.scans;
   if(mode==2||mode==3){m.enabled=false;m.reloadFolderQueuePreference();}
   if(mode==3){m.enabled=true;m.reloadFolderQueuePreference();}
-  if(mode==4)m.beginPlaybackSelection();
+  if(mode==4||mode==6)m.beginPlaybackSelection();
   if(mode==5)m.controller.intent.queueEdited();
+  if(mode==7)m.controller.intent.queueCleared();
   m.finish();
-  return std::tuple(m.controller.queue.size(),m.controller.appends,m.controller.replacements,m.ordinaryCalls,scans,m.controller.last.replacesQueue,m.controller.played);
+  return std::tuple(m.controller.queue.size(),m.controller.appends,m.controller.replacements,m.ordinaryCalls,lookups,m.controller.last.replacesQueue,m.controller.played,m.controller.playOptions,terrikon::resumeCalls,terrikon::resumeKey);
  };
- auto check=[&](int scenarioId,int size,int append,int replace,int calls,int scans,bool repl){
-  auto [sz,ap,rp,ca,sc,rr,played]=scenario(scenarioId);
-  assert(sz==size&&ap==append&&rp==replace&&ca==calls&&sc==scans&&rr==repl);
-  if(append||replace)assert(played==QString::fromUtf8(uri));
+ auto check=[&](int scenarioId,int size,int append,int replace,int lookups,bool repl,bool play){
+  auto [sz,ap,rp,ca,sc,rr,played,options,resumed,key]=scenario(scenarioId);
+  if(play){
+   assert(played==QString::fromUtf8(uri)&&options==QStringList{":start-time=12.34"});
+   assert(resumed==1&&key==QUrl::fromPercentEncoding(uri));
+  } else assert(played.isEmpty()&&resumed==0);
+  assert(sz==size&&ap==append&&rp==replace&&ca==0&&sc==lookups&&rr==repl);
  };
- check(0,BASE?3:2,BASE?0:1,BASE?1:0,BASE?0:1,BASE?1:0,BASE);
- check(1,3,0,1,0,1,true);
- check(2,BASE?3:2,BASE?0:1,BASE?1:0,0,1,true);
- check(3,BASE?3:2,BASE?0:1,BASE?1:0,0,1,true);
- check(4,1,0,0,0,1,false);
- check(5,1,0,0,0,1,false);
+ check(0,2,1,0,1,false,true);
+ check(1,3,0,1,1,true,true);
+ check(2,2,1,0,1,true,true);
+ check(3,2,1,0,1,true,true);
+ check(4,1,0,0,1,false,false);
+ check(5,1,0,0,1,false,false);
+ check(6,2,1,0,1,false,false);
+ check(7,1,0,0,1,false,false);
  // Ghost selected item: only report failure, never select a sibling.
  MediaLib ghost;Input missing(QUrl::fromLocalFile(dir+"/absent.mp4").toEncoded());ghost.ml.input=&missing;
  ghost.playWithFolder({});ghost.finish();assert(ghost.unavailable==1&&ghost.controller.queue.size()==1);
- puts(BASE?"PASS baseline opt-out failure reproduced":"PASS fixed: off appends without scan, pending opt-out preserves token, new intent/edit/ghost safe");
+ puts("PASS: selected preview resume, off appends, pending opt-out, later intent/edit/ghost safe");
 }
 '''
 out=prefix.replace('POLICY',policy)+body+suffix.replace('BASE','false')
