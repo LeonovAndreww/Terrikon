@@ -332,7 +332,8 @@ bool InterfaceWindowHandler::eventFilter(QObject*, QEvent* event)
         if (applyKeyEvent(keyEvent) == false)
             return false;
 
-        m_mainCtx->sendHotkey(static_cast<Qt::Key> (keyEvent->key()), keyEvent->modifiers());
+        m_mainCtx->sendHotkey(static_cast<Qt::Key> (keyEvent->key()), keyEvent->modifiers(),
+                              keyEvent->nativeScanCode());
 
         return true;
     }
