@@ -644,13 +644,14 @@ static std::optional<bool> isAbsentFolderOnNetwork( const medialibrary::IFolder&
     return std::nullopt;
 }
 
+/* Throws if the database cannot be read */
 bool MediaLibrary::hasNetworkEntryPoints() const
 {
     if ( !m_ml->isDiscoverNetworkEnabled() )
         return false;
     const auto query = m_ml->roots( nullptr );
     if ( query == nullptr )
-        return false;
+        throw std::runtime_error( "no list of the entry points" );
     for ( const auto& folder : query->all() )
     {
         try
@@ -697,7 +698,6 @@ int MediaLibrary::Control( int query, va_list args )
         case VLC_ML_NEW_STREAM:
         case VLC_ML_REMOVE_STREAM:
         case VLC_ML_MEDIA_GENERATE_THUMBNAIL:
-        case VLC_ML_HAS_NETWORK_ENTRY_POINTS:
         {
             /* These operations require the media library to be started
              * ie. that the background threads are started */
@@ -715,8 +715,22 @@ int MediaLibrary::Control( int query, va_list args )
             m_deviceLister->setDiscoveryDeferred( va_arg( args, int ) != 0 );
             break;
         case VLC_ML_HAS_NETWORK_ENTRY_POINTS:
-            *va_arg( args, bool* ) = hasNetworkEntryPoints();
+        {
+            bool* res = va_arg( args, bool* );
+            *res = false;
+            if ( !Init() )
+                return VLC_EGENERIC;
+            try
+            {
+                *res = hasNetworkEntryPoints();
+            }
+            catch ( const std::exception& ex )
+            {
+                msg_Err( m_vlc_ml, "Failed to look for network entry points: %s", ex.what() );
+                return VLC_EGENERIC;
+            }
             break;
+        }
         case VLC_ML_ADD_FOLDER:
         case VLC_ML_REMOVE_FOLDER:
         case VLC_ML_BAN_FOLDER:

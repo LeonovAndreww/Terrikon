@@ -1094,8 +1094,10 @@ static inline int vlc_ml_defer_network_discovery( vlc_medialibrary_t* p_ml, bool
  * It only reads the database and starts no discovery. It opens the database if
  * that was not done yet: do not call it from a thread that must not wait.
  *
- * \param[out] p_res false too if network discovery is disabled
- * \return VLC_SUCCESS, or an error if the library cannot be opened
+ * Folders of a share that is not reachable now count too.
+ *
+ * \param[out] p_res false too if network discovery is disabled, or on error
+ * \return VLC_SUCCESS, or an error if the library cannot be opened or read
  */
 static inline int vlc_ml_has_network_entry_points( vlc_medialibrary_t* p_ml, bool* p_res )
 {
