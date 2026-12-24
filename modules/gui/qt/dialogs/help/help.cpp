@@ -51,6 +51,7 @@
 # include <QRegularExpression>
 # include <QUuid>
 # include "terrikon/update_assets.hpp"
+# include "terrikon/update_installer_guard.hpp"
 # include <QUrl>
 # include <atomic>
 # include <memory>
@@ -729,9 +730,16 @@ bool UpdateModel::download()
     const qint64 expected = d->m_setupSize;
     const QString setupName = d->m_setupName;
     d->run([self, obj, url, setupName, sum, expected, generation](const std::shared_ptr<std::atomic<bool>> &cancel) {
-        enum { Ok, NoNetwork, NoDisk, Damaged, Cancelled } result = Ok;
-        auto staging = std::make_shared<UpdateStaging>(QDir::temp(), setupName);
-        const QString path = staging->isValid() ? staging->filePath(setupName) : QString();
+        enum { Ok, NoNetwork, NoDisk, Damaged, Cancelled, CannotOpen } result = Ok;
+        // Destruct the installer handle before the staging directory, also
+        // when the queued completion is discarded or installation is refused.
+        struct Handoff {
+            UpdateStaging staging;
+            std::unique_ptr<terrikon::UpdateInstallerGuard> installer;
+            explicit Handoff(const QString &name) : staging(QDir::temp(), name) {}
+        };
+        auto handoff = std::make_shared<Handoff>(setupName);
+        const QString path = handoff->staging.isValid() ? handoff->staging.filePath(setupName) : QString();
         QFile out(path);
         stream_t *s = nullptr;
         if (path.isEmpty() || !out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
@@ -797,8 +805,20 @@ bool UpdateModel::download()
             vlc_stream_Delete(s);
         if (*cancel)
             result = Cancelled;
+        if (result == Ok)
+        {
+            using Result = terrikon::UpdateInstallerGuard::Result;
+            handoff->installer = std::make_unique<terrikon::UpdateInstallerGuard>(path);
+            switch (handoff->installer->verify(expected, sum, *cancel))
+            {
+                case Result::Verified: break;
+                case Result::Unavailable: result = CannotOpen; break;
+                case Result::Damaged: result = Damaged; break;
+                case Result::Cancelled: result = Cancelled; break;
+            }
+        }
 
-        QMetaObject::invokeMethod(qApp, [self, result, path, staging, generation] {
+        QMetaObject::invokeMethod(qApp, [self, result, handoff, generation] {
             if (!self || self->d_func()->m_generation != generation
                     || self->d_func()->m_status != Downloading)
                 return;
@@ -806,16 +826,16 @@ bool UpdateModel::download()
             {
             case Ok:
             {
-                QFile receipt(staging->filePath(QStringLiteral(".installer-handoff")));
+                QFile receipt(handoff->staging.filePath(QStringLiteral(".installer-handoff")));
                 if (!receipt.open(QIODevice::WriteOnly | QIODevice::NewOnly))
                 {
                     self->setStatus(NeedUpdate, qtr("Could not save the update."));
                     break;
                 }
                 receipt.close();
-                self->install(path);
+                self->install(*handoff->installer);
                 if (self->d_func()->m_status == Installing)
-                    staging->setAutoRemove(false);
+                    handoff->staging.setAutoRemove(false);
                 break;
             }
             case NoNetwork:
@@ -826,6 +846,9 @@ bool UpdateModel::download()
                 break;
             case Damaged:
                 self->setStatus(NeedUpdate, qtr("The downloaded file is damaged (checksum mismatch)."));
+                break;
+            case CannotOpen:
+                self->setStatus(NeedUpdate, qtr("Could not start the installer."));
                 break;
             case Cancelled:
                 self->setStatus(NeedUpdate);
@@ -848,11 +871,11 @@ void UpdateModel::cancelDownload()
     setStatus(NeedUpdate);
 }
 
-void UpdateModel::install(const QString &setup)
+void UpdateModel::install(const terrikon::UpdateInstallerGuard &installer)
 {
 #ifdef _WIN32
     Q_D(UpdateModel);
-    if (!canInstall())
+    if (!canInstall() || !installer.verified())
     {
         setStatus(NeedUpdate, qtr("No verified update is available for your Windows package."));
         return;
@@ -860,7 +883,7 @@ void UpdateModel::install(const QString &setup)
     /* Pass only the fixed update switch directly to Windows. The installer
      * resolves its destination from its own registry entry and reopens the
      * updated player through Explorer only after success. */
-    const std::wstring file = QDir::toNativeSeparators(setup).toStdWString();
+    const std::wstring file = QDir::toNativeSeparators(installer.path()).toStdWString();
     SHELLEXECUTEINFOW request = {};
     request.cbSize = sizeof(request);
     request.fMask = SEE_MASK_NOASYNC;
@@ -877,7 +900,7 @@ void UpdateModel::install(const QString &setup)
     setStatus(Installing);
     THEDP->quit();
 #else
-    Q_UNUSED(setup);
+    Q_UNUSED(installer);
     setStatus(NeedUpdate);
 #endif
 }

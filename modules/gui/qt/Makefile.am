@@ -345,7 +345,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/automation.cpp terrikon/automation.hpp \
 	terrikon/qt_strings.cpp terrikon/qt_strings.hpp \
 	terrikon/release.h \
-	terrikon/update_assets.hpp \
+	terrikon/update_assets.hpp terrikon/update_installer_guard.hpp \
 	terrikon/diagnostics.cpp terrikon/diagnostics.hpp terrikon/diagnostics_journal.hpp \
 	terrikon/component_integrity.hpp \
 	terrikon/clip_publish.hpp terrikon/clipboard_clips.hpp terrikon/windows_explorer.hpp \

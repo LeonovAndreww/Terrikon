@@ -523,6 +523,7 @@ qt_plugin_sources = files(
     'terrikon/qt_strings.hpp',
     'terrikon/release.h',
     'terrikon/update_assets.hpp',
+    'terrikon/update_installer_guard.hpp',
     'terrikon/diagnostics.cpp',
     'terrikon/diagnostics_journal.hpp',
     'terrikon/automation.hpp',
