@@ -77,6 +77,9 @@ Widgets.IconToolButton {
         background: PlayerSurface {
             tokens: VLCStyle.playerSurfaces
             backdrop: VLCStyle.playerBackdrop
+            forceSolid: VLCStyle.playerPopoverHighContrast
+            solidFill: VLCStyle.playerPopoverContext.bg.primary
+            solidOutline: VLCStyle.playerPopoverContext.fg.primary
         }
 
         component Section: Text {
@@ -84,7 +87,7 @@ Widgets.IconToolButton {
             leftPadding: VLCStyle.margin_small
             topPadding: VLCStyle.margin_xsmall
             bottomPadding: VLCStyle.margin_xxsmall
-            color: Qt.rgba(1, 1, 1, 0.6)
+            color: VLCStyle.playerPopoverSecondaryText
             font.pixelSize: VLCStyle.fontSize_small
             font.weight: Font.DemiBold
         }
@@ -93,21 +96,26 @@ Widgets.IconToolButton {
             id: row
             property bool current: false
             property string value: ""
+            readonly property color selectedFill: VLCStyle.playerPopoverHighContrast
+                ? VLCStyle.playerPopoverContext.fg.primary : VLCStyle.playerSurfaces.optionSelectedFill
+            readonly property color selectedInk: VLCStyle.playerPopoverHighContrast
+                ? VLCStyle.playerPopoverContext.bg.primary : VLCStyle.playerSurfaces.optionSelectedText
             Layout.fillWidth: true
             implicitHeight: VLCStyle.dp(34, VLCStyle.scale)
             leftPadding: VLCStyle.margin_small
             rightPadding: VLCStyle.margin_small
             background: Rectangle {
                 radius: VLCStyle.dp(6, VLCStyle.scale)
-                color: row.current ? Qt.rgba(1, 1, 1, 0.1)
-                     : row.hovered ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
+                color: row.current ? row.selectedFill : "transparent"
+                border.width: row.visualFocus || (!row.current && row.hovered) ? 1 : 0
+                border.color: row.current ? row.selectedInk : VLCStyle.playerPopoverPrimaryText
             }
             contentItem: RowLayout {
                 spacing: VLCStyle.margin_small
                 Text {
                     Layout.fillWidth: true
                     text: row.text
-                    color: "white"
+                    color: row.current ? row.selectedInk : VLCStyle.playerPopoverPrimaryText
                     elide: Text.ElideRight
                     font.pixelSize: VLCStyle.fontSize_normal
                     font.weight: row.current ? Font.DemiBold : Font.Normal
@@ -115,7 +123,7 @@ Widgets.IconToolButton {
                 Text {
                     visible: row.value !== ""
                     text: row.value
-                    color: Qt.rgba(1, 1, 1, 0.6)
+                    color: row.current ? row.selectedInk : VLCStyle.playerPopoverSecondaryText
                     font.pixelSize: VLCStyle.fontSize_normal
                 }
             }
