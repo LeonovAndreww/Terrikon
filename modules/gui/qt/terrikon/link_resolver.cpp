@@ -22,6 +22,7 @@
 #endif
 
 #include "link_resolver.hpp"
+#include "gui_media_process.hpp"
 #include "media_tools.hpp"
 #include "components.hpp"
 
@@ -162,7 +163,7 @@ void resolveLink(QObject *context, const QUrl &url,
         return;
     }
 
-    auto process = new QProcess(context);
+    auto process = new GuiMediaProcess(context);
     auto finished = std::make_shared<bool>(false);
     auto finish = [process, done, finished](const ResolvedLink &link) {
         if (*finished)

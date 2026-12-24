@@ -22,6 +22,7 @@
 #endif
 
 #include "components.hpp"
+#include "gui_media_process.hpp"
 #include "media_tools.hpp"
 #include "component_integrity.hpp"
 
@@ -284,15 +285,9 @@ Components::~Components()
         disconnect(process, nullptr, this, nullptr);
     for (const auto &job : m_installs)
         job->stop();
+    GuiMediaProcess::stop(processes);
     for (auto *process : processes)
-    {
-        if (process->state() != QProcess::NotRunning)
-        {
-            process->kill();
-            process->waitForFinished();
-        }
         delete process;
-    }
     if (s_instance == this)
         s_instance = nullptr;
 }
@@ -330,7 +325,7 @@ QString Components::version(const QString &id) const
      * interface; changed() tells when the answer is there */
     m_probing.insert(id);
     auto self = const_cast<Components *>(this);
-    auto process = new QProcess(self);
+    auto process = new GuiMediaProcess(self);
     auto done = [self, id, process](const QString &out) {
         if (!self->m_probing.remove(id))
             return;
@@ -481,7 +476,7 @@ void Components::install(const QString &id)
                 child->kill();
         });
     };
-    auto curl = new QProcess(this);
+    auto curl = new GuiMediaProcess(this);
     watch(curl);
     curl->setProgram(systemTool("curl"));
     // The Windows system tools may interpret argv paths in the ANSI code
@@ -574,7 +569,7 @@ void Components::install(const QString &id)
             /* a zip: unpacked aside, its programs taken from bin/ */
             const QString unpacked = job->stage->filePath(QStringLiteral("unpacked"));
             QDir().mkpath(unpacked);
-            auto tar = new QProcess(this);
+            auto tar = new GuiMediaProcess(this);
             watch(tar);
             tar->setProgram(systemTool("tar"));
             tar->setWorkingDirectory(job->stage->path());
@@ -744,7 +739,7 @@ void Components::updateYtdlpInBackground()
     m_busy.insert(id, true);
     emit changed(id);
     /* yt-dlp replaces its own file with the latest release */
-    auto process = new QProcess(this);
+    auto process = new GuiMediaProcess(this);
     connect(process, &QProcess::finished, this, [this, process, lock, id](int code, QProcess::ExitStatus status) {
         msg_Dbg(m_intf, "yt-dlp -U: %s", qtu(QString::fromUtf8(process->readAllStandardOutput()).trimmed()));
         if (status == QProcess::NormalExit && code == 0)

@@ -28,6 +28,7 @@
 #include "preview_cache_legacy.hpp"
 #include "windows_explorer.hpp"
 #include "clip_publish.hpp"
+#include "gui_media_process.hpp"
 #include "clipboard_clips.hpp"
 #include "components.hpp"
 #include "dialogs/dialogs/dialogmodel.hpp"
@@ -1094,8 +1095,7 @@ ClipExporter::~ClipExporter()
     if (m_process)
     {
         m_process->disconnect(this);
-        m_process->kill();
-        m_process->waitForFinished(2000);
+        GuiMediaProcess::stop({m_process});
     }
 }
 
@@ -1813,8 +1813,7 @@ void ClipExporter::stopMeasuring()
     }
     // The view can go away before QProcess delivers its final signal.
     // Keep reaping it in the GUI thread without blocking the view.
-    if (auto *app = QCoreApplication::instance())
-        meter->setParent(app);
+    retireGuiMediaProcess(meter);
     connect(meter, &QProcess::finished, meter, [meter, scratch] { meter->deleteLater(); });
     connect(meter, &QProcess::errorOccurred, meter, [meter](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart)
@@ -1900,7 +1899,7 @@ void ClipExporter::measure(const QVariantMap &params)
 
         /* Packet sizes are an estimate. ffprobe seeks back to a keyframe;
          * Original may also encode some of those packets at a different rate. */
-        auto *meter = m_meter = watched(new QProcess(this));
+        auto *meter = m_meter = watched(new GuiMediaProcess(this));
         auto packets = std::make_shared<ClipPackets>(end);
         meter->setProgram(findTool(QStringLiteral("ffprobe")));
         meter->setArguments({
@@ -2005,7 +2004,7 @@ void ClipExporter::measureNextSample()
         const auto scratch = m_meterTmp;
         const QString output = scratch->filePath(QStringLiteral("sample.") + QFileInfo(p.output).suffix());
         args.last() = output;
-        auto *meter = m_meter = watched(new QProcess(this));
+        auto *meter = m_meter = watched(new GuiMediaProcess(this));
         meter->setProgram(findTool(QStringLiteral("ffmpeg")));
         meter->setArguments(args);
         meter->setStandardOutputFile(QProcess::nullDevice());
@@ -2176,7 +2175,7 @@ void ClipExporter::cancel()
 
 void ClipExporter::runPass()
 {
-    m_process = new QProcess(this);
+    m_process = new GuiMediaProcess(this);
     m_process->setProgram(findTool(QStringLiteral("ffmpeg")));
     m_process->setArguments(m_plan.passes.at(m_pass));
     connect(m_process, &QProcess::readyReadStandardOutput, this, &ClipExporter::onOutput);
@@ -2416,8 +2415,7 @@ void WaveformLoader::stop()
     }
     // The view can go away before QProcess delivers its final signal.
     // Keep reaping it in the GUI thread without blocking the view.
-    if (auto *app = QCoreApplication::instance())
-        process->setParent(app);
+    retireGuiMediaProcess(process);
     connect(process, &QProcess::errorOccurred, process, [process](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
             process->deleteLater();
@@ -2571,7 +2569,7 @@ void WaveformLoader::load(const QString &path, bool allowSlow)
 
 void WaveformLoader::probe()
 {
-    m_process = watched(new QProcess(this));
+    m_process = watched(new GuiMediaProcess(this));
     m_process->setProgram(findTool(QStringLiteral("ffprobe")));
     m_process->setArguments({ QStringLiteral("-v"), QStringLiteral("error"),
                               QStringLiteral("-select_streams"), QStringLiteral("a"),
@@ -2650,7 +2648,7 @@ void WaveformLoader::decodeNext()
     m_tracks[m_current].clear();
 
     /* Mono, low rate 16-bit PCM is plenty for peaks and fast to decode */
-    m_process = watched(new QProcess(this));
+    m_process = watched(new GuiMediaProcess(this));
     m_process->setProgram(findTool(QStringLiteral("ffmpeg")));
     m_process->setArguments({ QStringLiteral("-hide_banner"), QStringLiteral("-nostdin"),
                               QStringLiteral("-loglevel"), QStringLiteral("error"),
@@ -2793,8 +2791,7 @@ void ThumbnailStrip::stop()
     }
     // The view can go away before QProcess delivers its final signal.
     // Keep reaping it in the GUI thread without blocking the view.
-    if (auto *app = QCoreApplication::instance())
-        process->setParent(app);
+    retireGuiMediaProcess(process);
     /* No second dense pass on the same disk and GPU before this one is gone */
     if (m_densePass)
     {
@@ -2976,7 +2973,7 @@ void ThumbnailStrip::startQuickBatch(const QString &ffmpeg, int batch)
          << QStringLiteral("-q:v") << QStringLiteral("6")
          << QDir(m_stage->path()).filePath(sheet);
 
-    m_process = watched(new QProcess(this));
+    m_process = watched(new GuiMediaProcess(this));
     m_process->setProgram(ffmpeg);
     m_process->setArguments(args);
     inBackground(m_process, false);
@@ -2996,6 +2993,11 @@ void ThumbnailStrip::startQuickBatch(const QString &ffmpeg, int batch)
         preview_stage_producer::started(stage->path(), producer->processId());
     });
     connect(producer, &QProcess::finished, producer, [stage] {
+        preview_stage_producer::finished(stage->path());
+    });
+    // Shared shutdown blocks completion signals to protect the disappearing
+    // view; persist the marker only after this actual producer was reaped.
+    static_cast<GuiMediaProcess *>(producer)->setShutdownReapedHook([stage] {
         preview_stage_producer::finished(stage->path());
     });
     connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
@@ -3088,7 +3090,7 @@ void ThumbnailStrip::startPass(bool dense)
 
     m_densePass = dense;
     m_quickBatch = -1;
-    m_process = watched(new QProcess(this));
+    m_process = watched(new GuiMediaProcess(this));
     m_process->setProgram(ffmpeg);
     m_process->setArguments(args);
     /* The preview should never slow playback down */
@@ -3109,6 +3111,11 @@ void ThumbnailStrip::startPass(bool dense)
         preview_stage_producer::started(stage->path(), producer->processId());
     });
     connect(producer, &QProcess::finished, producer, [stage] {
+        preview_stage_producer::finished(stage->path());
+    });
+    // Shared shutdown blocks completion signals to protect the disappearing
+    // view; persist the marker only after this actual producer was reaped.
+    static_cast<GuiMediaProcess *>(producer)->setShutdownReapedHook([stage] {
         preview_stage_producer::finished(stage->path());
     });
     connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
