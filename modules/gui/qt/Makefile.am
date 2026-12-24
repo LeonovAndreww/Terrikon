@@ -417,7 +417,7 @@ libqt_plugin_la_SOURCES = \
 	util/renderer_manager.cpp util/renderer_manager.hpp \
 	util/singleton.hpp \
 	util/soutchain.cpp util/soutchain.hpp \
-	util/validators.cpp util/validators.hpp \
+	util/validators.cpp util/validators.hpp util/network_mrl.hpp \
 	util/varcommon_p.hpp \
 	util/varchoicemodel.cpp  util/varchoicemodel.hpp \
 	util/variables.cpp util/variables.hpp \

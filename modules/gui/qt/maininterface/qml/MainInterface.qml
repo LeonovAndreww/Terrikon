@@ -288,6 +288,9 @@ Item {
                 }
 
                 if (urls.length > 0) {
+                    // Every explicit drop supersedes an outstanding classification,
+                    // even when this item is handled without the folder chooser.
+                    const request = MediaFolders.beginDrop()
                     /* D&D of a subtitles file, add it on the fly */
                     if (Player.isStarted && urls.length == 1) {
                         if (Player.associateSubtitleFile(urls[0])) {
@@ -302,7 +305,7 @@ Item {
                     // answer cannot freeze it
                     drop.accept()
                     if (dropArea.chooseFolderAction)
-                        MediaFolders.classifyDrop(urls)
+                        MediaFolders.classifyDrop(urls, request)
                     else
                         MainPlaylistController.append(urls, true)
                 }
@@ -310,18 +313,24 @@ Item {
 
             Connections {
                 target: MediaFolders
-                function onDropClassified(urls, folders) {
+                function onDropClassified(request, urls, folders) {
+                    if (!MediaFolders.isCurrentDrop(request))
+                        return
                     if (!dropArea.chooseFolderAction || folders.length === 0 || !dropFolders.item) {
                         MainPlaylistController.append(urls, true)
                         return
                     }
                     // The menu runs its own loop: not inside the signal
                     Qt.callLater(() => {
+                        if (!MediaFolders.isCurrentDrop(request))
+                            return
                         if (!dropArea.chooseFolderAction || !dropFolders.item) {
                             MainPlaylistController.append(urls, true)
                             return
                         }
                         const action = MediaFolders.askDropAction()
+                        if (!MediaFolders.isCurrentDrop(request))
+                            return
                         const isDir = new Set(folders.map(String))
                         // The preference governs showing the chooser, not a
                         // decision the user has already made in it.

@@ -27,6 +27,7 @@
 #include <vlc_player.h>
 #include "queue_snapshot.hpp"
 #include "util/model_recovery_snapshot.hpp"
+#include "util/network_mrl.hpp"
 #include <vlc_url.h>
 #include <vlc_input_item.h>
 #include "util/shared_input_item.hpp"
@@ -76,11 +77,15 @@ QVector<Media> toMediaList(const QVariantList &sources)
             if (typeId == QMetaType::QString)
             {
                 input = value.value<QString>().trimmed(); // akin to `UrlValidator::fixup()`
+                if (const auto network = terrikon::fixNetworkMrl(*input))
+                    return network->isEmpty() ? Media() : Media(*network, QString());
                 mrl = recovery::mediaUrl(*input);
             }
             else if (typeId == QMetaType::QUrl)
             {
                 mrl = value.value<QUrl>(); // use the provided QUrl as is
+                if (const auto network = terrikon::fixNetworkMrl(mrl.toString(QUrl::FullyEncoded)))
+                    return network->isEmpty() ? Media() : Media(*network, QString());
             }
             else
                 Q_UNREACHABLE();

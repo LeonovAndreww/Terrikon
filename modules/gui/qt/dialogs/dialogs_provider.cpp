@@ -36,6 +36,7 @@
 #include "playlist/playlist_controller.hpp"
 #include "menus/menus.hpp"
 #include "util/qt_dirs.hpp"
+#include "util/network_mrl.hpp"
 #include "util/vlchotkeyconverter.hpp"
 #include "maininterface/mainctx.hpp"
 
@@ -743,6 +744,13 @@ void DialogsProvider::openUrlDialog()
     QString url = oud.url();
     if( url.isEmpty() )
         return;
+
+    if (const auto mrl = terrikon::fixNetworkMrl(url))
+    {
+        if (!mrl->isEmpty())
+            THEMPL->append(QVector<vlc::playlist::Media>{{*mrl, QString{}}}, !oud.shouldEnqueue());
+        return;
+    }
 
     char *uri;
     if( !url.contains( qfu( "://" ) ) )

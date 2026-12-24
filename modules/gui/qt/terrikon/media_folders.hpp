@@ -54,7 +54,7 @@ signals:
     void videoFieldsChanged();
     /* the answer to requestSuggestions() */
     void suggestionsReady(const QVariantList &suggestions);
-    void dropClassified(const QVariantList &urls, const QVariantList &folders);
+    void dropClassified(quint64 request, const QVariantList &urls, const QVariantList &folders);
 
 public:
 
@@ -76,6 +76,7 @@ private:
     bool m_suggestBusy = false;
     bool m_suggestAgain = false;
     QStringList m_suggestHave;
+    quint64 m_dropSerial = 0;
 public:
 
     /* Asks for a folder; empty if cancelled */
@@ -84,7 +85,9 @@ public:
     /* Which of the dropped urls are folders on this computer, looked at on a
      * thread of its own (a dead network drive holds the answer for a minute,
      * not the window) and sent with dropClassified(urls, folders) */
-    Q_INVOKABLE void classifyDrop(const QVariantList &urls);
+    Q_INVOKABLE quint64 beginDrop() { return ++m_dropSerial; }
+    Q_INVOKABLE bool isCurrentDrop(quint64 request) const { return request == m_dropSerial; }
+    Q_INVOKABLE void classifyDrop(const QVariantList &urls, quint64 request);
     /* The folder of a file, the file selected in it */
     Q_INVOKABLE void revealFile(const QUrl &url) const;
 

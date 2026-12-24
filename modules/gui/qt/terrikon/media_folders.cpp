@@ -245,8 +245,10 @@ void MediaFolders::revealFile(const QUrl &url) const
 #endif
 }
 
-void MediaFolders::classifyDrop(const QVariantList &urls)
+void MediaFolders::classifyDrop(const QVariantList &urls, quint64 request)
 {
+    if (!isCurrentDrop(request))
+        return;
     offThread(this, [urls] {
         QVariantList folders;
         for (const QVariant &v : urls)
@@ -256,9 +258,13 @@ void MediaFolders::classifyDrop(const QVariantList &urls)
                 folders.append(v);
         }
         return folders;
-    }, [this, urls](const QVariantList &folders) {
-        emit dropClassified(urls, folders);
-    }, MediaTaskLane::Drop, [] { showMediaTasksBusy(); });
+    }, [this, urls, request](const QVariantList &folders) {
+        if (isCurrentDrop(request))
+            emit dropClassified(request, urls, folders);
+    }, MediaTaskLane::Drop, [this, request] {
+        if (isCurrentDrop(request))
+            showMediaTasksBusy();
+    });
 }
 
 int MediaFolders::askDropAction() const
