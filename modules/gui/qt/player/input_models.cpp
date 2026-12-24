@@ -113,8 +113,7 @@ void TrackListModel::addSilentTracks()
         });
         if (!playing)
             return;
-        for (int i = 0; i < getCount(); i++)
-            selectMuted(i);
+        selectSilentTracksLocked();
     }
 
     // Wait for the selection events for the newly activated silent tracks.
@@ -205,17 +204,43 @@ void TrackListModel::applyRemembered()
     }
 }
 
-void TrackListModel::selectMuted(int row)
+void TrackListModel::selectSilentTracksLocked()
 {
-    Data &track = m_data[row];
-    if (track.m_selected || vlc_es_id_GetCat(track.m_id.get()) != AUDIO_ES)
+    // SIMULTANEOUS snapshots the currently selected tracks on each call.
+    // The input cannot apply them while we hold the player lock, so several
+    // separate calls overwrite each other's requested selection.
+    std::vector<vlc_es_id_t *> ids;
+    std::vector<Data *> added;
+    const auto count = vlc_player_GetTrackCount(m_player, AUDIO_ES);
+    for (size_t i = 0; i < count; ++i)
+    {
+        const auto *live = vlc_player_GetTrackAt(m_player, AUDIO_ES, i);
+        if (live && live->selected)
+            ids.push_back(live->es_id);
+    }
+    for (auto &track : m_data)
+    {
+        auto *id = track.m_id.get();
+        if (vlc_es_id_GetCat(id) != AUDIO_ES)
+            continue;
+        const auto *live = vlc_player_GetTrack(m_player, id);
+        if (!live || live->selected)
+            continue;
+        if (vlc_player_SetEsIdVolume(m_player, id, 0.f) != VLC_SUCCESS)
+            continue;
+        ids.push_back(id);
+        track.m_muted = true;
+        added.push_back(&track);
+    }
+    if (added.empty())
         return;
-    const auto *live = vlc_player_GetTrack(m_player, track.m_id.get());
-    if (!live || live->selected)
-        return;
-    track.m_muted = true;
-    vlc_player_SetEsIdVolume(m_player, track.m_id.get(), 0.f);
-    vlc_player_SelectEsId(m_player, track.m_id.get(), VLC_PLAYER_SELECT_SIMULTANEOUS);
+    ids.push_back(nullptr);
+    if (!vlc_player_SelectEsIdList(m_player, AUDIO_ES, ids.data()))
+        for (auto *track : added)
+        {
+            track->m_muted = false;
+            vlc_player_SetEsIdVolume(m_player, track->m_id.get(), track->m_volume);
+        }
 }
 
 QVariantList TrackListModel::trackStates() const
@@ -408,6 +433,7 @@ void TrackListModel::updateTrackSelection(vlc_es_id_t *trackid, bool selected)
     if (it == m_data.end())
         return;
     size_t pos = std::distance(m_data.begin(), it);
+    const bool lostAudible = !selected && it->m_selected && !it->m_muted;
     it->m_selected = selected;
     if (!selected && it->m_muted)
     {
@@ -415,6 +441,35 @@ void TrackListModel::updateTrackSelection(vlc_es_id_t *trackid, bool selected)
         it->m_muted = false;
         vlc_player_locker lock{ m_player };
         vlc_player_SetEsIdVolume(m_player, trackid, it->m_volume);
+    }
+    if (lostAudible && m_multiSelect && vlc_es_id_GetCat(trackid) == AUDIO_ES)
+    {
+        // The core's track-cycle hotkey changes selection rather than
+        // Terrikon's mute flags. An already selected silent track can be
+        // the sole survivor, and receives no new selection event.
+        int restored = -1;
+        {
+            vlc_player_locker lock{m_player};
+            if (tracksAreCurrentLocked())
+            {
+                Data *survivor = nullptr;
+                unsigned active = 0;
+                for (auto &row : m_data)
+                    if (vlc_player_GetTrack(m_player, row.m_id.get())->selected)
+                    {
+                        ++active;
+                        survivor = &row;
+                    }
+                if (active == 1 && survivor->m_muted
+                        && vlc_player_SetEsIdVolume(m_player, survivor->m_id.get(), survivor->m_volume) == VLC_SUCCESS)
+                {
+                    survivor->m_muted = false;
+                    restored = int(survivor - m_data.data());
+                }
+            }
+        }
+        if (restored >= 0)
+            emit dataChanged(index(restored), index(restored), {Qt::CheckStateRole});
     }
     if (selected)
         m_lastShown = int(pos);
@@ -519,8 +574,7 @@ void TrackListModel::setMultiSelect(bool multiSelect)
         /* Every audio track plays from now on, the ones not wanted
          * silent: switching them on is then instant */
         vlc_player_locker lock{ m_player };
-        for ( int i = 0; i < getCount(); i++ )
-            selectMuted( i );
+        selectSilentTracksLocked();
     }
     else if (!m_data.isEmpty() && vlc_es_id_GetCat(m_data.front().m_id.get()) != VIDEO_ES)
     {

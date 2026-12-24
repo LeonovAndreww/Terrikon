@@ -82,9 +82,6 @@ public:
     inline int getCount() const { return m_data.size(); }
 
     inline bool getMultiSelect() const { return m_multiSelect; }
-    /* Selects an audio track in the background, silent, so that it can be
-     * switched on instantly later. The player lock must be held. */
-    void selectMuted(int row);
     /* The same for every audio track not playing, once one is */
     void addSilentTracks();
 
@@ -136,6 +133,7 @@ private:
     QList<Data> m_data;
     bool m_multiSelect = false; // subtitles and audio
 
+    void selectSilentTracksLocked();
     void saveEnabled() const;
     void applyRemembered();
     void scheduleTrackDefaults();

@@ -6,11 +6,16 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <cassert>
+#include <vector>
+#include <algorithm>
 
 struct vlc_es_id_t { es_format_category_e category; float gain = 1.f; };
 struct vlc_player_t {
     vlc_player_track *live = nullptr;
     vlc_player_track *second = nullptr;
+    vlc_player_track *third = nullptr;
+    std::vector<vlc_es_id_t *> pending;
+    bool hasPending = false;
     vlc_es_id_t *chosen = nullptr;
     bool locked = false;
 };
@@ -18,32 +23,84 @@ vlc_es_id_t *vlc_es_id_Hold(vlc_es_id_t *id) { return id; }
 void vlc_es_id_Release(vlc_es_id_t *) {}
 es_format_category_e vlc_es_id_GetCat(vlc_es_id_t *id) { return id->category; }
 void vlc_player_Lock(vlc_player_t *player) { assert(!player->locked); player->locked = true; }
-void vlc_player_Unlock(vlc_player_t *player) { assert(player->locked); player->locked = false; }
+void vlc_player_Unlock(vlc_player_t *player)
+{
+    assert(player->locked);
+    player->locked = false;
+    if (player->hasPending)
+    {
+        for (auto *track : {player->live, player->second, player->third})
+            if (track)
+                track->selected = std::find(player->pending.begin(), player->pending.end(), track->es_id) != player->pending.end();
+        player->pending.clear();
+        player->hasPending = false;
+    }
+}
 const vlc_player_track *vlc_player_GetTrack(vlc_player_t *player, vlc_es_id_t *id)
 {
     assert(player->locked);
     if (player->live && player->live->es_id == id)
         return player->live;
-    return player->second && player->second->es_id == id ? player->second : nullptr;
+    if (player->second && player->second->es_id == id)
+        return player->second;
+    return player->third && player->third->es_id == id ? player->third : nullptr;
 }
-unsigned vlc_player_SelectEsId(vlc_player_t *player, vlc_es_id_t *id, vlc_player_select_policy)
+unsigned vlc_player_SelectEsIdList(vlc_player_t *player, enum es_format_category_e, vlc_es_id_t *const ids[])
+{
+    assert(player->locked);
+    player->pending.clear();
+    for (size_t i = 0; ids[i]; ++i)
+    {
+        player->pending.push_back(ids[i]);
+        if (!vlc_player_GetTrack(player, ids[i])->selected)
+            player->chosen = ids[i];
+    }
+    player->hasPending = true;
+    return player->pending.size();
+}
+unsigned vlc_player_SelectEsId(vlc_player_t *player, vlc_es_id_t *id, vlc_player_select_policy policy)
 {
     assert(player->locked);
     player->chosen = id;
-    if (player->second && player->second->es_id == id)
-        player->second->selected = true;
-    return 1;
+    if (id->category != AUDIO_ES)
+    {
+        if (player->second && player->second->es_id == id)
+            player->second->selected = true;
+        return 1;
+    }
+    std::vector<vlc_es_id_t *> ids{id};
+    if (policy == VLC_PLAYER_SELECT_SIMULTANEOUS)
+        for (auto *track : {player->live, player->second, player->third})
+            if (track && track->selected && track->es_id != id)
+                ids.push_back(track->es_id);
+    ids.push_back(nullptr);
+    return vlc_player_SelectEsIdList(player, id->category, ids.data());
 }
 
 size_t vlc_player_GetTrackCount(vlc_player_t *player, enum es_format_category_e category)
 {
     assert(player->locked);
-    return player->live && player->live->es_id->category == category ? 1 : 0;
+    size_t count = 0;
+    for (auto *track : {player->live, player->second, player->third})
+        if (track && track->es_id->category == category)
+            ++count;
+    return count;
 }
 const vlc_player_track *vlc_player_GetTrackAt(vlc_player_t *player, enum es_format_category_e category, size_t index)
 {
-    assert(index == 0 && vlc_player_GetTrackCount(player, category) == 1);
-    return player->live;
+    assert(player->locked);
+    for (auto *track : {player->live, player->second, player->third})
+        if (track && track->es_id->category == category && index-- == 0)
+            return track;
+    assert(false);
+    return nullptr;
+}
+
+vout_thread_t *vlc_player_GetEsIdVout(vlc_player_t *player, vlc_es_id_t *id, enum vlc_vout_order *order)
+{
+    assert(vlc_player_GetTrack(player, id));
+    *order = VLC_VOUT_ORDER_NONE;
+    return nullptr;
 }
 
 int vlc_player_SetEsIdVolume(vlc_player_t *player, vlc_es_id_t *id, float gain)
@@ -186,5 +243,49 @@ int main(int argc, char **argv)
     audio.updateTrackSelection(&mic, true);
     wait(450);
     assert(game.gain == 0.f && mic.gain == 0.6f);
+    // Three selected as one replacement list, while the input cannot
+    // apply the requests until the player lock is released.
+    vlc_player_t threePlayer;
+    TrackListModel three(&threePlayer);
+    vlc_es_id_t oneId{AUDIO_ES}, twoId{AUDIO_ES}, threeId{AUDIO_ES};
+    vlc_player_track one{}, two{}, third{};
+    char oneName[] = "One", twoName[] = "Two", threeName[] = "Three";
+    one.name=oneName; two.name=twoName; third.name=threeName;
+    one.es_id=&oneId; two.es_id=&twoId; third.es_id=&threeId;
+    one.selected=true;
+    threePlayer.live=&one; threePlayer.second=&two; threePlayer.third=&third;
+    three.updateTracks(VLC_PLAYER_LIST_ADDED, &one);
+    three.updateTracks(VLC_PLAYER_LIST_ADDED, &two);
+    three.updateTracks(VLC_PLAYER_LIST_ADDED, &third);
+    three.setMultiSelect(true);
+    if (argc <= 1)
+    {
+        assert(one.selected && two.selected && third.selected);
+        assert(oneId.gain == 1.f && twoId.gain == 0.f && threeId.gain == 0.f);
+    }
+
+    // Core cycle retains the last already selected track when all tracks
+    // are selected; only a deselection callback is delivered.
+    vlc_player_t cyclePlayer;
+    TrackListModel cycle(&cyclePlayer);
+    one.selected=true; two.selected=false; oneId.gain=twoId.gain=1.f;
+    cyclePlayer.live=&one; cyclePlayer.second=&two;
+    cycle.updateTracks(VLC_PLAYER_LIST_ADDED, &one);
+    cycle.updateTracks(VLC_PLAYER_LIST_ADDED, &two);
+    cycle.setMultiSelect(true);
+    cycle.updateTrackSelection(&twoId, true);
+    {
+        vlc_player_Lock(&cyclePlayer);
+        vlc_player_SelectNextTrack(&cyclePlayer, AUDIO_ES, VLC_VOUT_ORDER_PRIMARY);
+        vlc_player_Unlock(&cyclePlayer);
+    }
+    assert(!one.selected && two.selected);
+    cycle.updateTrackSelection(&oneId, false);
+    assert(two.selected && twoId.gain == 1.f);
+    assert(cycle.data(cycle.index(1), Qt::CheckStateRole).toBool());
+    // Explicit all-off is not undone when a silent track disappears.
+    assert(cycle.setData(cycle.index(1), false, Qt::CheckStateRole));
+    assert(twoId.gain == 0.f);
+    assert(!cycle.data(cycle.index(1), Qt::CheckStateRole).toBool());
     qInfo("Track defaults: normal and stale subtitle requests, manual Off and audio gain priority");
 }
