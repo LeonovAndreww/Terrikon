@@ -222,6 +222,11 @@ bool MediaLib::acceptsPlaybackSelection(PlayToken selection) const
     return m_playlistController->acceptsPlaybackSelection(selection);
 }
 
+bool MediaLib::acceptsPlaybackAppend(PlayToken selection) const
+{
+    return m_playlistController->acceptsPlaybackAppend(selection);
+}
+
 void MediaLib::playbackSelectionUnavailable(PlayToken selection)
 {
     if (!acceptsPlaybackSelection(selection))
@@ -436,7 +441,7 @@ void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &opt
 
 void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &options, PlayToken selection)
 {
-    if (itemIdList.isEmpty() || !acceptsPlaybackSelection(selection))
+    if (itemIdList.isEmpty() || !acceptsPlaybackAppend(selection))
         return;
     struct Context {
         QVector<vlc::playlist::Media> medias;
@@ -463,7 +468,7 @@ void MediaLib::addAndPlay(const QVariantList& itemIdList, const QStringList &opt
     },
     //UI thread
     [this, selection](quint64, Context& ctx){
-        if (!acceptsPlaybackSelection(selection))
+        if (!acceptsPlaybackAppend(selection))
             return;
         if (ctx.medias.empty())
         {

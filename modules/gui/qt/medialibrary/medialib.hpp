@@ -201,6 +201,7 @@ private:
     using PlayToken = terrikon::PlaylistPlayIntent::Token;
     PlayToken beginPlaybackSelection(bool replace = false);
     bool acceptsPlaybackSelection(PlayToken selection) const;
+    bool acceptsPlaybackAppend(PlayToken selection) const;
     void playFrom(const QVariantList &itemIdList, int start, PlayToken selection);
     void addAndPlay(const QVariantList &itemIdList, const QStringList &options, PlayToken selection);
     void playbackSelectionUnavailable(PlayToken selection);

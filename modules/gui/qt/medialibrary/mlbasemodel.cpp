@@ -411,7 +411,7 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
     loadItems(uncachedRows, [this, library, selection, options,
                              ids = std::move(ids), uncachedPositions](quint64,
                                 std::vector<std::unique_ptr<MLItem>> &items) mutable {
-        if (!library || m_mediaLib != library || !library->acceptsPlaybackSelection(selection))
+        if (!library || m_mediaLib != library || !library->acceptsPlaybackAppend(selection))
             return;
         for (size_t i = 0; i < items.size() && i < size_t(uncachedPositions.size()); ++i)
             if (items[i] && items[i]->getId().isValid())

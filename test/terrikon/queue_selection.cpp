@@ -10,6 +10,10 @@ int main()
     const auto quickTrack = intent.begin();
     assert(intent.accepts(quickTrack));
     assert(!intent.accepts(slowFolder));
+    assert(intent.acceptsAppend(slowFolder));
+    intent.queueCleared();
+    assert(!intent.acceptsAppend(slowFolder));
+    assert(!intent.acceptsAppend(quickTrack));
     terrikon::PlaylistPlayIntent otherLibrary;
     assert(!otherLibrary.accepts(quickTrack));
 

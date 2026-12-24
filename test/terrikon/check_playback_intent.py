@@ -13,7 +13,9 @@ qt = Path(__file__).resolve().parents[2] / "modules/gui/qt"
 
 def playlist_test(src):
     def fn(name):
-        start = src.index('void\nPlaylistController::' + name + '(')
+        prefix = 'void\nPlaylistController::' if name in (
+            'append', 'appendForSelection', 'replaceAndPlay', 'submitMedia') else 'void PlaylistController::'
+        start = src.index(prefix + name + '(')
         return src[start:src.index('\n}',start)+2]
     print(r'''
     #include <QCoreApplication>
@@ -41,6 +43,13 @@ def playlist_test(src):
         mutable input_item_t m_item;
     };
     struct Queue { void *m_playlist = nullptr; };
+    struct vlc_playlist_locker { explicit vlc_playlist_locker(void *) {} };
+    void vlc_playlist_Pause(void *);
+    void vlc_playlist_Next(void *);
+    void vlc_playlist_Stop(void *);
+    void vlc_playlist_Clear(void *);
+    #undef Q_D
+    #define Q_D(Type) auto *d = &privateData
     using Commit = std::function<void(Media &)>;
     ''')
 
@@ -52,6 +61,12 @@ def playlist_test(src):
         std::function<bool()> m_linkResolverEnabled;
         QVector<Media> queue;
         QString playing;
+        Queue privateData{this};
+        int starts = 0;
+        void pause();
+        void next();
+        void stop();
+        void clear();
         Selection beginPlaybackSelection(bool replace = false) { return m_playIntent.begin(replace); }
         bool acceptsPlaybackSelection(Selection selection) const { return m_playIntent.accepts(selection); }
         void append(const QVector<Media> &media, bool startPlaying);
@@ -61,12 +76,16 @@ def playlist_test(src):
                          std::optional<int> replace, Commit ready);
         void appendNow(const QVector<Media> &media, std::optional<int> index, bool replace)
         {
-            if (replace) queue.clear();
+            if (replace) { m_playIntent.queueCleared(); queue.clear(); }
             queue += media;
-            if (index) playing = media.at(*index).mrl();
+            if (index) { playing = media.at(*index).mrl(); ++starts; }
         }
-        Queue getPlaylist() { return {}; }
+        Queue getPlaylist() { return privateData; }
     };
+    void vlc_playlist_Pause(void *p) { static_cast<PlaylistController *>(p)->playing = "paused"; }
+    void vlc_playlist_Next(void *p) { static_cast<PlaylistController *>(p)->playing = "next"; }
+    void vlc_playlist_Stop(void *p) { static_cast<PlaylistController *>(p)->playing = "stopped"; }
+    void vlc_playlist_Clear(void *p) { static_cast<PlaylistController *>(p)->queue.clear(); }
     ''')
     print(r'''
     namespace terrikon {
@@ -78,7 +97,7 @@ def playlist_test(src):
     { pending.append(std::move(done)); }
     }
     ''')
-    for name in ['append', 'appendForSelection', 'replaceAndPlay', 'submitMedia']:
+    for name in ['append', 'appendForSelection', 'replaceAndPlay', 'submitMedia', 'pause', 'next', 'stop', 'clear']:
         # The source has additional single-line append overloads. Capture the
         # actual media overload (starts with two separate declaration lines).
         print(fn(name))
@@ -92,13 +111,63 @@ def playlist_test(src):
         controller.append({Media("earlier-enqueue.mp4")}, false);
         controller.append({Media("new-selection.mp4")}, true);
         finish();
-        if (controller.playing != "new-selection.mp4" || controller.queue.size() != 2) {
-            qCritical("Late web result took over after a newer selection");
+        if (controller.playing != "new-selection.mp4" || controller.queue.size() != 3
+                || controller.queue.last().mrl() != "resolved.mp4") {
+            qCritical("Late ordinary append was lost or took over after a newer selection");
             return 1;
         }
     ''')
 
     print(r'''
+        // Each actual transport handler cancels autoplay, not the append.
+        const auto transport = [&](void (PlaylistController::*action)(), const QString &state) {
+            PlaylistController p;
+            p.append({Media("http://local.fixture/pending"), Media("local-tail.mp4")}, true);
+            (p.*action)();
+            finish();
+            assert(p.playing == state && p.starts == 0 && p.queue.size() == 2);
+            assert(p.queue[0].mrl() == "resolved.mp4" && p.queue[1].mrl() == "local-tail.mp4");
+        };
+        transport(&PlaylistController::pause, "paused");
+        transport(&PlaylistController::next, "next");
+        transport(&PlaylistController::stop, "stopped");
+
+        PlaylistController mixed;
+        mixed.append({Media("prefix.mp4"), Media("http://local.fixture/pending"),
+                      Media("tail.mp4")}, true);
+        assert(mixed.starts == 1 && mixed.queue.size() == 1);
+        mixed.pause();
+        finish();
+        assert(mixed.playing == "paused" && mixed.starts == 1 && mixed.queue.size() == 3);
+
+        // The ML lookup may delay even submitting the ordinary append.
+        PlaylistController delayed;
+        const auto oldAppend = delayed.beginPlaybackSelection();
+        delayed.pause();
+        delayed.appendForSelection({Media("delayed-library.mp4")}, oldAppend);
+        assert(delayed.playing == "paused" && delayed.starts == 0 && delayed.queue.size() == 1);
+        const auto clearedAppend = delayed.beginPlaybackSelection();
+        delayed.clear();
+        delayed.appendForSelection({Media("old-library.mp4")}, clearedAppend);
+        assert(delayed.queue.isEmpty() && delayed.starts == 0);
+
+        // A deliberately cleared queue must never be resurrected.
+        PlaylistController cleared;
+        cleared.append({Media("http://local.fixture/cleared")}, true);
+        cleared.clear();
+        finish();
+        assert(cleared.queue.isEmpty() && cleared.starts == 0);
+
+        // A replacement is different: a stale request cannot clear anything.
+        PlaylistController replacement;
+        replacement.append({Media("original.mp4")}, true);
+        replacement.replaceAndPlay({Media("http://local.fixture/replacement")}, 0,
+                                   replacement.beginPlaybackSelection(true));
+        replacement.stop();
+        finish();
+        assert(replacement.queue.size() == 1 && replacement.queue[0].mrl() == "original.mp4");
+        assert(replacement.playing == "stopped");
+
         controller.append({Media("http://local.fixture/enqueue")}, false);
         controller.append({Media("next.mp4")}, true);
         finish();
@@ -164,12 +233,15 @@ def library_test(source):
     struct MLItem { int id; Id getId() const { return {id}; } };
     struct MediaLib : public QObject {
         int selected = 0, generation = 0;
-        QVariantList played;
+        QVariantList played, appended;
         int beginPlaybackSelection() { return ++generation; }
         bool acceptsPlaybackSelection(int token) const { return token == generation; }
+        bool acceptsPlaybackAppend(int token) const { return token != 0; }
         void playbackSelectionUnavailable(int token) { if (acceptsPlaybackSelection(token)) selected = -1; }
         void addAndPlay(const QVariantList &ids, const QStringList &, int token)
         {
+            if (!acceptsPlaybackAppend(token)) return;
+            appended = ids;
             if (!acceptsPlaybackSelection(token)) return;
             selected = ids.first().value<Id>().id;
             played = ids;
@@ -269,6 +341,7 @@ def library_test(source):
         model.addAndPlay({{&model}}, {});
         model.complete();
         assert(library.selected == 42 && library.played.size() == 1);
+        assert(library.appended.size() == 300 && library.appended.first().value<Id>().id == 1);
 
         model.displayed.id = 0;
         model.addAndPlay(all, {});
