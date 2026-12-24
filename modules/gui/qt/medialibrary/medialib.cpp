@@ -35,6 +35,16 @@
 
 #include <QQmlEngine>
 
+namespace {
+void enableDiscoveryForSavedRoots(vlc_medialibrary_t* ml)
+{
+    bool hasNetworkRoots = false;
+    if (vlc_ml_has_network_entry_points(ml, &hasNetworkRoots) == VLC_SUCCESS
+        && hasNetworkRoots)
+        vlc_ml_defer_network_discovery(ml, false);
+}
+}
+
 MediaLib::MediaLib(qt_intf_t *_intf, vlc::playlist::PlaylistController* playlistController, QObject *_parent)
     : QObject( _parent )
     , m_intf( _intf )
@@ -48,6 +58,11 @@ MediaLib::MediaLib(qt_intf_t *_intf, vlc::playlist::PlaylistController* playlist
     m_event_cb.reset( vlc_ml_event_register_callback( m_ml, MediaLib::onMediaLibraryEvent,
                                                       this ) );
     m_runner = new ThreadRunner();
+    // Saved network roots can be offline until discovery starts. Keep a
+    // purely local library deferred, and check the stored device types
+    // on the ML worker instead of relying on live folder MRLs.
+    if (var_InheritBool(m_intf, "ml-network-discovery"))
+        runOnMLThread(this, enableDiscoveryForSavedRoots);
 }
 
 MediaLib::~MediaLib()
@@ -524,6 +539,7 @@ void MediaLib::reload()
     //ML thread
     [](vlc_medialibrary_t* ml){
         vlc_ml_reload_folder(ml, nullptr);
+        enableDiscoveryForSavedRoots(ml);
     });
 }
 
