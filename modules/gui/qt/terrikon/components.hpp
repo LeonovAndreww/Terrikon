@@ -89,6 +89,7 @@ private:
     QHash<QString, std::shared_ptr<InstallJob>> m_installs;
     QHash<QString, double> m_progress;
     QHash<QString, QString> m_progressText;
+    QHash<QString, QString> m_errors;
     mutable QHash<QString, QString> m_versions;
     mutable QSet<QString> m_probing; /* versions being asked */
     QPointer<QDialog> m_dialog;

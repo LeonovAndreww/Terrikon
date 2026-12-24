@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QMessageBox>
+#include <QLabel>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QThread>
@@ -29,6 +30,7 @@ int main(int argc, char **argv)
     auto *intf = vlc_object_create<qt_intf_t>(vlc);
     assert(intf);
     const QString id = QStringLiteral("ffmpeg");
+    const bool checkStatus = argc > 1;
     int prompts = 0;
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, [&] {
@@ -52,6 +54,7 @@ int main(int argc, char **argv)
             assert(failedId == id);
             ++failures;
         });
+        manager.showDialog();
         manager.install(id);
         QElapsedTimer elapsed; elapsed.start();
         while (manager.busy(id) && elapsed.elapsed() < 5000)
@@ -59,6 +62,23 @@ int main(int argc, char **argv)
             app.processEvents(); QThread::msleep(5);
         }
         assert(!manager.busy(id) && failures == 1);
+        if (checkStatus)
+        {
+            const auto errorVisible = [] {
+                for (auto *window : QApplication::topLevelWidgets())
+                    if (window->isVisible())
+                        for (auto *label : window->findChildren<QLabel *>())
+                            if (label->text().contains(QStringLiteral("Could not download:")))
+                                return true;
+                return false;
+            };
+            assert(errorVisible());
+            for (auto *window : QApplication::topLevelWidgets())
+                if (window->isVisible()) window->close();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            manager.showDialog();
+            assert(errorVisible());
+        }
     }
     { terrikon::Components manager(intf); manager.offer(id, QStringLiteral("Clip")); }
     assert(prompts == 1);

@@ -18,4 +18,4 @@ chmod +x "$tmp/bin/curl"
 export XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data"
 export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen}
 ulimit -c 0
-PATH="$tmp/bin:$PATH" "$tmp/check"
+PATH="$tmp/bin:$PATH" "$tmp/check" "$@"

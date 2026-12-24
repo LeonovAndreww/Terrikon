@@ -422,9 +422,10 @@ void Components::install(const QString &id)
     // An explicit attempt must not turn into another unsolicited offer
     // on the next launch, even if the download fails or is cancelled.
     componentSettings().setValue(noOfferKey(id), true);
+    m_errors.remove(id);
     if (const QString block = downloadBlock(*spec); !block.isEmpty())
     {
-        emit failed(id, block);
+        finish(id, block);
         return;
     }
     m_busy.insert(id, true);
@@ -649,6 +650,7 @@ void Components::finish(const QString &id, const QString &error)
     m_versions.remove(id);
     if (!error.isEmpty())
     {
+        m_errors.insert(id, error);
         msg_Warn(m_intf, "%s could not be installed: %s", qtu(id), qtu(error));
         emit failed(id, error);
     }
@@ -853,6 +855,7 @@ void Components::showDialog()
                 action->setText(job ? qtr("Cancel") : qtr("Downloading"));
                 return;
             }
+            const auto error = m_errors.value(id);
             if (installed(id))
             {
                 const QString where = ownCopy(id) ? qtr("downloaded by Terrikon")
@@ -861,12 +864,17 @@ void Components::showDialog()
                 QString status = number.isEmpty() ? where : qtr("Version %1, %2").arg(number, where);
                 if (!helperNotice.isEmpty())
                     status += QLatin1Char('\n') + helperNotice;
+                if (!error.isEmpty())
+                    status += QLatin1Char('\n') + qtr("Could not download: %1").arg(error);
                 state->setText(status);
                 action->setText(ownCopy(id) ? qtr("Update") : qtr("Download a copy"));
             }
             else
             {
-                state->setText(helperNotice.isEmpty() ? qtr("Not installed") : helperNotice);
+                QString status = helperNotice.isEmpty() ? qtr("Not installed") : helperNotice;
+                if (!error.isEmpty())
+                    status += QLatin1Char('\n') + qtr("Could not download: %1").arg(error);
+                state->setText(status);
                 action->setText(qtr("Download"));
             }
         };
@@ -885,10 +893,6 @@ void Components::showDialog()
         connect(this, &Components::progressChanged, card, [id, refresh](const QString &changedId) {
             if (changedId == id)
                 refresh();
-        });
-        connect(this, &Components::failed, card, [id, state](const QString &failedId, const QString &error) {
-            if (failedId == id)
-                state->setText(qtr("Could not download: %1").arg(error));
         });
         column->addWidget(card);
     }
