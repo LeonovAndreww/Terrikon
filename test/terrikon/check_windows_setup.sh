@@ -147,9 +147,9 @@ old_installation
 run "$scratch/normal.exe" /S
 test "$status" = 0 || fail "exit code $status"
 version 8
-absent vlc-help.txt lua/playlist/mpora.luac lua/empty plugins/codec/librav1e_plugin.dll \
+absent vlc-help.txt lua/playlist/mpora.luac plugins/codec/librav1e_plugin.dll \
     plugins/video_output/libplacebo_plugin.dll plugins/codec/libavcodec_plugin.pdb
-present notes.txt lua/playlist/mine.lua lua/playlist/unlogged.lua Documentation.url \
+present notes.txt lua/playlist/mine.lua lua/playlist/unlogged.lua lua/empty Documentation.url \
     plugins/video_output/libdirect3d11_plugin.dll \
     plugins/video_output/libvk_win32_plugin.dll locale/ru/LC_MESSAGES/vlc.mo hrtfs/a.sofa skins/default.vlt
 grep -q '^new' "$app/README.txt" || fail 'README.txt was not replaced'
@@ -166,9 +166,20 @@ present plugins/codec/libavcodec_plugin.dll plugins/codec/libmine_plugin.dll mor
 grep -v libvk_win32 "$scratch/first.log" | cmp - "$app/uninstall.log"
 
 echo 'Uninstallation'
+# Neither a changed log nor a linked folder leads outside the installation.
+echo mine >"$WINEPREFIX/drive_c/outside.txt"
+sed "s/^;end/..\\\\..\\\\outside.txt\r\n*.txt\r\n&/" "$app/uninstall.log" >"$scratch/log"
+cat "$scratch/log" >"$app/uninstall.log"
+grep -q '^\.\.\\\.\.\\outside.txt' "$app/uninstall.log" || fail 'the log was not changed'
+mv "$app/locale" "$WINEPREFIX/drive_c/elsewhere"
+ln -s "$WINEPREFIX/drive_c/elsewhere" "$app/locale" # Wine shows it as a junction
 run "$app/uninstall.exe" /S
 test "$status" = 0 || fail "exit code $status"
 wineserver -w # it goes on in a copy of itself
+present lua/empty locale/ru/LC_MESSAGES
+absent locale/ru/LC_MESSAGES/vlc.mo hrtfs skins
+test -e "$WINEPREFIX/drive_c/outside.txt" || fail 'a file outside the folder was deleted'
+rm "$app/locale"
 (cd "$app" && find . -type f | LC_ALL=C sort) >"$scratch/kept"
 printf '%s\n' ./lua/playlist/mine.lua ./lua/playlist/unlogged.lua ./more.txt ./notes.txt \
     ./plugins/codec/libmine_plugin.dll | cmp - "$scratch/kept" || { cat "$scratch/kept"; exit 1; }

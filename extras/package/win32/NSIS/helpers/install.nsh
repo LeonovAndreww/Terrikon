@@ -42,6 +42,71 @@
   SetFileAttributes "$INSTDIR\uninstall.log" HIDDEN
 !macroend
 
+; The rest works on log entries, in the setup and in the uninstaller.
+!macro LogEntryFunctions UN
+
+; $R1: 1 if $R0 names one file below the program folder, whatever the log says
+Function ${UN}CheckLogEntry
+  Push $0
+  Push $1
+  StrCpy $0 0
+  StrCpy $R1 0
+  loop:
+    StrCpy $1 $R0 2 $0
+    StrCmp $1 "" valid
+    StrCmp $1 ".." done
+    StrCpy $1 $1 1
+    StrCmp $1 "*" done
+    StrCmp $1 "?" done
+    StrCmp $1 ":" done
+    IntOp $0 $0 + 1
+    Goto loop
+  valid:
+    StrCpy $R1 1
+  done:
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; Remove the folders that the deleted file $R0 leaves empty. Other empty
+; folders are not ours, and RMDir would remove a junction to a full folder.
+Function ${UN}RemoveEmptyParents
+  Push $0
+  Push $1
+  Push $2
+  StrCpy $0 0
+  links:
+    StrCpy $1 $R0 1 $0
+    StrCmp $1 "" folders
+    IntOp $0 $0 + 1
+    StrCmp $1 "\" 0 links
+    IntOp $1 $0 - 1
+    StrCpy $2 $R0 $1
+    StrCpy $2 "$INSTDIR\$2"
+    System::Call 'kernel32::GetFileAttributesW(w r2) i .r1'
+    IntOp $1 $1 & 0x400 ; FILE_ATTRIBUTE_REPARSE_POINT, also set if it is gone
+    StrCmp $1 0 links done
+  folders:
+    StrCpy $1 $R0
+  next:
+    StrCpy $2 $1 1 -1
+    StrCpy $1 $1 -1
+    StrCmp $1 "" done
+    StrCmp $2 "\" 0 next
+    ClearErrors
+    RMDir "$INSTDIR\$1"
+    IfErrors done next
+  done:
+  ClearErrors
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+!macroend
+!insertmacro LogEntryFunctions ""
+!insertmacro LogEntryFunctions "un."
+
 ; Read the log up to the next file that a Terrikon setup installed.
 ; $R0: its name, empty at the end. $R2: 1 between LOG_BEGIN and LOG_END.
 Function NextInstalledFile
@@ -59,7 +124,10 @@ Function NextInstalledFile
     StrCmp $R0 "${LOG_END}" 0 +3
       StrCpy $R2 0
       Goto next
-    StrCmp $R2 1 found
+    StrCmp $R2 1 0 unmarked
+      Call CheckLogEntry
+      StrCmp $R1 1 found next
+  unmarked:
     ReadINIStr $R1 "$PLUGINSDIR\files.ini" "files" "$R0"
     StrCmp $R1 1 found
     ReadINIStr $R1 "$PLUGINSDIR\files.ini" "earlier" "$R0"
@@ -175,15 +243,16 @@ Function RemoveOldFiles
     Call NextInstalledFile
     StrCmp $R0 "" end
     Delete "$INSTDIR\$R0"
-    IfFileExists "$INSTDIR\$R0" 0 loop
-    FileWrite $R3 "$R0$\r$\n" ; still in use, the next setup tries again
+    ${If} ${FileExists} "$INSTDIR\$R0"
+      FileWrite $R3 "$R0$\r$\n" ; still in use, the next setup tries again
+    ${Else}
+      Call RemoveEmptyParents
+    ${EndIf}
     Goto loop
   end:
   FileClose $R3
   FileClose $UninstallLog
   Delete "$INSTDIR\uninstall.log"
-  Push "\"
-  Call RemoveEmptyDirs
   done:
   ClearErrors
 FunctionEnd

@@ -809,15 +809,20 @@ Section "un.$(Name_Section91)" SEC91
       StrCpy $R2 0
     ${EndIf}
     StrCmp $R2 1 0 UninstallLoop
+    Call un.CheckLogEntry
+    StrCmp $R1 1 0 UninstallLoop
     Delete "$INSTDIR\$R0"
+    Call un.RemoveEmptyParents
     Goto UninstallLoop
   UninstallEnd:
   FileClose $UninstallLog
   Delete "$INSTDIR\uninstall.log"
   Delete "$INSTDIR\uninstall.exe"
-  Push "\"
-  Call un.RemoveEmptyDirs
-  RMDir "$INSTDIR"
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i .r0'
+  IntOp $0 $0 & 0x400
+  ${If} $0 == 0 ; not a junction to a folder on another disk
+    RMDir "$INSTDIR"
+  ${EndIf}
 
 
   DeleteRegKey HKCR Applications\terrikon.exe
