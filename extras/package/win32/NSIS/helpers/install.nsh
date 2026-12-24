@@ -147,6 +147,9 @@ Function NextInstalledFile
       Call CheckLogEntry
       StrCmp $R1 1 found next
   unmarked:
+    StrCpy $R1 $R0 "" -2
+    StrCmp $R1 "=1" 0 +2 ; a line of files.ini
+      StrCpy $R0 $R0 -2
     ReadINIStr $R1 "$PLUGINSDIR\files.ini" "files" "$R0"
     StrCmp $R1 1 found
     ReadINIStr $R1 "$PLUGINSDIR\files.ini" "earlier" "$R0"
@@ -166,6 +169,10 @@ Function OpenOldLog
   ${AndIf} $PreviousInstallDir == $INSTDIR
     ClearErrors
     FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
+    ${If} ${Errors} ; lost: look for the files that Terrikon is known to have
+      ClearErrors
+      FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 

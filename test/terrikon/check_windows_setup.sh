@@ -256,5 +256,18 @@ wait "$refused"
 version 7
 test -e "$app/vlc-help.txt" || fail 'a refused update changed files'
 
-#MORE
+echo 'Files are checked and removed without a log too'
+old_installation
+rm "$app/uninstall.log"
+checksums >"$scratch/before"
+hold 'C:\Program Files\Terrikon\plugins\codec\libavcodec_plugin.dll'
+run "$scratch/normal.exe" /S
+test "$status" = 2 || fail "exit code $status"
+checksums | cmp - "$scratch/before"
+release
+run "$scratch/normal.exe" /S
+test "$status" = 0 || fail "exit code $status"
+absent vlc-help.txt plugins/codec/librav1e_plugin.dll
+present notes.txt lua/playlist/mine.lua
+
 echo 'Windows setup passed'

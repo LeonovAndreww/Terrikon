@@ -179,11 +179,16 @@ ${MementoSection} "$(Name_Section01)" SEC01
   DetailPrint "$(Detail_CheckProcesses)"
   Call CheckRunningProcesses
 
+  SectionGetSize ${SEC01} $R5
+  file_list:
   InitPluginsDir
   ClearErrors
   File "/oname=$PLUGINSDIR\files.ini" "NSIS\files.ini"
-  !insertmacro RequireUpdateWrite
-  SectionGetSize ${SEC01} $R5
+  ${If} ${Errors}
+    StrCpy $0 "$TEMP"
+    IntOp $1 $R5 / 1024
+    !insertmacro RetryOrStop "$(MessageBox_NotEnoughSpace)" file_list
+  ${EndIf}
   Call CheckBeforeSetup
 
   ; Remove 32 bit version first
