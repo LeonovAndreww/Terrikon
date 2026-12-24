@@ -20,7 +20,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <psapi.h>
+#include <tlhelp32.h>
 #include "nsis/pluginapi.h"
 #include <stdlib.h>
 
@@ -223,9 +223,7 @@ int FIND_PROC_BY_NAME(const TCHAR *szProcessName, BOOL bTerminate)
 //   modified 31/08/2006  - Shengalts Aleksander aka Instructor (Shengalts@mail.ru):
 //                          - Removed memory leak as suggested by Daniel Vanesse
 {
-  TCHAR szName[MAX_PATH];
   OSVERSIONINFO osvi;
-  HANDLE hProc;
   BOOL bFound=FALSE;
   BOOL bSuccess=FALSE;
   BOOL bFailed=FALSE;
@@ -238,64 +236,26 @@ int FIND_PROC_BY_NAME(const TCHAR *szProcessName, BOOL bTerminate)
       osvi.dwPlatformId != VER_PLATFORM_WIN32_WINDOWS)
     return 605;
 
-  size_t process_count = 512;
-  DWORD *processIDs = NULL;
-  for (;;)
+  // The list needs no access to the processes: those of other users count too.
+  HANDLE hSnapShot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  PROCESSENTRY32 entry;
+  if (hSnapShot == INVALID_HANDLE_VALUE) return 611;
+  entry.dwSize = sizeof(entry);
+  for (BOOL more = Process32First(hSnapShot, &entry); more;
+       more = Process32Next(hSnapShot, &entry))
   {
-    processIDs = realloc(processIDs, process_count * sizeof(DWORD));
-    if (processIDs == NULL)
-        break;
-    DWORD readSize;
-    if (!EnumProcesses(processIDs, process_count*sizeof(DWORD), &readSize))
+    // Without threads it has ended, but another process still holds a handle.
+    if (entry.cntThreads != 0 && !lstrcmpi(szProcessName, entry.szExeFile))
     {
-        free(processIDs);
-        processIDs = NULL;
-        break;
-    }
-    if (readSize < process_count * sizeof(DWORD))
-    {
-        process_count = readSize / sizeof(DWORD);
-        break;
-    }
+      // Process found
+      bFound=TRUE;
 
-    // there might be more processes
-    process_count *= 2;
+      if (bTerminate == TRUE)
+        NiceTerminate(entry.th32ProcessID, &bSuccess, &bFailed);
+      else break;
+    }
   }
-  if (processIDs != NULL)
-  {
-    const size_t cmpsize = lstrlen(szProcessName);
-    for (size_t i=0; i<process_count; i++)
-    {
-      hProc = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, processIDs[i]);
-      if (hProc != NULL)
-      {
-        DWORD proclen = sizeof(szName);
-        BOOL got = QueryFullProcessImageName(hProc, PROCESS_NAME_NATIVE, szName, &proclen);
-        CloseHandle(hProc);
-        if (got != FALSE)
-        {
-
-          if (proclen < cmpsize + 1)
-          {
-            continue;
-          }
-          if (szName[proclen - cmpsize - 1] == TEXT('\\') &&
-              !lstrcmpi(szProcessName, &szName[proclen - cmpsize]))
-          {
-            // Process found
-            bFound=TRUE;
-
-            if (bTerminate == TRUE)
-            {
-              NiceTerminate(processIDs[i], &bSuccess, &bFailed);
-            }
-            else break;
-          }
-        }
-      }
-    }
-    free(processIDs);
-  }
+  CloseHandle(hSnapShot);
 
   if (bFound == FALSE) return 603;
   if (bTerminate == TRUE)
