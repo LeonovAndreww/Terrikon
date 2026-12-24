@@ -349,7 +349,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/clip_publish.hpp \
 	terrikon/clip_selection.cpp terrikon/clip_selection.hpp \
 	terrikon/compatibility.hpp \
-	terrikon/clip_packets.hpp terrikon/queue_selection.hpp \
+	terrikon/clip_packets.hpp terrikon/queue_selection.hpp terrikon/media_trash.hpp \
 	terrikon/compact_player.cpp terrikon/compact_player.hpp \
 	terrikon/media_folders.cpp terrikon/media_folders.hpp terrikon/media_folder_patterns.hpp \
 	terrikon/explorer_order.cpp terrikon/explorer_order.hpp \

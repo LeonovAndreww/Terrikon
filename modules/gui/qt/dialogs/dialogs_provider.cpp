@@ -480,9 +480,11 @@ void DialogsProvider::mediaInfoDialog( const MLItemId& itemId )
     }
 }
 
-bool DialogsProvider::questionDialog(const QString& text, const QString &title) const
+bool DialogsProvider::questionDialog(const QString& text, const QString &title, bool plainText) const
 {
     QMessageBox messageBox;
+    if (plainText)
+        messageBox.setTextFormat(Qt::PlainText);
     messageBox.setText(text);
     if (!title.isEmpty())
         messageBox.setWindowTitle(title);

@@ -206,7 +206,7 @@ public slots:
     void mediaInfoDialog( const PlaylistItem& pItem );
     void mediaInfoDialog( const MLItemId& itemId );
     void mediaCodecDialog();
-    bool questionDialog(const QString& text, const QString& title = {}) const;
+    bool questionDialog(const QString& text, const QString& title = {}, bool plainText = false) const;
     QMessageBox::StandardButton messageDialog(const QString& text,
                                               const QString& title = {},
                                               const QMessageBox::StandardButtons buttons = QMessageBox::NoButton,

@@ -22,7 +22,11 @@
 #include "mlmediamodel.hpp"
 #include "mlhelper.hpp"
 #include "terrikon/media_tools.hpp"
-#include <QFile>
+#include "terrikon/media_trash.hpp"
+#include "dialogs/dialogs_provider.hpp"
+#include "dialogs/dialogs/dialogmodel.hpp"
+#include <QFileInfo>
+#include <QPointer>
 
 MLMediaModel::MLMediaModel(QObject *par)
     : MLBaseModel(par)
@@ -80,27 +84,65 @@ bool MLMediaModel::getPermissions(const MLMedia* media) const
     return terrikon::writableSoon(localPath, parentPath);
 }
 
-void MLMediaModel::deleteFileFromSource(const QModelIndex &index)
+void MLMediaModel::moveFileToTrash(MLItemId id, QString mrl, QString name)
 {
-    const auto media = static_cast<MLMedia *>(item(index.row()));
-    QString mrl = media->mrl();
+    const QString path = terrikon::trashableMediaPath(mrl);
+    if (!id.isValid() || id.hasParent() || path.isEmpty() || !m_mediaLib)
+    {
+        if (auto *errors = DialogErrorModel::getInstance())
+            errors->pushError(qtr("Move File to Trash"),
+                              qtr("The selected file is no longer available or has changed."));
+        return;
+    }
 
-    QUrl fileUrl(mrl);
-    QString localPath = fileUrl.toLocalFile();
+    if (name.isEmpty())
+        name = QFileInfo(path).fileName();
 
-    QFile file(localPath);
-    bool removed = file.remove();
-    if (!removed)
+    // The menu data is the immutable selection. The modal can dispatch a
+    // model reset, sort, or even destroy this model.
+    const QPointer<MLMediaModel> self(this);
+    const QPointer<MediaLib> library(m_mediaLib);
+    auto *dialogs = DialogsProvider::getInstance();
+    if (!dialogs || !dialogs->questionDialog(
+            qtr("Move \"%1\" to the trash?\n%2").arg(name, path),
+            qtr("Move File to Trash"), true))
+        return;
+    if (!self || !library || self->m_mediaLib != library)
         return;
 
-    QUrl parentUrl = getParentURL(index);
-    QString parentUrlString = parentUrl.toString();
+    struct Ctx {
+        terrikon::MediaTrashResult result = terrikon::MediaTrashResult::Changed;
+        bool reloadFailed = false;
+    };
+    library->runOnMLThread<Ctx>(library,
+        [id, mrl](vlc_medialibrary_t *ml, Ctx &ctx) {
+            ml_unique_ptr<vlc_ml_media_t> media(vlc_ml_get_media(ml, id.id));
+            if (!media)
+                return;
 
-    m_mediaLib->runOnMLThread(this,
-                              [parentUrlString](vlc_medialibrary_t *ml)
-                              {
-                                  vlc_ml_reload_folder(ml, qtu(parentUrlString));
-                              });
+            // Never resolve a view row again or move a different MRL if the
+            // media library entry changed while confirmation was open.
+            ctx.result = terrikon::moveConfirmedMediaToTrash(mrl, MLMedia(media.get()).mrl());
+            if (ctx.result == terrikon::MediaTrashResult::Moved)
+            {
+                const QString parent = getParentURLFromURL(mrl).toString();
+                ctx.reloadFailed = vlc_ml_reload_folder(ml, qtu(parent)) != VLC_SUCCESS;
+            }
+        },
+        [](quint64, Ctx &ctx) {
+            auto *errors = DialogErrorModel::getInstance();
+            if (!errors)
+                return;
+            if (ctx.result == terrikon::MediaTrashResult::Changed)
+                errors->pushError(qtr("Move File to Trash"),
+                                  qtr("The selected file is no longer available or has changed."));
+            else if (ctx.result == terrikon::MediaTrashResult::Failed)
+                errors->pushError(qtr("Move File to Trash"),
+                                  qtr("Could not move the selected file to the trash. It was not permanently deleted."));
+            else if (ctx.reloadFailed)
+                errors->pushError(qtr("Move File to Trash"),
+                                  qtr("The file was moved to the trash, but the media library could not be refreshed."));
+        });
 }
 
 vlc_ml_sorting_criteria_t MLMediaModel::nameToCriteria(QByteArray name) const

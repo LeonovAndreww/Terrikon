@@ -141,10 +141,10 @@ NativeMenu {
             "action": _signalShowInformation,
             "visible": showInformationAvailable
         },{
-            "text": qsTr("Delete File From System"),
+            "text": qsTr("Move File to Trash"),
             "icon": ":/menu/ic_fluent_delete_20_regular.svg",
-            "action": deleteFileFromSource,
-            "visible": _deleteFileFromSource
+            "action": moveFileToTrash,
+            "visible": _canMoveFileToTrash
         },{
             "text": qsTr("Media Information"),
             "icon": ":/menu/ic_fluent_info_20_regular.svg",
@@ -236,13 +236,12 @@ NativeMenu {
         model.deleteStream(dataList[0][idDataRole])
     }
 
-    function deleteFileFromSource(dataList, options, indexes) {
-        let confirm = DialogsProvider.questionDialog(qsTr("Are you sure you want to delete this file?"));
-        
-        if (confirm) {
-            model.deleteFileFromSource(indexes[0]);
-            console.log("File Deleted !!");
-        }
+    function moveFileToTrash(dataList, options, indexes) {
+        if (dataList.length !== 1)
+            return
+        const selected = dataList[0]
+        model.moveFileToTrash(selected[idDataRole], selected.mrl,
+                              selected.fileName || selected.title || "")
     }
 
     function showInformationAvailable(dataList, options, indexes) {
@@ -286,7 +285,7 @@ NativeMenu {
         return _checkRole(dataList, "isDeletable", true)
     }
 
-    function _deleteFileFromSource(dataList, options, indexes) {
+    function _canMoveFileToTrash(dataList, options, indexes) {
         return  _checkRole(dataList, "isDeletableFile", true)
     }
 

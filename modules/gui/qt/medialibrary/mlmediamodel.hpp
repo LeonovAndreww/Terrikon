@@ -60,7 +60,7 @@ public:
     Q_INVOKABLE QUrl getParentURL(const QModelIndex &index);
     Q_INVOKABLE QUrl getParentURL(const MLMedia *media) const;
     Q_INVOKABLE bool getPermissions(const MLMedia* media) const;
-    Q_INVOKABLE void deleteFileFromSource(const QModelIndex &index);
+    Q_INVOKABLE void moveFileToTrash(MLItemId id, QString mrl, QString name);
 
 protected:
     QHash<int, QByteArray> roleNames() const override;
