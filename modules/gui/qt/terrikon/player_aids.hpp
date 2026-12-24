@@ -31,6 +31,8 @@ inline constexpr PlayerAid playerAids[] = {
      N_("Use the saved mix for new media with matching tracks. Changing this does not affect the current mix."), true},
     {"autoLocalLyrics", "qt-auto-local-lyrics", N_("Load local and saved lyrics automatically"),
      N_("Look for an LRC file next to the media or in saved lyrics. Manual lyric loading still works."), true},
+    {"autoplayPolicy", "qt-autoplay-policy", N_("Use Terrikon end-of-playback controls"),
+     N_("Hold the last frame at the end and allow the play queue Autoplay switch. Disable to use VLC's normal end-of-playback behavior."), true},
     {"lastPlaybackMarker", "qt-last-playback-marker", N_("Show the last playback position on the time bar"),
      N_("Show a clickable marker for where you stopped. This does not change automatic resume."), true},
     {"visualizerAnalysis", "qt-visualizer-audio-analysis", N_("Analyze audio for the visualizer"),

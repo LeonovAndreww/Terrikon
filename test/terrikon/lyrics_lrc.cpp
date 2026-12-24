@@ -35,7 +35,7 @@ int main()
         assert(parseLrc(decodeLrc(encoded)) == entry(1250, (ru + QStringLiteral(" 🌙")).toUtf8()));
     }
     const auto replacement = QString(QChar(0xfffd));
-    const auto brokenRussian = QByteArray("[00:01]") + ru.toUtf8() + char(0xff);
+    const QByteArray brokenRussian = QByteArray("[00:01]") + ru.toUtf8() + char(0xff);
     assert(parseLrc(decodeLrc(brokenRussian)) == entry(1000, (ru + replacement).toUtf8()));
     assert(decodeLrc(QByteArray("ASCII") + char(0xff)) == QStringLiteral("ASCII") + replacement);
     assert(decodeLrc(QByteArray::fromHex("efbbbf") + QByteArray("text") + char(0xff))
@@ -45,6 +45,29 @@ int main()
     assert(decodeLrc(other.toUtf8() + char(0xff)) == other + replacement);
     assert(decodeLrc(QByteArray::fromHex("efbfbdff")) == replacement + replacement);
     assert(decodeLrc(QByteArray::fromHex("c4e0")) == QString::fromUtf8("Да"));
+    // CP1251 has accidental valid UTF-8 byte pairs; the surrounding
+    // decoding errors outweigh this isolated evidence.
+    for (const auto &sample : {qMakePair(QByteArray::fromHex("c5b820e3eeebeef1"), QStringLiteral("Её голос")),
+                               qMakePair(QByteArray::fromHex("d7a8d0cddbc9"), QStringLiteral("ЧЁРНЫЙ")),
+                               qMakePair(QByteArray::fromHex("d2c5c1df85"), QStringLiteral("ТЕБЯ…"))})
+    {
+        assert(decodeLrc(sample.first) == sample.second);
+        const QByteArray timed = QByteArray("[00:01.25]") + sample.first;
+        assert(parseLrc(decodeLrc(timed)) == entry(1250, sample.second.toUtf8()));
+    }
+    // Wholly valid or BOM-declared UTF-8 stays authoritative, even if
+    // interpreting the bytes as CP1251 also produces words.
+    assert(decodeLrc(QByteArray::fromHex("c5b8")) == QStringLiteral("Ÿ"));
+    assert(decodeLrc(QByteArray::fromHex("efbbbfd7a8d0cddbc9"))
+           == QStringLiteral("ר") + replacement.repeated(4));
+    // Equal valid and invalid sequence counts prefer UTF-8, including a
+    // supplementary scalar (two QChars) and literal replacement text.
+    assert(decodeLrc(QByteArray::fromHex("c3a9ff")) == QStringLiteral("é") + replacement);
+    assert(decodeLrc(QByteArray::fromHex("f09f8c99ff")) == QStringLiteral("🌙") + replacement);
+    assert(decodeLrc(QByteArray::fromHex("efbfbdf09f8c99ffff"))
+           == replacement + QStringLiteral("🌙") + replacement.repeated(2));
+    assert(decodeLrc(QByteArray::fromHex("c3a9c3b1ff")) == QStringLiteral("éñ") + replacement);
+
     assert(parseLrc(QStringLiteral("[00:01]") + ru) == entry(1000, ru.toUtf8()));
     assert(decodeLrc(QByteArray(LrcInputLimit, 'a')).size() == LrcInputLimit);
     assert(decodeLrc(QByteArray(LrcInputLimit + 1, 'a')).isEmpty());

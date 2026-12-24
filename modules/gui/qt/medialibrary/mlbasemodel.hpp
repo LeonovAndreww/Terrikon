@@ -162,6 +162,8 @@ private:
                                             , std::vector<std::unique_ptr<MLItem>> &items)>;
 
     quint64 loadItems(const QVector<int> &index, ItemCallback cb);
+    quint64 loadPlaybackItems(const QVector<int> &indexes, ItemCallback cb);
+    quint64 m_playbackRowsRevision = 0;
 
 
 protected:
@@ -223,7 +225,8 @@ public:
 
 
     //ML specific operations
-    quint64 loadItemsTask(size_t offset, const QVector<int> &indexes, MLBaseModel::ItemCallback cb);
+    quint64 loadItemsTask(size_t offset, const QVector<int> &indexes, MLBaseModel::ItemCallback cb,
+                          const QObject *taskOwner = nullptr);
     size_t loadItemByIdTask(MLItemId itemId, std::function<void (size_t, ItemType&&)> cb) const;
 
 protected:

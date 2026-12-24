@@ -968,17 +968,23 @@ static QString previewCacheRoot()
     return profile.isEmpty() ? QString() : QDir(profile).filePath(QStringLiteral("preview-cache-v3"));
 }
 
-bool clearPreviewCache()
+PreviewCacheClearResult clearPreviewCache()
 {
     const QString root = previewCacheRoot();
     if (!PreviewCacheGeneration::rotate(root))
-        return false;
-    // Rotation invalidates the old cache immediately. Reclaim can wait
-    // until active readers release the previous generation.
-    bool pending = false;
-    const bool modern = PreviewCacheGeneration::collect(root, &pending);
+        return PreviewCacheClearResult::Failed;
+    // Rotation succeeds logically immediately. Live readers retain their
+    // old generation until it can be collected on a later cache access.
+    const auto modern = PreviewCacheGeneration::collectStatus(root);
     const bool legacy = legacy_preview_cache::clear(previewProfileRoot());
-    return modern && !pending && legacy;
+    using Cleanup = PreviewCacheGeneration::CleanupStatus;
+    if (modern == Cleanup::Failed)
+        return PreviewCacheClearResult::Failed;
+    if (!legacy || modern == Cleanup::Incomplete)
+        return PreviewCacheClearResult::Incomplete;
+    if (modern == Cleanup::Deferred)
+        return PreviewCacheClearResult::Deferred;
+    return PreviewCacheClearResult::Complete;
 }
 
 struct PreviewCacheLocation {

@@ -23,6 +23,7 @@
 
 #include "autoplay.hpp"
 #include "autoplay_policy.hpp"
+#include "maininterface/mainctx.hpp"
 #include "playlist/playlist_controller.hpp"
 
 #include <QSettings>
@@ -45,12 +46,22 @@ Autoplay::Autoplay(qt_intf_t *intf, QObject *parent)
     connect(playlist, &PlaylistController::repeatModeChanged, this, &Autoplay::apply);
     connect(playlist, &PlaylistController::currentIndexChanged, this, &Autoplay::apply);
     connect(playlist, &PlaylistController::mediaStopActionChanged, this, &Autoplay::apply);
+    m_policyEnabled = var_InheritBool(m_intf, "qt-autoplay-policy");
+    if (auto *ctx = m_intf->p_mi)
+    {
+        const auto reload = [this, ctx] {
+            setPolicyEnabled(ctx->playerAids().value(QStringLiteral("autoplayPolicy"),
+                var_InheritBool(m_intf, "qt-autoplay-policy")).toBool());
+        };
+        connect(ctx, &MainCtx::playerAidsChanged, this, reload);
+        reload();
+    }
     apply();
 }
 
 void Autoplay::setEnabled(bool enabled)
 {
-    if (m_enabled == enabled)
+    if (!m_policyEnabled || m_enabled == enabled)
         return;
     m_enabled = enabled;
     m_intf->mainSettings->setValue(QString::fromLatin1(settingsKey), enabled);
@@ -58,12 +69,24 @@ void Autoplay::setEnabled(bool enabled)
     emit enabledChanged();
 }
 
+void Autoplay::setPolicyEnabled(bool enabled)
+{
+    if (m_policyEnabled == enabled)
+        return;
+    m_policyEnabled = enabled;
+    // Only future EOF decisions change; don't restart/stop a frame that
+    // the user is already viewing, or change the stored queue switch.
+    apply();
+    emit policyEnabledChanged();
+}
+
 void Autoplay::apply()
 {
     auto *playlist = m_intf->p_mainPlaylistController->getPlaylist().m_playlist;
     vlc::playlist::vlc_playlist_locker lock{ playlist };
 
-    applyAutoplayPolicy(playlist, m_enabled, var_InheritBool(m_intf, "play-and-pause"));
+    applyAutoplayPolicy(playlist, m_enabled, var_InheritBool(m_intf, "play-and-pause"),
+                        m_policyEnabled);
 }
 
 }

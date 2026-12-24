@@ -14,6 +14,26 @@ struct intf_sys_t
     intf_thread_t *intf;
 };
 
+static constexpr char autoplayOption[] = "qt-autoplay-policy";
+
+static void Apply(vlc_playlist_t *list, intf_thread_t *intf, bool duringPlayback = false, bool atEof = false)
+{
+    bool policy = var_InheritBool(intf, autoplayOption);
+    if (duringPlayback && getenv("TERRIKON_TEST_AUTOPLAY_OFF"))
+        policy = false;
+    if (duringPlayback && getenv("TERRIKON_TEST_AUTOPLAY_REENABLE"))
+        policy = true;
+    if (atEof && getenv("TERRIKON_TEST_AUTOPLAY_OFF_AT_EOF"))
+        policy = false;
+    const bool switchOn = !getenv("TERRIKON_TEST_AUTOPLAY_SWITCH_OFF");
+#ifdef LEGACY_AUTOPLAY_POLICY
+    (void)policy;
+    terrikon::applyAutoplayPolicy(list, switchOn, var_InheritBool(intf, "play-and-pause"));
+#else
+    terrikon::applyAutoplayPolicy(list, switchOn, var_InheritBool(intf, "play-and-pause"), policy);
+#endif
+}
+
 static void OnState(vlc_player_t *, vlc_player_state state, void *opaque)
 {
     auto *sys = static_cast<intf_sys_t *>(opaque);
@@ -22,10 +42,15 @@ static void OnState(vlc_player_t *, vlc_player_state state, void *opaque)
         msg_Info(sys->intf, "fixture: playing");
         if (getenv("TERRIKON_TEST_MENU_EXIT"))
             vlc_playlist_SetMediaStoppedAction(sys->playlist, VLC_PLAYLIST_MEDIA_STOPPED_EXIT);
-        terrikon::applyAutoplayPolicy(sys->playlist, true, var_InheritBool(sys->intf, "play-and-pause"));
+        Apply(sys->playlist, sys->intf, true);
     }
     else if (state == VLC_PLAYER_STATE_PAUSED)
+    {
         msg_Info(sys->intf, "fixture: paused");
+        if (getenv("TERRIKON_TEST_AUTOPLAY_OFF_AT_EOF") &&
+            vlc_player_IsPausedAtEof(vlc_playlist_GetPlayer(sys->playlist)))
+            Apply(sys->playlist, sys->intf, false, true);
+    }
     else if (state == VLC_PLAYER_STATE_STOPPED)
         msg_Info(sys->intf, "fixture: stopped");
 }
@@ -45,6 +70,15 @@ static int Open(vlc_object_t *object)
     if (getenv("TERRIKON_TEST_SAVE_FOLDER_OFF"))
     {
         config_PutInt(terrikon::folderQueueOption, false);
+        if (config_SaveConfigFile(intf) != VLC_SUCCESS)
+        {
+            delete sys;
+            return VLC_EGENERIC;
+        }
+    }
+    if (getenv("TERRIKON_TEST_SAVE_AUTOPLAY_OFF"))
+    {
+        config_PutInt(autoplayOption, false);
         if (config_SaveConfigFile(intf) != VLC_SUCCESS)
         {
             delete sys;
@@ -83,7 +117,7 @@ static int Open(vlc_object_t *object)
         }
     }
     sys->listener = vlc_player_AddListener(vlc_playlist_GetPlayer(list), &callbacks, sys);
-    terrikon::applyAutoplayPolicy(list, true, var_InheritBool(intf, "play-and-pause"));
+    Apply(list, intf);
     vlc_playlist_Unlock(list);
     if (!sys->listener)
     {
@@ -109,4 +143,5 @@ vlc_module_begin()
     set_capability("interface", 0)
     set_callbacks(Open, Close)
     add_bool(terrikon::folderQueueOption, true, "Queue folder", nullptr)
+    add_bool(autoplayOption, true, "Terrikon autoplay policy", nullptr)
 vlc_module_end()

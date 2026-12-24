@@ -61,13 +61,22 @@ int main(int argc, char **argv)
 #endif
             return;
         }
-        if (QByteArray(argv[2]) == "incomplete-playlist")
+        if (QByteArray(argv[2]) == "partial-one" || QByteArray(argv[2]) == "partial-two")
         {
-#ifdef WITH_PLAYLIST
-            app.exit(link.error.isEmpty() || !link.playlist.isEmpty());
+#ifdef WITH_PARTIAL_PLAYLIST
+            const int count = QByteArray(argv[2]) == "partial-one" ? 1 : 2;
+            app.exit(!link.error.isEmpty() || link.playlist.size() != count
+                || link.skippedPlaylistEntries != 1
+                || link.playlist[0].mrl != QStringLiteral("https://example.invalid/one")
+                || (count == 2 && link.playlist[1].mrl != QStringLiteral("https://example.invalid/two")));
 #else
-            app.exit(link.error.isEmpty());
+            app.exit(1);
 #endif
+            return;
+        }
+        if (QByteArray(argv[2]) == "playlist-failed")
+        {
+            app.exit(link.error.isEmpty() || !link.playlist.isEmpty());
             return;
         }
         if (passthrough)

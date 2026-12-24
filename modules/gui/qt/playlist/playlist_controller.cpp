@@ -22,7 +22,6 @@
 
 #include "playlist_controller.hpp"
 #include "terrikon/link_resolver.hpp"
-#include "terrikon/components.hpp"
 #include "dialogs/dialogs/dialogmodel.hpp"
 #include "terrikon/library_append.hpp"
 #include "playlist_controller_p.hpp"
@@ -41,7 +40,6 @@
 #include <QFileInfo>
 #include "terrikon/windows_explorer.hpp"
 #include <QHash>
-#include <QTimer>
 #include <QSet>
 
 namespace vlc {
@@ -520,8 +518,9 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
         QVector<qsizetype> sourceCounts;
         qsizetype next = 0;
         qsizetype outstanding = 0;
-        bool errorReported = false;
-        bool componentOffered = false;
+        bool fallbackLogged = false;
+        int skippedPlaylistEntries = 0;
+        bool playlistNoteReported = false;
     };
     auto pending = std::make_shared<Pending>();
     const auto queue = selection ? selection->queueGeneration : m_playIntent.queueGeneration();
@@ -557,7 +556,17 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
         ++pending->sourceCounts.last();
     }
     pending->outstanding = pages.size();
-    const auto flush = [this, pending, isCurrent, fromLibrary, selection, replace, ready] {
+    const auto reportPartialPlaylist = [pending] {
+        if (!pending->playlistNoteReported && pending->skippedPlaylistEntries > 0
+            && pending->outstanding == 0 && pending->next == pending->runs.size())
+        {
+            pending->playlistNoteReported = true;
+            if (auto *errors = DialogErrorModel::getInstance())
+                errors->pushError(qtr("Playlist partially added"),
+                    qtr("Unavailable playlist entries skipped: %1").arg(pending->skippedPlaylistEntries));
+        }
+    };
+    const auto flush = [this, pending, isCurrent, fromLibrary, selection, replace, ready, reportPartialPlaylist] {
         if (!isCurrent())
             return;
         const terrikon::LibraryAppend origin(getPlaylist().m_playlist, fromLibrary);
@@ -583,6 +592,7 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
                 ready(all[*selected]);
             pending->next = pending->runs.size();
             appendNow(all, selected, true);
+            reportPartialPlaylist();
         }
         else
         {
@@ -596,31 +606,25 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
                     ready(pending->runs[at].front());
                 appendNow(pending->runs[at], play ? std::optional<int>(0) : std::nullopt, false);
             }
+            reportPartialPlaylist();
         }
     };
     for (qsizetype run : pages)
     {
         const Media page = pending->runs[run].first();
         const QUrl url(QString::fromUtf8(page.raw()->psz_uri));
-        terrikon::resolveLink(this, url, [this, pending, flush, run, url, isCurrent, page](const terrikon::ResolvedLink &link) {
+        terrikon::resolveLink(this, url, [pending, flush, run, url, isCurrent, page](const terrikon::ResolvedLink &link) {
             if (!isCurrent())
                 return;
-            if (link.toolMissing && !pending->componentOffered)
+            // A resolver failure is not a VLC playback failure. Many
+            // extensionless HTTP radio/IPTV URLs open natively even when
+            // the optional extractor is missing or cannot identify them.
+            // Leave native input errors to VLC; never open Components or
+            // display a speculative error for an unplayed queue entry.
+            if (!link.error.isEmpty() && !pending->fallbackLogged)
             {
-                pending->componentOffered = true;
-                QTimer::singleShot(0, this, [] {
-                    if (auto *components = terrikon::Components::instance())
-                        components->offer(QStringLiteral("yt-dlp"), qtr("Opening links to video sites"));
-                });
-            }
-            if (!link.error.isEmpty() && !pending->errorReported)
-            {
-                pending->errorReported = true;
-                qWarning("Terrikon: link resolution failed; original link retained");
-                if (auto *errors = DialogErrorModel::getInstance())
-                    errors->pushError(qtr("Link resolution failed"),
-                        link.error + QLatin1Char(' ') +
-                        qtr("The original link was kept for VLC to open."));
+                pending->fallbackLogged = true;
+                qDebug("Terrikon: link resolver unavailable; trying original input");
             }
             else if (link.error.isEmpty() && !link.passthrough)
             {
@@ -636,6 +640,7 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
                     for (const auto &entry : link.playlist)
                         add(entry.mrl, entry.title, entry.options);
                 pending->runs[run] = std::move(resolved);
+                pending->skippedPlaylistEntries += link.skippedPlaylistEntries;
             }
             pending->ready[run] = true;
             --pending->outstanding;

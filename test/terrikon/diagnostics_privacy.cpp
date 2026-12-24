@@ -189,6 +189,10 @@ int main(int argc, char **argv)
     auto *journal = terrikon::Diagnostics::install(intf, app);
 #ifndef LEGACY_JOURNAL
     assert(!journal->journalEnabled());
+    assert(journal->hangDumpsEnabled());
+    journal->setHangDumpsEnabled(false);
+    assert(!journal->hangDumpsEnabled());
+    assert(!settings.value(QStringLiteral("Diagnostics/HangDumpsEnabled")).toBool());
     assert(dumpDir.entryInfoList({QStringLiteral("terrikon-*.dmp"), QStringLiteral("hang-*.dmp")},
                                  QDir::Files | QDir::NoSymLinks).size() == 10);
     assert(QFile::exists(unfinished) && QFile::exists(unknownDump));
@@ -252,6 +256,9 @@ int main(int argc, char **argv)
     delete journal;
     journal = terrikon::Diagnostics::install(intf, app);
     assert(journal->journalEnabled() && !dir.exists(oldName));
+    assert(!journal->hangDumpsEnabled());
+    journal->setHangDumpsEnabled(true);
+    assert(journal->hangDumpsEnabled());
     journal->setJournalEnabled(false);
     cleanupVlcQtMessageHandler();
 #endif

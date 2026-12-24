@@ -43,15 +43,35 @@ assert address == "https://example.invalid/fixture"
 if case == "extractor-error":
     print("test error https://example.invalid/fixture?sample=1", file=sys.stderr)
     sys.exit(1)
-if case in ("playlist", "incomplete-playlist"):
+if case in ("playlist", "incomplete-playlist", "omitted-playlist", "nonzero-playlist",
+            "empty-playlist", "oversize-playlist", "oversize-entries", "truncated-playlist"):
     entries = [
         {"extractor": "fixture", "title": "Part one", "url": "https://example.invalid/one"},
         {"extractor": "fixture", "title": "Part two", "url": "https://example.invalid/two"},
     ]
-    if case == "incomplete-playlist":
+    expected = 2
+    if case == "nonzero-playlist":
+        assert "--ignore-errors" in args
+    if case in ("incomplete-playlist", "nonzero-playlist"):
         entries[1] = None
-    print(json.dumps({"_type": "playlist", "playlist_count": 2, "entries": entries}))
-    sys.exit(0)
+    elif case == "omitted-playlist":
+        expected = 3
+    elif case == "empty-playlist":
+        entries = [None, None]
+    elif case == "oversize-playlist":
+        expected = 101
+    elif case == "oversize-entries":
+        entries = entries * 50 + entries[:1]
+        expected = 0
+    result = json.dumps({"_type": "playlist", "playlist_count": expected, "entries": entries})
+    if case == "truncated-playlist":
+        print(result[:-2])
+        sys.exit(1)
+    print(result)
+    sys.exit(1 if case == "nonzero-playlist" else 0)
+if case == "nonzero-single":
+    print(json.dumps({"extractor": "fixture", "url": "https://example.invalid/one"}))
+    sys.exit(1)
 if case in ("generic", "generic-key", "generic-embedded", "generic-hls",
             "generic-direct-hls", "generic-query", "generic-split", "supported"):
     extractor = {"extractor_key": "Generic"} if case == "generic-key" else {

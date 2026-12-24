@@ -1327,6 +1327,7 @@ if qt6_dep.found()
             cc.find_library('uuid'),
             cc.find_library('comctl32'),
             cc.find_library('shlwapi'),
+            cc.find_library('advapi32'),
         ]
     endif
 

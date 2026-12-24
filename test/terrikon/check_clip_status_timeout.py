@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Real QML success-strip state and timer, including a hidden (PiP) view."""
+"""Real QML strip expiry, hover budget, persistent warnings and hidden (PiP) view."""
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["QT_QUICK_BACKEND"] = "software"
-from PySide6.QtCore import QObject, Property, Signal, QUrl, QMetaObject
+from PySide6.QtCore import QObject, Property, Signal, QUrl, QMetaObject, QPoint
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQuick import QQuickView
 from PySide6.QtTest import QTest
@@ -46,6 +46,7 @@ class Exporter(QObject):
     def __init__(self):
         super().__init__()
         self._running = False
+        self.over_limit = 0
 
     @Property(bool, notify=runningChanged)
     def running(self):
@@ -61,7 +62,7 @@ class Exporter(QObject):
 
     @Property(float, constant=True)
     def overLimitBytes(self):
-        return 0
+        return self.over_limit
 
     def setRunning(self, value):
         self._running = value
@@ -96,6 +97,40 @@ with TemporaryDirectory() as folder:
     assert status.property("resultPath") == "", "successful clip strip did not expire in PiP"
     assert not status.property("visible")
 
+    # A mouse already over the result must preserve the remaining time.
+    exporter.finished.emit(True, "/sample/hover.mp4", "")
+    QTest.qWait(2000)
+    QTest.mouseMove(view, QPoint(200, 180))
+    QTest.qWait(8300)
+    assert status.property("resultPath") == "/sample/hover.mp4", "success expired under cursor"
+    QTest.mouseMove(view, QPoint(200, 80))
+    QTest.qWait(6800)
+    assert status.property("resultPath") == "", "hover reset the entire 8s budget instead of resuming"
+
+    # Hiding the strip while hovered resumes expiry; PiP does not leave a
+    # success paused forever when its window no longer receives mouse input.
+    exporter.finished.emit(True, "/sample/hidden-hover.mp4", "")
+    QTest.mouseMove(view, QPoint(200, 180))
+    QTest.qWait(200)
+    root.setProperty("pip", True)
+    view.hide()
+    QTest.qWait(8300)
+    view.show()
+    root.setProperty("pip", False)
+    QTest.qWait(200)
+    assert status.property("resultPath") == "", "hidden hover prevented expiry"
+    QTest.mouseMove(view, QPoint(200, 80))
+
+    # Over-limit is a warning, not a transient success. It must remain
+    # actionable independently of hover, and can be explicitly dismissed.
+    exporter.over_limit = 20 * 1024 * 1024
+    exporter.finished.emit(True, "/sample/large.mp4", "")
+    QTest.qWait(8300)
+    assert status.property("resultPath") == "/sample/large.mp4", "over-limit warning expired"
+    assert QMetaObject.invokeMethod(status, "clear")
+    assert not status.property("visible")
+    exporter.over_limit = 0
+
     timer = root.findChild(QObject, "clipSuccessTimer")
     assert timer and timer.property("interval") == 8000
     exporter.finished.emit(True, "/sample/one.mp4", "")
@@ -123,4 +158,5 @@ with TemporaryDirectory() as folder:
     assert not timer.property("running")
     assert status.property("error") == "Export failed" and status.property("visible")
     view.close()
-print("Clip success timed out while hidden; new jobs and errors retain their own state")
+    view.setSource(QUrl())  # Tear down QML before destroying the exporter context.
+print("Clip success expiry, hover/resume, PiP, persistent warnings and new jobs passed")

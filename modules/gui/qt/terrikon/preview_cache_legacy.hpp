@@ -8,6 +8,10 @@
 #include <QRegularExpression>
 #include <QLockFile>
 #include <QTemporaryDir>
+#include <algorithm>
+#ifdef Q_OS_LINUX
+# include <unistd.h>
+#endif
 
 #ifdef Q_OS_WIN
 # include <windows.h>
@@ -28,48 +32,53 @@ inline bool entryName(const QString &name)
     return sha.match(name).hasMatch();
 }
 
-inline bool playerName(QString name)
+struct ProcessInventory {
+    bool known = false;
+    bool player = false;
+    bool helper = false;
+};
+
+inline void classify(ProcessInventory &inventory, QString name, const QString &own)
 {
     name = name.toLower();
+    if (name.endsWith(QStringLiteral(" (deleted)")))
+        name.chop(10);
     if (name.endsWith(QStringLiteral(".exe")))
         name.chop(4);
-    QString own = QFileInfo(QCoreApplication::applicationFilePath()).completeBaseName().toLower();
-    return name == own || name == QStringLiteral("terrikon") || name == QStringLiteral("vlc")
-        || name == QStringLiteral("vlc-bin");
+    inventory.player |= name == own || name == QStringLiteral("terrikon") ||
+                        name == QStringLiteral("vlc") || name == QStringLiteral("vlc-bin");
+    inventory.helper |= name == QStringLiteral("ffmpeg");
 }
 
-// Legacy releases did not hold a cache lease. Be conservative: never
-// clean their published data while another known player is running.
-// This is not a cross-machine lock or protection against renamed old apps.
-inline bool noOtherPlayer()
+// Legacy releases did not hold cache leases or record helper identities.
+// Use a conservative local inventory: no old player for published data,
+// and no known FFmpeg producer for otherwise-recognized private stages.
+// Not a cross-machine lock or protection against renamed old executables.
+inline ProcessInventory processInventory()
 {
+    ProcessInventory inventory;
+    [[maybe_unused]] const QString own = QFileInfo(QCoreApplication::applicationFilePath()).completeBaseName().toLower();
 #ifdef Q_OS_WIN
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE)
-        return false;
+        return inventory;
     PROCESSENTRY32W item{};
     item.dwSize = sizeof(item);
-    bool idle = Process32FirstW(snapshot, &item);
-    if (idle)
+    if (Process32FirstW(snapshot, &item))
     {
         do
         {
-            if (item.th32ProcessID != GetCurrentProcessId() &&
-                playerName(QString::fromWCharArray(item.szExeFile)))
-            {
-                idle = false;
-                break;
-            }
+            if (item.th32ProcessID != GetCurrentProcessId())
+                classify(inventory, QString::fromWCharArray(item.szExeFile), own);
         } while (Process32NextW(snapshot, &item));
-        if (idle && GetLastError() != ERROR_NO_MORE_FILES)
-            idle = false;
+        inventory.known = GetLastError() == ERROR_NO_MORE_FILES;
     }
     CloseHandle(snapshot);
-    return idle;
 #elif defined(Q_OS_LINUX)
     QDir proc(QStringLiteral("/proc"));
     if (!proc.exists() || !proc.isReadable())
-        return false;
+        return inventory;
+    inventory.known = true;
     for (const QString &name : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
     {
         bool ok = false;
@@ -77,19 +86,26 @@ inline bool noOtherPlayer()
         if (!ok || pid == QCoreApplication::applicationPid())
             continue;
         QFile comm(proc.filePath(name + QStringLiteral("/comm")));
-        if (comm.open(QIODevice::ReadOnly) &&
-            playerName(QString::fromLocal8Bit(comm.read(256)).trimmed()))
-            return false;
+        const bool hasComm = comm.open(QIODevice::ReadOnly);
+        if (hasComm)
+            classify(inventory, QString::fromLocal8Bit(comm.read(256)).trimmed(), own);
         // comm is truncated by Linux; the executable basename is a second
         // check, without reading command lines or media paths.
         const QFileInfo executable(proc.filePath(name + QStringLiteral("/exe")));
-        if (executable.isSymLink() && playerName(QFileInfo(executable.symLinkTarget()).fileName()))
-            return false;
+        const QString target = executable.symLinkTarget();
+        if (!target.isEmpty())
+            classify(inventory, QFileInfo(target).fileName(), own);
+        if (!hasComm && target.isEmpty())
+        {
+            // A disappearing process is normal. An inaccessible live
+            // process of this user makes the inventory inconclusive.
+            const QFileInfo process(proc.filePath(name));
+            if (process.exists() && process.ownerId() == unsigned(geteuid()))
+                inventory.known = false;
+        }
     }
-    return true;
-#else
-    return false; // No reliable local process inventory.
 #endif
+    return inventory;
 }
 
 inline QFileInfoList children(const QDir &dir)
@@ -99,6 +115,9 @@ inline QFileInfoList children(const QDir &dir)
 
 inline bool waveformEntry(const QDir &dir)
 {
+    const QFileInfo directory(dir.absolutePath());
+    if (!directory.isDir() || link(directory))
+        return false;
     static const QRegularExpression track(QStringLiteral("^track-(0|[1-9][0-9]?)\\.f32$"));
     for (const auto &file : children(dir))
     {
@@ -111,6 +130,9 @@ inline bool waveformEntry(const QDir &dir)
 
 inline bool thumbnailPass(const QDir &dir)
 {
+    const QFileInfo directory(dir.absolutePath());
+    if (!directory.isDir() || link(directory))
+        return false;
     static const QRegularExpression sheet(QStringLiteral("^sheet-[0-9]{3,5}\\.jpg$"));
     for (const auto &file : children(dir))
         if (link(file) || !file.isFile() ||
@@ -119,8 +141,11 @@ inline bool thumbnailPass(const QDir &dir)
     return true;
 }
 
-inline bool thumbnailEntry(const QDir &dir)
+inline bool thumbnailEntry(const QDir &dir, bool allowStages)
 {
+    const QFileInfo directory(dir.absolutePath());
+    if (!directory.isDir() || link(directory))
+        return false;
     const QStringList passes{QStringLiteral("quick"), QStringLiteral("quick-rows"),
                              QStringLiteral("key"), QStringLiteral("dense")};
     for (const auto &file : children(dir))
@@ -131,6 +156,22 @@ inline bool thumbnailEntry(const QDir &dir)
         if (file.isDir() && passes.contains(name))
         {
             if (!thumbnailPass(QDir(file.absoluteFilePath())))
+                return false;
+        }
+        else if (file.isDir() && allowStages &&
+                 QRegularExpression(QStringLiteral("^staging-[A-Za-z0-9]{6}$")).match(name).hasMatch())
+        {
+            if (!thumbnailPass(QDir(file.absoluteFilePath())))
+                return false;
+        }
+        else if (file.isDir() &&
+                 QRegularExpression(QStringLiteral("^corrupt-[A-Za-z0-9]{6}$")).match(name).hasMatch())
+        {
+            const auto contents = children(QDir(file.absoluteFilePath()));
+            if (!contents.isEmpty() &&
+                (contents.size() != 1 || contents.first().fileName() != QStringLiteral("entry")
+                 || link(contents.first()) || !contents.first().isDir()
+                 || !thumbnailPass(QDir(contents.first().absoluteFilePath()))))
                 return false;
         }
         else if (file.isFile() && name.endsWith(QStringLiteral(".lock")) &&
@@ -171,36 +212,102 @@ inline bool clear(const QString &profile)
         if (!info.exists())
             continue;
         const QDir root(info.absoluteFilePath());
+        const bool waves = kind == QStringLiteral("waveforms-v2");
+        const auto recognized = [waves](const QDir &entry, bool allowStages) {
+            return waves ? waveformEntry(entry) : thumbnailEntry(entry, allowStages);
+        };
+        static const QRegularExpression retiredName(QStringLiteral("^retired-[A-Za-z0-9]{6}$"));
+        QFileInfoList candidates;
         for (const auto &entry : children(root))
+            if (entryName(entry.fileName()) || retiredName.match(entry.fileName()).hasMatch())
+                candidates.append(entry);
+
+        // Inventory twice per bounded batch, not once per entry. The
+        // second check is immediately before withdrawing verified names.
+        constexpr qsizetype batchSize = 32;
+        for (qsizetype offset = 0; offset < candidates.size(); offset += batchSize)
         {
-            if (!entryName(entry.fileName()))
-                continue; // Not Terrikon's legacy cache namespace.
-            if (link(entry) || !entry.isDir() || !noOtherPlayer())
+            const auto before = processInventory();
+            if (!before.known || before.player)
             {
                 complete = false;
-                continue;
+                break;
             }
-            const bool waves = kind == QStringLiteral("waveforms-v2");
-            if (!(waves ? waveformEntry(QDir(entry.absoluteFilePath()))
-                        : thumbnailEntry(QDir(entry.absoluteFilePath()))))
+            QFileInfoList verified;
+            const auto end = std::min(offset + batchSize, candidates.size());
+            for (qsizetype i = offset; i < end; ++i)
             {
-                complete = false;
-                continue;
+                const auto &entry = candidates.at(i);
+                if (link(entry) || !entry.isDir())
+                {
+                    complete = false;
+                    continue;
+                }
+                if (retiredName.match(entry.fileName()).hasMatch())
+                {
+                    const auto contents = children(QDir(entry.absoluteFilePath()));
+                    if (!contents.isEmpty() &&
+                        (contents.size() != 1 || contents.first().fileName() != QStringLiteral("entry")
+                         || link(contents.first()) || !contents.first().isDir()
+                         || !recognized(QDir(contents.first().absoluteFilePath()), !before.helper)))
+                    {
+                        complete = false;
+                        continue;
+                    }
+                }
+                else if (!recognized(QDir(entry.absoluteFilePath()), !before.helper))
+                {
+                    complete = false;
+                    continue;
+                }
+                verified.append(entry);
             }
-            // Make old names unavailable immediately without recursively
-            // touching a potentially live or unrecognized path.
-            QTemporaryDir trash(root.filePath(QStringLiteral("retired-XXXXXX")));
-            if (!trash.isValid() || !noOtherPlayer()
-                || !QDir().rename(entry.absoluteFilePath(), trash.filePath(QStringLiteral("entry"))))
-            {
-                complete = false;
+            if (verified.isEmpty())
                 continue;
-            }
-            const QDir moved(trash.filePath(QStringLiteral("entry")));
-            if (!(waves ? waveformEntry(moved) : thumbnailEntry(moved)) || !trash.remove())
+            const auto after = processInventory();
+            if (!after.known || after.player)
             {
-                trash.setAutoRemove(false);
                 complete = false;
+                break;
+            }
+            for (const auto &entry : verified)
+            {
+                const QFileInfo current(entry.absoluteFilePath());
+                if (link(current) || !current.isDir())
+                {
+                    complete = false;
+                    continue;
+                }
+                if (retiredName.match(entry.fileName()).hasMatch())
+                {
+                    const QDir retired(entry.absoluteFilePath());
+                    const auto contents = children(retired);
+                    if ((!contents.isEmpty() &&
+                         (contents.size() != 1 || contents.first().fileName() != QStringLiteral("entry")
+                          || link(contents.first()) || !contents.first().isDir()
+                          || !recognized(QDir(contents.first().absoluteFilePath()), !after.helper)))
+                        || !QDir(retired.absolutePath()).removeRecursively())
+                        complete = false;
+                    continue;
+                }
+                if (!recognized(QDir(entry.absoluteFilePath()), !after.helper))
+                {
+                    complete = false;
+                    continue;
+                }
+                QTemporaryDir trash(root.filePath(QStringLiteral("retired-XXXXXX")));
+                if (!trash.isValid() ||
+                    !QDir().rename(entry.absoluteFilePath(), trash.filePath(QStringLiteral("entry"))))
+                {
+                    complete = false;
+                    continue;
+                }
+                const QDir moved(trash.filePath(QStringLiteral("entry")));
+                if (!recognized(moved, !after.helper) || !trash.remove())
+                {
+                    trash.setAutoRemove(false);
+                    complete = false;
+                }
             }
         }
     }

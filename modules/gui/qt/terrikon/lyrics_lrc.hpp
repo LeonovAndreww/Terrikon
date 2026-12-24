@@ -36,14 +36,23 @@ inline QString decodeLrc(const QByteArray &bytes)
     if (!utf8.hasError() || bytes.startsWith("\xef\xbb\xbf"))
         return text;
 
-    // A BOM or an intact non-ASCII UTF-8 sequence is evidence for UTF-8.
-    // Keep those characters (and replacement characters for bad bytes)
-    // rather than turning the entire lyric into mojibake. A literal
-    // encoded replacement character is valid UTF-8 evidence too.
-    if (bytes.contains("\xef\xbf\xbd") ||
-        std::any_of(text.cbegin(), text.cend(), [](QChar c) {
-            return c.unicode() > 0x7f && c.unicode() != 0xfffd;
-        }))
+    // A few CP1251 byte pairs can also be valid UTF-8. Count evidence
+    // rather than treating one intact sequence as conclusive. ASCII is
+    // common to both encodings and supplies no evidence.
+    qsizetype validSequences = 0, replacements = 0;
+    for (QChar c : text)
+    {
+        if (c.unicode() == 0xfffd)
+            ++replacements;
+        else if (c.unicode() > 0x7f && !c.isLowSurrogate())
+            ++validSequences;
+    }
+    // An encoded U+FFFD is itself one valid UTF-8 sequence, not an error.
+    const auto literalReplacements = std::min(replacements, bytes.count("\xef\xbf\xbd"));
+    validSequences += literalReplacements;
+    const auto errors = replacements - literalReplacements;
+    // A tie (or more intact sequences) is ambiguous: prefer UTF-8.
+    if (errors <= validSequences)
         return text;
 
     // Windows-1251 is not among the built-in Qt 6 codecs.

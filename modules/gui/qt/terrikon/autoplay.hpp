@@ -32,22 +32,27 @@ class Autoplay : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged FINAL)
+    Q_PROPERTY(bool policyEnabled READ policyEnabled NOTIFY policyEnabledChanged FINAL)
 
 public:
     explicit Autoplay(qt_intf_t *intf, QObject *parent = nullptr);
 
     bool enabled() const { return m_enabled; }
     void setEnabled(bool enabled);
+    bool policyEnabled() const { return m_policyEnabled; }
 
 signals:
     void enabledChanged();
+    void policyEnabledChanged();
 
 private:
     /* Tells the player whether to pause at the end of the current media */
     void apply();
+    void setPolicyEnabled(bool enabled);
 
     qt_intf_t *m_intf;
     bool m_enabled = true;
+    bool m_policyEnabled = true;
 };
 
 }

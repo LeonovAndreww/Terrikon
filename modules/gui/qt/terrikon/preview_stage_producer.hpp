@@ -165,44 +165,55 @@ inline bool finished(const QString &stage)
     return write(stage, {{QStringLiteral("state"), QStringLiteral("finished")}});
 }
 
-inline bool inactive(const QString &stage)
+enum class StageStatus { Inactive, Active, Unknown };
+
+inline StageStatus status(const QString &stage)
 {
     const QFileInfo path(marker(stage));
-    if (path.isSymLink() || path.isJunction())
-        return false;
+    if (!path.isFile() || path.isSymLink() || path.isJunction())
+        return StageStatus::Unknown;
     QFile file(path.absoluteFilePath());
     if (!file.open(QIODevice::ReadOnly) || file.size() > 4096)
-        return false;
+        return StageStatus::Unknown;
     const auto doc = QJsonDocument::fromJson(file.readAll());
     if (!doc.isObject())
-        return false;
+        return StageStatus::Unknown;
     const auto fields = doc.object();
     if (fields.value(QStringLiteral("version")).toInt() != 1)
-        return false;
+        return StageStatus::Unknown;
     const QString state = fields.value(QStringLiteral("state")).toString();
     if (state == QStringLiteral("finished"))
-        return true;
+        return StageStatus::Inactive;
     if (state != QStringLiteral("running"))
-        return false;
+        return StageStatus::Unknown;
     const QString host = fields.value(QStringLiteral("machine")).toString();
     const QString birth = fields.value(QStringLiteral("birth")).toString();
     bool ok = false;
     const qint64 pid = fields.value(QStringLiteral("pid")).toString().toLongLong(&ok);
     if (host.isEmpty() || host != machine() || birth.isEmpty() || !ok || pid <= 0)
-        return false;
+        return StageStatus::Unknown;
 #ifdef Q_OS_LINUX
     const QString oldBoot = fields.value(QStringLiteral("boot")).toString();
     const QString oldNS = fields.value(QStringLiteral("namespace")).toString();
     if (oldBoot.isEmpty() || boot().isEmpty() || oldNS.isEmpty() || pidNamespace().isEmpty())
-        return false;
+        return StageStatus::Unknown;
     if (oldBoot != boot())
-        return true; // Same machine, previous boot.
+        return StageStatus::Inactive; // Same machine, previous boot.
     if (oldNS != pidNamespace())
-        return false;
+        return StageStatus::Unknown;
 #endif
     const auto process = identify(pid);
-    return process.state == State::Gone ||
-        (process.state == State::Live && !process.birth.isEmpty() && process.birth != birth);
+    if (process.state == State::Gone ||
+        (process.state == State::Live && !process.birth.isEmpty() && process.birth != birth))
+        return StageStatus::Inactive;
+    if (process.state == State::Live && process.birth == birth)
+        return StageStatus::Active;
+    return StageStatus::Unknown;
+}
+
+inline bool inactive(const QString &stage)
+{
+    return status(stage) == StageStatus::Inactive;
 }
 
 inline bool pendingIn(const QDir &entry)

@@ -3,11 +3,16 @@
 set -eu
 build=$(CDPATH= cd -- "${1:?Pass a completed VLC Meson build}" && pwd)
 repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+src=${AUTOPLAY_REPO:-$repo}
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
-${CXX:-c++} -std=c++17 -fPIC -shared -DVLC_DYNAMIC_PLUGIN \
+legacy=
+if ! grep -q "bool policyEnabled" "$src/modules/gui/qt/terrikon/autoplay_policy.hpp"; then
+    legacy=-DLEGACY_AUTOPLAY_POLICY
+fi
+${CXX:-c++} -std=c++17 -fPIC -shared -DVLC_DYNAMIC_PLUGIN $legacy \
     -DMODULE_NAME=fixture '-DMODULE_STRING="fixture"' \
-    -I"$build" -I"$repo/include" -I"$repo/modules/gui/qt" \
+    -I"$build" -I"$src/include" -I"$src/modules/gui/qt" \
     "$repo/test/terrikon/autoplay_fixture.cpp" -L"$build/src" -lvlccore \
     -o "$scratch/libfixture_plugin.so"
 python3 - "$scratch/sample.wav" <<'PY'
@@ -75,4 +80,34 @@ for scenario in folder-disabled folder-invalidated folder-persisted; do
     check "$scenario" test "$(grep -c 'using demux module "wav"' "$scratch/$scenario.log")" -eq 1
     check "$scenario" test "$(grep -c 'fixture: included neighbouring media' "$scratch/$scenario.log" || :)" -eq 0
 done
-printf 'exit, stop, menu action, hold, Repeat One and Loop: OK\n'
+# Opt-out restores the ordinary VLC EOF but does not change explicit
+# stopped actions or play-and-pause. Reload while playing must also clear
+# a previously installed automatic pause.
+run policy-off 124 --no-qt-autoplay-policy
+run policy-off-explicit 124 --no-qt-autoplay-policy --play-and-pause
+run policy-off-exit 0 --no-qt-autoplay-policy --play-and-exit
+TERRIKON_TEST_AUTOPLAY_OFF=1 run policy-live-off 124
+TERRIKON_TEST_AUTOPLAY_REENABLE=1 run policy-live-on 124 --no-qt-autoplay-policy
+TERRIKON_TEST_AUTOPLAY_OFF_AT_EOF=1 run policy-held-off 124
+TERRIKON_TEST_AUTOPLAY_SWITCH_OFF=1 run switch-off 124 "$scratch/sample.wav"
+TERRIKON_TEST_AUTOPLAY_SWITCH_OFF=1 run switch-ignored 124 --no-qt-autoplay-policy "$scratch/sample.wav"
+for scenario in policy-off policy-off-exit policy-live-off switch-ignored; do
+    check "$scenario" grep -q 'fixture: stopped' "$scratch/$scenario.log"
+    check "$scenario" test "$(grep -c 'fixture: paused' "$scratch/$scenario.log" || :)" -eq 0
+done
+for scenario in policy-off-explicit policy-live-on policy-held-off switch-off; do
+    check "$scenario" grep -q 'fixture: paused' "$scratch/$scenario.log"
+done
+check policy-held-off test "$(grep -c 'fixture: playing' "$scratch/policy-held-off.log")" -eq 1
+check policy-held-off test "$(grep -c 'fixture: stopped' "$scratch/policy-held-off.log" || :)" -eq 0
+check switch-off test "$(grep -c 'using demux module "wav"' "$scratch/switch-off.log")" -eq 1
+check switch-ignored test "$(grep -c 'using demux module "wav"' "$scratch/switch-ignored.log")" -eq 2
+mkdir "$scratch/autoplay-preferences"
+TERRIKON_TEST_PROFILE="--config=$scratch/autoplay-preferences/vlcrc" TERRIKON_TEST_SAVE_AUTOPLAY_OFF=1 run policy-save 0 --play-and-exit
+TERRIKON_TEST_PROFILE="--config=$scratch/autoplay-preferences/vlcrc" run policy-persisted 124
+TERRIKON_TEST_PROFILE="--config=$scratch/autoplay-preferences/vlcrc" run policy-cli-wins 124 --qt-autoplay-policy
+grep -q '^qt-autoplay-policy=0$' "$scratch/autoplay-preferences/vlcrc"
+check policy-persisted grep -q 'fixture: stopped' "$scratch/policy-persisted.log"
+check policy-persisted test "$(grep -c 'fixture: paused' "$scratch/policy-persisted.log" || :)" -eq 0
+check policy-cli-wins grep -q 'fixture: paused' "$scratch/policy-cli-wins.log"
+printf 'exit, stop, menu action, hold, Repeat One, Loop, autoplay opt-out and reload: OK\n'

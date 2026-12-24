@@ -173,6 +173,7 @@ T.Pane {
                 Item {
                     id: autoplayButton
 
+                    visible: Autoplay.policyEnabled
                     implicitWidth: autoplayTrack.width
                     implicitHeight: VLCStyle.icon_banner
 

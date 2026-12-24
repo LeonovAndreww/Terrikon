@@ -288,12 +288,13 @@ Item {
                 }
 
                 if (urls.length > 0) {
-                    // Every explicit drop supersedes an outstanding classification,
-                    // even when this item is handled without the folder chooser.
+                    // Every explicit drop supersedes autoplay, not earlier ordinary
+                    // appends whose classifications are still pending.
                     const request = MediaFolders.beginDrop()
                     /* D&D of a subtitles file, add it on the fly */
                     if (Player.isStarted && urls.length == 1) {
                         if (Player.associateSubtitleFile(urls[0])) {
+                            MediaFolders.finishDrop(request, [])
                             drop.accept()
                             return
                         }
@@ -307,39 +308,49 @@ Item {
                     if (dropArea.chooseFolderAction)
                         MediaFolders.classifyDrop(urls, request)
                     else
-                        MainPlaylistController.append(urls, true)
+                        MediaFolders.finishDrop(request, urls)
                 }
             }
 
             Connections {
                 target: MediaFolders
                 function onDropClassified(request, urls, folders) {
-                    if (!MediaFolders.isCurrentDrop(request))
+                    const isDir = new Set(folders.map(String))
+                    const ordinary = urls.filter(u => !isDir.has(String(u)))
+                    // Older drops keep their ordinary files, but only the
+                    // newest drop may ask what to do with folders.
+                    if (!MediaFolders.isCurrentDrop(request)) {
+                        MediaFolders.finishDrop(request, dropArea.chooseFolderAction ? ordinary : urls,
+                                                dropArea.chooseFolderAction && folders.length > 0)
                         return
+                    }
                     if (!dropArea.chooseFolderAction || folders.length === 0 || !dropFolders.item) {
-                        MainPlaylistController.append(urls, true)
+                        MediaFolders.finishDrop(request, urls)
                         return
                     }
                     // The menu runs its own loop: not inside the signal
                     Qt.callLater(() => {
-                        if (!MediaFolders.isCurrentDrop(request))
+                        if (!MediaFolders.isCurrentDrop(request)) {
+                            MediaFolders.finishDrop(request, dropArea.chooseFolderAction ? ordinary : urls,
+                                                    dropArea.chooseFolderAction && folders.length > 0)
                             return
+                        }
                         if (!dropArea.chooseFolderAction || !dropFolders.item) {
-                            MainPlaylistController.append(urls, true)
+                            MediaFolders.finishDrop(request, urls)
                             return
                         }
                         const action = MediaFolders.askDropAction()
-                        if (!MediaFolders.isCurrentDrop(request))
+                        if (action === -2) {
+                            MediaFolders.finishDrop(request, ordinary, folders.length > 0)
                             return
-                        const isDir = new Set(folders.map(String))
+                        }
                         // The preference governs showing the chooser, not a
                         // decision the user has already made in it.
                         const library = dropFolders.item ? MainCtx.mediaLibrary : null
                         if (action === 1 && library)
                             folders.forEach(u => library.lookUpFolder(u, true))
-                        if (action === 0 || (action === 1 && folders.length < urls.length))
-                            MainPlaylistController.append(action === 0 ? urls
-                                : urls.filter(u => !isDir.has(String(u))), true)
+                        MediaFolders.finishDrop(request, action === 0 ? urls
+                            : action === 1 ? ordinary : [], action === 1 && !library && folders.length > 0)
                     })
                 }
             }
@@ -401,10 +412,20 @@ Item {
             property bool copied: false
             property string note: ""
             property real overLimit: 0
+            readonly property int successDuration: 8000
             property double successUntil: 0
+            property int successRemaining: 0
+
+            // A hidden/minimized main window (including PiP) cannot keep
+            // the result paused merely because the last pointer was inside.
+            readonly property bool pauseSuccess: visible && clipStatusHover.hovered
+                && Window.window !== null && Window.window.visible
+                && Window.window.visibility !== Window.Minimized
 
             function clear() {
                 clipSuccessTimer.stop()
+                clipSuccessTimer.interval = successDuration
+                successRemaining = 0
                 successUntil = 0
                 resultPath = ""
                 error = ""
@@ -419,6 +440,30 @@ Item {
                     clear()
             }
 
+            function updateSuccessTimer() {
+                expireIfDue()
+                if (pauseSuccess) {
+                    if (successUntil > 0) {
+                        successRemaining = Math.max(0, successUntil - Date.now())
+                        successUntil = 0
+                        clipSuccessTimer.stop()
+                        if (successRemaining === 0)
+                            clear()
+                    }
+                } else if (successUntil === 0 && successRemaining > 0) {
+                    successUntil = Date.now() + successRemaining
+                    clipSuccessTimer.interval = successRemaining
+                    successRemaining = 0
+                    clipSuccessTimer.restart()
+                }
+            }
+
+            HoverHandler {
+                id: clipStatusHover
+            }
+
+            onPauseSuccessChanged: updateSuccessTimer()
+
             // QML timers share the animation driver, which may be suspended
             // while a window is hidden/minimized. Never show an expired
             // success again when returning from PiP or restoring the window.
@@ -432,11 +477,16 @@ Item {
             // result must expire even when the main window is hidden for PiP.
             Timer {
                 id: clipSuccessTimer
-                interval: 8000
+                interval: clipExportStatus.successDuration
                 repeat: false
                 onTriggered: {
-                    if (!ClipExporter.running && clipExportStatus.error === "")
-                        clipExportStatus.clear()
+                    clipExportStatus.expireIfDue()
+                    // If the animation clock fired slightly before the
+                    // wall-clock deadline, keep the remaining budget.
+                    if (clipExportStatus.successUntil > 0) {
+                        interval = Math.max(1, clipExportStatus.successUntil - Date.now())
+                        restart()
+                    }
                 }
             }
 
@@ -461,9 +511,12 @@ Item {
                     clipExportStatus.copied = ok && ClipExporter.copied
                     clipExportStatus.note = ok ? ClipExporter.note : ""
                     clipExportStatus.overLimit = ok ? ClipExporter.overLimitBytes : 0
-                    if (ok && output !== "") {
-                        clipExportStatus.successUntil = Date.now() + clipSuccessTimer.interval
-                        clipSuccessTimer.restart()
+                    // An over-limit file is a warning, just like an
+                    // error. Keep its actions until the user dismisses it
+                    // or starts another export.
+                    if (ok && output !== "" && clipExportStatus.overLimit <= 0) {
+                        clipExportStatus.successRemaining = clipExportStatus.successDuration
+                        clipExportStatus.updateSuccessTimer()
                     }
                 }
             }

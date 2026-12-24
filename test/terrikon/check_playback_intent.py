@@ -100,7 +100,7 @@ def playlist_test(src):
     struct LibraryAppend { LibraryAppend(void *, bool = true) {} static bool active(void *) { return false; } };
     bool isWebPage(const QUrl &url) { return url.host() == QStringLiteral("local.fixture"); }
     struct ResolvedMedia { QString mrl, title; QStringList options; };
-    struct ResolvedLink { QString error, title, mrl; QStringList options; bool passthrough = false; QVector<ResolvedMedia> playlist; bool toolMissing = false; };
+    struct ResolvedLink { QString error, title, mrl; QStringList options; bool passthrough = false; QVector<ResolvedMedia> playlist; bool toolMissing = false; int skippedPlaylistEntries = 0; };
     struct Components {
         int offers = 0;
         static Components* instance() { static Components c; return &c; }
@@ -256,7 +256,7 @@ def playlist_test(src):
         failed({"yt-dlp could not resolve the link.", {}, {}, {}, false, {}});
         failed = terrikon::pending.takeFirst();
         failed({"yt-dlp could not resolve the link.", {}, {}, {}, false, {}});
-        assert(errors->count == before + 1 && errors->last.contains("original link"));
+        assert(errors->count == before);
         assert(controller.queue.at(controller.queue.size() - 2).mrl() == failed1.mrl());
         assert(controller.queue.last().mrl() == failed2.mrl());
         auto *components = terrikon::Components::instance();
@@ -267,14 +267,33 @@ def playlist_test(src):
             missing({"missing tool", {}, {}, {}, false, {}, true});
         }
         QCoreApplication::processEvents();
-        assert(components->offers == priorOffers + 1);
+        assert(components->offers == priorOffers);
         controller.append({failed1}, false);
         auto missing = terrikon::pending.takeFirst();
         missing({"missing tool", {}, {}, {}, false, {}, true});
         QCoreApplication::processEvents();
-        assert(components->offers == priorOffers + 2);
-        qInfo("One component offer per user submission, retry remains available");
-        qInfo("Visible one-per-submission error, all original items retained");
+        assert(components->offers == priorOffers);
+        const Media radio("http://local.fixture/radio", "Radio", {":network-caching=500"});
+        controller.append({radio}, true);
+        missing = terrikon::pending.takeFirst();
+        missing({"missing tool", {}, {}, {}, false, {}, true});
+        QCoreApplication::processEvents();
+        assert(controller.playing == radio.mrl());
+        assert(controller.queue.last().options() == radio.options());
+        assert(components->offers == priorOffers && errors->count == before);
+        const int partialBefore = errors->count;
+        controller.append({collection, collection}, false);
+        auto partial = terrikon::pending.takeFirst();
+        partial({{}, {}, {}, {}, false, {{"one.mp4", "Part one", {}}}, false, 2});
+        assert(errors->count == partialBefore); // wait for the whole submission
+        partial = terrikon::pending.takeFirst();
+        partial({{}, {}, {}, {}, false, {{"two.mp4", "Part two", {}}}, false, 1});
+        assert(errors->count == partialBefore + 1 && errors->last.contains("3"));
+        assert(controller.queue.at(controller.queue.size()-2).mrl() == "one.mp4");
+        assert(controller.queue.last().mrl() == "two.mp4");
+        assert(controller.queue.last().options().contains(":no-video"));
+        qInfo("Partial playlists retain valid order/options and one aggregate omission note");
+        qInfo("Speculative resolver failures never open Components or report playback failure, original radio/queue preserved");
         qInfo("Playlist expansion preserves selected item identity and original options, incomplete keeps original URL");
         qInfo("Generic passthrough retains Media options; opt-out skips resolver; opt-in still resolves");
         qInfo("Later playback wins; enqueue survives; replacement consumes only selected media");
@@ -283,18 +302,21 @@ def playlist_test(src):
 
 def library_test(source):
     start = source.index('void MLBaseModel::addAndPlay(')
-    end = source.index('\n}', start)+2
+    end = source.index('\n}', source.index('void MLBaseModel::playFrom(', start))+2
     print(r'''
     #include <QCoreApplication>
     #include <QPointer>
+    #include <QTimer>
     #include <QStringList>
     #include <QVariant>
     #include <algorithm>
+    #include <numeric>
+    #include "terrikon/queue_selection.hpp"
     #include <cassert>
     #include <memory>
     #include <vector>
 
-    struct Id { int id; bool isValid() const { return id != 0; } };
+    struct Id { int id; bool isValid() const { return id != 0; } bool operator==(const Id &) const = default; };
     Q_DECLARE_METATYPE(Id)
     using MLItemId = Id;
 
@@ -309,26 +331,37 @@ def library_test(source):
     using QModelIndexList = QList<QModelIndex>;
     struct MLItem { int id; Id getId() const { return {id}; } };
     struct MediaLib : public QObject {
-        int selected = 0, generation = 0;
+        int selected = 0, generation = 0, incomplete = 0;
         QVariantList played, appended;
-        int beginPlaybackSelection() { return ++generation; }
+        bool strictSelection = false;
+        int beginPlaybackSelection(bool = false) { return ++generation; }
         bool acceptsPlaybackSelection(int token) const { return token == generation; }
         bool acceptsPlaybackAppend(int token) const { return token != 0; }
+        void playbackSelectionIncomplete(int token) { if (acceptsPlaybackSelection(token)) ++incomplete; }
         void playbackSelectionUnavailable(int token) { if (acceptsPlaybackSelection(token)) selected = -1; }
-        void addAndPlay(const QVariantList &ids, const QStringList &, int token)
+        void playFrom(const QVariantList &ids, int start, int token) { if (acceptsPlaybackSelection(token)) { selected=ids[start].value<Id>().id; played=ids; } }
+        void addAndPlay(const QVariantList &ids, const QStringList &, int token, bool strict)
         {
             if (!acceptsPlaybackAppend(token)) return;
             appended = ids;
+            strictSelection = strict;
             if (!acceptsPlaybackSelection(token)) return;
             selected = ids.first().value<Id>().id;
             played = ids;
         }
     };
-    class MLBaseModel {
+    #undef Q_D
+    #define Q_D(Type) auto *d = &privateData
+    class MLBaseModel : public QObject {
     public:
         MediaLib *m_mediaLib;
         MLItem displayed{1};
+        int rowCount() const { return 300; }
+        void playFrom(int row);
         bool hideFirst = false;
+        quint64 m_playbackRowsRevision = 0;
+        struct { QTimer m_additions; } privateData;
+        void requestResetForAddedMedia();
         std::vector<MLItem> cache;
         explicit MLBaseModel(MediaLib *lib) : m_mediaLib(lib)
         {
@@ -343,7 +376,7 @@ def library_test(source):
         using ItemCallback = std::function<void(quint64, std::vector<std::unique_ptr<MLItem>> &)>;
         ItemCallback pending;
         QVector<int> pendingRows;
-        void loadItems(const QVector<int> &rows, ItemCallback callback)
+        void loadPlaybackItems(const QVector<int> &rows, ItemCallback callback)
         {
             pendingRows = rows;
             pending = std::move(callback);
@@ -361,6 +394,8 @@ def library_test(source):
     };
     ''')
     print(source[start:end])
+    event_start = source.index("void MLBaseModel::requestResetForAddedMedia()")
+    print(source[event_start:source.index("\n}", event_start)+2])
     print(r'''
     }
     int main(int argc, char **argv)
@@ -387,6 +422,23 @@ def library_test(source):
         for (int row = 0; row < 300; ++row)
             assert(library.played[row].value<Id>().id == row + 1);
 
+        // The query changed during loading; only identities captured at
+        // the click are safe, not old positional rows from a changed list.
+        model.displayed.id = 1;
+        model.addAndPlay(all, {});
+        model.requestResetForAddedMedia();
+        assert(model.privateData.m_additions.isActive());
+        model.complete();
+        assert(library.selected == 1 && library.played.size() == 100 && library.incomplete == 1);
+
+        model.playFrom(5);
+        model.requestResetForAddedMedia();
+        model.complete();
+        assert(library.selected == 6 && library.played.size() == 1 && library.incomplete == 2);
+        model.playFrom(5);
+        model.complete();
+        assert(library.selected == 6 && library.played.size() == 300);
+
         // A nonselected row may be gone; the selected identity still starts.
         model.displayed.id = 1;
         model.addAndPlay(all, {});
@@ -403,13 +455,13 @@ def library_test(source):
         assert(library.selected == 1 && library.played.size() == 300);
         model.addAndPlay(all, {});
         model.complete(0);
-        assert(library.selected == -1); // never start a neighboring row
+        assert(library.selected == 2 && library.played.size() == 299); // bulk skips missing row
         // Double-click's visible delegate ID wins even if row zero has shifted.
         model.hideFirst = false;
         model.displayed.id = 999;
         model.addAndPlay(all, {}, QVariant::fromValue(Id{1}));
         model.complete();
-        assert(library.selected == 1);
+        assert(library.selected == 1 && library.strictSelection);
         model.displayed.id = 1;
 
         // A later explicit play selection supersedes the old async lookup.
@@ -421,7 +473,7 @@ def library_test(source):
         assert(library.appended.size() == 300 && library.appended.first().value<Id>().id == 1);
 
         model.displayed.id = 0;
-        model.addAndPlay(all, {});
+        model.addAndPlay({{&model}}, {});
         if (library.selected != -1)
             return 2;
         qInfo("ML action loads unseen rows, retains displayed selected identity, and rejects missing selection");

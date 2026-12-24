@@ -260,7 +260,7 @@ MainCtx::MainCtx(qt_intf_t *_p_intf)
     vlc_medialibrary_t* ml = vlc_ml_instance_get( p_intf );
     b_hasMedialibrary = (ml != NULL);
     if (b_hasMedialibrary) {
-        // The initial library reload should not open LAN sockets.
+        // Defer LAN discovery until Browse or a confirmed saved network root.
         vlc_ml_defer_network_discovery(ml, true);
         m_medialib = MediaLib::createInstance(p_intf, p_intf->p_mainPlaylistController);
         connect(this, &MainCtx::folderQueuePreferencesReloaded,
