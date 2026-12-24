@@ -25,8 +25,6 @@ enum class SettingPicture
     Waveform, SeekThumbnails, MessageOpacity, PanelOpacity, LeaveToPip, RoundedPip,
     MinimizeVideo, MinimizeMusic, HandCursor,
     Journal, Workaround, PreviewPanel,
-    // The option does nothing in this interface: one picture, no comparison
-    NoEffect,
 };
 
 enum class SettingApplies { AfterSave, NextMedia, Restart };

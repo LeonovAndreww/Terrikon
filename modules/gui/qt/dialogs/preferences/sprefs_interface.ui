@@ -398,13 +398,6 @@ with no client-side decoration.</string>
                </property>
               </widget>
              </item>
-             <item row="0" column="0" colspan="5">
-              <widget class="PrefsWrapCheckBox" name="fsController">
-               <property name="text">
-                <string>Show controls in full screen mode</string>
-               </property>
-              </widget>
-             </item>
              <item row="5" column="0" colspan="2">
               <widget class="PrefsWrapCheckBox" name="pinVideoControlsCheckbox">
                <property name="toolTip">
@@ -657,13 +650,6 @@ with no client-side decoration.</string>
         </property>
        </widget>
       </item>
-      <item row="2" column="0">
-       <widget class="PrefsWrapCheckBox" name="treePlaylist">
-        <property name="text">
-         <string>Display play queue tree</string>
-        </property>
-       </widget>
-      </item>
       <item row="0" column="0">
        <widget class="PrefsWrapCheckBox" name="OneInterfaceMode">
         <property name="text">
@@ -685,7 +671,7 @@ with no client-side decoration.</string>
         </property>
        </widget>
       </item>
-      <item row="2" column="1">
+      <item row="2" column="0" colspan="2">
        <widget class="PrefsWrapCheckBox" name="playPauseBox">
         <property name="text">
          <string>Pause on the last frame of a video</string>
@@ -844,7 +830,6 @@ with no client-side decoration.</string>
  </widget>
  <tabstops>
   <tabstop>langCombo</tabstop>
-  <tabstop>fsController</tabstop>
   <tabstop>embedVideo</tabstop>
   <tabstop>resizingBox</tabstop>
   <tabstop>minimalviewBox</tabstop>
@@ -875,7 +860,6 @@ with no client-side decoration.</string>
   <tabstop>OneInterfaceMode</tabstop>
   <tabstop>EnqueueOneInterfaceMode</tabstop>
   <tabstop>oneInstanceFromFile</tabstop>
-  <tabstop>treePlaylist</tabstop>
   <tabstop>playPauseBox</tabstop>
   <tabstop>queueFolderNeighbors</tabstop>
   <tabstop>continuePlaybackComboBox</tabstop>

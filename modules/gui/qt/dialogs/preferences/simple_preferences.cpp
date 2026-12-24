@@ -981,7 +981,6 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             connect( ui.embedVideo, &QCheckBox::toggled, ui.resizingBox, &QCheckBox::setEnabled );
             ui.resizingBox->setEnabled( ui.embedVideo->isChecked() );
 
-            configBool( "qt-fs-controller", ui.fsController );
             configBool( "qt-system-tray", ui.systrayBox );
             configGeneric<IntegerListConfigControl>( "qt-notification", ui.notificationComboLabel,
                                                       ui.notificationCombo );
@@ -992,7 +991,6 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             ui.notificationCombo->setEnabled( ui.systrayBox->isChecked() );
 
             configBool( "qt-pause-minimized", ui.pauseMinimizedBox );
-            configBool( "playlist-tree", ui.treePlaylist );
             configBool( "play-and-pause", ui.playPauseBox );
             configGenericFile<FileConfigControl>( "skins2-last",  ui.skinFileLabel,
                                  ui.fileSkin, ui.skinBrowse );

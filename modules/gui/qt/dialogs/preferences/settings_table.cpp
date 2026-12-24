@@ -50,8 +50,6 @@ const std::vector<SettingInfo> &settingsTable()
 #else
      N_("Changes the look of buttons and lists in windows like this one.")},
 #endif
-    {"fsController", "qt-fs-controller", P::NoEffect, Save,
-     N_("Only skins use this option. In this interface the controls always appear when you move the mouse.")},
     {"pauseMinimizedBox", "qt-pause-minimized", P::PauseMinimized, Restart,
      N_("Pauses playback while the window is minimized.")},
     {"fileSkin", "skins2-last", P::Skin, Restart,
@@ -101,8 +99,6 @@ const std::vector<SettingInfo> &settingsTable()
      N_("Rounds the corners of the small window that stays on top. Windows 10 always draws them square.")},
 
     // Play queue and instances
-    {"treePlaylist", "playlist-tree", P::NoEffect, Save,
-     N_("This interface always shows the queue as a plain list, so this option changes nothing here.")},
     {"OneInterfaceMode", "one-instance", P::OneInstance, Restart,
      N_("Starting the player again shows the window that is already open.")},
     {"oneInstanceFromFile", "one-instance-when-started-from-file", P::OneInstanceFiles, Restart,
