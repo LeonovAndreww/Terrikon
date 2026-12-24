@@ -89,6 +89,10 @@ ${LangFileString} MessageBox_InstallIncomplete "Terrikon was not installed compl
 ${LangFileString} MessageBox_OpenManually "Terrikon is installed. Setup was run by another user, so it does not open the player. Open Terrikon yourself."
 ${LangFileString} MessageBox_UpdateTargetUnavailable "No older registered Terrikon installation was found. Download the installer and open it manually."
 
+${LangFileString} MessageBox_Needs64Bit "Terrikon needs 64-bit Windows."
+${LangFileString} MessageBox_NeedsARM64 "This installer is for Windows on ARM64. Download the win64 installer for this computer."
+${LangFileString} MessageBox_NeedsWindows7 "Terrikon needs Windows 7 or newer."
+${LangFileString} MessageBox_InstalledVersionUnknown "The installed Terrikon version could not be determined. Setup was stopped."
 ${LangFileString} MessageBox_NormalWindows "This installer requires Windows 10 or newer. Use the legacy installer for this version of Windows."
 ${LangFileString} MessageBox_UpdateVariantMismatch "The installed Terrikon package (normal or legacy) could not be identified. Automatic update was stopped. Choose a package for your Windows version and run its installer manually."
 ${LangFileString} MessageBox_UpdateVariantMismatchKnown "Installed Terrikon package: $0. This installer: ${PACKAGE_VARIANT}.$\n$\nDownload and open $1 to update."

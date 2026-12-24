@@ -25,3 +25,12 @@ for name in ("terrikon/smart_clip.cpp", "style/surface_style.cpp", "style/surfac
 marked = (qt / "terrikon/marked_strings.h").read_text(encoding="utf-8")
 for text in re.findall(rf"^N_\(({literal})\)$", marked[marked.index("JSON files"):], re.M):
     assert entries.get(text, '""') != '""', f"no Russian text for {text}"
+
+# Setup: messages come from the language files, and Russian has all of them
+nsis = root / "extras/package/win32/NSIS"
+for path in (nsis / "vlc.win32.nsi.in", *nsis.glob("helpers/*.nsh")):
+    plain = re.findall(r'MessageBox\s+[A-Z_|]+\s+"(?!\$)[^"]*"', path.read_text(encoding="utf-8"))
+    assert not plain, f"{path.name}: messages without translation: {plain}"
+names = [set(re.findall(r"^\$\{LangFileString\} (\w+)", (nsis / f"languages/{name}Extra.nsh").read_text(encoding="utf-8"), re.M))
+         for name in ("English", "Russian")]
+assert names[0] == names[1], f"setup texts in one language only: {names[0] ^ names[1]}"

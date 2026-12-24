@@ -479,12 +479,12 @@ Function .onInit
 ${MementoSectionRestore}
 
 @HAVE_WIN64_TRUE@ ${Unless} ${RunningX64}
-@HAVE_WIN64_TRUE@    MessageBox MB_OK|MB_ICONSTOP "This version of Terrikon only runs on 64-bit operating systems.$\nPlease get the 32-bit version and try again." /SD IDOK
+@HAVE_WIN64_TRUE@    MessageBox MB_OK|MB_ICONSTOP "$(MessageBox_Needs64Bit)" /SD IDOK
 @HAVE_WIN64_TRUE@    SetErrorLevel 2
 @HAVE_WIN64_TRUE@    Quit
 @HAVE_WIN64_TRUE@ ${EndUnless}
 @HAVE_ARM64_TRUE@ ${Unless} ${IsNativeARM64}
-@HAVE_ARM64_TRUE@    MessageBox MB_OK|MB_ICONSTOP "This version of Terrikon only runs on Windows for ARM64.$\nPlease get the win64 version and try again." /SD IDOK
+@HAVE_ARM64_TRUE@    MessageBox MB_OK|MB_ICONSTOP "$(MessageBox_NeedsARM64)" /SD IDOK
 @HAVE_ARM64_TRUE@    SetErrorLevel 2
 @HAVE_ARM64_TRUE@    Quit
 @HAVE_ARM64_TRUE@ ${EndUnless}
@@ -505,7 +505,7 @@ StrCpy "$INSTDIR" "$@PROGRAMFILES@\${PRODUCT_PUBLISHER}"
 Goto WinOk
 
 WinTooOld:
-    MessageBox MB_OK|MB_ICONSTOP "This version of Terrikon only runs on Windows 7 and newer." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(MessageBox_NeedsWindows7)" /SD IDOK
     SetErrorLevel 2
     Quit
 
@@ -657,7 +657,7 @@ Function PageReinstall
 
   ${Else}
 
-    MessageBox MB_ICONSTOP "Unknown value of PreviousVersionState, aborting" /SD IDOK
+    MessageBox MB_ICONSTOP "$(MessageBox_InstalledVersionUnknown)" /SD IDOK
     Abort
 
   ${EndIf}

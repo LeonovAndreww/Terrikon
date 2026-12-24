@@ -68,6 +68,10 @@ ${LangFileString} MessageBox_InstallIncomplete "Terrikon установлен н
 ${LangFileString} MessageBox_OpenManually "Terrikon установлен. Установщик запущен от имени другого пользователя, поэтому не открывает плеер. Откройте Terrikon сами."
 ${LangFileString} MessageBox_UpdateTargetUnavailable "Установленная более старая версия Terrikon не найдена. Скачайте установщик и запустите его вручную."
 
+${LangFileString} MessageBox_Needs64Bit "Для Terrikon нужна 64-разрядная Windows."
+${LangFileString} MessageBox_NeedsARM64 "Этот установщик — для Windows на ARM64. Для этого компьютера скачайте установщик win64."
+${LangFileString} MessageBox_NeedsWindows7 "Для Terrikon нужна Windows 7 или новее."
+${LangFileString} MessageBox_InstalledVersionUnknown "Не удалось определить установленную версию Terrikon. Установка остановлена."
 ${LangFileString} MessageBox_NormalWindows "Для этого установщика нужна Windows 10 или новее. Используйте установщик для старых версий Windows."
 ${LangFileString} MessageBox_UpdateVariantMismatch "Не удалось определить тип установленного пакета Terrikon (normal или legacy). Автообновление остановлено. Выберите пакет для вашей версии Windows и запустите установщик вручную."
 ${LangFileString} MessageBox_UpdateVariantMismatchKnown "Установленный пакет Terrikon: $0. Этот установщик: ${PACKAGE_VARIANT}.$\n$\nДля обновления скачайте и запустите $1."
