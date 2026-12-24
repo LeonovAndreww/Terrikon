@@ -54,27 +54,30 @@ between test and release if the source or bundled dependencies changed.
 - Set `TERRIKON_PACKAGE_VERSION` before packaging (or
   `-Dterrikon-package-version` with a direct Meson build) to name the
   setup and ZIP together. This does not change the updater's compiled
-  release number. The ZIP root is `Terrikon-<version>/`, with an empty
+  release number (`TERRIKON_RELEASE`); `build.sh` stops when the two
+  differ. With direct Autotools or Meson builds compare them yourself, or
+  the new version offers itself as an update. The ZIP root is `Terrikon-<version>/`, with an empty
   `portable/` marker;
   it never packages a profile from the staging directory. x64 release
   builds require a working target `vlc-cache-gen.exe` via Wine or a
   compatible `VLC_EXE_WRAPPER`. Set `TERRIKON_PORTABLE_CACHE=auto` only
-  if a package without a prebuilt cache is acceptable.
+  if a package without a prebuilt cache is acceptable. Extract the ZIP with
+  Explorer in another time zone than the build's: only the first start may
+  report "stale plugins cache" or be slow.
 - Publish x64 setup assets as `Terrikon-<version>-win64-normal-setup.exe`
   and `Terrikon-<version>-win64-legacy-setup.exe`. List exact names in
   `SHA256SUMS.txt` and sign the installers as usual. Name the portable
   ZIPs `Terrikon-<version>-win64-normal-portable.zip` and
   `Terrikon-<version>-win64-legacy-portable.zip`.
-- For the first release with variants only, also publish the unsuffixed
+- With every release, also publish the unsuffixed
   `Terrikon-<version>-win64-setup.exe` as a byte-for-byte copy of the
   **signed normal** setup and put the same digest under both exact names in
-  `SHA256SUMS.txt`. This lets the official unmarked .1–.7 x64 setups
-  migrate on Windows 10 or newer. Old clients on Windows 7/8/8.1 may
-  still offer this alias, but it rejects those systems before updating.
-  They must open the legacy setup manually. Do not keep publishing the
-  alias after the transition. An unmarked install that misses the
-  transition can use its matching setup manually. Always verify silent
-  updates of either stamped profile reject the other.
+  `SHA256SUMS.txt`. The .1–.7 x64 clients ask only for this name in the
+  latest release, so without it they cannot update themselves, however
+  many releases they missed. It works on Windows 10 or newer. Old clients
+  on Windows 7/8/8.1 may still offer this alias, but it rejects those
+  systems before updating; they must open the legacy setup manually.
+  Always verify silent updates of either stamped profile reject the other.
 - On the clean legacy VM test startup without an installed Vulkan loader
   or D3DCompiler; with a supported compiler installed, test D3D11 again.
 - Before Windows 10 the installer does not offer the optional tools and

@@ -44,6 +44,7 @@
 #include <knownfolders.h>
 #include <dbghelp.h>
 #include <terrikon_language_win32.h>
+#include "terrikon_portable_cache.h"
 #include "terrikon_portable_import.h"
 
 #include "../lib/libvlc_internal.h"
@@ -398,7 +399,7 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
         return 1;
     }
 
-    char *argv[argc + 4];
+    char *argv[argc + 5];
     BOOL crash_handling = TRUE;
     int j = 0;
     WCHAR *lang = NULL;
@@ -406,6 +407,9 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
     argv[j++] = strdup("--media-library");
     argv[j++] = strdup("--no-ignore-config");
     argv[j++] = strdup("--terrikon-player");
+    struct terrikon_portable_cache cache = { 0 };
+    if (portable_state == TerrikonPortableReady && terrikon_CacheIsStale(&cache, portable))
+        argv[j++] = strdup("--reset-plugins-cache");
     for (int i = 1; i < argc; i++)
     {
         if(!wcscmp(wargv[i], L"--no-crashdump"))
@@ -511,6 +515,8 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* Initialize libvlc */
     libvlc_instance_t *vlc;
     vlc = libvlc_new (argc, (const char **)argv);
+    if (vlc != NULL && cache.path != NULL)
+        terrikon_CacheRebuilt(&cache);
     if (vlc != NULL)
     {
         HANDLE sem = CreateSemaphore(NULL, 0, 1, NULL);

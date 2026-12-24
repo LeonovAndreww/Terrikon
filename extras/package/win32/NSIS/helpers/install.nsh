@@ -1,7 +1,21 @@
-; Never report a successful silent update after a failed payload write.
+; The in-app update is silent too, but somebody is waiting for its result.
+; Only a plain /S has nobody to answer a message box.
+!macro RetryOrStop TEXT RETRY
+  ${IfNot} ${Silent}
+  ${OrIf} $PerformUpdate == 1
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION|MB_SETFOREGROUND|MB_TOPMOST "${TEXT}" IDRETRY ${RETRY}
+  ${EndIf}
+  SetErrorLevel 2
+  Quit
+!macroend
+
+; Never report a successful silent installation after a failed payload write.
 !macro RequireUpdateWrite
-  ${If} $PerformUpdate == 1
+  ${If} ${Silent}
   ${AndIf} ${Errors}
+    ${If} $PerformUpdate == 1
+      MessageBox MB_OK|MB_ICONSTOP|MB_SETFOREGROUND|MB_TOPMOST "$(MessageBox_InstallIncomplete)"
+    ${EndIf}
     SetErrorLevel 2
     Quit
   ${EndIf}
@@ -10,6 +24,12 @@
 ;;;;;;;;;;;;;;;
 ; 4. Logging  ;
 ;;;;;;;;;;;;;;;
+
+; Entries between these lines were written by a setup that logs only its own
+; files. Other lines come from setups that logged everything they found.
+!define LOG_BEGIN ";Terrikon setup files"
+!define LOG_END ";end"
+
 !macro OpenUninstallLog
   ClearErrors
   FileOpen $UninstallLog "$INSTDIR\uninstall.log" a
@@ -22,6 +42,186 @@
   SetFileAttributes "$INSTDIR\uninstall.log" HIDDEN
 !macroend
 
+; Read the log up to the next file that a Terrikon setup installed.
+; $R0: its name, empty at the end. $R2: 1 between LOG_BEGIN and LOG_END.
+Function NextInstalledFile
+  next:
+    ClearErrors
+    FileRead $UninstallLog $R0
+    IfErrors end
+    Push $R0
+    Call TrimNewLines
+    Pop $R0
+    StrCmp $R0 "" next
+    StrCmp $R0 "${LOG_BEGIN}" 0 +3
+      StrCpy $R2 1
+      Goto next
+    StrCmp $R0 "${LOG_END}" 0 +3
+      StrCpy $R2 0
+      Goto next
+    StrCmp $R2 1 found
+    ReadINIStr $R1 "$PLUGINSDIR\files.ini" "files" "$R0"
+    StrCmp $R1 1 found
+    ReadINIStr $R1 "$PLUGINSDIR\files.ini" "earlier" "$R0"
+    StrCmp $R1 1 found next
+  end:
+    StrCpy $R0 ""
+  found:
+    ClearErrors
+FunctionEnd
+
+; Only the registered installation: the folder chosen for a first installation
+; may hold the uninstall.log of another program.
+Function OpenOldLog
+  StrCpy $R2 0
+  SetErrors
+  ${If} $PreviousVersion != ""
+  ${AndIf} $PreviousInstallDir == $INSTDIR
+    ClearErrors
+    FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
+  ${EndIf}
+FunctionEnd
+
+; Check that $R0 can be replaced and add its size to $R3, in KB.
+Function CheckWritable
+  retry:
+    StrCpy $R4 0
+  try:
+    IfFileExists "$INSTDIR\$R0" 0 done
+    ClearErrors
+    FileOpen $0 "$INSTDIR\$R0" a
+    IfErrors 0 opened
+    ; Not in the way of a replacement, and set on files copied from a disc
+    SetFileAttributes "$INSTDIR\$R0" NORMAL
+    IntOp $R4 $R4 + 1
+    IntCmp $R4 12 failed
+    Sleep 250 ; a virus scanner lets go soon
+    Goto try
+  failed:
+    !insertmacro RetryOrStop "$(MessageBox_FileInUse)" retry
+  opened:
+    FileSeek $0 0 END $1
+    FileClose $0
+    IntOp $1 $1 / 1024
+    IntOp $R3 $R3 + $1
+  done:
+FunctionEnd
+
+; Is there room for $1 KB in the folder $0? Sets $2 to 0 if there is not.
+Function CheckFreeSpace
+  StrCpy $2 1
+  System::Call 'kernel32::GetDiskFreeSpaceExW(w r0, *l .r3, p 0, p 0) i .r4'
+  ${If} $4 != 0
+    System::Int64Op $3 / 1024
+    Pop $3
+    System::Int64Op $3 < $1
+    Pop $4
+    ${If} $4 == 1
+      StrCpy $2 0
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; Stop before anything is changed when the old files cannot be replaced or the
+; new ones would not fit. $R5: size of the new files in KB.
+Function CheckBeforeSetup
+  StrCpy $R3 0
+  Call OpenOldLog
+  IfErrors space
+  loop:
+    Call NextInstalledFile
+    StrCmp $R0 "" end
+    Call CheckWritable
+    Goto loop
+  end:
+  FileClose $UninstallLog
+  StrCpy $R0 "uninstall.log"
+  Call CheckWritable
+  StrCpy $R0 "uninstall.exe"
+  Call CheckWritable
+
+  space:
+    ; The payload is one solid archive: NSIS unpacks all of it into %TEMP%.
+    IntOp $R4 $R5 + 16384
+    IntOp $R3 $R4 - $R3
+    ${If} $R3 < 16384
+      StrCpy $R3 16384
+    ${EndIf}
+    ${GetRoot} "$INSTDIR" $R0
+    ${GetRoot} "$TEMP" $R1
+    ${If} $R0 == $R1
+      IntOp $R3 $R3 + $R4
+    ${EndIf}
+    StrCpy $0 "$TEMP"
+    StrCpy $1 $R4
+    Call CheckFreeSpace
+    ${If} $2 == 1
+      StrCpy $0 "$INSTDIR"
+      StrCpy $1 $R3
+      Call CheckFreeSpace
+    ${EndIf}
+    ${If} $2 == 0
+      IntOp $1 $1 / 1024
+      !insertmacro RetryOrStop "$(MessageBox_NotEnoughSpace)" space
+    ${EndIf}
+  ClearErrors
+FunctionEnd
+
+Function RemoveOldFiles
+  Call OpenOldLog
+  IfErrors done
+  FileOpen $R3 "$PLUGINSDIR\left.txt" w
+  loop:
+    Call NextInstalledFile
+    StrCmp $R0 "" end
+    Delete "$INSTDIR\$R0"
+    IfFileExists "$INSTDIR\$R0" 0 loop
+    FileWrite $R3 "$R0$\r$\n" ; still in use, the next setup tries again
+    Goto loop
+  end:
+  FileClose $R3
+  FileClose $UninstallLog
+  Delete "$INSTDIR\uninstall.log"
+  Push "\"
+  Call RemoveEmptyDirs
+  done:
+  ClearErrors
+FunctionEnd
+
+; Written before the files, so that the uninstaller also cleans up after an
+; interrupted installation.
+Function RecordFiles
+  !insertmacro OpenUninstallLog
+  FileWrite $UninstallLog "${LOG_BEGIN}$\r$\n"
+  FileOpen $R3 "$PLUGINSDIR\files.ini" r
+  FileRead $R3 $R0 ; [files]
+  files:
+    ClearErrors
+    FileRead $R3 $R0
+    IfErrors files_end
+    StrCpy $R1 $R0 1
+    StrCmp $R1 "[" files_end
+    StrCpy $R0 $R0 -4 ; =1$\r$\n
+    FileWrite $UninstallLog "$R0$\r$\n"
+    Goto files
+  files_end:
+  FileClose $R3
+  ClearErrors
+  FileOpen $R3 "$PLUGINSDIR\left.txt" r
+  IfErrors left_end
+  left:
+    FileRead $R3 $R0
+    IfErrors left_close
+    FileWrite $UninstallLog $R0
+    Goto left
+  left_close:
+  FileClose $R3
+  left_end:
+  FileWrite $UninstallLog "${LOG_END}$\r$\n"
+  !insertmacro CloseUninstallLog
+  ClearErrors
+FunctionEnd
+
 ;;;;;;;;;;;;;;;;;;;;
 ; 5. Installations ;
 ;;;;;;;;;;;;;;;;;;;;
@@ -29,17 +229,6 @@
   ClearErrors
   File "${FILEREGEX}"
   !insertmacro RequireUpdateWrite
-  !define Index 'Line${__LINE__}'
-  FindFirst $0 $1 "$INSTDIR\${FILEREGEX}"
-  StrCmp $0 "" "${Index}-End"
-  "${Index}-Loop:"
-    StrCmp $1 "" "${Index}-End"
-    FileWrite $UninstallLog "$1$\r$\n"
-    FindNext $0 $1
-    Goto "${Index}-Loop"
-  "${Index}-End:"
-  FindClose $0
-  !undef Index
 !macroend
 
 !macro InstallFolder FOLDER
@@ -48,8 +237,6 @@
   File /r /x "*.pdb" /x "*.dll.a" "${FOLDER}\*.*"
   !insertmacro RequireUpdateWrite
   SetOutPath "$INSTDIR"
-  Push "${FOLDER}"
-  Call InstallFolderInternal
 !macroend
 
 !macro InstallFolderOptional FOLDER
@@ -58,34 +245,5 @@
   File /nonfatal /r /x "*.pdb" /x "*.dll.a" "${FOLDER}\*.*"
   !insertmacro RequireUpdateWrite
   SetOutPath "$INSTDIR"
-  Push "${FOLDER}"
-  Call InstallFolderInternal
 !macroend
-
-Function InstallFolderInternal
-  Pop $9
-  !define Index 'Line${__LINE__}'
-  FindFirst $0 $1 "$INSTDIR\$9\*"
-  StrCmp $0 "" "${Index}-End"
-  "${Index}-Loop:"
-    StrCmp $1 "" "${Index}-End"
-    StrCmp $1 "." "${Index}-Next"
-    StrCmp $1 ".." "${Index}-Next"
-    IfFileExists "$9\$1\*" 0 "${Index}-Write"
-      Push $0
-      Push $9
-      Push "$9\$1"
-      Call InstallFolderInternal
-      Pop $9
-      Pop $0
-      Goto "${Index}-Next"
-    "${Index}-Write:"
-    FileWrite $UninstallLog "$9\$1$\r$\n"
-    "${Index}-Next:"
-    FindNext $0 $1
-    Goto "${Index}-Loop"
-  "${Index}-End:"
-  FindClose $0
-  !undef Index
-FunctionEnd
 ;;; End of Macros

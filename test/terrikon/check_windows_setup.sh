@@ -1,0 +1,223 @@
+#!/bin/sh
+# Build the setup around a small stand-in payload and run it in a disposable
+# Wine prefix. Needs makensis, Wine and the MinGW-w64 x64 compiler.
+set -eu
+repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+nsis="$repo/extras/package/win32/NSIS"
+scratch=$(mktemp -d)
+export WINEPREFIX="$scratch/prefix" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
+trap 'wineserver -k 2>/dev/null || :; rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+CC=${CC:-x86_64-w64-mingw32-gcc}
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# A payload of a few files is enough: the script around it is the real one.
+stage="$scratch/stage"
+mkdir -p "$stage/NSIS" "$stage/plugins/codec" "$stage/plugins/video_output" \
+    "$stage/locale/ru/LC_MESSAGES" "$stage/hrtfs" "$stage/lua/playlist" "$stage/skins"
+cp -r "$nsis/languages" "$nsis/helpers" "$stage/"
+cp "$nsis/nsProcess.nsh" "$nsis/vlc_branding.bmp" "$stage/NSIS/"
+cp "$repo/share/icons/vlc.ico" "$stage/"
+$CC "$nsis/nsProcess/nsProcess.c" "$nsis/nsProcess/nsis/pluginapi.c" -shared \
+    -o "$stage/NSIS/nsProcess.dll" -static-libgcc -D_WIN32_IE=0x0601 -D_UNICODE=1 -DUNICODE=1
+cat >"$scratch/stub.c" <<'STUB'
+#include <stdio.h>
+int main(void) { return fopen("C:\\started", "w") == NULL; }
+STUB
+$CC "$scratch/stub.c" -o "$stage/terrikon.exe"
+cp "$stage/terrikon.exe" "$stage/vlc-preparser.exe"
+# Without a plugin cache the player only starts more slowly.
+echo 'int main(void) { return 3; }' >"$scratch/stub.c"
+$CC "$scratch/stub.c" -o "$stage/vlc-cache-gen.exe"
+# Keep a file open like a scanner or a hung process, or answer a message box.
+cat >"$scratch/helper.c" <<'HELPER'
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+static BOOL CALLBACK print_text(HWND window, LPARAM unused)
+{
+    char text[1024];
+    (void)unused;
+    if (SendMessageA(window, WM_GETTEXT, sizeof(text), (LPARAM)text) > 0)
+        puts(text);
+    return TRUE;
+}
+int main(int argc, char **argv)
+{
+    if (argc == 4 && !strcmp(argv[1], "hold"))
+    {
+        HANDLE file = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (file == INVALID_HANDLE_VALUE)
+            return 1;
+        puts("held");
+        fflush(stdout);
+        while (GetFileAttributesA(argv[3]) == INVALID_FILE_ATTRIBUTES)
+            Sleep(50);
+        return 0;
+    }
+    for (int i = 0; i < 1200; ++i, Sleep(50))
+    {
+        HWND box = FindWindowA("#32770", "Terrikon Setup");
+        if (box && GetDlgItem(box, atoi(argv[1])))
+        {
+            EnumChildWindows(box, print_text, 0);
+            PostMessageA(box, WM_COMMAND, atoi(argv[1]), 0);
+            return 0;
+        }
+    }
+    return 1;
+}
+HELPER
+$CC "$scratch/helper.c" -o "$scratch/helper.exe"
+for file in COPYING.txt README.txt libvlc.dll plugins/codec/libavcodec_plugin.dll \
+    plugins/video_output/libdirect3d11_plugin.dll \
+    plugins/video_output/libvk_win32_plugin.dll locale/ru/LC_MESSAGES/vlc.mo \
+    hrtfs/a.sofa lua/playlist/cue.luac skins/default.vlt; do
+    echo "new $file" >"$stage/$file"
+done
+echo symbols >"$stage/plugins/codec/libavcodec_plugin.pdb"
+
+build() # variant version
+{
+    sed -e "s/@TERRIKON_PACKAGE_VARIANT@/$1/g" -e 's/@PROGRAMFILES@/PROGRAMFILES64/g' \
+        -e 's/@VERSION@/0/g' -e 's/@VERSION_M[A-Z]*@/0/g' \
+        -e 's/@HAVE_WIN64_FALSE@/;/g' -e 's/@HAVE_ARM64_TRUE@/;/g' \
+        -e 's/@[A-Z0-9_]*_TRUE@//g' -e 's/@HAVE_ARM64_FALSE@//g' \
+        "$nsis/vlc.win32.nsi.in" >"$stage/vlc.win32.nsi"
+    makensis -V2 "-DTERRIKON_VERSION=$2" "$stage/vlc.win32.nsi" >"$scratch/makensis.log" 2>&1 \
+        || { cat "$scratch/makensis.log" >&2; exit 1; }
+    mv "$scratch/Terrikon-$2-win64-$1-setup.exe" "$scratch/$1.exe"
+}
+
+app="$WINEPREFIX/drive_c/Program Files/Terrikon"
+run() { status=0; timeout 120 wine "$@" </dev/null >"$scratch/run.log" 2>&1 || status=$?; }
+hold() # file
+{
+    rm -f "$WINEPREFIX/drive_c/release" "$scratch/held"
+    wine "$scratch/helper.exe" hold "$1" 'C:\release' >"$scratch/held" 2>/dev/null &
+    until grep -q held "$scratch/held"; do sleep 0.1; done
+}
+release() { touch "$WINEPREFIX/drive_c/release"; }
+answer() # button
+{
+    timeout 120 wine "$scratch/helper.exe" "$1" >"$scratch/box" 2>/dev/null || fail 'no message box'
+}
+
+# The state left by a terrikon.7 setup: its log names every matching file,
+# including the ones the user had added.
+old_installation()
+{
+    rm -rf "$app"
+    mkdir -p "$app/plugins/codec" "$app/plugins/video_output" "$app/lua/playlist" "$app/lua/empty"
+    : >"$app/uninstall.log"
+    for file in terrikon.exe README.txt 'plugins\codec\libavcodec_plugin.dll' \
+        vlc-help.txt notes.txt 'plugins\codec\librav1e_plugin.dll' \
+        'plugins\video_output\libplacebo_plugin.dll' 'lua\playlist\cue.luac' \
+        'lua\playlist\mpora.luac' 'lua\playlist\mine.lua'; do
+        echo old >"$app/$(printf %s "$file" | tr '\\' /)"
+        printf '%s\r\n' "$file" >>"$app/uninstall.log"
+    done
+    # The name of a user's file outside the ANSI code page
+    printf 'lua\\playlist\\????.lua\r\n' >>"$app/uninstall.log"
+    echo old >"$app/uninstall.exe"
+    echo mine >"$app/lua/playlist/unlogged.lua"
+    for value in "InstallDir=C:\\Program Files\\Terrikon" "Version=4.0.0-terrikon.7"; do
+        run reg add 'HKLM\Software\Terrikon' /reg:64 /f /v "${value%%=*}" /d "${value#*=}"
+        test "$status" = 0 || fail 'cannot write the registry'
+    done
+}
+present() { for file; do test -e "$app/$file" || fail "missing: $file"; done; }
+absent() { for file; do test ! -e "$app/$file" || fail "not removed: $file"; done; }
+version()
+{
+    run reg query 'HKLM\Software\Terrikon' /reg:64 /v Version
+    grep -q "4.0.0-terrikon.$1" "$scratch/run.log" || fail "registered version is not .$1"
+}
+
+run wineboot -i
+# Message boxes without a display
+run reg add 'HKCU\Software\Wine\Drivers' /f /v Graphics /d null
+build normal 4.0.0-terrikon.8
+rm "$stage/plugins/video_output/libvk_win32_plugin.dll"
+build legacy 4.0.0-terrikon.8
+
+echo 'A manual /S installation over terrikon.7'
+old_installation
+run "$scratch/normal.exe" /S
+test "$status" = 0 || fail "exit code $status"
+version 8
+absent vlc-help.txt lua/playlist/mpora.luac lua/empty plugins/codec/librav1e_plugin.dll \
+    plugins/video_output/libplacebo_plugin.dll plugins/codec/libavcodec_plugin.pdb
+present notes.txt lua/playlist/mine.lua lua/playlist/unlogged.lua Documentation.url \
+    plugins/video_output/libdirect3d11_plugin.dll \
+    plugins/video_output/libvk_win32_plugin.dll locale/ru/LC_MESSAGES/vlc.mo hrtfs/a.sofa skins/default.vlt
+grep -q '^new' "$app/README.txt" || fail 'README.txt was not replaced'
+! grep -q 'mine\|notes' "$app/uninstall.log" || fail "the user's files are recorded"
+cp "$app/uninstall.log" "$scratch/first.log"
+
+echo 'The other variant of the same version'
+echo mine >"$app/plugins/codec/libmine_plugin.dll"
+echo mine >"$app/more.txt"
+run "$scratch/legacy.exe" /S
+test "$status" = 0 || fail "exit code $status"
+absent plugins/video_output/libvk_win32_plugin.dll
+present plugins/codec/libavcodec_plugin.dll plugins/codec/libmine_plugin.dll more.txt
+grep -v libvk_win32 "$scratch/first.log" | cmp - "$app/uninstall.log"
+
+echo 'Uninstallation'
+run "$app/uninstall.exe" /S
+test "$status" = 0 || fail "exit code $status"
+wineserver -w # it goes on in a copy of itself
+(cd "$app" && find . -type f | LC_ALL=C sort) >"$scratch/kept"
+printf '%s\n' ./lua/playlist/mine.lua ./lua/playlist/unlogged.lua ./more.txt ./notes.txt \
+    ./plugins/codec/libmine_plugin.dll | cmp - "$scratch/kept" || { cat "$scratch/kept"; exit 1; }
+
+checksums() { (cd "$app" && find . -type f -exec md5sum {} + | sort -k2); }
+
+echo 'An installation is not touched while one of its files is in use'
+old_installation
+checksums >"$scratch/before"
+hold 'C:\Program Files\Terrikon\plugins\codec\libavcodec_plugin.dll'
+run "$scratch/normal.exe" /S
+test "$status" = 2 || fail "exit code $status"
+checksums | cmp - "$scratch/before"
+answer 2 & answering=$!
+run "$scratch/normal.exe" /update
+test "$status" = 2 || fail "exit code $status"
+wait "$answering"
+grep -q libavcodec_plugin "$scratch/box" || fail 'the message does not name the file'
+checksums | cmp - "$scratch/before"
+version 7
+
+echo 'The in-app update goes on once the file is free'
+chmod a-w "$app/README.txt"
+(sleep 6; release; answer 4) & answering=$!
+run "$scratch/normal.exe" /update
+wait "$answering" || fail 'the update did not ask'
+test "$status" = 0 || fail "exit code $status"
+version 8
+absent vlc-help.txt plugins/codec/librav1e_plugin.dll
+present notes.txt lua/playlist/mine.lua
+grep -q '^new' "$app/README.txt" || fail 'README.txt was not replaced'
+for i in 1 2 3 4 5 6 7 8 9 10; do test -e "$WINEPREFIX/drive_c/started" || sleep 1; done
+test -e "$WINEPREFIX/drive_c/started" || fail 'the player was not opened after the update'
+test "$(wc -c <"$app/uninstall.exe")" -gt 1000 || fail 'the uninstaller was not replaced'
+
+echo 'A second Terrikon window does not stop the update silently'
+mkdir "$scratch/other"
+cp "$scratch/helper.exe" "$scratch/other/terrikon.exe"
+old_installation
+rm "$WINEPREFIX/drive_c/release"
+wine "$scratch/other/terrikon.exe" hold 'C:\Program Files\Terrikon\notes.txt' 'C:\release' >/dev/null 2>&1 &
+run "$scratch/normal.exe" /S
+test "$status" = 2 || fail "exit code $status"
+version 7
+(sleep 40; release; answer 4) & answering=$!
+run "$scratch/normal.exe" /update
+wait "$answering" || fail 'the update did not ask'
+test "$status" = 0 || fail "exit code $status"
+version 8
+
+#MORE
+echo 'Windows setup passed'
