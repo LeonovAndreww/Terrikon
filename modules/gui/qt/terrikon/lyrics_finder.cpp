@@ -21,6 +21,7 @@
 
 #include "lyrics_finder.hpp"
 #include "lyrics_query.hpp"
+#include "lyrics_lrc.hpp"
 #include "media_tools.hpp"
 #include "player/player_controller.hpp"
 #include "maininterface/mainctx.hpp"
@@ -122,26 +123,6 @@ QByteArray fetch(QNetworkAccessManager &network, const QUrl &url,
     if (http == 404 || (http == 200 && reply->error() == QNetworkReply::NoError))
         *reached = true;
     return http == 200 && reply->error() == QNetworkReply::NoError ? body : QByteArray();
-}
-
-/* LRC with its times multiplied by factor (a version played faster) */
-QString scaleLrc(const QString &lrc, double factor)
-{
-    static const QRegularExpression stamp(QStringLiteral("\\[(\\d+):(\\d+(?:[.:]\\d+)?)\\]"));
-    QString out;
-    qsizetype from = 0;
-    for (auto it = stamp.globalMatch(lrc); it.hasNext();)
-    {
-        const auto m = it.next();
-        out += lrc.mid(from, m.capturedStart() - from);
-        QString sec = m.captured(2);
-        sec.replace(QLatin1Char(':'), QLatin1Char('.'));
-        const double t = (m.captured(1).toLongLong() * 60 + sec.toDouble()) * factor;
-        const long long cs = std::llround(t * 100);
-        out += QString::asprintf("[%02lld:%02lld.%02lld]", cs / 6000, (cs / 100) % 60, cs % 100);
-        from = m.capturedEnd();
-    }
-    return out + lrc.mid(from);
 }
 
 QString lyricsOf(const QJsonObject &o)
@@ -275,8 +256,8 @@ void LyricsFinder::lookLocally()
             if (path.isEmpty())
                 continue;
             QFile file(path);
-            if (file.size() > 0 && file.size() < 2 * 1024 * 1024 && file.open(QIODevice::ReadOnly))
-                return fromLrc(QString::fromUtf8(file.readAll()));
+            if (file.size() > 0 && file.size() <= LrcInputLimit && file.open(QIODevice::ReadOnly))
+                return fromLrc(readLrc(file));
         }
         return QByteArray();
     }, [this, song](const QByteArray &raw) {
@@ -375,6 +356,8 @@ void LyricsFinder::find(bool all)
                 .arg(synced ? QStringLiteral(", ") + qtr("in time with the song")
                             : QStringLiteral(", ") + qtr("text only"));
             c.lrc = scale != 1 ? scaleLrc(text, scale) : text;
+            if (c.lrc.isEmpty())
+                return;
             c.score = score;
             result.found << c;
         };
@@ -485,8 +468,8 @@ void LyricsFinder::loadFile()
     /* read away from the window: the file may be on a slow drive */
     offThread(this, [path] {
         QFile f(path);
-        if (f.size() < 2 * 1024 * 1024 && f.open(QIODevice::ReadOnly))
-            return QString::fromUtf8(f.readAll());
+        if (f.size() <= LrcInputLimit && f.open(QIODevice::ReadOnly))
+            return readLrc(f);
         return QString();
     }, [this, playing](const QString &lrc) {
         if (playing == m_playing && !lrc.isEmpty())
@@ -520,60 +503,7 @@ void LyricsFinder::showMenu()
 
 QByteArray LyricsFinder::fromLrc(const QString &lrc)
 {
-    static const QRegularExpression stamp(QStringLiteral("^\\[(\\d+):(\\d+(?:[.:]\\d+)?)\\]"));
-    static const QRegularExpression offsetTag(QStringLiteral("^\\[offset:\\s*([+-]?\\d+)\\]"),
-                                              QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression tag(QStringLiteral("^\\[[a-zA-Z#]+:.*\\]$"));
-
-    std::multimap<qint64, QString> timed;
-    QStringList plain;
-    qint64 offset = 0;
-    const QStringList lines = lrc.split(QRegularExpression(QStringLiteral("\\r?\\n")));
-    for (QString line : lines)
-    {
-        line = line.trimmed();
-        if (const auto m = offsetTag.match(line); m.hasMatch())
-        {
-            offset = m.captured(1).toLongLong();
-            continue;
-        }
-        QList<qint64> times;
-        for (auto m = stamp.match(line); m.hasMatch(); m = stamp.match(line))
-        {
-            const double seconds = m.captured(2).replace(QLatin1Char(':'), QLatin1Char('.')).toDouble();
-            times << m.captured(1).toLongLong() * 60000 + qint64(std::lround(seconds * 1000));
-            line = line.mid(m.capturedLength());
-        }
-        if (!times.isEmpty())
-        {
-            for (qint64 t : times)
-                timed.emplace(t, line.trimmed());
-        }
-        else if (!tag.match(line).hasMatch())
-            plain << line;
-    }
-
-    QByteArray raw;
-    const auto add = [&raw](qint64 ms, const QString &text) {
-        raw += QByteArray::number(ms) + '\x1F' + text.toUtf8() + '\x1E';
-    };
-    if (!timed.empty())
-    {
-        for (const auto &[ms, text] : timed)
-            add(std::max<qint64>(0, ms - offset), text);
-    }
-    else
-    {
-        while (!plain.isEmpty() && plain.last().isEmpty())
-            plain.removeLast();
-        while (!plain.isEmpty() && plain.first().isEmpty())
-            plain.removeFirst();
-        /* no times: far after any song's end, none ever current */
-        qint64 ms = qint64(1) << 40;
-        for (const QString &text : plain)
-            add(ms++, text);
-    }
-    return raw;
+    return parseLrc(lrc);
 }
 
 }
