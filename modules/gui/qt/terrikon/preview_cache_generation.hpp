@@ -34,18 +34,18 @@ public:
         if (!guard.tryLock(100))
             return {};
         QString generation = readCurrent(base);
-        if (generation.isEmpty())
+        QFileInfo info(base.filePath(generation));
+        // A user or OS cache cleaner may have removed the directory or
+        // damaged the marker. Rotate to a new UUID under the same lock;
+        // never recreate an old generation or follow the invalid path.
+        if (generation.isEmpty() || !info.isDir() || isLink(info))
         {
-            if (QFileInfo::exists(base.filePath(QStringLiteral("current"))))
-                return {};
             generation = newGeneration(base);
+            if (generation.isEmpty())
+                return {};
+            info.setFile(base.filePath(generation));
         }
-        if (generation.isEmpty())
-            return {};
-        const QString path = base.filePath(generation);
-        const QFileInfo info(path);
-        if (!info.isDir() || isLink(info))
-            return {};
+        const QString path = info.absoluteFilePath();
         auto lease = std::make_unique<QLockFile>(QDir(path).filePath(
             QStringLiteral("lease-%1.lock").arg(uniqueName())));
         lease->setStaleLockTime(0);
@@ -409,8 +409,9 @@ private:
     static QString readCurrent(const QDir &base)
     {
         const QString path = base.filePath(QStringLiteral("current"));
+        const QFileInfo info(path);
         QFile file(path);
-        if (isLink(QFileInfo(path)) || !file.open(QIODevice::ReadOnly))
+        if (isLink(info) || !info.isFile() || !file.open(QIODevice::ReadOnly))
             return {};
         const QString value = QString::fromLatin1(file.read(37));
         return file.atEnd() && validName(value) ? value : QString{};
@@ -420,7 +421,8 @@ private:
     {
         const QString name = uniqueName();
         const QString path = base.filePath(QStringLiteral("current"));
-        if (isLink(QFileInfo(path)) || !base.mkdir(name))
+        const QFileInfo info(path);
+        if (isLink(info) || (info.exists() && !info.isFile()) || !base.mkdir(name))
             return {};
         QSaveFile marker(path);
         const QByteArray bytes = name.toLatin1();

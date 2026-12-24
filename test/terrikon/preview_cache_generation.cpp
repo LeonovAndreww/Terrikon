@@ -33,6 +33,41 @@ int main(int argc,char **argv)
     QTemporaryDir tmp;
     assert(tmp.isValid());
     const auto root = tmp.filePath("cache");
+    // External cache cleanup must not leave a permanently dead marker.
+    const auto repairRoot = tmp.filePath("repair");
+    QString removed;
+    {
+        auto first = PreviewCacheGeneration::acquire(repairRoot);
+        assert(first);
+        removed = first->path();
+    }
+    assert(QDir(removed).removeRecursively());
+    auto repaired = PreviewCacheGeneration::acquire(repairRoot);
+    assert(repaired && repaired->path() != removed);
+    const auto good = repaired->path();
+    repaired.reset();
+    QFile corrupt(QDir(repairRoot).filePath("current"));
+    assert(corrupt.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    assert(corrupt.write("broken-marker") == 13);
+    corrupt.close();
+    repaired = PreviewCacheGeneration::acquire(repairRoot);
+    assert(repaired && repaired->path() != good);
+    assert(QFileInfo(good).isDir()); // No deletion by acquisition.
+    const auto obstruction = tmp.filePath("marker-directory");
+    assert(QDir().mkpath(obstruction + "/current"));
+    assert(!PreviewCacheGeneration::acquire(obstruction));
+    const auto linked = tmp.filePath("marker-link");
+    assert(QDir().mkpath(linked));
+    QFile target(tmp.filePath("outside-marker"));
+    assert(target.open(QIODevice::WriteOnly));
+    assert(target.write("keep") == 4);
+    target.close();
+#ifndef Q_OS_WIN
+    assert(QFile::link(target.fileName(), QDir(linked).filePath("current")));
+    assert(!PreviewCacheGeneration::acquire(linked));
+    assert(target.open(QIODevice::ReadOnly) && target.readAll() == "keep");
+    target.close();
+#endif
     const auto retiredRoot = tmp.filePath("retired-cache");
     auto currentLease = PreviewCacheGeneration::acquire(retiredRoot);
     assert(currentLease);
