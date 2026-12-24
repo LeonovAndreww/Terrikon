@@ -26,6 +26,26 @@ int main(int argc, char **argv)
     terrikon::resolveLink(&app, QUrl(QStringLiteral("https://example.invalid/fixture")),
                          [&](const terrikon::ResolvedLink &link) {
         qInfo("%s", qPrintable(link.error.isEmpty() ? link.mrl : link.error));
+        if (QByteArray(argv[2]) == "playlist")
+        {
+#ifdef WITH_PLAYLIST
+            app.exit(!link.error.isEmpty() || link.playlist.size() != 2
+                || link.playlist[0].mrl != QStringLiteral("https://example.invalid/one")
+                || link.playlist[1].mrl != QStringLiteral("https://example.invalid/two"));
+#else
+            app.exit(1);
+#endif
+            return;
+        }
+        if (QByteArray(argv[2]) == "incomplete-playlist")
+        {
+#ifdef WITH_PLAYLIST
+            app.exit(link.error.isEmpty() || !link.playlist.isEmpty());
+#else
+            app.exit(link.error.isEmpty());
+#endif
+            return;
+        }
         if (passthrough)
         {
             app.exit(!link.passthrough || !link.error.isEmpty() || !link.mrl.isEmpty()

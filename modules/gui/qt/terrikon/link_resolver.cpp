@@ -96,10 +96,9 @@ static bool directGeneric(const QJsonObject &info, const QUrl &original,
         suffix == QLatin1String("m3u8") || directManifest;
 }
 
-static ResolvedLink parse(const QByteArray &json, const QUrl &original)
+static ResolvedLink parseItem(const QJsonObject &info, const QUrl &original)
 {
     ResolvedLink link;
-    const QJsonObject info = QJsonDocument::fromJson(json).object();
     if (info.isEmpty())
     {
         link.error = QStringLiteral("yt-dlp gave nothing to play.");
@@ -148,6 +147,35 @@ static ResolvedLink parse(const QByteArray &json, const QUrl &original)
     if (link.mrl.isEmpty())
         link.error = QStringLiteral("yt-dlp found no stream.");
     return link;
+}
+
+static ResolvedLink parse(const QByteArray &json, const QUrl &original)
+{
+    const auto info = QJsonDocument::fromJson(json).object();
+    if (info.value(QStringLiteral("_type")).toString() != QLatin1String("playlist"))
+        return parseItem(info, original);
+    ResolvedLink result;
+    const auto entries = info.value(QStringLiteral("entries")).toArray();
+    const int expected = info.value(QStringLiteral("playlist_count")).toInt();
+    // No partial playlist: if even one selected entry is unavailable,
+    // keep the original URL and allow VLC to try it instead.
+    if (entries.isEmpty() || entries.size() > 100 || expected > entries.size())
+    {
+        result.error = QStringLiteral("The complete playlist could not be resolved.");
+        return result;
+    }
+    for (const auto &entry : entries)
+    {
+        const auto item = parseItem(entry.toObject(), QUrl());
+        if (!item.error.isEmpty() || item.passthrough || item.mrl.isEmpty())
+        {
+            result.playlist.clear();
+            result.error = QStringLiteral("The complete playlist could not be resolved.");
+            return result;
+        }
+        result.playlist.push_back({item.mrl, item.title, item.options});
+    }
+    return result;
 }
 
 namespace {
@@ -262,7 +290,10 @@ private:
         process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--no-warnings"),
                                 QStringLiteral("--format-sort-force"), QStringLiteral("-S"), QStringLiteral("res:1080,ie_pref"),
                                 QStringLiteral("-f"), QStringLiteral("bv*+ba/b"),
-                                QStringLiteral("-j"), QStringLiteral("--"), request.url.toString(QUrl::FullyEncoded) });
+                                // --no-playlist keeps watch links with a collection parameter
+                                // as a single video. Bare playlist URLs still emit an entries object.
+                                QStringLiteral("--playlist-end"), QStringLiteral("101"),
+                                QStringLiteral("-J"), QStringLiteral("--"), request.url.toString(QUrl::FullyEncoded) });
     }
 
     QQueue<Request> m_pending;
