@@ -19,8 +19,13 @@
 #define TERRIKON_MEDIA_FOLDERS_HPP
 
 #include <QObject>
+#include <QHash>
+#include <QPointer>
+#include "queue_selection.hpp"
 #include <QUrl>
 #include <QVariantList>
+
+class QMenu;
 
 namespace terrikon {
 
@@ -77,6 +82,8 @@ private:
     bool m_suggestAgain = false;
     QStringList m_suggestHave;
     quint64 m_dropSerial = 0;
+    QHash<quint64, PlaylistPlayIntent::Token> m_pendingDrops;
+    QPointer<QMenu> m_dropMenu;
 public:
 
     /* Asks for a folder; empty if cancelled */
@@ -85,15 +92,17 @@ public:
     /* Which of the dropped urls are folders on this computer, looked at on a
      * thread of its own (a dead network drive holds the answer for a minute,
      * not the window) and sent with dropClassified(urls, folders) */
-    Q_INVOKABLE quint64 beginDrop() { return ++m_dropSerial; }
+    Q_INVOKABLE quint64 beginDrop();
+    Q_INVOKABLE void finishDrop(quint64 request, const QVariantList &urls, bool skippedFolders = false);
     Q_INVOKABLE bool isCurrentDrop(quint64 request) const { return request == m_dropSerial; }
     Q_INVOKABLE void classifyDrop(const QVariantList &urls, quint64 request);
     /* The folder of a file, the file selected in it */
     Q_INVOKABLE void revealFile(const QUrl &url) const;
 
     /* A menu at the pointer for folders dropped on the window: 0 to play
-     * them, 1 to add them to the media library, -1 if dismissed */
-    Q_INVOKABLE int askDropAction() const;
+     * them, 1 to add them to the media library, -1 if dismissed,
+     * -2 if closed by a newer drop */
+    Q_INVOKABLE int askDropAction();
     /* the menu of a folder of the library: 0 show it in Videos, 1 take it
      * out of the library, -1 nothing (opening it in the file manager is done
      * here) */

@@ -25,6 +25,8 @@
 #include "qt.hpp"
 #include "folder_tree.hpp"
 #include "media_tools.hpp"
+#include "playlist/playlist_controller.hpp"
+#include "dialogs/dialogs/dialogmodel.hpp"
 
 #include <QCursor>
 #include "windows_explorer.hpp"
@@ -245,9 +247,38 @@ void MediaFolders::revealFile(const QUrl &url) const
 #endif
 }
 
+quint64 MediaFolders::beginDrop()
+{
+    // Capture the click before classification can block on a slow drive.
+    const auto request = ++m_dropSerial;
+    if (auto *playlist = THEMPL)
+        m_pendingDrops.insert(request, playlist->beginPlaybackSelection());
+    if (m_dropMenu)
+        m_dropMenu->close();
+    return request;
+}
+
+void MediaFolders::finishDrop(quint64 request, const QVariantList &urls, bool skippedFolders)
+{
+    const auto it = m_pendingDrops.find(request);
+    if (it == m_pendingDrops.end())
+        return;
+    const auto selection = it.value();
+    m_pendingDrops.erase(it);
+    auto *playlist = THEMPL;
+    if (!playlist || !playlist->acceptsPlaybackAppend(selection))
+        return;
+    if (!urls.isEmpty())
+        playlist->appendForSelection(vlc::playlist::toMediaList(urls), selection);
+    if (skippedFolders)
+        if (auto *errors = DialogErrorModel::getInstance())
+            errors->pushError(qtr("Folder choice canceled"),
+                              qtr("Drop the folders again to choose what to do with them."));
+}
+
 void MediaFolders::classifyDrop(const QVariantList &urls, quint64 request)
 {
-    if (!isCurrentDrop(request))
+    if (!m_pendingDrops.contains(request))
         return;
     offThread(this, [urls] {
         QVariantList folders;
@@ -259,21 +290,25 @@ void MediaFolders::classifyDrop(const QVariantList &urls, quint64 request)
         }
         return folders;
     }, [this, urls, request](const QVariantList &folders) {
-        if (isCurrentDrop(request))
+        if (m_pendingDrops.contains(request))
             emit dropClassified(request, urls, folders);
     }, MediaTaskLane::Drop, [this, request] {
-        if (isCurrentDrop(request))
+        if (m_pendingDrops.remove(request))
             showMediaTasksBusy();
     });
 }
 
-int MediaFolders::askDropAction() const
+int MediaFolders::askDropAction()
 {
     QMenu menu;
     QAction *play = menu.addAction(qtr("Play"));
     QAction *add = menu.addAction(qtr("Add to the media library"));
+    const auto request = m_dropSerial;
+    m_dropMenu = &menu;
     QAction *picked = menu.exec(QCursor::pos());
-    return picked == play ? 0 : picked == add ? 1 : -1;
+    if (m_dropMenu == &menu)
+        m_dropMenu.clear();
+    return picked == play ? 0 : picked == add ? 1 : isCurrentDrop(request) ? -1 : -2;
 }
 
 int MediaFolders::folderMenu(const QUrl &folder) const

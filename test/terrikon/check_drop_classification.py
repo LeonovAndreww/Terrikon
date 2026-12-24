@@ -13,7 +13,10 @@ source = (qt / "media_folders.cpp").read_text()
 start = source.index("void MediaFolders::classifyDrop(")
 end = source.index("\n}", start) + 2
 method = source[start:end].replace("QFileInfo(url.toLocalFile())", "Classifier(url.toLocalFile())")
-new = "quint64 request" in method
+def extracted(name):
+    start = source.index(name)
+    return source[start:source.index("\n}", start) + 2]
+requests = extracted("quint64 MediaFolders::beginDrop(") + "\n" + extracted("void MediaFolders::finishDrop(")
 header = (qt / "media_tools.hpp").read_text()
 start = header.index("template<class Work, class Done, class Busy>")
 end = header.index("\n}", start) + 2
@@ -21,6 +24,8 @@ off_thread = header[start:end]
 program = r'''
 #include "media_task_limit.hpp"
 #include "worker_reply.hpp"
+#include "queue_selection.hpp"
+#include <QHash>
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QTemporaryDir>
@@ -69,21 +74,46 @@ struct Classifier {
         return QFileInfo(path).isDir();
     }
 };
+struct Controller {
+    PlaylistPlayIntent intent;
+    QStringList queue;
+    QString playing;
+    PlaylistPlayIntent::Token beginPlaybackSelection() { return intent.begin(); }
+    bool acceptsPlaybackAppend(PlaylistPlayIntent::Token token) const { return intent.acceptsAppend(token); }
+    void appendForSelection(const QVariantList &urls, PlaylistPlayIntent::Token token) {
+        if (!intent.acceptsAppend(token)) return;
+        for (const auto &url : urls) queue << url.toUrl().fileName();
+        if (!urls.isEmpty() && intent.accepts(token)) playing = urls.first().toUrl().fileName();
+    }
+};
+static Controller controller;
+struct DialogErrorModel {
+    static DialogErrorModel *getInstance() { static DialogErrorModel model; return &model; }
+    void pushError(const QString &, const QString &) {}
+};
+QString qtr(const char *text) { return QString::fromUtf8(text); }
+#define THEMPL (&controller)
+namespace vlc::playlist { QVariantList toMediaList(const QVariantList &urls) { return urls; } }
+struct UnusedMenu { void close() {} };
 struct MediaFolders : QObject {
-    quint64 serial = 0;
+    quint64 m_dropSerial = 0;
+    QHash<quint64, PlaylistPlayIntent::Token> m_pendingDrops;
+    UnusedMenu *m_dropMenu = nullptr;
     QStringList delivered;
-    quint64 beginDrop() { return ++serial; }
-    bool isCurrentDrop(quint64 request) const { return request == serial; }
-    void classifyDrop(const QVariantList &urls @ARG@);
-    void dropClassified(@ARGFIRST@ const QVariantList &urls, const QVariantList &) {
+    quint64 beginDrop();
+    void finishDrop(quint64 request, const QVariantList &urls, bool skippedFolders = false);
+    bool isCurrentDrop(quint64 request) const { return request == m_dropSerial; }
+    void classifyDrop(const QVariantList &urls, quint64 request);
+    void dropClassified(quint64 request, const QVariantList &urls, const QVariantList &) {
         delivered += urls.first().toUrl().fileName();
+        finishDrop(request, urls);
     }
     void drop(const QUrl &url) {
         const auto request = beginDrop();
-        Q_UNUSED(request);
-        classifyDrop({url} @PASS@);
+        classifyDrop({url}, request);
     }
 };
+@REQUESTS@
 @METHOD@
 void require(bool ok, const char *why) {
     if (!ok) { qCritical("%s", why); std::exit(1); }
@@ -124,8 +154,8 @@ int main(int argc,char **argv)
     require(wait([] { return blocked==2; }), "second slot did not become available");
     model.drop(url("saturated.mp4"));
     require(wait([] { return refused==1; }), "missing busy report when both slots occupied");
-    // Explicit chooser-disabled or subtitle drop invalidates the older worker.
-    model.beginDrop();
+    // A subtitle drop invalidates older autoplay but not the ordinary append.
+    model.finishDrop(model.beginDrop(), {});
     release();
     require(wait([] { return exited==2; }), "workers did not exit");
     const auto expire = std::chrono::steady_clock::now() + 250ms;
@@ -133,17 +163,26 @@ int main(int argc,char **argv)
         QCoreApplication::processEvents();
         std::this_thread::sleep_for(5ms);
     }
-    require(model.delivered == QStringList{"ordinary.mp4"}, "stale classification published");
+    require(model.delivered.size() == 3 && model.delivered.contains("slow-first")
+            && model.delivered.contains("slow-third"), "older classifications lost");
+    require(controller.queue.size() == 3 && controller.playing == "ordinary.mp4",
+            "older ordinary append lost or took over autoplay");
     model.drop(url("next.mp4"));
-    require(wait([&] { return model.delivered.size()==2; }), "later slot not reusable");
+    require(wait([&] { return model.delivered.size()==4; }), "later slot not reusable");
     require(model.delivered.last()=="next.mp4", "wrong classification delivered");
-    qInfo("One stalled drop, fresh file, bounded capacity, stale suppression and recovery passed");
+    { std::lock_guard lock(gate); released = false; }
+    model.drop(url("slow-clear"));
+    require(wait([] { return blocked==3; }), "clear scenario did not block");
+    controller.intent.queueCleared();
+    controller.queue.clear();
+    release();
+    require(wait([&] { return model.delivered.size()==5; }), "clear scenario did not deliver");
+    require(controller.queue.isEmpty(), "cleared queue was resurrected");
+    require(model.m_pendingDrops.isEmpty(), "drop request leaked");
+    qInfo("Stalled drop, newer file, subtitle, bounded capacity, stale autoplay and clear passed");
 }
 '''
-program = program.replace("@OFF@", off_thread).replace("@METHOD@", method)
-program = program.replace("@ARG@", ", quint64 request" if new else "")
-program = program.replace("@ARGFIRST@", "quint64," if new else "")
-program = program.replace("@PASS@", ", request" if new else "")
+program = program.replace("@OFF@", off_thread).replace("@METHOD@", method).replace("@REQUESTS@", requests)
 def flags(name, kind):
     return shlex.split(os.environ[name]) if name in os.environ else subprocess.check_output(
         ["pkg-config", kind, "Qt6Core"], text=True).split()

@@ -23,7 +23,7 @@ const MainCtx = { get mediaLibrary() { return available ? {
     lookUpFolder(url, addIfMissing) { calls.push(["folder", url, addIfMissing]); }
 } : null; } };
 const MainPlaylistController = { append(urls) { calls.push(["play", ...urls]); } };
-const MediaFolders = { isCurrentDrop(request) { return request === current; }, askDropAction() { calls.push(["ask"]); duringDialog(); return action; } };
+const MediaFolders = { finishDrop(request, urls, skippedFolders) { if (urls.length) calls.push(["play", ...urls]); if (skippedFolders) calls.push(["skipped"]); }, isCurrentDrop(request) { return request === current; }, askDropAction() { calls.push(["ask"]); duringDialog(); return action; } };
 const later = [];
 const Qt = { callLater(f) { later.push(f); } };
 const urls = ["file:///folder", "file:///ordinary.mp4"];
@@ -42,7 +42,7 @@ choose = true;
 duringDialog = () => { available = false; };
 onDropClassified(current, urls, folders);
 run();
-assert.deepEqual(calls.splice(0), [["ask"],["play",urls[1]]]);
+assert.deepEqual(calls.splice(0), [["ask"],["play",urls[1]],["skipped"]]);
 available = true;
 duringDialog = () => {};
 action = -1;
@@ -54,11 +54,20 @@ action = 1;
 onDropClassified(current, urls, folders);
 ++current;
 run();
-assert.deepEqual(calls.splice(0), []);
+assert.deepEqual(calls.splice(0), [["play",urls[1]],["skipped"]]);
 onDropClassified(current, urls, folders);
-duringDialog = () => { ++current; };
+duringDialog = () => { ++current; action = -2; };
 run();
-assert.deepEqual(calls.splice(0), [["ask"]]);
+assert.deepEqual(calls.splice(0), [["ask"],["play",urls[1]],["skipped"]]);
+// A superseded folder-only choice does not silently vanish or get auto-added.
+onDropClassified(current, folders, folders);
+++current;
+run();
+assert.deepEqual(calls.splice(0), [["skipped"]]);
+// Superseded folder with chooser now disabled goes to VLC, not the library.
+choose = false;
+onDropClassified(current - 1, urls, folders);
+assert.deepEqual(calls.splice(0), [["play",...urls]]);
 console.log("An open chooser honors the decision; the next drop uses the new setting");
 '''
 subprocess.run([os.getenv('NODE', 'node')], input=source[start:end] + test,

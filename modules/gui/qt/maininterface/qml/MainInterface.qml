@@ -288,12 +288,13 @@ Item {
                 }
 
                 if (urls.length > 0) {
-                    // Every explicit drop supersedes an outstanding classification,
-                    // even when this item is handled without the folder chooser.
+                    // Every explicit drop supersedes autoplay, not earlier ordinary
+                    // appends whose classifications are still pending.
                     const request = MediaFolders.beginDrop()
                     /* D&D of a subtitles file, add it on the fly */
                     if (Player.isStarted && urls.length == 1) {
                         if (Player.associateSubtitleFile(urls[0])) {
+                            MediaFolders.finishDrop(request, [])
                             drop.accept()
                             return
                         }
@@ -307,39 +308,49 @@ Item {
                     if (dropArea.chooseFolderAction)
                         MediaFolders.classifyDrop(urls, request)
                     else
-                        MainPlaylistController.append(urls, true)
+                        MediaFolders.finishDrop(request, urls)
                 }
             }
 
             Connections {
                 target: MediaFolders
                 function onDropClassified(request, urls, folders) {
-                    if (!MediaFolders.isCurrentDrop(request))
+                    const isDir = new Set(folders.map(String))
+                    const ordinary = urls.filter(u => !isDir.has(String(u)))
+                    // Older drops keep their ordinary files, but only the
+                    // newest drop may ask what to do with folders.
+                    if (!MediaFolders.isCurrentDrop(request)) {
+                        MediaFolders.finishDrop(request, dropArea.chooseFolderAction ? ordinary : urls,
+                                                dropArea.chooseFolderAction && folders.length > 0)
                         return
+                    }
                     if (!dropArea.chooseFolderAction || folders.length === 0 || !dropFolders.item) {
-                        MainPlaylistController.append(urls, true)
+                        MediaFolders.finishDrop(request, urls)
                         return
                     }
                     // The menu runs its own loop: not inside the signal
                     Qt.callLater(() => {
-                        if (!MediaFolders.isCurrentDrop(request))
+                        if (!MediaFolders.isCurrentDrop(request)) {
+                            MediaFolders.finishDrop(request, dropArea.chooseFolderAction ? ordinary : urls,
+                                                    dropArea.chooseFolderAction && folders.length > 0)
                             return
+                        }
                         if (!dropArea.chooseFolderAction || !dropFolders.item) {
-                            MainPlaylistController.append(urls, true)
+                            MediaFolders.finishDrop(request, urls)
                             return
                         }
                         const action = MediaFolders.askDropAction()
-                        if (!MediaFolders.isCurrentDrop(request))
+                        if (action === -2) {
+                            MediaFolders.finishDrop(request, ordinary, folders.length > 0)
                             return
-                        const isDir = new Set(folders.map(String))
+                        }
                         // The preference governs showing the chooser, not a
                         // decision the user has already made in it.
                         const library = dropFolders.item ? MainCtx.mediaLibrary : null
                         if (action === 1 && library)
                             folders.forEach(u => library.lookUpFolder(u, true))
-                        if (action === 0 || (action === 1 && folders.length < urls.length))
-                            MainPlaylistController.append(action === 0 ? urls
-                                : urls.filter(u => !isDir.has(String(u))), true)
+                        MediaFolders.finishDrop(request, action === 0 ? urls
+                            : action === 1 ? ordinary : [], action === 1 && !library && folders.length > 0)
                     })
                 }
             }
