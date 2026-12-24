@@ -153,6 +153,8 @@ int main(int argc, char **argv)
     assert(!old.canStart());
     limit.open();
     assert(!old.canStart());
+    auto second = limit.acquire(MediaTaskLane::Drop);
+    assert(second.canStart());
     assert(!limit.acquire(MediaTaskLane::Drop)); // Old work still counts toward the bound.
 
     int wanted = 1, received = 0, independent = 0, refusedLatest = 0;

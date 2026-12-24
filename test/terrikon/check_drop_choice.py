@@ -7,7 +7,7 @@ import subprocess
 
 repo = Path(__file__).resolve().parents[2]
 source = (repo / "modules/gui/qt/maininterface/qml/MainInterface.qml").read_text()
-start=source.index('                function onDropClassified(urls, folders) {')
+start=source.index('                function onDropClassified(request, urls, folders) {')
 end=source.index('\n                }',start)+len('\n                }')
 test = r'''
 const assert = require("node:assert/strict");
@@ -16,36 +16,47 @@ let choose = true;
 let available = true;
 let action = 1;
 let duringDialog = () => {};
+let current = 1;
 const dropFolders = { get item() { return available ? {} : null; } };
 const dropArea = { get chooseFolderAction() { return choose && available; } };
 const MainCtx = { get mediaLibrary() { return available ? {
     lookUpFolder(url, addIfMissing) { calls.push(["folder", url, addIfMissing]); }
 } : null; } };
 const MainPlaylistController = { append(urls) { calls.push(["play", ...urls]); } };
-const MediaFolders = { askDropAction() { calls.push(["ask"]); duringDialog(); return action; } };
+const MediaFolders = { isCurrentDrop(request) { return request === current; }, askDropAction() { calls.push(["ask"]); duringDialog(); return action; } };
 const later = [];
 const Qt = { callLater(f) { later.push(f); } };
 const urls = ["file:///folder", "file:///ordinary.mp4"];
 const folders = ["file:///folder"];
 function run() { while (later.length) later.shift()(); }
-onDropClassified(urls, folders);
+onDropClassified(current, urls, folders);
 duringDialog = () => { choose = false };
 run();
 assert.deepEqual(calls.splice(0), [["ask"],["folder",folders[0],true],["play",urls[1]]]);
 
 // The preference now controls the next drop, not the explicit prior choice.
-onDropClassified(urls, folders);
+onDropClassified(current, urls, folders);
 run();
 assert.deepEqual(calls.splice(0), [["play",...urls]]);
 choose = true;
 duringDialog = () => { available = false; };
-onDropClassified(urls, folders);
+onDropClassified(current, urls, folders);
 run();
 assert.deepEqual(calls.splice(0), [["ask"],["play",urls[1]]]);
 available = true;
 duringDialog = () => {};
 action = -1;
-onDropClassified(urls, folders);
+onDropClassified(current, urls, folders);
+run();
+assert.deepEqual(calls.splice(0), [["ask"]]);
+// A newer explicit drop supersedes a scheduled, or still-open, older choice.
+action = 1;
+onDropClassified(current, urls, folders);
+++current;
+run();
+assert.deepEqual(calls.splice(0), []);
+onDropClassified(current, urls, folders);
+duringDialog = () => { ++current; };
 run();
 assert.deepEqual(calls.splice(0), [["ask"]]);
 console.log("An open chooser honors the decision; the next drop uses the new setting");

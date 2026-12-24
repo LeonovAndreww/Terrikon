@@ -16,7 +16,7 @@ enum class MediaTaskLane { Background, Playback, Drop, User, Clip };
 
 class MediaTaskLimit
 {
-    inline static constexpr std::array<unsigned, 5> capacity{3, 4, 1, 2, 2};
+    inline static constexpr std::array<unsigned, 5> capacity{3, 4, 2, 2, 2};
 
     struct State {
         std::mutex lock;
