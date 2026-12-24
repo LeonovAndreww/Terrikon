@@ -30,7 +30,7 @@ std::mutex lock;
 std::condition_variable wake;
 bool entered = false, releaseDump = false, recovered = false;
 struct Log {
-    std::atomic_bool enabled{true}, stopping{false};
+    std::atomic_bool enabled{true}, stopping{false}, hangDumpsEnabled{true};
     std::mutex dumpLock;
     QString base;
     void write(const QString &line) {
@@ -48,8 +48,10 @@ QString writeDump(const QString &) {
     wake.wait(guard, [] { return releaseDump; });
     return QStringLiteral("fixture");
 }
-int main() {
+int main(int argc, char **) {
     Log log;
+    const bool allow = argc == 1;
+    log.hangDumpsEnabled = allow;
     auto *d = &log;
     const bool skipHangDump = false;
     std::thread observer([&] {
@@ -62,18 +64,26 @@ int main() {
 ''' + body + r'''
         }
     });
-    bool observedWhileDumping;
+    bool success;
     {
         std::unique_lock<std::mutex> guard(lock);
-        assert(wake.wait_for(guard, std::chrono::seconds(2), [] { return entered; }));
-        observedWhileDumping = wake.wait_for(guard, std::chrono::milliseconds(500), [] { return recovered; });
+        if (allow) {
+            assert(wake.wait_for(guard, std::chrono::seconds(2), [] { return entered; }));
+            success = wake.wait_for(guard, std::chrono::milliseconds(500), [] { return recovered; });
+        } else {
+            assert(wake.wait_for(guard, std::chrono::seconds(2), [] { return entered || recovered; }));
+            success = recovered && !entered;
+        }
         releaseDump = true;
         wake.notify_all();
     }
     observer.join();
-    if (!observedWhileDumping)
-        qCritical("Watchdog lost the recovery while the dump was pending");
-    return !observedWhileDumping;
+    if (!allow)
+        success = recovered && !entered;
+    if (!success)
+        qCritical(allow ? "Watchdog lost the recovery while the dump was pending"
+                        : "Disabled hang dumps still invoke the dump callback");
+    return !success;
 }
 '''
 with TemporaryDirectory() as temp:
@@ -83,3 +93,4 @@ with TemporaryDirectory() as temp:
     libs = shlex.split(os.environ.get("QT_LIBS") or subprocess.check_output(["pkg-config", "--libs", "Qt6Core"], text=True))
     subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-fPIC", "-pthread", "-I"+str(qt), *cflags, str(path / "check.cpp"), *libs, "-o", str(path / "check")], check=True)
     subprocess.run([str(path / "check")], check=True)
+    subprocess.run([str(path / "check"), "disabled"], check=True)

@@ -42,6 +42,8 @@ public:
 
     bool journalEnabled() const;
     void setJournalEnabled(bool enabled);
+    bool hangDumpsEnabled() const;
+    void setHangDumpsEnabled(bool enabled);
     bool clearJournals();
     QString folder() const;
 

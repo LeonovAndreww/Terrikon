@@ -81,6 +81,7 @@ struct Diagnostics::Private
     /* the watchdog */
     std::atomic<qint64> heartbeat{0};
     std::atomic<bool> stopping{false};
+    std::atomic_bool hangDumpsEnabled{true};
     std::mutex wakeLock;
     std::mutex dumpLock;
     std::condition_variable wake;
@@ -214,6 +215,8 @@ Diagnostics::Diagnostics(qt_intf_t *intf, QObject *parent)
         d->settings->sync();
     }
     d->enabled = d->settings && d->settings->value(QStringLiteral("Diagnostics/JournalEnabled"), false).toBool();
+    d->hangDumpsEnabled = !d->settings || d->settings->value(
+        QStringLiteral("Diagnostics/HangDumpsEnabled"), true).toBool();
     // Retain only the ten newest completed Terrikon hang or crash dumps.
     journal::pruneDumps(d->base, false);
 }
@@ -258,6 +261,23 @@ void Diagnostics::setJournalEnabled(bool enabled)
     if (d->settings)
     {
         d->settings->setValue(QStringLiteral("Diagnostics/JournalEnabled"), enabled);
+        d->settings->sync();
+    }
+}
+
+bool Diagnostics::hangDumpsEnabled() const
+{
+    return d->hangDumpsEnabled;
+}
+
+void Diagnostics::setHangDumpsEnabled(bool enabled)
+{
+    // Future watchdog dumps obey the choice immediately. A dump already
+    // inside DbgHelp cannot be safely interrupted.
+    d->hangDumpsEnabled = enabled;
+    if (d->settings)
+    {
+        d->settings->setValue(QStringLiteral("Diagnostics/HangDumpsEnabled"), enabled);
         d->settings->sync();
     }
 }
@@ -408,13 +428,14 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
 #ifdef _WIN32
                 // Keep sampling while DbgHelp writes. A long callback must
                 // not look like a suspend gap to the observer.
-                if (!dumpTask.attempted() && !skipHangDump && d->enabled && !d->stopping)
+                if (!dumpTask.attempted() && !skipHangDump && d->enabled
+                    && d->hangDumpsEnabled && !d->stopping)
                 {
                     if (!dumpTask.start([d] {
                         QString dump;
                         {
                             std::lock_guard<std::mutex> lock(d->dumpLock);
-                            if (!d->enabled || d->stopping)
+                            if (!d->enabled || !d->hangDumpsEnabled || d->stopping)
                                 return;
                             dump = writeDump(d->base);
                         }
