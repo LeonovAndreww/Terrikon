@@ -23,6 +23,17 @@ int main()
     assert(decodeLrc(ru.toUtf8()) == ru);
     assert(decodeLrc(QByteArray::fromHex("cff0e8e2e5f22c20ece8f021")) == ru);
     assert(decodeLrc(QByteArray::fromHex("efbbbf") + ru.toUtf8()) == ru);
+    // A Unicode BOM is authoritative, before the UTF-8/CP1251 heuristic.
+    for (const auto encoding : {QStringConverter::Utf16LE, QStringConverter::Utf16BE})
+    {
+        QStringEncoder encoder(encoding, QStringConverter::Flag::WriteBom);
+        const QString timed = QStringLiteral("[00:01.25]") + ru + QStringLiteral(" 🌙");
+        QByteArray encoded = encoder(timed);
+        QBuffer utf16File(&encoded);
+        assert(utf16File.open(QIODevice::ReadOnly));
+        assert(readLrc(utf16File) == timed);
+        assert(parseLrc(decodeLrc(encoded)) == entry(1250, (ru + QStringLiteral(" 🌙")).toUtf8()));
+    }
     const auto replacement = QString(QChar(0xfffd));
     const auto brokenRussian = QByteArray("[00:01]") + ru.toUtf8() + char(0xff);
     assert(parseLrc(decodeLrc(brokenRussian)) == entry(1000, (ru + replacement).toUtf8()));

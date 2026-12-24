@@ -142,7 +142,8 @@ public:
     Selection beginPlaybackSelection(bool replace = false) { return m_playIntent.begin(replace); }
     bool acceptsPlaybackSelection(Selection selection) const { return m_playIntent.accepts(selection); }
     bool acceptsPlaybackAppend(Selection selection) const { return m_playIntent.acceptsAppend(selection); }
-    void appendForSelection(const QVector<Media> &media, Selection selection);
+    void appendForSelection(const QVector<Media> &media, Selection selection,
+                            PrepareSelected ready = {});
     void replaceAndPlay(const QVector<Media> &media, int selected, Selection selection,
                         PrepareSelected ready = {});
     void insert(size_t index, const QVector<Media> &, bool startPlaying = false);

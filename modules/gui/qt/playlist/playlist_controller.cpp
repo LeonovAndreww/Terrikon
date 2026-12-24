@@ -490,9 +490,10 @@ PlaylistController::append(const QVector<Media> &media, bool startPlaying)
 }
 
 void
-PlaylistController::appendForSelection(const QVector<Media> &media, Selection selection)
+PlaylistController::appendForSelection(const QVector<Media> &media, Selection selection,
+                                       PrepareSelected ready)
 {
-    submitMedia(media, selection, {}, {});
+    submitMedia(media, selection, {}, std::move(ready));
 }
 
 void
@@ -586,6 +587,10 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
             {
                 const auto at = pending->next++;
                 const bool play = selection && at == 0 && acceptsPlaybackSelection(*selection);
+                // The preview position belongs to the actual play, not an
+                // append whose autoplay was superseded while resolving.
+                if (play && ready && !pending->runs[at].isEmpty())
+                    ready(pending->runs[at].front());
                 appendNow(pending->runs[at], play ? std::optional<int>(0) : std::nullopt, false);
             }
         }

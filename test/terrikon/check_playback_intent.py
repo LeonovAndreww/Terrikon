@@ -77,7 +77,7 @@ def playlist_test(src):
         Selection beginPlaybackSelection(bool replace = false) { return m_playIntent.begin(replace); }
         bool acceptsPlaybackSelection(Selection selection) const { return m_playIntent.accepts(selection); }
         void append(const QVector<Media> &media, bool startPlaying);
-        void appendForSelection(const QVector<Media> &media, Selection selection);
+        void appendForSelection(const QVector<Media> &media, Selection selection, Commit ready = {});
         void replaceAndPlay(const QVector<Media> &media, int selected, Selection selection, Commit ready = {});
         void submitMedia(const QVector<Media> &media, std::optional<Selection> selection,
                          std::optional<int> replace, Commit ready);
@@ -156,6 +156,20 @@ def playlist_test(src):
         delayed.pause();
         delayed.appendForSelection({Media("delayed-library.mp4")}, oldAppend);
         assert(delayed.playing == "paused" && delayed.starts == 0 && delayed.queue.size() == 1);
+        // Prepare the selected preview only at the point autoplay really
+        // happens, not when an obsolete append eventually resolves.
+        PlaylistController previews;
+        int prepared = 0;
+        const auto selected = previews.beginPlaybackSelection();
+        previews.appendForSelection({Media("http://local.fixture/preview")}, selected,
+                                    [&](Media &) { ++prepared; });
+        previews.pause();
+        finish();
+        assert(prepared == 0 && previews.playing == "paused" && previews.queue.size() == 1);
+        previews.appendForSelection({Media("next-preview.mp4")}, previews.beginPlaybackSelection(),
+                                    [&](Media &) { ++prepared; });
+        assert(prepared == 1 && previews.playing == "next-preview.mp4");
+
         const auto clearedAppend = delayed.beginPlaybackSelection();
         delayed.clear();
         delayed.appendForSelection({Media("old-library.mp4")}, clearedAppend);

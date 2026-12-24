@@ -283,14 +283,8 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
 {
     reloadFolderQueuePreference();
     const auto revision = m_folderQueuePreference.revision();
-    if (!m_folderQueuePreference.accepts(revision))
-    {
-        // With automatic neighbors disabled, play just the selected item
-        // using the ordinary Media Library append-and-play semantics.
-        addAndPlay(itemId);
-        return;
-    }
-    const auto selection = beginPlaybackSelection(true);
+    const bool expand = m_folderQueuePreference.accepts(revision);
+    const auto selection = beginPlaybackSelection(expand);
     struct Context {
         QVector<vlc::playlist::Media> medias;
         std::optional<int> start;
@@ -298,7 +292,7 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
     };
     runOnMLThread<Context>(this,
     //ML thread: the folder may be on a slow network drive
-    [itemId]
+    [itemId, expand]
     (vlc_medialibrary_t* ml, Context& ctx)
     {
         SharedInputItem clicked(vlc_ml_get_input_item(ml, itemId.id), false);
@@ -308,7 +302,7 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
         if (!selectedMediaExists(url))
             return;
         ctx.resumeKey = QUrl::fromPercentEncoding(QByteArray(clicked->psz_uri));
-        if (!url.isLocalFile())
+        if (!expand || !url.isLocalFile())
         {
             ctx.start = 0;
             ctx.medias.push_back(vlc::playlist::Media(clicked.get()));
@@ -359,28 +353,33 @@ void MediaLib::playWithFolder(const MLItemId &itemId)
         }
     },
     //UI thread
-    [this, selection, revision](quint64, Context& ctx){
-        if (!acceptsPlaybackSelection(selection))
+    [this, selection, revision, expand](quint64, Context& ctx){
+        // A queue edit can invalidate replacement without superseding
+        // the user's explicit play. Demote that same click to an append;
+        // never create a fresh token that would beat a later selection.
+        auto appendSelection = selection;
+        appendSelection.replacesQueue = false;
+        if (expand ? !acceptsPlaybackSelection(appendSelection) : !acceptsPlaybackAppend(appendSelection))
             return;
         if (!ctx.start)
         {
-            playbackSelectionUnavailable(selection);
+            playbackSelectionUnavailable(appendSelection);
             return;
         }
         terrikon::LibraryAppend fromLibrary(m_playlistController->getPlaylist().m_playlist);
         reloadFolderQueuePreference();
-        if (!m_folderQueuePreference.accepts(revision))
+        const auto prepareResume = [key = ctx.resumeKey](vlc::playlist::Media &selected) {
+            if (const double at = terrikon::VideoPreview::resumeTime(key, true); at > 0.)
+                selected.setMediaOptions({QStringLiteral(":start-time=%1").arg(at, 0, 'f', 2)});
+        };
+        if (!expand || !m_folderQueuePreference.accepts(revision) || !acceptsPlaybackSelection(selection))
         {
-            // An opt-out invalidates this expansion even if it was enabled
-            // again before the scan finished. Keep the click's original token.
-            m_playlistController->appendForSelection({ctx.medias[*ctx.start]}, selection);
+            // A changed queue is no longer ours to replace. Keep its
+            // contents and append the exact selected video instead.
+            m_playlistController->appendForSelection({ctx.medias[*ctx.start]}, appendSelection, prepareResume);
             return;
         }
-        m_playlistController->replaceAndPlay(ctx.medias, *ctx.start, selection,
-            [key = ctx.resumeKey](vlc::playlist::Media &selected) {
-                if (const double at = terrikon::VideoPreview::resumeTime(key, true); at > 0.)
-                    selected.setMediaOptions({QStringLiteral(":start-time=%1").arg(at, 0, 'f', 2)});
-            });
+        m_playlistController->replaceAndPlay(ctx.medias, *ctx.start, selection, prepareResume);
     });
 }
 
