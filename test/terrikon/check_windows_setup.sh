@@ -230,5 +230,21 @@ wait "$answering" || fail 'the update did not ask'
 test "$status" = 0 || fail "exit code $status"
 version 8
 
+echo 'The folder of another program is refused'
+rm -rf "$app"
+mkdir "$app"
+echo vlc >"$app/libvlc.dll"
+echo vlc >"$app/uninstall.exe"
+run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
+run "$scratch/normal.exe" /S
+test "$status" = 2 || fail "exit code $status"
+test "$(cat "$app/libvlc.dll" "$app/uninstall.exe" | uniq)" = vlc || fail 'its files were replaced'
+test "$(ls "$app" | wc -l)" = 2 || fail 'files were added'
+# An installation of Terrikon without its registration can be repaired.
+echo old >"$app/terrikon.exe"
+run "$scratch/normal.exe" /S
+test "$status" = 0 || fail "exit code $status"
+version 8
+
 #MORE
 echo 'Windows setup passed'

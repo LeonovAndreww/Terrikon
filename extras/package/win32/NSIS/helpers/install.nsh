@@ -107,6 +107,25 @@ FunctionEnd
 !insertmacro LogEntryFunctions ""
 !insertmacro LogEntryFunctions "un."
 
+; $R0: 1 if another program is installed in $INSTDIR. Setup would replace its
+; files and its uninstaller. VLC has many files of the same names.
+Function CheckInstallFolder
+  StrCpy $R0 0
+  ${If} $PreviousVersion != ""
+  ${AndIf} $PreviousInstallDir == $INSTDIR
+    Return
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\vlc.exe"
+    StrCpy $R0 1
+  ${ElseIf} ${FileExists} "$INSTDIR\terrikon.exe"
+    Return ; an installation that is no longer registered
+  ${ElseIf} ${FileExists} "$INSTDIR\unins*.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\uninstall.log"
+  ${OrIf} ${FileExists} "$INSTDIR\libvlc.dll"
+    StrCpy $R0 1
+  ${EndIf}
+FunctionEnd
+
 ; Read the log up to the next file that a Terrikon setup installed.
 ; $R0: its name, empty at the end. $R2: 1 between LOG_BEGIN and LOG_END.
 Function NextInstalledFile

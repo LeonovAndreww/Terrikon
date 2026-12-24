@@ -120,6 +120,7 @@ RequestExecutionLevel admin
     !insertmacro MUI_PAGE_COMPONENTS
   ; Directory page
     !define MUI_PAGE_CUSTOMFUNCTION_PRE PageDirectoryPre
+    !define MUI_PAGE_CUSTOMFUNCTION_LEAVE PageDirectoryLeave
     !insertmacro MUI_PAGE_DIRECTORY
   ; Instfiles page
     !insertmacro MUI_PAGE_INSTFILES
@@ -167,6 +168,12 @@ RequestExecutionLevel admin
 ${MementoSection} "$(Name_Section01)" SEC01
   SectionIn 1 2 3 RO
   SetShellVarContext all
+
+  Call CheckInstallFolder ; without the pages
+  ${If} $R0 == 1
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   SetOutPath "$INSTDIR"
 
   DetailPrint "$(Detail_CheckProcesses)"
@@ -719,6 +726,14 @@ FunctionEnd
 
 Function PageDirectoryPre
   ${If} $ReinstallType != ""
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function PageDirectoryLeave
+  Call CheckInstallFolder
+  ${If} $R0 == 1
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(MessageBox_FolderInUse)"
     Abort
   ${EndIf}
 FunctionEnd
