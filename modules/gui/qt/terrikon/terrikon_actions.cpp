@@ -160,16 +160,15 @@ void TerrikonActions::onItemsReset(vlc_playlist_t *playlist, vlc_playlist_item_t
 
 void TerrikonActions::queueFolderOf(const QString &mrl, uint64_t id, uint64_t revision)
 {
-    {
+    const auto current = [this, id, revision] {
         auto *playlist = vlc_intf_GetMainPlaylist(m_intf->intf);
         vlc_locker<vlc_playlist_t, vlc_playlist_Lock, vlc_playlist_Unlock> lock{playlist};
-        if (!m_folderQueuePreference.accepts(revision) || !isFolderQueueSeed(playlist, id)
-            || !var_InheritBool(m_intf, folderQueueOption))
-            return;
-    }
+        return m_folderQueuePreference.accepts(revision) && isFolderQueueSeed(playlist, id)
+            && var_InheritBool(m_intf, folderQueueOption);
+    };
     struct Found { QStringList before, after; };
     /* the folder may be on a drive slow to answer: listed aside */
-    offThread(this, [mrl] {
+    offThreadLatest(this, [mrl] {
         Found found;
         const QFileInfo file(QUrl(mrl).toLocalFile());
         if (!file.exists())
@@ -255,7 +254,7 @@ void TerrikonActions::queueFolderOf(const QString &mrl, uint64_t id, uint64_t re
             insert(vlc_playlist_Count(playlist), found.after);
         }
         vlc_playlist_Unlock(playlist);
-    });
+    }, MediaTaskLane::Background, current);
 }
 
 QString TerrikonActions::keyFor(const QString &action) const

@@ -67,6 +67,7 @@ void MomentMarks::loadUrl(const QUrl &url)
     const QString path = url.isLocalFile() ? url.toLocalFile() : QString();
     const bool sameMedia = path == m_wanted;
     m_wanted = path;
+    const auto request = ++m_loadRequest;
     if (!sameMedia && !m_file.isEmpty())
     {
         /* until the lookup answers, the old media's marks must neither
@@ -80,10 +81,9 @@ void MomentMarks::loadUrl(const QUrl &url)
         loadFile({});
         return;
     }
-    offThread(this, [path] { return marksFileFor(path); }, [this, path](const QString &file) {
-        if (path == m_wanted)
-            loadFile(file);
-    }, MediaTaskLane::Playback);
+    offThreadLatest(this, [path] { return marksFileFor(path); }, [this](const QString &file) {
+        loadFile(file);
+    }, MediaTaskLane::Playback, [this, request] { return request == m_loadRequest; });
 }
 
 void MomentMarks::loadFile(const QString &file)

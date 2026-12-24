@@ -72,6 +72,7 @@ private:
     void loadFile(const QString &file);
 
     QString m_file; /* where the marks of the current media are stored */
+    quint64 m_loadRequest = 0;
     QString m_wanted; /* the media asked for last */
     QVector<double> m_times; /* sorted */
 };

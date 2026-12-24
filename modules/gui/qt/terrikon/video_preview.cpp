@@ -605,12 +605,12 @@ void VideoPreview::poll()
         m_problemAsked = true;
         const QUrl source = m_source;
         const auto generation = m_generation;
-        offThread(this, [source, failed] { return diagnose(source, failed); },
-                  [this, generation](const QString &problem) {
-            if (generation != m_generation || !m_player || m_hasFrame)
-                return;
+        offThreadLatest(this, [source, failed] { return diagnose(source, failed); },
+                  [this](const QString &problem) {
             m_problem = problem;
             emit problemChanged();
+        }, MediaTaskLane::Background, [this, generation] {
+            return generation == m_generation && m_player && !m_hasFrame;
         });
     }
     m_position = position >= 0. ? position : 0.;

@@ -40,6 +40,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 
+#include <utility>
+
 namespace terrikon {
 
 MediaFolders::MediaFolders(QObject *parent)
@@ -162,17 +164,17 @@ void MediaFolders::requestSuggestions(const QStringList &have)
         return;
     }
     m_suggestBusy = true;
-    offThread(this, [have] { return collectSuggestions(have); },
-              [this, serial](const QVariantList &found) {
+    const auto completed = [this] {
         m_suggestBusy = false;
-        if (m_suggestAgain)
-        {
-            m_suggestAgain = false;
+        if (std::exchange(m_suggestAgain, false))
             requestSuggestions(m_suggestHave);
-        }
-        else if (serial == m_suggestSerial)
+    };
+    offThread(this, [have] { return collectSuggestions(have); },
+              [this, serial, completed](const QVariantList &found) {
+        completed();
+        if (serial == m_suggestSerial)
             emit suggestionsReady(found);
-    });
+    }, MediaTaskLane::Background, completed);
 }
 
 static QVariantList collectSuggestions(const QStringList &have)

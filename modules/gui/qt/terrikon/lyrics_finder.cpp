@@ -261,7 +261,13 @@ void LyricsFinder::lookLocally()
         : QString();
     const QString kept = cacheFile(song.key);
     /* next to the file: maybe on a drive slow to answer */
-    offThread(this, [sidecar, kept, cancel] {
+    const auto currentLookup = [this, cancel, song, playing = m_playing] {
+        if (*cancel || !m_autoLocal || playing != m_playing || !m_intf->p_mainPlayerController)
+            return false;
+        const Song now = current();
+        return now.key == song.key && now.url == song.url;
+    };
+    offThreadLatest(this, [sidecar, kept, cancel] {
         for (const QString &path : { sidecar, kept })
         {
             if (*cancel)
@@ -273,13 +279,9 @@ void LyricsFinder::lookLocally()
                 return fromLrc(QString::fromUtf8(file.readAll()));
         }
         return QByteArray();
-    }, [this, cancel, song, playing = m_playing](const QByteArray &raw) {
-        if (*cancel || !m_autoLocal || playing != m_playing || !m_intf->p_mainPlayerController)
-            return;
-        const Song now = current();
-        if (now.key == song.key && now.url == song.url)
-            apply(song.url, raw);
-    });
+    }, [this, song](const QByteArray &raw) {
+        apply(song.url, raw);
+    }, MediaTaskLane::Background, currentLookup, [this] { m_lookedAt.clear(); });
 }
 
 LyricsFinder::~LyricsFinder()

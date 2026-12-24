@@ -70,7 +70,7 @@ QString mediaTasksBusyText();
 void showMediaTasksBusy();
 
 // No queued backlog behind a stopped drive. A declined job receives its
-// own GUI completion; an automatic probe can use an empty result instead.
+// own GUI callback, never a fabricated successful result.
 // Workers must not capture QObject or libVLC owner pointers.
 template<class Work, class Done, class Busy>
 void offThread(QObject *context, Work work, Done done, MediaTaskLane lane, Busy onBusy)
@@ -87,8 +87,31 @@ void offThread(QObject *context, Work work, Done done, MediaTaskLane lane, Busy 
 template<class Work, class Done>
 void offThread(QObject *context, Work work, Done done, MediaTaskLane lane = MediaTaskLane::Background)
 {
-    using Result = decltype(work());
-    offThread(context, std::move(work), done, lane, [done] { done(Result{}); });
+    offThread(context, std::move(work), done, lane, [] {});
+}
+
+// At most one brief retry for an automatic request. Check its identity
+// before requesting another worker and again before publishing a result.
+template<class Work, class Done, class Current>
+void offThreadLatest(QObject *context, Work work, Done done, MediaTaskLane lane,
+                     Current current, std::function<void()> unavailable = {})
+{
+    if (!current())
+        return;
+    const auto complete = [current, done](const auto &result) {
+        if (current())
+            done(result);
+    };
+    offThread(context, work, complete, lane, [=] {
+        if (current())
+            QTimer::singleShot(200, context, [=] {
+                if (current())
+                    offThread(context, work, complete, lane, [=] {
+                        if (current() && unavailable)
+                            unavailable();
+                    });
+            });
+    });
 }
 
 /* Cuts a clip out of a local file, optionally re-mixing its audio tracks,
@@ -223,6 +246,9 @@ private:
     quint64 m_starts = 0;
     std::shared_ptr<std::atomic_bool> m_planCancelled; /* of the plan being made */
     mutable QHash<QString, qint64> m_sourceSizes;
+    mutable QString m_sourceLookup;
+    mutable quint64 m_sourceLookupId = 0;
+    mutable bool m_sourcePending = false;
     int m_sourceRevision = 0;
     bool m_measureWaiting = false; /* measure() waits for the source size */
     Plan m_plan;

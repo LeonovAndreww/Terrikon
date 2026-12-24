@@ -1052,13 +1052,13 @@ ClipExporter::ClipExporter(QObject *parent)
 void ClipExporter::refreshEncoders()
 {
     const quint64 request = ++m_encoderRequest;
-    offThread(this, [] { return probeEncoders(); }, [this, request](const QStringList &encoders) {
-        if (request != m_encoderRequest || m_encoders == encoders)
+    offThreadLatest(this, [] { return probeEncoders(); }, [this](const QStringList &encoders) {
+        if (m_encoders == encoders)
             return;
         m_encoders = encoders;
         ++m_encoderRevision;
         emit encodersChanged();
-    });
+    }, MediaTaskLane::Background, [this, request] { return request == m_encoderRequest; });
 }
 
 ClipExporter::~ClipExporter()
@@ -1506,23 +1506,44 @@ bool ClipExporter::canEncode(const QString &codec) const
 
 qint64 ClipExporter::sourceSize(const QString &path) const
 {
+    if (m_sourceLookup != path)
+    {
+        m_sourceLookup = path;
+        ++m_sourceLookupId;
+        m_sourcePending = false;
+    }
     if (path.isEmpty())
         return 0;
     const auto it = m_sourceSizes.constFind(path);
     if (it != m_sourceSizes.constEnd())
         return *it;
-    m_sourceSizes.insert(path, -1);
+    if (m_sourcePending)
+        return -1;
+
+    m_sourcePending = true;
     auto self = const_cast<ClipExporter *>(this);
-    offThread(self, [path] {
+    offThreadLatest(self, [path] {
         const QFileInfo info(path);
         return info.exists() ? info.size() : qint64(0);
     }, [self, path](qint64 size) {
+        self->m_sourcePending = false;
         self->m_sourceSizes.insert(path, size);
         ++self->m_sourceRevision;
+        const QPointer<ClipExporter> guard(self);
+        const auto request = self->m_sourceLookupId;
         emit self->sourceChanged();
-        if (self->m_measureWaiting)
+        if (guard && request == self->m_sourceLookupId && self->m_measureWaiting)
             self->measure(self->m_measureParams);
-    }, MediaTaskLane::Playback);
+    }, MediaTaskLane::Playback,
+    [self, request = m_sourceLookupId] { return request == self->m_sourceLookupId; },
+    [self] {
+        self->m_sourcePending = false;
+        if (self->m_measureWaiting)
+        {
+            self->m_measureWaiting = false;
+            emit self->measuredChanged();
+        }
+    });
     return -1;
 }
 
@@ -1921,10 +1942,8 @@ void ClipExporter::measureNextSample()
     const quint64 request = m_measureRequest;
     m_samplePlanning = true;
     emit measuredChanged();
-    offThread(this, [params, use] { return plan(params, QString(), {}, false, use); },
-              [this, length, request](const Plan &p) {
-        if (request != m_measureRequest)
-            return;
+    offThreadLatest(this, [params, use] { return plan(params, QString(), {}, false, use); },
+              [this, length](const Plan &p) {
         m_samplePlanning = false;
         if (!p.error.isEmpty() || p.passes.size() != 1 || !m_meterTmp || !m_meterTmp->isValid())
         {
@@ -1967,6 +1986,12 @@ void ClipExporter::measureNextSample()
                 meter->kill();
         });
         meter->start();
+    }, MediaTaskLane::Background, [this, request] { return request == m_measureRequest; },
+    [this] {
+        m_samplePlanning = false;
+        m_samples.clear();
+        m_sampledSeconds = 0.;
+        measureNextSample();
     });
 }
 
@@ -2410,10 +2435,8 @@ void WaveformLoader::load(const QString &path)
     emit loadingChanged();
     /* Cheap even on a slow share: the other streams are seeked over
      * (1 MB read out of 140 for a phone video) */
-    offThread(this, [path] { return cacheDirFor(path, QStringLiteral("waveforms-v2")); },
-              [this, load](const QString &dir) {
-        if (load != m_loads)
-            return;
+    offThreadLatest(this, [path] { return cacheDirFor(path, QStringLiteral("waveforms-v2")); },
+              [this](const QString &dir) {
         if (dir.isEmpty())
         {
             m_loading = false;
@@ -2422,7 +2445,11 @@ void WaveformLoader::load(const QString &path)
         }
         m_cacheDir = dir;
         probe();
-    }, MediaTaskLane::Playback);
+    }, MediaTaskLane::Playback, [this, load] { return load == m_loads; },
+    [this] {
+        m_loading = false;
+        emit loadingChanged();
+    });
 }
 
 void WaveformLoader::probe()
@@ -2446,12 +2473,7 @@ void WaveformLoader::probe()
                 if (!line.trimmed().isEmpty() && ++count == 64)
                     break;
         const QString dir = m_cacheDir;
-        offThread(this, [dir, count] {
-            QVector<QVector<float>> tracks(count);
-            for (int track = 0; track < count; ++track)
-                tracks[track] = readWaveformPeaks(waveformCacheFile(dir, track));
-            return tracks;
-        }, [this, load, count](const QVector<QVector<float>> &tracks) {
+        const auto loaded = [this, load, count](const QVector<QVector<float>> &tracks) {
             if (load != m_loads)
                 return;
             m_tracks = tracks;
@@ -2471,7 +2493,13 @@ void WaveformLoader::probe()
                         return;
                 }
             decodeNext();
-        }, MediaTaskLane::Playback);
+        };
+        offThread(this, [dir, count] {
+            QVector<QVector<float>> tracks(count);
+            for (int track = 0; track < count; ++track)
+                tracks[track] = readWaveformPeaks(waveformCacheFile(dir, track));
+            return tracks;
+        }, loaded, MediaTaskLane::Playback, [loaded] { loaded({}); });
     });
     auto *probeProcess = m_process;
     QTimer::singleShot(15000, probeProcess, [probeProcess] {
@@ -2690,16 +2718,14 @@ void ThumbnailStrip::load(const QString &path)
 
     m_path = path;
     const quint64 load = ++m_loads;
-    offThread(this, [path] {
+    offThreadLatest(this, [path] {
                   return QStringList{ cacheDirFor(path, QStringLiteral("thumbnails-v2")),
                                       slowToReadThrough(path) ? QStringLiteral("1") : QString() };
               },
-              [this, load](const QStringList &r) {
-        if (load != m_loads || r.isEmpty())
-            return;
+              [this](const QStringList &r) {
         m_slow = !r.value(1).isEmpty();
         loadFrom(r.value(0));
-    }, MediaTaskLane::Playback);
+    }, MediaTaskLane::Playback, [this, load] { return load == m_loads; });
 }
 
 static QString quickDir(const QString &cacheDir)

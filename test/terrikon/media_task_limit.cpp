@@ -58,6 +58,22 @@ int main(int argc, char **argv)
     waitUntil([&] { return started == 3 && refused == 21; });
     assert(delivered == 0);
 
+    // An ordinary background request refused for capacity has no value.
+    // The former overload published 0 as if this size lookup had succeeded.
+    bool emptyResult = false;
+    offThread(&receiver, [] { return 42; }, [&](int) { emptyResult = true; });
+    const auto settle = std::chrono::steady_clock::now() + 300ms;
+    while (std::chrono::steady_clock::now() < settle)
+    {
+        QCoreApplication::processEvents();
+        std::this_thread::sleep_for(5ms);
+    }
+    if (emptyResult)
+    {
+        qCritical("A busy probe delivered a fake successful result");
+        std::abort();
+    }
+
     // Full background work does not prevent interactive clips.
     bool exported = false;
     offThread(&receiver, [] { return true; }, [&](bool result) { exported = result; }, MediaTaskLane::Clip);
@@ -89,11 +105,28 @@ int main(int argc, char **argv)
     assert(!old.canStart());
     assert(!limit.acquire(MediaTaskLane::Drop)); // Old work still counts toward the bound.
 
+    int wanted = 1, received = 0, retriesExhausted = 0;
+    std::atomic<int> lookupRuns{0};
+    offThreadLatest(&receiver, [] { return 0; }, [&](int) { assert(false); },
+                    MediaTaskLane::Background, [] { return true; },
+                    [&] { ++retriesExhausted; });
+    waitUntil([&] { return retriesExhausted != 0; });
+    auto lookup = [&](int number) {
+        offThreadLatest(&receiver, [&, number] { ++lookupRuns; return number; },
+                        [&](int r) { received = r; }, MediaTaskLane::Background,
+                        [&, number] { return wanted == number; });
+        QCoreApplication::processEvents(); // Deliver the initial Busy.
+    };
+    lookup(1);
+    wanted = 2;
+    lookup(2);
     {
         std::lock_guard hold(lock);
         resume = true;
     }
     signal.notify_all();
+    waitUntil([&] { return received == 2; });
+    assert(lookupRuns == 1);
     waitUntil([&] { return exited == 3 && delivered == 3 && localExited; });
     QCoreApplication::processEvents();
     assert(!calledAfterClose);
