@@ -24,6 +24,9 @@
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QPointer>
+#ifdef _WIN32
+# include <QAbstractNativeEventFilter>
+#endif
 #include <QtQml/QQmlParserStatus>
 #include <QQmlEngine>
 
@@ -101,6 +104,9 @@ private: \
 
 
 class SystemPalette : public QObject, public QQmlParserStatus
+#ifdef _WIN32
+                    , public QAbstractNativeEventFilter
+#endif
 {
     Q_OBJECT
     QML_ELEMENT
@@ -109,6 +115,7 @@ public:
     Q_PROPERTY(MainCtx* ctx READ getCtx WRITE setCtx NOTIFY ctxChanged FINAL)
     Q_PROPERTY(ColorSchemeModel::ColorScheme  source READ source WRITE setSource NOTIFY sourceChanged FINAL)
     Q_PROPERTY(bool isDark MEMBER m_isDark NOTIFY paletteChanged FINAL)
+    Q_PROPERTY(bool highContrast READ highContrast NOTIFY paletteChanged FINAL)
     Q_PROPERTY(bool hasCSDImage READ hasCSDImage NOTIFY hasCSDImageChanged FINAL)
     Q_PROPERTY(CSDMetrics* csdMetrics READ getCSDMetrics NOTIFY CSDMetricsChanged FINAL)
 
@@ -144,6 +151,7 @@ public:
 
 public:
     SystemPalette(QObject* parent = nullptr);
+    ~SystemPalette() override;
 
     ColorSchemeModel::ColorScheme source() const;
     QImage getCSDImage(vlc_qt_theme_csd_button_type type, vlc_qt_theme_csd_button_state state, bool maximized, bool active, int bannerHeight);
@@ -151,6 +159,7 @@ public:
 
     inline MainCtx* getCtx() const { return m_ctx; }
     bool hasCSDImage() const;
+    bool highContrast() const { return m_highContrast; }
 
     void setColor(ColorContext::ColorSet colorSet,  ColorContext::ColorSection section,
                   ColorContext::ColorName name, ColorContext::ColorState state, QColor color);
@@ -174,8 +183,12 @@ signals:
 
 private:
     bool eventFilter(QObject *watched, QEvent *event) override;
+#ifdef _WIN32
+    bool nativeEventFilter(const QByteArray &, void *message, qintptr *) override;
+#endif
     void updatePalette();
     void refreshAccentColors();
+    bool refreshHighContrast();
 
     void makeLightPalette();
     void makeDarkPalette();
@@ -186,6 +199,7 @@ private:
 
     ColorSchemeModel::ColorScheme m_source = ColorSchemeModel::ColorScheme::Day;
     bool m_isDark = false;
+    bool m_highContrast = false;
     bool m_hasCSDImage = false;
 
     std::unique_ptr<ExternalPaletteImpl> m_palettePriv;

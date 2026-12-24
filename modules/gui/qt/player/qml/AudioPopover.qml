@@ -91,7 +91,7 @@ T.Popup {
             width: VLCStyle.dp(2, VLCStyle.scale)
             height: VLCStyle.dp(10, VLCStyle.scale)
             radius: width / 2
-            color: Qt.rgba(1, 1, 1, 0.45)
+            color: Qt.alpha(VLCStyle.playerPopoverPrimaryText, 0.45)
         }
     }
 
@@ -111,6 +111,9 @@ T.Popup {
     background: PlayerSurface {
         tokens: VLCStyle.playerSurfaces
         backdrop: VLCStyle.playerBackdrop
+        forceSolid: VLCStyle.playerPopoverHighContrast
+        solidFill: theme.bg.primary
+        solidOutline: theme.fg.primary
 
         HoverHandler {
             id: popoverHover
@@ -122,7 +125,7 @@ T.Popup {
         readonly property ColorContext colorContext: ColorContext {
             id: theme
             colorSet: ColorContext.Window
-            palette: VLCStyle.palette
+            palette: VLCStyle.playerPopoverPalette
         }
 
         implicitWidth: column.implicitWidth
@@ -142,7 +145,7 @@ T.Popup {
 
             Text {
                 text: qsTr("Audio tracks")
-                color: theme.fg.secondary
+                color: VLCStyle.playerPopoverSecondaryText
                 font.pixelSize: VLCStyle.fontSize_small
                 visible: Player.audioTracks.count > 0
             }
@@ -192,7 +195,7 @@ T.Popup {
                             Layout.preferredWidth: VLCStyle.dp(34, VLCStyle.scale)
                             horizontalAlignment: Text.AlignRight
                             text: Math.round(model.volume * 100) + "%"
-                            color: theme.fg.secondary
+                            color: VLCStyle.playerPopoverSecondaryText
                             font.pixelSize: VLCStyle.fontSize_small
                         }
                     }
@@ -211,7 +214,7 @@ T.Popup {
                 Layout.topMargin: VLCStyle.margin_xxsmall
                 Layout.bottomMargin: VLCStyle.margin_xxsmall
                 implicitHeight: 1
-                color: Qt.rgba(1, 1, 1, 0.1)
+                color: Qt.alpha(VLCStyle.playerPopoverPrimaryText, 0.1)
                 visible: Player.audioTracks.count > 0
             }
 
@@ -219,7 +222,7 @@ T.Popup {
             // wheel stop at 100%
             Text {
                 text: qsTr("Boost")
-                color: theme.fg.secondary
+                color: VLCStyle.playerPopoverSecondaryText
                 font.pixelSize: VLCStyle.fontSize_small
             }
 
@@ -230,7 +233,8 @@ T.Popup {
                 MixSlider {
                     Layout.fillWidth: true
                     value: Player.volume
-                    color: Player.volume > 1 ? theme.fg.negative : theme.fg.primary
+                    color: Player.volume > 1 && !VLCStyle.playerPopoverHighContrast
+                        ? theme.fg.negative : VLCStyle.playerPopoverPrimaryText
                     onMoved: {
                         Player.muted = false
                         Player.volume = snapped(value)
@@ -241,7 +245,8 @@ T.Popup {
                     Layout.preferredWidth: VLCStyle.dp(34, VLCStyle.scale)
                     horizontalAlignment: Text.AlignRight
                     text: Math.round(Player.volume * 100) + "%"
-                    color: Player.volume > 1 ? theme.fg.negative : theme.fg.secondary
+                    color: Player.volume > 1 && !VLCStyle.playerPopoverHighContrast
+                        ? theme.fg.negative : VLCStyle.playerPopoverSecondaryText
                     font.pixelSize: VLCStyle.fontSize_small
                 }
             }

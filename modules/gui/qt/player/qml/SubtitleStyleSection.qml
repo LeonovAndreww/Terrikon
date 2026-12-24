@@ -29,6 +29,7 @@ ColumnLayout {
 
     required property ColorContext colorContext
     property bool showTitle: true
+    property color primaryText: colorContext.fg.primary
 
     spacing: VLCStyle.margin_xsmall
 
@@ -87,11 +88,11 @@ ColumnLayout {
         visible: root.showTitle
         Layout.fillWidth: true
         text: qsTr("Subtitle style")
-        color: root.colorContext.fg.primary
+        color: root.primaryText
     }
 
     ChoiceRow {
-        textColor: root.colorContext.fg.primary
+        textColor: root.primaryText
         title: qsTr("Size")
         values: [ 75, 100, 125, 150, 200 ]
         labels: [ "75%", "100%", "125%", "150%", "200%" ]
@@ -100,7 +101,7 @@ ColumnLayout {
     }
 
     ChoiceRow {
-        textColor: root.colorContext.fg.primary
+        textColor: root.primaryText
         title: qsTr("Background")
         values: [ 0, 128, 255 ]
         labels: [ qsTr("None"), qsTr("Half"), qsTr("Solid") ]
@@ -109,7 +110,7 @@ ColumnLayout {
     }
 
     ChoiceRow {
-        textColor: root.colorContext.fg.primary
+        textColor: root.primaryText
         title: qsTr("Outline")
         values: [ 0, 2, 4, 6 ]
         labels: [ qsTr("None"), qsTr("Thin"), qsTr("Normal"), qsTr("Thick") ]

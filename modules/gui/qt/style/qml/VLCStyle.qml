@@ -59,6 +59,31 @@ QtObject {
         ctx: MainCtx
     }
 
+    // Floating player panels have their own foreground/background pair,
+    // independent of the application theme. Widgets need the matching
+    // control palette, while explicit panel labels use the style's ink.
+    function playerSurfaceLuminance(c: color): real {
+        const linear = (v) => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+        return 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+    }
+
+    readonly property bool playerPopoverHighContrast: palette.highContrast
+    readonly property SystemPalette playerPopoverPalette: SystemPalette {
+        source: vlc_style.playerPopoverHighContrast ? ColorSchemeModel.System
+                : vlc_style.playerSurfaceLuminance(vlc_style.playerSurfaces.overlayText)
+                    > vlc_style.playerSurfaceLuminance(vlc_style.playerSurfaces.floatingFill)
+                    ? ColorSchemeModel.Night : ColorSchemeModel.Day
+        ctx: MainCtx
+    }
+    readonly property ColorContext playerPopoverContext: ColorContext {
+        colorSet: ColorContext.Window
+        palette: vlc_style.playerPopoverPalette
+    }
+    readonly property color playerPopoverPrimaryText: playerPopoverHighContrast
+        ? playerPopoverContext.fg.primary : playerSurfaces.overlayText
+    readonly property color playerPopoverSecondaryText: playerPopoverHighContrast
+        ? playerPopoverContext.fg.secondary : playerSurfaces.overlaySecondaryText
+
     readonly property real highPixelDensityThreshold: 5.9 // 150 dpi (dpmm)
 
     // Sizes

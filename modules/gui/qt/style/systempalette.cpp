@@ -26,6 +26,9 @@
 #include <maininterface/mainctx.hpp>
 #include <vlc_modules.h>
 #include <vlc_picture.h>
+#ifdef _WIN32
+# include <qt_windows.h>
+#endif
 
 namespace {
 
@@ -305,19 +308,53 @@ SystemPalette::SystemPalette(QObject* parent)
 
 }
 
+SystemPalette::~SystemPalette()
+{
+#ifdef _WIN32
+    if (qGuiApp)
+        qGuiApp->removeNativeEventFilter(this);
+#endif
+}
+
 void SystemPalette::componentComplete()
 {
     qGuiApp->installEventFilter(this);
+#ifdef _WIN32
+    qGuiApp->installNativeEventFilter(this);
+#endif
     updatePalette();
 }
 
 bool SystemPalette::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == qGuiApp && event->type() == QEvent::ApplicationPaletteChange
-        && m_ctx && m_ctx->accentColor() == QLatin1String("system"))
-        refreshAccentColors();
+    if (watched == qGuiApp && event->type() == QEvent::ApplicationPaletteChange)
+    {
+        const bool changed = refreshHighContrast();
+        if (m_ctx && m_ctx->accentColor() == QLatin1String("system"))
+            refreshAccentColors();
+        else if (changed)
+            emit paletteChanged();
+    }
     return QObject::eventFilter(watched, event);
 }
+
+#ifdef _WIN32
+bool SystemPalette::nativeEventFilter(const QByteArray &, void *message, qintptr *)
+{
+    const auto *msg = static_cast<const MSG *>(message);
+    if (msg && (msg->message == WM_SYSCOLORCHANGE
+        || (msg->message == WM_SETTINGCHANGE && msg->wParam == SPI_SETHIGHCONTRAST)))
+    {
+        // The palette provider can also update in this native dispatch.
+        // Notify declarative bindings afterwards, not from inside that filter.
+        QMetaObject::invokeMethod(this, [this] {
+            if (refreshHighContrast())
+                emit paletteChanged();
+        }, Qt::QueuedConnection);
+    }
+    return false;
+}
+#endif
 
 ColorSchemeModel::ColorScheme SystemPalette::source() const
 {
@@ -370,8 +407,23 @@ void SystemPalette::setCtx(MainCtx* ctx)
     updatePalette();
 }
 
+bool SystemPalette::refreshHighContrast()
+{
+    bool highContrast = false;
+#ifdef _WIN32
+    HIGHCONTRASTW info {};
+    info.cbSize = sizeof(info);
+    highContrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, info.cbSize, &info, 0)
+        && (info.dwFlags & HCF_HIGHCONTRASTON);
+#endif
+    const bool changed = m_highContrast != highContrast;
+    m_highContrast = highContrast;
+    return changed;
+}
+
 void SystemPalette::updatePalette()
 {
+    refreshHighContrast();
     m_palettePriv.reset();
     switch(m_source)
     {

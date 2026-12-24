@@ -99,6 +99,9 @@ T.Popup {
     background: PlayerSurface {
         tokens: VLCStyle.playerSurfaces
         backdrop: VLCStyle.playerBackdrop
+        forceSolid: VLCStyle.playerPopoverHighContrast
+        solidFill: theme.bg.primary
+        solidOutline: theme.fg.primary
     }
 
     // One row of a list: a check (or nothing), the label, the value, and
@@ -120,7 +123,7 @@ T.Popup {
 
         background: Rectangle {
             radius: VLCStyle.dp(6, VLCStyle.scale)
-            color: row.hovered ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+            color: row.hovered ? Qt.alpha(VLCStyle.playerPopoverPrimaryText, 0.08) : "transparent"
         }
 
         contentItem: RowLayout {
@@ -130,14 +133,14 @@ T.Popup {
                 Layout.preferredWidth: VLCStyle.dp(18, VLCStyle.scale)
                 visible: !row.opensPage && !row.noCheckMark
                 text: row.checkMark ? "✓" : ""
-                color: "white"
+                color: VLCStyle.playerPopoverPrimaryText
                 font.pixelSize: VLCStyle.fontSize_normal
             }
 
             Text {
                 Layout.fillWidth: true
                 text: row.text
-                color: "white"
+                color: VLCStyle.playerPopoverPrimaryText
                 elide: Text.ElideRight
                 font.pixelSize: VLCStyle.fontSize_normal
             }
@@ -146,7 +149,7 @@ T.Popup {
                 Layout.maximumWidth: VLCStyle.dp(140, VLCStyle.scale)
                 visible: row.value !== ""
                 text: row.value
-                color: Qt.rgba(1, 1, 1, 0.6)
+                color: VLCStyle.playerPopoverSecondaryText
                 elide: Text.ElideRight
                 font.pixelSize: VLCStyle.fontSize_normal
             }
@@ -154,7 +157,7 @@ T.Popup {
             Text {
                 visible: row.opensPage
                 text: "›"
-                color: Qt.rgba(1, 1, 1, 0.6)
+                color: VLCStyle.playerPopoverSecondaryText
                 font.pixelSize: VLCStyle.fontSize_large
             }
         }
@@ -170,12 +173,12 @@ T.Popup {
 
         background: Rectangle {
             radius: VLCStyle.dp(6, VLCStyle.scale)
-            color: header.hovered ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+            color: header.hovered ? Qt.alpha(VLCStyle.playerPopoverPrimaryText, 0.08) : "transparent"
         }
 
         contentItem: Text {
             text: "‹  " + header.text
-            color: "white"
+            color: VLCStyle.playerPopoverPrimaryText
             font.pixelSize: VLCStyle.fontSize_normal
             font.weight: Font.DemiBold
             verticalAlignment: Text.AlignVCenter
@@ -187,7 +190,7 @@ T.Popup {
         readonly property ColorContext colorContext: ColorContext {
             id: theme
             colorSet: ColorContext.Window
-            palette: VLCStyle.palette
+            palette: VLCStyle.playerPopoverPalette
         }
 
         id: stack
@@ -412,8 +415,8 @@ T.Popup {
 
                     background: Rectangle {
                         radius: VLCStyle.dp(6, VLCStyle.scale)
-                        color: choice.current ? Qt.rgba(1, 1, 1, 0.1)
-                             : choice.hovered ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
+                        color: choice.current ? Qt.alpha(VLCStyle.playerPopoverPrimaryText, 0.1)
+                             : choice.hovered ? Qt.alpha(VLCStyle.playerPopoverPrimaryText, 0.06) : "transparent"
                     }
 
                     contentItem: ColumnLayout {
@@ -421,7 +424,7 @@ T.Popup {
 
                         Text {
                             text: (choice.current ? "✓  " : "") + choice.modelData.name
-                            color: "white"
+                            color: VLCStyle.playerPopoverPrimaryText
                             font.pixelSize: VLCStyle.fontSize_normal
                         }
 
@@ -443,7 +446,7 @@ T.Popup {
                                 anchors.top: parent.top
                                 height: VLCStyle.dp(24, VLCStyle.scale)
                                 loader: previewLoader
-                                colors: [ "#ffffff", "#d0d0d0" ]
+                                colors: [ VLCStyle.playerPopoverPrimaryText, VLCStyle.playerPopoverSecondaryText ]
                                 style: choice.modelData.style
                                 tracks: choice.modelData.id === "split" ? parent._tracks.slice(0, 1) : parent._tracks
                             }
@@ -452,7 +455,7 @@ T.Popup {
                                 y: VLCStyle.dp(26, VLCStyle.scale)
                                 width: parent.width
                                 height: VLCStyle.dp(2, VLCStyle.scale)
-                                color: Qt.rgba(1, 1, 1, 0.4)
+                                color: Qt.alpha(VLCStyle.playerPopoverPrimaryText, 0.4)
                             }
 
                             WaveformView {
@@ -462,7 +465,7 @@ T.Popup {
                                 y: VLCStyle.dp(29, VLCStyle.scale)
                                 height: VLCStyle.dp(11, VLCStyle.scale)
                                 loader: previewLoader
-                                colors: [ "#d0d0d0" ]
+                                colors: [ VLCStyle.playerPopoverSecondaryText ]
                                 style: WaveformView.Curve
                                 tracks: parent._tracks.slice(1, 2)
                                 transform: Scale { origin.y: VLCStyle.dp(5.5, VLCStyle.scale); yScale: -1 }
@@ -486,6 +489,7 @@ T.Popup {
                 Layout.fillWidth: true
                 Layout.margins: VLCStyle.margin_small
                 colorContext: root.colorContext
+                primaryText: VLCStyle.playerPopoverPrimaryText
                 showTitle: false
             }
         }
@@ -517,12 +521,12 @@ T.Popup {
                     Text {
                         id: opacityLabel
                         Layout.fillWidth: true
-                        color: theme.fg.secondary
+                        color: VLCStyle.playerPopoverSecondaryText
                         font.pixelSize: VLCStyle.fontSize_small
                     }
                     Text {
                         text: Math.round(opacityRow.value * 100) + "%"
-                        color: theme.fg.secondary
+                        color: VLCStyle.playerPopoverSecondaryText
                         font.pixelSize: VLCStyle.fontSize_small
                     }
                 }

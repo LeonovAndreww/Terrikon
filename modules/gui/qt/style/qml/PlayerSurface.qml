@@ -27,18 +27,23 @@ Rectangle {
     property int role: PlayerSurface.Panel
     property color sheetBase: tokens.floatingFill
     property ShaderEffectSource backdrop
+    // Accessibility override for popovers using the system contrast palette.
+    property bool forceSolid: false
+    property color solidFill: tokens.floatingFill
+    property color solidOutline: tokens.floatingOutline
     // Load only in eligible surfaces, and never bind a texture from another window.
-    readonly property bool drawMaterial: tokens.capturesBackdrop && role !== PlayerSurface.EditingSheet
+    readonly property bool drawMaterial: !forceSolid && tokens.capturesBackdrop && role !== PlayerSurface.EditingSheet
         && visible && width > 0 && height > 0 && !!backdrop?.sourceItem
         && Window.window !== null && backdrop.Window.window === Window.window
         && GraphicsInfo.shaderType === GraphicsInfo.RhiShader
 
     radius: role === PlayerSurface.CompactPanel ? tokens.compactRadius : tokens.panelRadius
-    color: role === PlayerSurface.EditingSheet ? tokens.sheetFill(sheetBase)
+    color: forceSolid ? solidFill
+           : role === PlayerSurface.EditingSheet ? tokens.sheetFill(sheetBase)
            : drawMaterial ? "transparent" : tokens.floatingFill
-    opacity: role === PlayerSurface.EditingSheet ? tokens.sheetOpacity : 1
+    opacity: forceSolid ? 1 : role === PlayerSurface.EditingSheet ? tokens.sheetOpacity : 1
     border.width: role === PlayerSurface.EditingSheet || drawMaterial ? 0 : tokens.outlineWidth
-    border.color: tokens.floatingOutline
+    border.color: forceSolid ? solidOutline : tokens.floatingOutline
 
     // Reading the visual parent chain makes the map reactive to the ordinary
     // geometry and scale changes of the scene, including Popup's Overlay.
