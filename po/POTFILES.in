@@ -1499,3 +1499,7 @@ modules/packetizer/h266.c
 modules/services_discovery/radio.c
 modules/services_discovery/winvolumes.c
 src/playlist/control.c
+modules/gui/qt/terrikon/smart_clip.cpp
+modules/gui/qt/style/surface_style.cpp
+modules/gui/qt/style/surface_style_registry.cpp
+modules/gui/qt/terrikon/marked_strings.h

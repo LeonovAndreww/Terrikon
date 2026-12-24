@@ -149,7 +149,9 @@ QString Diagnostics::summarizeQtMessage(QtMsgType type, const QMessageLogContext
         summary = "binding loop";
     else if (message.startsWith(QLatin1String("qmlRegisterSingletonType()")))
         summary = "QML singleton registration";
-    const auto safe = QStringLiteral("%1: %2").arg(QLatin1String(area), QLatin1String(summary));
+    // The clip exporter writes fixed texts there, without paths or names
+    const auto safe = category == "default" && message.startsWith(QLatin1String("Clip export: "))
+        ? message : QStringLiteral("%1: %2").arg(QLatin1String(area), QLatin1String(summary));
     if (type != QtDebugMsg && type != QtInfoMsg)
     {
         struct Running {

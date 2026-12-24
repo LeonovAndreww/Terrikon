@@ -202,6 +202,7 @@ int main(int argc, char **argv)
     journal->mediaOpened(QUrl(QStringLiteral("https://fixtureUser:fixturePass@example.invalid/fixturePath?fixtureQuery#fixtureFragment")));
     qWarning("fixture warning https://fixtureUser:fixturePass@example.invalid/fixturePath?fixtureQuery#fixtureFragment");
     qWarning("Graphics device lost: fixtureTail");
+    qWarning("Clip export: Could not read a media packet. (I/O error)");
 #endif
     useInputs();
     const QByteArray log = contents(dir);
@@ -209,6 +210,7 @@ int main(int argc, char **argv)
 #ifndef LEGACY_JOURNAL
     assert(log.contains("QLineEdit") && log.contains("TextInput"));
     assert(log.contains("media opened (https)") && log.contains("graphics device lost"));
+    assert(log.contains("Could not read a media packet. (I/O error)"));
     for (const auto *needle : {"fixtureUser", "fixturePass", "example.invalid", "fixturePath",
                               "fixtureQuery", "fixtureFragment", "fixtureTail"})
         assert(!log.contains(needle));

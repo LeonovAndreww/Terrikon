@@ -305,6 +305,12 @@ static void terrikon_setup_dump_thread(void)
     }
 }
 
+static bool IsRussian(const wchar_t *language)
+{
+    return wcscmp(language, L"ru") == 0 || (wcscmp(language, L"auto") == 0 &&
+           PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_RUSSIAN);
+}
+
 struct portable_prompt {
     bool russian;
 };
@@ -393,7 +399,12 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
         terrikon_PortableProfilePath(portable, ARRAY_SIZE(portable));
     if (portable_state == TerrikonPortableUnavailable)
     {
-        MessageBoxW(NULL, L"The portable Terrikon profile is not accessible.",
+        /* The options are not read yet: use the saved language */
+        wchar_t language[TERRIKON_LANGUAGE_CAPACITY];
+        terrikon_load_win_language(language);
+        MessageBoxW(NULL, IsRussian(language)
+                    ? L"Нет доступа к профилю переносной версии Terrikon. Проверьте права на папку программы и запустите плеер снова."
+                    : L"The portable Terrikon profile is not accessible. Check the permissions of the program folder and start the player again.",
                     L"Terrikon", MB_OK | MB_ICONERROR);
         LocalFree(wargv);
         return 1;
@@ -472,9 +483,7 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
         putenv(setting);
     }
     struct portable_prompt prompt = {
-        .russian = wcscmp(language, L"ru") == 0 ||
-            (wcscmp(language, L"auto") == 0 &&
-             PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_RUSSIAN),
+        .russian = IsRussian(language),
     };
     free(lang);
     if (portable_state == TerrikonPortableReady)
@@ -533,7 +542,9 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
             WaitForSingleObject(sem, INFINITE);
         }
         else
-            MessageBox(NULL, TEXT("The interface could not be started."),
+            MessageBox(NULL, prompt.russian
+                       ? TEXT("Не удалось запустить интерфейс. Переустановите Terrikon.")
+                       : TEXT("The interface could not be started. Reinstall Terrikon."),
                        TEXT("Terrikon"), MB_OK|MB_ICONERROR);
         if (sem != NULL)
         {
@@ -555,8 +566,12 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
         TerminateProcess (GetCurrentProcess (), 0);
     }
     else
-        MessageBox (NULL, TEXT("Terrikon could not start.\n"
-                    "Either the command line options were invalid or no plugins were found.\n"),
+        /* Not from the message catalog: the files may be missing here */
+        MessageBox (NULL, prompt.russian
+                    ? TEXT("Не удалось запустить Terrikon.\n"
+                      "Неверные параметры командной строки или не найдены модули. Если вы не задавали параметры, переустановите плеер.\n")
+                    : TEXT("Terrikon could not start.\n"
+                      "Either the command line options were invalid or no plugins were found. If you did not set any options, reinstall the player.\n"),
                     TEXT("Terrikon"),
                     MB_OK|MB_ICONERROR);
 

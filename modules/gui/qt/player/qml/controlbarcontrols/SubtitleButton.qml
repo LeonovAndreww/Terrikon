@@ -46,7 +46,7 @@ Widgets.IconToolButton {
     checked: _on
     text: VLCIcons.audiosub
     description: !_has ? qsTr("Subtitles and tracks")
-                       : (_on ? qsTr("Subtitles off") : qsTr("Subtitles on"))
+                       : (_on ? qsTr("Turn subtitles off") : qsTr("Turn subtitles on"))
 
     // on: bright and heavier; off: dim (the colour says it, no strike)
     opacity: (_has && _on) ? 1.0 : 0.55

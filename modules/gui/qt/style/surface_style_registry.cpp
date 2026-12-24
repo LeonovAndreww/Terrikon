@@ -21,7 +21,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QObject>
 #include <QSaveFile>
+
+// As in qt.hpp, which would need the whole interface here
+#define qtr(text) QObject::tr(text)
 
 namespace
 {
@@ -38,7 +42,7 @@ bool readFile(const QString &path, QByteArray *data, QString *error)
     }
     if (file.size() > maximumFileSize)
     {
-        *error = QStringLiteral("the file is too large for a style");
+        *error = qtr("the file is too large for a style");
         return false;
     }
     *data = file.readAll();
@@ -139,20 +143,20 @@ bool SurfaceStyleRegistry::save(const QString &id, const QJsonObject &document, 
     const auto *existing = m_catalog.find(id);
     if (existing && existing->builtin)
     {
-        *error = QStringLiteral("built-in styles cannot be changed");
+        *error = qtr("built-in styles cannot be changed");
         return false;
     }
     if (!m_catalog.check(id, document, error))
         return false;
     if (!QDir().mkpath(m_userDir))
     {
-        *error = QStringLiteral("cannot create %1").arg(m_userDir);
+        *error = qtr("cannot create %1").arg(m_userDir);
         return false;
     }
     // check() sees this style alone: the styles based on it must still work
     if (const QStringList broken = m_catalog.brokenBy(id, document); !broken.isEmpty())
     {
-        *error = QStringLiteral("styles based on it would stop working: %1").arg(broken.join(QStringLiteral(", ")));
+        *error = qtr("styles based on it would stop working: %1").arg(broken.join(QStringLiteral(", ")));
         return false;
     }
     if (!writeFile(QDir(m_userDir).filePath(id + suffix), document, error))
@@ -167,17 +171,17 @@ bool SurfaceStyleRegistry::remove(const QString &id, QString *error)
     const QString path = QDir(m_userDir).filePath(id + suffix);
     if ((style && style->builtin) || !SurfaceStyleCatalog::isValidId(id))
     {
-        *error = QStringLiteral("built-in styles cannot be deleted");
+        *error = qtr("built-in styles cannot be deleted");
         return false;
     }
     if (const QStringList broken = m_catalog.brokenBy(id, {}); !broken.isEmpty())
     {
-        *error = QStringLiteral("other styles are based on it: %1").arg(broken.join(QStringLiteral(", ")));
+        *error = qtr("other styles are based on it: %1").arg(broken.join(QStringLiteral(", ")));
         return false;
     }
     if (!QFile::remove(path))
     {
-        *error = QStringLiteral("cannot delete %1").arg(path);
+        *error = qtr("cannot delete %1").arg(path);
         return false;
     }
     reload();
@@ -194,8 +198,8 @@ QString SurfaceStyleRegistry::import(const QString &path, QString *error)
     if (parseError.error != QJsonParseError::NoError || !json.isObject())
     {
         *error = parseError.error != QJsonParseError::NoError
-            ? QStringLiteral("not valid JSON at character %1 (%2)").arg(parseError.offset).arg(parseError.errorString())
-            : QStringLiteral("the file must hold one JSON object");
+            ? qtr("not valid JSON at character %1 (%2)").arg(parseError.offset).arg(parseError.errorString())
+            : qtr("the file must hold one JSON object");
         return {};
     }
     SurfaceStyle probe;
@@ -213,7 +217,7 @@ bool SurfaceStyleRegistry::exportTo(const QString &id, const QString &path, QStr
     const auto *style = m_catalog.find(id);
     if (!style)
     {
-        *error = QStringLiteral("no style \"%1\"").arg(id);
+        *error = qtr("no style \"%1\"").arg(id);
         return false;
     }
     return writeFile(path, style->standalone(), error);

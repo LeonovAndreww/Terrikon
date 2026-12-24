@@ -20,10 +20,14 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QObject>
 #include <QRegularExpression>
 
 #include <algorithm>
 #include <cmath>
+
+// As in qt.hpp, which would need the whole interface here
+#define qtr(text) QObject::tr(text)
 
 namespace
 {
@@ -65,13 +69,13 @@ public:
         const auto value = m_root.value(QLatin1String(name));
         if (!value.isObject())
         {
-            fail(QStringLiteral("\"%1\" must be an object").arg(QLatin1String(name)));
+            fail(qtr("\"%1\" must be an object").arg(QLatin1String(name)));
             return {};
         }
         const auto object = value.toObject();
         for (auto it = object.begin(); it != object.end(); ++it)
             if (!keys.contains(it.key()))
-                fail(QStringLiteral("unknown parameter \"%1.%2\"").arg(QLatin1String(name), it.key()));
+                fail(qtr("unknown parameter \"%1.%2\"").arg(QLatin1String(name), it.key()));
         return object;
     }
 
@@ -81,7 +85,7 @@ public:
         const auto value = object.value(QLatin1String(key));
         if (!value.isString() || !hex.match(value.toString()).hasMatch())
         {
-            fail(QStringLiteral("\"%1.%2\" must be a color written as \"#rrggbb\"")
+            fail(qtr("\"%1.%2\" must be a color written as \"#rrggbb\"")
                  .arg(QLatin1String(section), QLatin1String(key)));
             return Qt::black;
         }
@@ -95,7 +99,7 @@ public:
         if (!value.isDouble() || !std::isfinite(value.toDouble())
             || value.toDouble() < minimum || value.toDouble() > maximum)
         {
-            fail(QStringLiteral("\"%1.%2\" must be a number from %3 to %4")
+            fail(qtr("\"%1.%2\" must be a number from %3 to %4")
                  .arg(QLatin1String(section), QLatin1String(key)).arg(minimum).arg(maximum));
             return minimum;
         }
@@ -106,7 +110,7 @@ public:
     {
         const auto value = object.value(QLatin1String(key));
         if (!value.isBool())
-            fail(QStringLiteral("\"%1.%2\" must be true or false")
+            fail(qtr("\"%1.%2\" must be true or false")
                  .arg(QLatin1String(section), QLatin1String(key)));
         return value.toBool();
     }
@@ -133,9 +137,9 @@ QString checkDocument(const QJsonObject &document)
 {
     const auto schema = document.value(QLatin1String("schema"));
     if (!schema.isDouble() || schema.toDouble() != std::floor(schema.toDouble()) || schema.toDouble() < 1)
-        return QStringLiteral("\"schema\" must be the format version (%1)").arg(SurfaceStyle::schemaVersion);
+        return qtr("\"schema\" must be the format version (%1)").arg(SurfaceStyle::schemaVersion);
     if (schema.toInt() > SurfaceStyle::schemaVersion)
-        return QStringLiteral("made for a newer Terrikon (format version %1, this one reads %2)")
+        return qtr("made for a newer Terrikon (format version %1, this one reads %2)")
                .arg(schema.toInt()).arg(SurfaceStyle::schemaVersion);
 
     const auto name = document.value(QLatin1String("name"));
@@ -143,21 +147,21 @@ QString checkDocument(const QJsonObject &document)
     {
         const auto names = name.toObject();
         if (!names.value(QLatin1String("en")).isString())
-            return QStringLiteral("\"name\" needs at least an \"en\" entry");
+            return qtr("\"name\" needs at least an \"en\" entry");
         for (auto it = names.begin(); it != names.end(); ++it)
             if (!it.value().isString() || it.value().toString().trimmed().isEmpty())
-                return QStringLiteral("\"name.%1\" must be a text").arg(it.key());
+                return qtr("\"name.%1\" must be a text").arg(it.key());
     }
     else if (!name.isString() || name.toString().trimmed().isEmpty())
-        return QStringLiteral("\"name\" must be a text");
+        return qtr("\"name\" must be a text");
 
     for (auto it = document.begin(); it != document.end(); ++it)
         if (!topLevelKeys.contains(it.key()))
-            return QStringLiteral("unknown parameter \"%1\"").arg(it.key());
+            return qtr("unknown parameter \"%1\"").arg(it.key());
     if (document.contains(QLatin1String("base")) && !document.value(QLatin1String("base")).isString())
-        return QStringLiteral("\"base\" must be the id of another style");
+        return qtr("\"base\" must be the id of another style");
     if (document.contains(QLatin1String("order")) && !document.value(QLatin1String("order")).isDouble())
-        return QStringLiteral("\"order\" must be a number");
+        return qtr("\"order\" must be a number");
     return {};
 }
 }
@@ -250,20 +254,20 @@ void SurfaceStyleCatalog::addFile(const QString &id, const QByteArray &data, boo
         m_errors.append(QStringLiteral("%1: %2").arg(origin, message));
     };
     if (!isValidId(id))
-        return reject(QStringLiteral("the file name must use only a-z, 0-9, \"-\" and \"_\""));
+        return reject(qtr("the file name must use only a-z, 0-9, \"-\" and \"_\""));
     for (const auto &source : std::as_const(m_sources))
         if (source.id == id)
             return reject(source.builtin
-                ? QStringLiteral("\"%1\" is the name of a built-in style").arg(id)
-                : QStringLiteral("another style is already called \"%1\"").arg(id));
+                ? qtr("\"%1\" is the name of a built-in style").arg(id)
+                : qtr("another style is already called \"%1\"").arg(id));
 
     QJsonParseError parseError;
     const auto json = QJsonDocument::fromJson(data, &parseError);
     if (parseError.error != QJsonParseError::NoError)
-        return reject(QStringLiteral("not valid JSON at character %1 (%2)")
+        return reject(qtr("not valid JSON at character %1 (%2)")
                       .arg(parseError.offset).arg(parseError.errorString()));
     if (!json.isObject())
-        return reject(QStringLiteral("the file must hold one JSON object"));
+        return reject(qtr("the file must hold one JSON object"));
     if (const auto problem = checkDocument(json.object()); !problem.isEmpty())
         return reject(problem);
     m_sources.append({id, json.object(), builtin, origin});
@@ -280,7 +284,7 @@ QJsonObject SurfaceStyleCatalog::merged(const Source &source, QStringList &chain
         return source.document;
     if (chain.contains(baseId) || chain.size() > maximumInheritanceDepth)
     {
-        *error = QStringLiteral("styles inherit from each other in a loop (%1)")
+        *error = qtr("styles inherit from each other in a loop (%1)")
                  .arg((chain + QStringList{baseId}).join(QStringLiteral(" → ")));
         return {};
     }
@@ -288,7 +292,7 @@ QJsonObject SurfaceStyleCatalog::merged(const Source &source, QStringList &chain
                                    [&](const Source &s) { return s.id == baseId; });
     if (base == m_sources.cend())
     {
-        *error = QStringLiteral("the base style \"%1\" does not exist or could not be read").arg(baseId);
+        *error = qtr("the base style \"%1\" does not exist or could not be read").arg(baseId);
         return {};
     }
     const auto inherited = merged(*base, chain, error);
@@ -312,6 +316,10 @@ std::optional<SurfaceStyle> SurfaceStyleCatalog::build(const Source &source, con
     style.builtin = source.builtin;
     style.origin = source.origin;
     style.document = source.document;
+    // Shown as a tooltip. Exported files keep the text of the file.
+    if (const auto text = source.document.value(QLatin1String("description")).toString();
+        source.builtin && !text.isEmpty())
+        style.document.insert(QLatin1String("description"), QObject::tr(text.toUtf8().constData()));
     style.resolved = resolved;
     style.base = resolved.value(QLatin1String("base")).toString();
     style.order = resolved.value(QLatin1String("order")).toInt(1000);
@@ -342,7 +350,7 @@ std::optional<SurfaceStyle> SurfaceStyleCatalog::build(const Source &source, con
         style.displacement = read.number(g, "glass", "displacement", 0, 20);
         style.highlight = read.number(g, "glass", "highlight", 0, 1);
         if (style.followsOpacity)
-            read.fail(QStringLiteral("a glass surface cannot also follow the opacity settings"));
+            read.fail(qtr("a glass surface cannot also follow the opacity settings"));
     }
 
     const auto text = read.section("text", {QStringLiteral("primary"), QStringLiteral("secondary")});
@@ -355,14 +363,14 @@ std::optional<SurfaceStyle> SurfaceStyleCatalog::build(const Source &source, con
 
     const auto sheets = resolved.value(QLatin1String("sheets")).toString();
     if (sheets != QLatin1String("system") && sheets != QLatin1String("neutral"))
-        read.fail(QStringLiteral("\"sheets\" must be \"system\" or \"neutral\""));
+        read.fail(qtr("\"sheets\" must be \"system\" or \"neutral\""));
     style.neutralSheets = sheets == QLatin1String("neutral");
 
     if (read.error.isEmpty())
     {
         const double contrast = style.minimumContrast();
         if (contrast < minimumTextContrast)
-            read.fail(QStringLiteral("text contrast %1:1 is below the required %2:1")
+            read.fail(qtr("text contrast %1:1 is below the required %2:1")
                       .arg(contrast, 0, 'f', 2).arg(minimumTextContrast));
     }
     if (!read.error.isEmpty())
@@ -445,7 +453,7 @@ std::optional<SurfaceStyle> SurfaceStyleCatalog::check(const QString &id, const 
 {
     if (!isValidId(id))
     {
-        *error = QStringLiteral("invalid style id");
+        *error = qtr("invalid style id");
         return std::nullopt;
     }
     if (const auto problem = checkDocument(document); !problem.isEmpty())

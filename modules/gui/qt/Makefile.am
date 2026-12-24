@@ -38,7 +38,7 @@ include ../../modulelist.mk
 
 SUFFIXES += .ui .h .hpp .moc.cpp .moc.cpp.json .qml .js .mjs .moc
 TEST_EXTENSIONS = .qml
-EXTRA_DIST = qt6.pro qtest.pro quicktest.pro scripts
+EXTRA_DIST = qt6.pro qtest.pro quicktest.pro scripts terrikon/marked_strings.h
 vlc_qt_libs = $(QT_LIBS)
 RCC_EXTRA_PARAMS =
 
