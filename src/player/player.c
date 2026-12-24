@@ -657,6 +657,47 @@ vlc_player_SelectTracksByStringIds(vlc_player_t *player,
         vlc_player_input_SelectTracksByStringIds(input, cat, str_ids);
 }
 
+/* Unlike subtitles, sound has no secondary place to keep: the order only
+ * tells which track was selected first, and outlives the other tracks. */
+static void
+vlc_player_CycleAudioTrack(vlc_player_t *player, size_t count, bool next)
+{
+    size_t selected_count = 0;
+    size_t current = 0;
+    bool primary = false;
+
+    for (size_t i = 0; i < count; ++i)
+    {
+        const struct vlc_player_track *track =
+            vlc_player_GetTrackAt(player, AUDIO_ES, i);
+        if (!track->selected)
+            continue;
+
+        enum vlc_vout_order order;
+        vlc_player_GetEsIdVout(player, track->es_id, &order);
+        if (selected_count++ == 0
+         || (!primary && order == VLC_VOUT_ORDER_PRIMARY))
+            current = i;
+        primary |= order == VLC_VOUT_ORDER_PRIMARY;
+    }
+
+    vlc_es_id_t *es_ids[] = { NULL, NULL };
+    if (selected_count == 0)
+        current = next ? 0 : count - 1;
+    else if (current != (next ? count - 1 : 0))
+        current += next ? 1 : -1;
+    /* Without any track, a media without video runs to its end at once */
+    else if (selected_count > 1
+          || vlc_player_GetTrackCount(player, VIDEO_ES) == 0)
+        current = next ? 0 : count - 1;
+    else
+        current = count; /* off */
+
+    if (current < count)
+        es_ids[0] = vlc_player_GetTrackAt(player, AUDIO_ES, current)->es_id;
+    vlc_player_SelectEsIdList(player, AUDIO_ES, es_ids);
+}
+
 void
 vlc_player_CycleTrack(vlc_player_t *player, enum es_format_category_e cat,
                       enum vlc_vout_order vout_order, bool next)
@@ -664,6 +705,12 @@ vlc_player_CycleTrack(vlc_player_t *player, enum es_format_category_e cat,
     size_t count = vlc_player_GetTrackCount(player, cat);
     if (!count)
         return;
+
+    if (cat == AUDIO_ES)
+    {
+        vlc_player_CycleAudioTrack(player, count, next);
+        return;
+    }
 
     vlc_es_id_t *keep_id = NULL;
 

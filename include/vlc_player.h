@@ -1698,6 +1698,10 @@ vlc_player_SelectEsIdList(vlc_player_t *player,
  * this last track. And a second call will select the first track.
  * Unless called on the PRIMARY with a SECONDARY selected, it will cycle through
  *
+ * For AUDIO_ES the vout_order is ignored. If several tracks are selected, only
+ * the neighbour of the PRIMARY one stays selected. The cycle has no disabled
+ * state then, nor if the media has no video track.
+ *
  * @param player locked player instance
  * @param cat VIDEO_ES, AUDIO_ES or SPU_ES
  * @param next the cycle order
