@@ -189,7 +189,7 @@ T.ProgressBar {
 
     function _loadWaves() {
         if (MainCtx.waveformStyle !== "off" && Player.isStarted)
-            waveformLoader.loadUrl(Player.url)
+            waveformLoader.loadUrl(Player.url, control._slowWavesAllowed)
     }
 
     // Followed through properties: a settings reload notifies both, and
@@ -206,6 +206,13 @@ T.ProgressBar {
             mediaToolsDelay._tries = 0
             mediaToolsDelay.restart()
         }
+    }
+
+    readonly property bool _slowWavesAllowed: MainCtx.playerAids.slowWaveforms === true
+    on_SlowWavesAllowedChanged: {
+        waveformLoader.clear()
+        if (!wavesDelay.running)
+            control._loadWaves()
     }
 
     // A change between two styles keeps the waves loaded

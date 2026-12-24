@@ -307,9 +307,9 @@ public:
     explicit WaveformLoader(QObject *parent = nullptr);
     ~WaveformLoader() override;
 
-    Q_INVOKABLE void load(const QString &path);
+    Q_INVOKABLE void load(const QString &path, bool allowSlow = false);
     /* Same for a media URL; anything but a local file clears */
-    Q_INVOKABLE void loadUrl(const QUrl &url) { load(url.isLocalFile() ? url.toLocalFile() : QString()); }
+    Q_INVOKABLE void loadUrl(const QUrl &url, bool allowSlow = false) { load(url.isLocalFile() ? url.toLocalFile() : QString(), allowSlow); }
     Q_INVOKABLE void clear();
     /* "count" peaks (0..1) covering the whole track, empty if not loaded */
     Q_INVOKABLE QVariantList peaks(int track, int count) const;

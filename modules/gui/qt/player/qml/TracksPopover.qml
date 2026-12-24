@@ -384,7 +384,8 @@ T.Popup {
 
             PageHeader { text: qsTr("Sound waves"); onClicked: stack.pop() }
 
-            // Cached on disk by the seek bar's loader, so this is quick
+            // Cached on disk by the seek bar's loader. On a slow network
+            // file this preview never starts a second decode.
             WaveformLoader {
                 id: previewLoader
                 Component.onCompleted: loadUrl(Player.url)

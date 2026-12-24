@@ -12,6 +12,7 @@ struct PlayerAid
     const char *name;
     const char *description = nullptr;
     bool library = false;
+    bool defaultEnabled = true;
 };
 
 inline constexpr PlayerAid playerAids[] = {
@@ -34,6 +35,8 @@ inline constexpr PlayerAid playerAids[] = {
      N_("Show a clickable marker for where you stopped. This does not change automatic resume."), true},
     {"visualizerAnalysis", "qt-visualizer-audio-analysis", N_("Analyze audio for the visualizer"),
      N_("Turn off audio analysis without changing the sound or hiding its cover art."), true},
+    {"slowWaveforms", "qt-waveforms-slow-files", N_("Generate waveforms for large network files"),
+     N_("May read the entire file over the network and slow down playback. Cached waveforms are still shown when disabled."), true, false},
     {"hoverVideoPreviews", "qt-hover-video-previews", N_("Preview videos when hovering in the library"),
      N_("Play a small preview in a video tile. Disabling it does not affect seek thumbnails or normal playback."), true},
 };

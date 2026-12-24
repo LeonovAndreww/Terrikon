@@ -545,7 +545,7 @@ vlc_module_begin ()
     add_bool( "qt-use-scroll-handler", true, SCROLL_HANDLER_TEXT, SCROLL_HANDLER_LONGTEXT )
     for (const auto &aid : terrikon::playerAids)
     {
-        add_bool(aid.option, true, aid.name, aid.description)
+        add_bool(aid.option, aid.defaultEnabled, aid.name, aid.description)
     }
 
     add_bool( "qt-verbose", false, VERBOSE_TEXT, VERBOSE_LONGTEXT )

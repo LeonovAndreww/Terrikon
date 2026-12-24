@@ -42958,6 +42958,12 @@ msgstr "Звуковые волны над полосой перемотки"
 msgid "How the sound of the playing audio tracks is drawn along the seek bar."
 msgstr "Как рисовать звук играющих дорожек вдоль полосы перемотки."
 
+msgid "Generate waveforms for large network files"
+msgstr "Строить звуковые волны для больших сетевых файлов"
+
+msgid "May read the entire file over the network and slow down playback. Cached waveforms are still shown when disabled."
+msgstr "Может прочитать весь файл по сети и замедлить воспроизведение. При отключении сохранённые волны всё равно отображаются."
+
 #: terrikon
 msgid "Smooth line"
 msgstr "Плавная линия"

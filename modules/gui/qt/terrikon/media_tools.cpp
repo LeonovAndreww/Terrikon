@@ -2410,11 +2410,17 @@ static bool slowToReadThrough(const QString &path)
     }
     bool network = false;
 #ifdef _WIN32
-    const QString native = QDir::toNativeSeparators(local);
+    QString native = QDir::toNativeSeparators(local);
+    if (native.startsWith(QLatin1String("\\\\?\\")) && native.size() > 6
+        && native[5] == QLatin1Char(':'))
+        native.remove(0, 4); // extended local or mapped drive letter
     if (native.startsWith(QLatin1String("\\\\")))
         network = true;
     else if (native.size() > 2 && native[1] == QLatin1Char(':'))
-        network = GetDriveTypeW(QString(native.left(2) + QLatin1Char('\\')).toStdWString().c_str()) == DRIVE_REMOTE;
+    {
+        const UINT type = GetDriveTypeW(QString(native.left(2) + QLatin1Char('\\')).toStdWString().c_str());
+        network = type == DRIVE_REMOTE || type == DRIVE_UNKNOWN || type == DRIVE_NO_ROOT_DIR;
+    }
 #elif defined(__linux__)
     struct statfs fs;
     if (statfs(QFile::encodeName(local).constData(), &fs) == 0)
@@ -2430,33 +2436,79 @@ static bool slowToReadThrough(const QString &path)
                 break;
         }
     }
+    else
+        return true;
 #endif
     /* Small ones (songs) are read in a moment even there */
-    return network && QFileInfo(local).size() > 48ll * 1024 * 1024;
+    if (!network)
+        return false;
+    const QFileInfo info(local);
+    // An unavailable network file is not evidence of a small file.
+    return !info.isFile() || info.size() > 48ll * 1024 * 1024;
 }
 
-void WaveformLoader::load(const QString &path)
+void WaveformLoader::load(const QString &path, bool allowSlow)
 {
     clear();
-    if (path.isEmpty() || findTool(QStringLiteral("ffprobe")).isEmpty()
-            || findTool(QStringLiteral("ffmpeg")).isEmpty())
+    if (path.isEmpty())
         return;
     m_path = path;
     const quint64 load = ++m_loads;
     m_loading = true;
     emit loadingChanged();
-    /* Cheap even on a slow share: the other streams are seeked over
-     * (1 MB read out of 140 for a phone video) */
-    offThreadLatest(this, [path] { return cacheDirFor(path, QStringLiteral("waveforms-v2")); },
-              [this](const QString &dir) {
-        if (dir.isEmpty())
+    struct Source {
+        QString directory;
+        bool cacheOnly = false;
+        QVector<QVector<float>> cached;
+    };
+    // Even an audio-only decode can read the entire network recording.
+    // Use cached tracks without probing slow media unless enabled explicitly.
+    offThreadLatest(this, [path, allowSlow] {
+        Source source;
+        source.directory = cacheDirFor(path, QStringLiteral("waveforms-v2"));
+        source.cacheOnly = !allowSlow && slowToReadThrough(path);
+        if (source.cacheOnly && !source.directory.isEmpty())
         {
-            m_loading = false;
-            emit loadingChanged();
+            for (int track = 0; track < 64; ++track)
+            {
+                auto peaks = readWaveformPeaks(waveformCacheFile(source.directory, track));
+                if (!peaks.isEmpty())
+                {
+                    source.cached.resize(track + 1);
+                    source.cached[track] = std::move(peaks);
+                }
+            }
+        }
+        return source;
+    }, [this, load](const Source &source) {
+        m_cacheDir = source.directory;
+        if (source.cacheOnly)
+        {
+            m_tracks = source.cached;
+            m_loaded = QVector<bool>(m_tracks.size(), false);
+            for (qsizetype track = 0; track < m_tracks.size(); ++track)
+                m_loaded[track] = !m_tracks[track].isEmpty();
+            m_attempted = m_loaded;
+            emit tracksChanged();
+            if (load != m_loads)
+                return;
+            for (qsizetype track = 0; track < m_loaded.size(); ++track)
+                if (m_loaded[track])
+                {
+                    emit trackLoaded(track);
+                    if (load != m_loads)
+                        return;
+                }
+        }
+        else if (!source.directory.isEmpty()
+                 && !findTool(QStringLiteral("ffprobe")).isEmpty()
+                 && !findTool(QStringLiteral("ffmpeg")).isEmpty())
+        {
+            probe();
             return;
         }
-        m_cacheDir = dir;
-        probe();
+        m_loading = false;
+        emit loadingChanged();
     }, MediaTaskLane::Playback, [this, load] { return load == m_loads; },
     [this] {
         m_loading = false;
