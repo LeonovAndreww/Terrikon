@@ -31,6 +31,9 @@ cases = {
 args = sys.argv[1:]
 assert args[-2:] == ["--", "https://example.invalid/fixture"]
 case = os.environ["TERRIKON_RESOLUTION_CASE"]
+if case == "extractor-error":
+    print("test error https://example.invalid/fixture?sample=1", file=sys.stderr)
+    sys.exit(1)
 if case in ("playlist", "incomplete-playlist"):
     entries = [
         {"extractor": "fixture", "title": "Part one", "url": "https://example.invalid/one"},

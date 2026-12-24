@@ -43,6 +43,13 @@ def playlist_test(src):
         mutable input_item_t m_item;
     };
     struct Queue { void *m_playlist = nullptr; };
+    QString qtr(const char* text) { return QString::fromUtf8(text); }
+    struct DialogErrorModel {
+        int count = 0;
+        QString last;
+        static DialogErrorModel* getInstance() { static DialogErrorModel model; return &model; }
+        void pushError(const QString&, const QString& text) { ++count; last = text; }
+    };
     struct vlc_playlist_locker { explicit vlc_playlist_locker(void *) {} };
     void vlc_playlist_Pause(void *);
     void vlc_playlist_Next(void *);
@@ -221,6 +228,18 @@ def playlist_test(src):
         expanded = terrikon::pending.takeFirst();
         expanded({"incomplete playlist", {}, {}, {}, false, {}});
         assert(controller.playing == collection.mrl() && controller.queue.size() == 2);
+        auto *errors = DialogErrorModel::getInstance();
+        const int before = errors->count;
+        const Media failed1("http://local.fixture/fail1"), failed2("http://local.fixture/fail2");
+        controller.append({failed1, failed2}, false);
+        auto failed = terrikon::pending.takeFirst();
+        failed({"yt-dlp could not resolve the link.", {}, {}, {}, false, {}});
+        failed = terrikon::pending.takeFirst();
+        failed({"yt-dlp could not resolve the link.", {}, {}, {}, false, {}});
+        assert(errors->count == before + 1 && errors->last.contains("original link"));
+        assert(controller.queue.at(controller.queue.size() - 2).mrl() == failed1.mrl());
+        assert(controller.queue.last().mrl() == failed2.mrl());
+        qInfo("Visible one-per-submission error, all original items retained");
         qInfo("Playlist expansion preserves selected item identity and original options, incomplete keeps original URL");
         qInfo("Generic passthrough retains Media options; opt-out skips resolver; opt-in still resolves");
         qInfo("Later playback wins; enqueue survives; replacement consumes only selected media");

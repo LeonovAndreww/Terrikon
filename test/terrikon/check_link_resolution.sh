@@ -19,6 +19,7 @@ ${CXX:-c++} -std=c++17 -fPIC -Wall -Wextra -Werror -DHAVE_CONFIG_H $playlist -I"
     ${QT_CFLAGS:-$(pkg-config --cflags Qt6Widgets)} \
     "$qt/terrikon/link_resolver.cpp" "$repo/test/terrikon/link_resolution.cpp" \
     ${QT_LIBS:-$(pkg-config --libs Qt6Widgets)} -o "$scratch/check"
+TERRIKON_RESOLUTION_CASE=extractor-error "$scratch/check" unused extractor-error
 TERRIKON_RESOLUTION_CASE=playlist "$scratch/check" unused playlist
 TERRIKON_RESOLUTION_CASE=incomplete-playlist "$scratch/check" unused incomplete-playlist
 TERRIKON_RESOLUTION_CASE=generic-embedded "$scratch/check" stream combined

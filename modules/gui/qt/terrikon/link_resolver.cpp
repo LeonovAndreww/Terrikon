@@ -101,7 +101,7 @@ static ResolvedLink parseItem(const QJsonObject &info, const QUrl &original)
     ResolvedLink link;
     if (info.isEmpty())
     {
-        link.error = QStringLiteral("yt-dlp gave nothing to play.");
+        link.error = qtr("yt-dlp gave nothing to play.");
         return link;
     }
     const bool generic = info.value(QStringLiteral("extractor")).toString().compare(QLatin1String("generic"), Qt::CaseInsensitive) == 0
@@ -145,7 +145,7 @@ static ResolvedLink parseItem(const QJsonObject &info, const QUrl &original)
         return link;
     }
     if (link.mrl.isEmpty())
-        link.error = QStringLiteral("yt-dlp found no stream.");
+        link.error = qtr("yt-dlp found no stream.");
     return link;
 }
 
@@ -161,7 +161,7 @@ static ResolvedLink parse(const QByteArray &json, const QUrl &original)
     // keep the original URL and allow VLC to try it instead.
     if (entries.isEmpty() || entries.size() > 100 || expected > entries.size())
     {
-        result.error = QStringLiteral("The complete playlist could not be resolved.");
+        result.error = qtr("The complete playlist could not be resolved.");
         return result;
     }
     for (const auto &entry : entries)
@@ -170,7 +170,7 @@ static ResolvedLink parse(const QByteArray &json, const QUrl &original)
         if (!item.error.isEmpty() || item.passthrough || item.mrl.isEmpty())
         {
             result.playlist.clear();
-            result.error = QStringLiteral("The complete playlist could not be resolved.");
+            result.error = qtr("The complete playlist could not be resolved.");
             return result;
         }
         result.playlist.push_back({item.mrl, item.title, item.options});
@@ -227,7 +227,7 @@ private:
         {
             QTimer::singleShot(0, this, [this, request] {
                 ResolvedLink link;
-                link.error = QStringLiteral("yt-dlp was not found.");
+                link.error = qtr("yt-dlp was not found.");
                 if (request.valid())
                     if (Components *components = Components::instance())
                         components->offer(QStringLiteral("yt-dlp"), qtr("Opening links to video sites"));
@@ -257,12 +257,12 @@ private:
                 return;
             }
             if (*timedOut)
-                link.error = QStringLiteral("yt-dlp took too long.");
+                link.error = qtr("yt-dlp took too long.");
             else if (status != QProcess::NormalExit || code != 0)
             {
-                link.error = QString::fromUtf8(process->readAllStandardError()).trimmed().section(QLatin1Char('\n'), -1);
-                if (link.error.isEmpty())
-                    link.error = QStringLiteral("yt-dlp failed.");
+                // Extractor stderr can contain full signed URLs and local
+                // paths. Do not put that output into the UI or the log.
+                link.error = qtr("yt-dlp could not resolve the link.");
             }
             else
                 link = parse(process->readAllStandardOutput(), request.url);
@@ -272,7 +272,7 @@ private:
             if (error != QProcess::FailedToStart)
                 return;
             ResolvedLink link;
-            link.error = QStringLiteral("yt-dlp could not be started.");
+            link.error = qtr("yt-dlp could not be started.");
             finish(link);
         }, Qt::QueuedConnection);
         QTimer::singleShot(30000, process, [process, timedOut] {
@@ -287,6 +287,7 @@ private:
         check->start(250);
         connect(request.context.data(), &QObject::destroyed, process, [process] { process->kill(); });
         process->setStandardInputFile(QProcess::nullDevice());
+        process->setStandardErrorFile(QProcess::nullDevice());
         process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--no-warnings"),
                                 QStringLiteral("--format-sort-force"), QStringLiteral("-S"), QStringLiteral("res:1080,ie_pref"),
                                 QStringLiteral("-f"), QStringLiteral("bv*+ba/b"),

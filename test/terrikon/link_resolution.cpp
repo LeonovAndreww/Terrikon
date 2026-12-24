@@ -26,6 +26,12 @@ int main(int argc, char **argv)
     terrikon::resolveLink(&app, QUrl(QStringLiteral("https://example.invalid/fixture")),
                          [&](const terrikon::ResolvedLink &link) {
         qInfo("%s", qPrintable(link.error.isEmpty() ? link.mrl : link.error));
+        if (QByteArray(argv[2]) == "extractor-error")
+        {
+            app.exit(link.error.isEmpty() || link.error.contains(QStringLiteral("example.invalid"))
+                     || link.error.contains(QStringLiteral("sample=1")));
+            return;
+        }
         if (QByteArray(argv[2]) == "playlist")
         {
 #ifdef WITH_PLAYLIST

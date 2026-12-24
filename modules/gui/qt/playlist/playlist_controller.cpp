@@ -22,6 +22,7 @@
 
 #include "playlist_controller.hpp"
 #include "terrikon/link_resolver.hpp"
+#include "dialogs/dialogs/dialogmodel.hpp"
 #include "terrikon/library_append.hpp"
 #include "playlist_controller_p.hpp"
 #include <vlc_player.h>
@@ -516,6 +517,7 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
         QVector<qsizetype> sourceCounts;
         qsizetype next = 0;
         qsizetype outstanding = 0;
+        bool errorReported = false;
     };
     auto pending = std::make_shared<Pending>();
     const auto queue = selection ? selection->queueGeneration : m_playIntent.queueGeneration();
@@ -595,9 +597,16 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
         terrikon::resolveLink(this, url, [pending, flush, run, url, isCurrent, page](const terrikon::ResolvedLink &link) {
             if (!isCurrent())
                 return;
-            if (!link.error.isEmpty())
-                qWarning("Terrikon: %s: %s", qUtf8Printable(url.toString()), qUtf8Printable(link.error));
-            else if (!link.passthrough)
+            if (!link.error.isEmpty() && !pending->errorReported)
+            {
+                pending->errorReported = true;
+                qWarning("Terrikon: link resolution failed; original link retained");
+                if (auto *errors = DialogErrorModel::getInstance())
+                    errors->pushError(qtr("Link resolution failed"),
+                        link.error + QLatin1Char(' ') +
+                        qtr("The original link was kept for VLC to open."));
+            }
+            else if (link.error.isEmpty() && !link.passthrough)
             {
                 QVector<Media> resolved;
                 const auto add = [&](const QString &mrl, const QString &title, const QStringList &options) {
