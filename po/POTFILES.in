@@ -746,6 +746,7 @@ modules/gui/qt/dialogs/preferences/expert_model.cpp
 modules/gui/qt/dialogs/preferences/expert_model.hpp
 modules/gui/qt/dialogs/preferences/expert_view.cpp
 modules/gui/qt/dialogs/preferences/expert_view.hpp
+modules/gui/qt/dialogs/preferences/interface_additions.hpp
 modules/gui/qt/dialogs/preferences/preferences.cpp
 modules/gui/qt/dialogs/preferences/preferences.hpp
 modules/gui/qt/dialogs/preferences/preferences_widgets.cpp

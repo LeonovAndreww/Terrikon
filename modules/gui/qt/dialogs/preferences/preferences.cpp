@@ -37,6 +37,7 @@
 #include "widgets/native/searchlineedit.hpp"
 #include "widgets/native/qvlcframe.hpp"
 #include "maininterface/mainctx.hpp"
+#include "terrikon/diagnostics.hpp"
 #include "terrikon/settings_preview.hpp"
 
 #include <QApplication>
@@ -540,6 +541,9 @@ void PrefsDialog::reset()
         config_ResetAll();
         config_SaveConfigFile( p_intf );
         getSettings()->clear();
+        // The journal keeps its own state next to the setting.
+        if (auto *diagnostics = terrikon::Diagnostics::instance())
+            diagnostics->setJournalEnabled(false);
         p_intf->preferencesResetPending = true;
         if (p_intf->p_mi)
         {

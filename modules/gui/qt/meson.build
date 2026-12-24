@@ -330,6 +330,8 @@ qt_plugin_sources = files(
     'dialogs/preferences/preferences.hpp',
     'dialogs/preferences/preferences_widgets.cpp',
     'dialogs/preferences/preferences_widgets.hpp',
+    'dialogs/preferences/draft_settings.hpp',
+    'dialogs/preferences/interface_additions.hpp',
     'dialogs/preferences/simple_preferences.cpp',
     'dialogs/preferences/simple_preferences.hpp',
     'dialogs/preferences/surface_style_editor.cpp',

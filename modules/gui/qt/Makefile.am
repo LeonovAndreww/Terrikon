@@ -178,10 +178,12 @@ libqt_plugin_la_SOURCES = \
 	dialogs/podcast/podcast_configuration.hpp \
 	dialogs/preferences/complete_preferences.cpp \
 	dialogs/preferences/complete_preferences.hpp \
+	dialogs/preferences/draft_settings.hpp \
 	dialogs/preferences/expert_model.cpp \
 	dialogs/preferences/expert_model.hpp \
 	dialogs/preferences/expert_view.cpp \
 	dialogs/preferences/expert_view.hpp \
+	dialogs/preferences/interface_additions.hpp \
 	dialogs/preferences/preferences.cpp \
 	dialogs/preferences/preferences.hpp \
 	dialogs/preferences/preferences_geometry.hpp \

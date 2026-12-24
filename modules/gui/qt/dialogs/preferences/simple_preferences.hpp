@@ -30,6 +30,7 @@
 #include <vlc_common.h>
 
 /* Auto-generated from .ui files */
+#include "draft_settings.hpp"
 #include "ui_sprefs_input.h"
 #include "ui_sprefs_audio.h"
 #include "ui_sprefs_video.h"
@@ -158,7 +159,7 @@ private:
     QScrollArea *m_scroller = nullptr;
     QGroupBox *m_compatibilityGroup = nullptr;
     QList<std::pair<const char *, QComboBox *>> m_compatibilityOptions;
-    QList<QPair<const char *, QAbstractButton *>> m_aidOptions;
+    prefs::DraftSettings m_drafts;
     Ui::SPrefsInterface m_interfaceUI;
     Ui::SPrefsVideo m_videoUI;
     Ui::SPrefsAudio m_audioUI;
