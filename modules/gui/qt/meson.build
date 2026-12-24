@@ -491,6 +491,7 @@ qt_plugin_sources = files(
     'terrikon/autoplay_policy.hpp',
     'terrikon/autoplay.hpp',
     'terrikon/clip_publish.hpp',
+    'terrikon/clipboard_clips.hpp',
     'terrikon/windows_explorer.hpp',
     'terrikon/clip_selection.cpp',
     'terrikon/clip_packets.hpp',

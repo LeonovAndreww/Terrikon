@@ -196,6 +196,7 @@ public:
         QString output;
         bool automaticContainer = false;
         QString part;   /* what ffmpeg writes, published when done */
+        std::shared_ptr<QTemporaryDir> clipboardDirectory;
         std::shared_ptr<QTemporaryDir> staging;
         std::optional<SmartClip> smart;
         QString note;   /* what was done instead of the exact cut */
@@ -236,6 +237,7 @@ private:
     void setProgress(double progress);
     void updateProgress(double progress);
     void refreshEncoders();
+    void pruneOldClipboardClips();
     void stopMeasuring();
     void resetSaveAs();
     void measureNextSample();

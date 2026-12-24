@@ -45391,3 +45391,6 @@ msgstr "Не удалось очистить историю воспроизве
 
 msgid "Could not reset the generated preview cache."
 msgstr "Не удалось сбросить кеш созданных миниатюр и звуковых волн."
+
+msgid "Could not create a temporary folder for the clip."
+msgstr "Не удалось создать временную папку для клипа."

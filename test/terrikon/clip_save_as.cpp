@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "terrikon/media_tools.hpp"
+#include "terrikon/clipboard_clips.hpp"
 
 #include <QApplication>
+#include <QClipboard>
+#include <QMimeData>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
@@ -159,6 +162,30 @@ os.execv(real, [real, *sys.argv[1:]])
     assert(selected.value(QStringLiteral("output")).toString() == chosen);
     assert(selected.value(QStringLiteral("start")).toDouble() == 1.25);
     assert(selected.value(QStringLiteral("end")).toDouble() == 2.75);
+
+    // Ordinary Copy (not Save As) publishes a real file URL and ownership
+    // marker. Destroying the exporter must not break the receiver's URL.
+    auto copier = std::make_unique<terrikon::ClipExporter>();
+    QVariantMap copy = params;
+    copy[QStringLiteral("start")] = 0.;
+    copy[QStringLiteral("end")] = 2.;
+    copy[QStringLiteral("preset")] = QStringLiteral("keyframe");
+    copy[QStringLiteral("temporary")] = true;
+    copy[QStringLiteral("copyToClipboard")] = true;
+    QSignalSpy copied(copier.get(), &terrikon::ClipExporter::finished);
+    assert(copier->start(copy));
+    if (copied.isEmpty())
+        assert(copied.wait(15000));
+    assert(copied.size() == 1 && copied.at(0).at(0).toBool());
+    const QString copiedPath = copied.at(0).at(1).toString();
+    const QFileInfo copiedFile(copiedPath);
+    assert(copiedFile.isFile() && copiedFile.size() > 0);
+    assert(QFileInfo(copiedFile.absolutePath()).absolutePath() == terrikon::clipboardClipRoot());
+    assert(QFileInfo::exists(copiedFile.dir().filePath(terrikon::clipboardClipMarker)));
+    const auto clipboardUrls = QApplication::clipboard()->mimeData()->urls();
+    assert(clipboardUrls == QList<QUrl>{QUrl::fromLocalFile(copiedPath)});
+    copier.reset();
+    assert(QFileInfo::exists(copiedPath));
 
     params[QStringLiteral("input")] = tools.filePath(QStringLiteral("missing.mkv"));
     assert(exporter.requestSaveAs(params));

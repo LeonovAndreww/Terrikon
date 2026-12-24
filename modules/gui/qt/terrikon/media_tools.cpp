@@ -26,6 +26,7 @@
 #include "preview_cache_generation.hpp"
 #include "windows_explorer.hpp"
 #include "clip_publish.hpp"
+#include "clipboard_clips.hpp"
 #include "components.hpp"
 #include "dialogs/dialogs/dialogmodel.hpp"
 
@@ -1087,6 +1088,31 @@ ClipExporter::ClipExporter(QObject *parent, bool lazy)
         });
     if (!lazy)
         prepare();
+    else
+        QTimer::singleShot(0, this, &ClipExporter::pruneOldClipboardClips);
+}
+
+QString clipboardClipRoot()
+{
+    char *base = config_GetUserDir(VLC_CACHE_DIR);
+    const QString cache = base ? QString::fromUtf8(base) : QString{};
+    free(base);
+    return cache.isEmpty() ? QString{} : QDir(cache).filePath(QStringLiteral("clipboard-clips-v1"));
+}
+
+void ClipExporter::pruneOldClipboardClips()
+{
+    const auto root = clipboardClipRoot();
+    auto *clipboard = QGuiApplication::clipboard();
+    QList<QUrl> protectedUrls;
+    if (const auto *mime = clipboard->mimeData())
+        protectedUrls = mime->urls();
+    if (clipboard->supportsSelection())
+        if (const auto *mime = clipboard->mimeData(QClipboard::Selection))
+            protectedUrls.append(mime->urls());
+    offThread(this, [root, protectedUrls] {
+        return terrikon::pruneClipboardClips(root, protectedUrls);
+    }, [](int) {}, MediaTaskLane::Background);
 }
 
 void ClipExporter::prepare()
@@ -1280,9 +1306,22 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         const QFileInfo source(input);
         /* A clip made only to be pasted somewhere goes to a temporary
          * folder, not next to the recording */
-        const QDir folder = params.value(QStringLiteral("temporary")).toBool()
-            ? QDir(QDir::temp().filePath(QStringLiteral("terrikon-clips")))
-            : source.dir();
+        QDir folder = source.dir();
+        if (params.value(QStringLiteral("temporary")).toBool())
+        {
+            if (use == PlanUse::Export && params.value(QStringLiteral("copyToClipboard")).toBool())
+            {
+                p.clipboardDirectory = createClipboardClipDirectory(clipboardClipRoot());
+                if (!p.clipboardDirectory)
+                {
+                    p.error = qtr("Could not create a temporary folder for the clip.");
+                    return p;
+                }
+                folder = QDir(p.clipboardDirectory->path());
+            }
+            else
+                folder = QDir(QDir::temp().filePath(QStringLiteral("terrikon-clips")));
+        }
         QDir().mkpath(folder.absolutePath());
         const qint64 s = qint64(start);
         const QString stamp = QStringLiteral("%1-%2-%3")
@@ -1322,7 +1361,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         p.staging = std::make_shared<QTemporaryDir>(out.dir().filePath(QStringLiteral(".terrikon-clip-XXXXXX")));
         if (!p.staging->isValid())
         {
-            p.error = QStringLiteral("Could not create a temporary folder for the clip.");
+            p.error = qtr("Could not create a temporary folder for the clip.");
             return p;
         }
         p.part = p.staging->filePath(QStringLiteral("clip.") + out.suffix());
@@ -1652,8 +1691,14 @@ void ClipExporter::planInBackground(const QVariantMap &params, std::function<voi
         m_starting = false;
         apply(std::move(p));
     };
-    offThread(this, [params, prefix, cancelled, requireMatroska = m_requireMatroska] {
-        return plan(params, prefix, cancelled, requireMatroska);
+    offThread(this, [params, prefix, cancelled, clipboardDirectory = m_plan.clipboardDirectory,
+                     requireMatroska = m_requireMatroska] {
+        auto planned = plan(params, prefix, cancelled, requireMatroska);
+        // Size retries use the already chosen output and must keep its owner
+        // alive through the background planning and any cancellation.
+        if (!planned.clipboardDirectory && !params.value(QStringLiteral("output")).toString().isEmpty())
+            planned.clipboardDirectory = clipboardDirectory;
+        return planned;
     }, complete, MediaTaskLane::Clip, [complete] {
         Plan failure;
         failure.error = mediaTasksBusyText();
@@ -1735,9 +1780,11 @@ void ClipExporter::runSmartClip()
         }
         finish(error.isEmpty(), error);
     };
-    offThread(this, [clip = *m_plan.smart, staging = m_plan.staging, status = m_smart]() mutable {
+    offThread(this, [clip = *m_plan.smart, clipboardDirectory = m_plan.clipboardDirectory,
+                     staging = m_plan.staging, status = m_smart]() mutable {
         const auto error = exportSmartClip(clip, *status);
         staging.reset();
+        clipboardDirectory.reset();
         return error;
     }, complete, MediaTaskLane::Clip, [complete] {
         complete(mediaTasksBusyText());
@@ -2343,6 +2390,8 @@ QString ClipExporter::publish()
     if (m_plan.staging)
     {
         preserveFinishedClip(*m_plan.staging);
+        if (m_plan.clipboardDirectory)
+            m_plan.clipboardDirectory->setAutoRemove(false);
         return qtr("The clip could not be saved as %1. The finished clip was kept at %2.")
             .arg(QDir::toNativeSeparators(m_plan.output),
                  QDir::toNativeSeparators(QFileInfo(m_plan.part).absoluteFilePath()));
@@ -2354,6 +2403,8 @@ void ClipExporter::finish(bool ok, QString error)
 {
     const QString output = ok ? m_plan.output : QString();
     const bool copy = ok && m_copyToClipboard;
+    if (copy && m_plan.clipboardDirectory)
+        stampClipboardClip(*m_plan.clipboardDirectory, output);
     const bool progressDone = ok && !qFuzzyCompare(m_progress, 1.);
     if (ok)
         m_progress = 1.;
@@ -2371,6 +2422,7 @@ void ClipExporter::finish(bool ok, QString error)
         auto mime = new QMimeData;
         mime->setUrls({QUrl::fromLocalFile(output)});
         QGuiApplication::clipboard()->setMimeData(mime);
+        pruneOldClipboardClips();
     }
     emit secondsLeftChanged();
     if (progressDone)
