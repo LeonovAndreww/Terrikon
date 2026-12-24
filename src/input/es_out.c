@@ -3880,6 +3880,9 @@ static int EsOutVaControlLocked(es_out_sys_t *p_sys, input_source_t *source,
         }
 
         vlc_tick_t i_previous_pcr = p_pgrm->i_last_pcr;
+        /* A step this long is not a burst of data but a gap in the stream */
+        const bool b_gap = i_previous_pcr != VLC_TICK_INVALID
+                        && i_pcr - i_previous_pcr > VLC_TICK_FROM_SEC(1);
         p_pgrm->i_last_pcr = i_pcr;
 
         /* The first PCR after a stall is ahead by all that was gathered:
@@ -3923,8 +3926,8 @@ static int EsOutVaControlLocked(es_out_sys_t *p_sys, input_source_t *source,
         bool buffering = EsOutIsBuffering(p_sys) || p_sys->p_next_frame_es != NULL
                       /* After a stall the data comes in bursts, ahead of
                        * the clock by more than its 300 ms gap: not a
-                       * discontinuity either, unless they go back */
-                      || ((stall_resumed || p_sys->b_stall_seen)
+                       * discontinuity either, unless they go back or jump */
+                      || ((stall_resumed || p_sys->b_stall_seen) && !b_gap
                        && (i_previous_pcr == VLC_TICK_INVALID
                         || i_pcr >= i_previous_pcr));
         /* Do not account the download stall as clock lateness. The input

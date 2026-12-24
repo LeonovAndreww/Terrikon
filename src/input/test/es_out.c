@@ -729,7 +729,14 @@ static void SleepMs(unsigned ms)
 
 /* The demuxer waits for its data: the audio decoder is always empty, but the
  * output plays on from the caching reserve. */
-static void test_stall(bool enabled, bool restart)
+enum stall_end
+{
+    STALL_GOES_ON,
+    STALL_RESTARTS, /* the timestamps start over */
+    STALL_JUMPS,    /* the timestamps have a gap, during the stall */
+};
+
+static void test_stall(bool enabled, enum stall_end end)
 {
     can_pace_control = true;
     stall_pause = enabled;
@@ -742,9 +749,10 @@ static void test_stall(bool enabled, bool restart)
     SendBlock(out, audio_track);
 
     const vlc_tick_t first = VLC_TICK_0 + VLC_TICK_FROM_SEC(100);
-    const vlc_tick_t last = first + VLC_TICK_FROM_SEC(1);
+    const vlc_tick_t last = first + VLC_TICK_FROM_MS(1050);
     for (vlc_tick_t pcr = first; pcr <= last; pcr += VLC_TICK_FROM_MS(100))
         es_out_SetPCR(&out->out, pcr);
+    es_out_SetPCR(&out->out, last); /* one after the buffering */
 
     struct vlc_input_decoder_t *dec =
         vlc_list_first_entry_or_null(&opened_decoders,
@@ -763,7 +771,7 @@ static void test_stall(bool enabled, bool restart)
     assert(atomic_load(&dec->paused) == enabled);
     atomic_store(&priv->demux_start, VLC_TICK_INVALID);
 
-    if (restart)
+    if (end == STALL_RESTARTS)
     {
         /* The timestamps start over: they never reach the amount to gather */
         es_out_SetPCR(&out->out, last + VLC_TICK_FROM_MS(100));
@@ -780,8 +788,27 @@ static void test_stall(bool enabled, bool restart)
     {
         es_out_SetPCR(&out->out, last + VLC_TICK_FROM_MS(500));
         assert(atomic_load(&dec->paused));
-        es_out_SetPCR(&out->out, last + VLC_TICK_FROM_MS(1000));
+
+        vlc_tick_t pcr = last + VLC_TICK_FROM_MS(1000);
+        if (end == STALL_GOES_ON)
+        {
+            es_out_SetPCR(&out->out, pcr);
+            assert(!atomic_load(&dec->paused));
+
+            /* A burst is not a gap: it is played after what came before */
+            const vlc_tick_t date = ConvertToSystem(dec->clock, pcr);
+            pcr += VLC_TICK_FROM_MS(800);
+            es_out_SetPCR(&out->out, pcr);
+            assert(llabs(ConvertToSystem(dec->clock, pcr) - date
+                         - VLC_TICK_FROM_MS(800)) < VLC_TICK_FROM_MS(50));
+        }
+
+        /* A gap in the timestamps is not waited for */
+        pcr += VLC_TICK_FROM_SEC(20);
+        es_out_SetPCR(&out->out, pcr);
         assert(!atomic_load(&dec->paused));
+        assert(ConvertToSystem(dec->clock, pcr)
+               < vlc_tick_now() + VLC_TICK_FROM_SEC(3));
     }
 
     es_out_Del(&out->out, audio_track);
@@ -844,9 +871,10 @@ int main(void)
     test_pcr_while_paused(VLC_TICK_FROM_MS(300), VLC_TICK_FROM_MS(500), false);
     test_pcr_while_paused(VLC_TICK_FROM_MS(300), VLC_TICK_FROM_MS(300), true);
 
-    test_stall(true, false);
-    test_stall(true, true);
-    test_stall(false, false);
+    test_stall(true, STALL_GOES_ON);
+    test_stall(true, STALL_RESTARTS);
+    test_stall(true, STALL_JUMPS);
+    test_stall(false, STALL_GOES_ON);
     test_stall_rate(.5f);
     test_stall_rate(1.f);
     test_stall_rate(2.f);
