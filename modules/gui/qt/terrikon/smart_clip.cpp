@@ -15,6 +15,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QObject>
 #include <QProcess>
 
 extern "C" {
@@ -33,6 +34,9 @@ extern "C" {
 #include <optional>
 #include <vector>
 
+// As in qt.hpp, which would need the whole interface here
+#define qtr(text) QObject::tr(text)
+
 namespace terrikon {
 namespace {
 
@@ -40,31 +44,72 @@ using namespace Qt::StringLiterals;
 using Tick = int64_t;
 constexpr AVRational microseconds{1, AV_TIME_BASE};
 
-struct Failure { QString message; bool unsupported = false; };
-
-[[noreturn]] void fail(QString message)
+// What the user can do about a failure. The exact reason goes to the log.
+enum class Problem
 {
-    throw Failure{std::move(message)};
+    Unsupported, Read, Write, Convert, Changed, Memory, StartFfmpeg, NoFrames, AudioTrack, Overlap, Cancelled
+};
+
+struct Failure
+{
+    Problem problem;
+    QString detail; // fixed texts only: no paths, no names from the media
+};
+
+QString failureText(Problem problem)
+{
+    switch (problem)
+    {
+    case Problem::Unsupported:
+        return qtr("This video cannot be cut exactly. Choose Re-encode and try again.");
+    case Problem::Read:
+        return qtr("Could not read the video. Check that the file is available and not damaged.");
+    case Problem::Write:
+        return qtr("Could not write the clip. Check the free disk space and the access to the folder.");
+    case Problem::Convert:
+        return qtr("Could not prepare the clip. Choose Re-encode and try again.");
+    case Problem::Changed:
+        return qtr("The video file changed during the export. Try again.");
+    case Problem::Memory:
+        return qtr("Not enough memory for the clip. Close other programs and try again.");
+    case Problem::StartFfmpeg:
+        return qtr("Could not start FFmpeg. Check it in Tools > Components.");
+    case Problem::NoFrames:
+        return qtr("There are no video frames in the selected part. Choose a longer one.");
+    case Problem::AudioTrack:
+        return qtr("A selected audio track is not in the file. Choose the tracks again.");
+    case Problem::Overlap:
+        return qtr("Overlapping subtitle cues need an MKV output.");
+    case Problem::Cancelled:
+        break; // the exporter has its own text
+    }
+    return u"Cancelled."_s;
+}
+
+[[noreturn]] void fail(Problem problem, const QString &detail)
+{
+    throw Failure{problem, detail};
 }
 
 [[noreturn]] void unsupported(const QString &reason)
 {
-    throw Failure{u"%1 Choose Re-encode to export this clip."_s.arg(reason), true};
+    fail(Problem::Unsupported, reason);
 }
 
-void check(int result, const QString &action)
+void check(int result, Problem problem, const QString &action)
 {
     if (result >= 0)
         return;
     char error[AV_ERROR_MAX_STRING_SIZE];
     av_strerror(result, error, sizeof(error));
-    fail(u"%1 (%2)"_s.arg(action, QString::fromUtf8(error)));
+    fail(result == AVERROR(ENOMEM) ? Problem::Memory : problem,
+         u"%1 (%2)"_s.arg(action, QString::fromUtf8(error)));
 }
 
 void checkCancelled(const SmartClipStatus &status)
 {
     if (status.cancelled)
-        fail(u"Cancelled."_s);
+        fail(Problem::Cancelled, {});
 }
 
 QByteArray avPath(const QString &path)
@@ -91,7 +136,7 @@ Packet makePacket()
 {
     Packet packet(av_packet_alloc());
     if (!packet)
-        check(AVERROR(ENOMEM), u"Could not allocate a media packet."_s);
+        check(AVERROR(ENOMEM), Problem::Memory, u"Could not allocate a media packet."_s);
     return packet;
 }
 
@@ -109,7 +154,7 @@ public:
     {
         AVFormatContext *format = avformat_alloc_context();
         if (!format)
-            check(AVERROR(ENOMEM), u"Could not allocate a media reader."_s);
+            check(AVERROR(ENOMEM), Problem::Memory, u"Could not allocate a media reader."_s);
         format->interrupt_callback = {
             [](void *opaque) -> int {
                 return static_cast<SmartClipStatus *>(opaque)->cancelled.load();
@@ -129,7 +174,7 @@ public:
             {
                 avformat_free_context(format);
                 av_dict_free(&options);
-                check(option, u"Could not configure the boundary reader."_s);
+                check(option, Problem::Read, u"Could not configure the boundary reader."_s);
             }
         }
         const int result = avformat_open_input(&format, local.constData(), nullptr, &options);
@@ -139,8 +184,9 @@ public:
         // any samples in the interval. Matroska then has no cluster to open.
         if (type == Type::AllowEmpty && result == AVERROR_EOF)
             return;
-        check(result, u"Could not open the clip source or an intermediate file."_s);
-        check(avformat_find_stream_info(format, nullptr), u"Could not read the media streams."_s);
+        check(result, Problem::Read, u"Could not open the clip source or an intermediate file."_s);
+        check(avformat_find_stream_info(format, nullptr), Problem::Read,
+              u"Could not read the media streams."_s);
     }
 
     AVFormatContext *format() const { return m_format.get(); }
@@ -174,7 +220,7 @@ public:
         const int result = av_read_frame(format(), packet);
         if (result == AVERROR_EOF)
             return false;
-        check(result, u"Could not read a media packet."_s);
+        check(result, Problem::Read, u"Could not read a media packet."_s);
         return true;
     }
 
@@ -396,7 +442,7 @@ Cut planCut(Input &input, const SmartClip &clip, const AvcConfiguration &avc,
     }
     std::sort(cut.frames.begin(), cut.frames.end());
     if (cut.frames.empty())
-        fail(u"There are no video frames in the selected range."_s);
+        fail(Problem::NoFrames, u"There are no video frames in the selected range."_s);
     if (std::adjacent_find(cut.frames.begin(), cut.frames.end()) != cut.frames.end())
         unsupported(u"The video has multiple pictures with the same timestamp."_s);
     if (next == AV_NOPTS_VALUE)
@@ -428,7 +474,7 @@ void runFfmpeg(const SmartClip &clip, const QStringList &args, SmartClipStatus &
     QProcess ffmpeg;
     ffmpeg.start(clip.ffmpeg, ffmpegBase() + args);
     if (!ffmpeg.waitForStarted(2000))
-        fail(u"ffmpeg could not be started."_s);
+        fail(Problem::StartFfmpeg, u"ffmpeg could not be started."_s);
     QByteArray pending;
     QByteArray errors;
     while (true)
@@ -463,7 +509,11 @@ void runFfmpeg(const SmartClip &clip, const QStringList &args, SmartClipStatus &
             break;
     }
     if (ffmpeg.exitStatus() != QProcess::NormalExit || ffmpeg.exitCode() != 0)
-        fail(u"%1 %2"_s.arg(action, QString::fromUtf8(errors).trimmed()));
+    {
+        // Its own words can name files: use only what they say about the disk
+        fail(errors.contains("No space left on device") ? Problem::Write : Problem::Convert,
+             u"%1 (ffmpeg ended with code %2)"_s.arg(action).arg(ffmpeg.exitCode()));
+    }
     status.progress = progressEnd;
 }
 
@@ -543,7 +593,7 @@ Edge encodeEdge(const SmartClip &clip, Input &input, const Cut &cut,
     color(u"-chroma_sample_location"_s, av_chroma_location_name(par->chroma_location));
     args << u"-avoid_negative_ts"_s << u"disabled"_s << path;
     runFfmpeg(clip, args, status, progress, (end - start) * av_q2d(base),
-              u"Could not encode a clip boundary. Choose Re-encode if this input is unsupported."_s);
+              u"Could not encode a clip boundary."_s);
     Input encoded(path, status, Input::Type::EncodedBoundary);
     const auto *encodedStream = encoded.video();
     const auto *edge = encodedStream->codecpar;
@@ -614,7 +664,7 @@ StreamSelection prepareAudio(const SmartClip &clip, Input &input, const Cut &cut
     {
         const auto &track = tracks[i];
         if (track.index < 0 || track.index >= source.size())
-            fail(u"The clip has an invalid audio track."_s);
+            fail(Problem::AudioTrack, u"The clip has an invalid audio track."_s);
         auto *stream = source[track.index];
         // The mixer takes its output layout from the first input.
         if (!mix || i == 0)
@@ -740,14 +790,14 @@ public:
         const int result = avformat_alloc_output_context2(
             &format, nullptr, m_mp4 ? "mp4" : "matroska", path.constData());
         m_format.reset(format);
-        check(result, u"Could not create the clip container."_s);
+        check(result, Problem::Convert, u"Could not create the clip container."_s);
         format->interrupt_callback = {
             [](void *opaque) -> int {
                 return static_cast<SmartClipStatus *>(opaque)->cancelled.load();
             }, &status
         };
         check(avio_open2(&format->pb, path.constData(), AVIO_FLAG_WRITE, &format->interrupt_callback, nullptr),
-              u"Could not open the clip output."_s);
+              Problem::Write, u"Could not open the clip output."_s);
         // MP4 edit lists represent negative decoding times and AAC priming;
         // Matroska writes video presentation timestamps and FLAC has no priming.
         format->avoid_negative_ts = AVFMT_AVOID_NEG_TS_DISABLED;
@@ -757,15 +807,15 @@ public:
     {
         auto *stream = avformat_new_stream(m_format.get(), nullptr);
         if (!stream)
-            check(AVERROR(ENOMEM), u"Could not allocate a clip track."_s);
+            check(AVERROR(ENOMEM), Problem::Memory, u"Could not allocate a clip track."_s);
         check(avcodec_parameters_copy(stream->codecpar, source->codecpar),
-              u"Could not copy the clip track parameters."_s);
+              Problem::Convert, u"Could not copy the clip track parameters."_s);
         stream->codecpar->codec_tag = 0;
         stream->disposition = source->disposition;
         stream->time_base = source->time_base;
         stream->sample_aspect_ratio = source->sample_aspect_ratio;
         check(av_dict_copy(&stream->metadata, source->metadata, 0),
-              u"Could not copy the clip track metadata."_s);
+              Problem::Convert, u"Could not copy the clip track metadata."_s);
 #if LIBAVCODEC_VERSION_INT < AV_VERSION_INT(60, 29, 100)
         // Before FFmpeg 7 the rotation matrix was stored on AVStream.
         size_t size = 0;
@@ -774,7 +824,7 @@ public:
         {
             auto *data = av_stream_new_side_data(stream, AV_PKT_DATA_DISPLAYMATRIX, size);
             if (!data)
-                check(AVERROR(ENOMEM), u"Could not copy the video orientation."_s);
+                check(AVERROR(ENOMEM), Problem::Memory, u"Could not copy the video orientation."_s);
             std::copy_n(matrix, size, data);
         }
 #endif
@@ -791,7 +841,8 @@ public:
             av_opt_set_int(options, "movie_timescale", AV_TIME_BASE, 0);
             av_opt_set_int(options, "video_track_timescale", videoBase.den, 0);
         }
-        check(avformat_write_header(m_format.get(), nullptr), u"Could not write the clip headers."_s);
+        check(avformat_write_header(m_format.get(), nullptr), Problem::Convert,
+              u"Could not write the clip headers."_s);
     }
 
     void write(AVPacket *packet, AVStream *stream, AVRational sourceBase)
@@ -802,14 +853,14 @@ public:
         packet->pos = -1;
         // Callers merge the sources by DTS. av_interleaved_write_frame
         // would buffer video waiting for potentially very sparse subtitles.
-        check(av_write_frame(m_format.get(), packet), u"Could not write a clip packet."_s);
+        check(av_write_frame(m_format.get(), packet), Problem::Write, u"Could not write a clip packet."_s);
     }
 
     void finish()
     {
         checkCancelled(m_status);
-        check(av_write_trailer(m_format.get()), u"Could not finish the clip container."_s);
-        check(avio_closep(&m_format->pb), u"Could not close the clip output."_s);
+        check(av_write_trailer(m_format.get()), Problem::Write, u"Could not finish the clip container."_s);
+        check(avio_closep(&m_format->pb), Problem::Write, u"Could not close the clip output."_s);
     }
 
 private:
@@ -949,7 +1000,7 @@ private:
                 packet->pts = packet->dts = first - start;
                 packet->duration = last - first;
                 if (movText && m_lastSubtitleEnd[index] > packet->pts)
-                    fail(u"Overlapping subtitle cues need an MKV output."_s);
+                    fail(Problem::Overlap, u"Overlapping subtitle cues need an MKV output."_s);
                 m_lastSubtitleEnd[index] = packet->pts + packet->duration;
             }
             m_ready = true;
@@ -978,7 +1029,7 @@ void setAvcConfiguration(AVCodecParameters *par, const AvcConfiguration &avc)
     av_freep(&par->extradata);
     par->extradata = static_cast<uint8_t *>(av_mallocz(record.size() + AV_INPUT_BUFFER_PADDING_SIZE));
     if (!par->extradata)
-        check(AVERROR(ENOMEM), u"Could not allocate the AVC configuration."_s);
+        check(AVERROR(ENOMEM), Problem::Memory, u"Could not allocate the AVC configuration."_s);
     std::copy(record.begin(), record.end(), par->extradata);
     par->extradata_size = record.size();
 }
@@ -990,8 +1041,9 @@ void replaceAvcPayload(AVPacket *packet, const QByteArray &sample)
     if (sample.size() > INT_MAX)
         unsupported(u"The H.264 sample is too large to write to the clip."_s);
     auto replacement = makePacket();
-    check(av_new_packet(replacement.get(), sample.size()), u"Could not allocate an AVC sample."_s);
-    check(av_packet_copy_props(replacement.get(), packet), u"Could not copy the AVC sample properties."_s);
+    check(av_new_packet(replacement.get(), sample.size()), Problem::Memory, u"Could not allocate an AVC sample."_s);
+    check(av_packet_copy_props(replacement.get(), packet), Problem::Memory,
+          u"Could not copy the AVC sample properties."_s);
     std::copy(sample.begin(), sample.end(), replacement->data);
     av_packet_unref(packet);
     av_packet_move_ref(packet, replacement.get());
@@ -1113,11 +1165,11 @@ void muxClip(const SmartClip &clip, Input &input, const Cut &cut, const AvcConfi
             if (!encoded.readVideo(packet.get(), stream->index)
                     || packet->pts == AV_NOPTS_VALUE
                     || av_compare_ts(packet->pts, stream->time_base, pts - edge.start, base))
-                fail(u"The boundary packet sequence changed during export."_s);
+                fail(Problem::Convert, u"The boundary packet sequence changed during export."_s);
             write(pts, edge.avc);
         }
         if (encoded.readVideo(packet.get(), stream->index))
-            fail(u"The boundary encoder returned more frames than requested."_s);
+            fail(Problem::Convert, u"The boundary encoder returned more frames than requested."_s);
     };
 
     if (head)
@@ -1127,14 +1179,14 @@ void muxClip(const SmartClip &clip, Input &input, const Cut &cut, const AvcConfi
         Input copyInput(clip.input, status);
         const auto *stream = copyInput.video();
         if (cut.seekTo && !copyInput.seek(copyInput.video(), *cut.seekTo))
-            fail(u"Could not return to the clip start in the source file."_s);
+            fail(Problem::Read, u"Could not return to the clip start in the source file."_s);
         size_t pos = 0;
         for (size_t wanted : cut.copy)
         {
             do {
                 if (!copyInput.readVideo(packet.get(), stream->index)
                         || packet->pts != cut.packets[pos].pts)
-                    fail(u"The source packet sequence changed during export."_s);
+                    fail(Problem::Changed, u"The source packet sequence changed during export."_s);
             } while (pos++ < wanted);
             if (cut.packets[wanted].access == AvcAccess::None)
                 packet->flags &= ~AV_PKT_FLAG_KEY;
@@ -1178,7 +1230,7 @@ QString exportSmartClip(const SmartClip &clip, SmartClipStatus &status)
                             [&](const SubtitleOverlap &span) { return span.intersects(first, after); }))
             {
                 status.requiresMatroska = true;
-                fail(u"Overlapping subtitle cues need an MKV output."_s);
+                fail(Problem::Overlap, u"Overlapping subtitle cues need an MKV output."_s);
             }
         }
         auto combined = source;
@@ -1208,12 +1260,18 @@ QString exportSmartClip(const SmartClip &clip, SmartClipStatus &status)
     }
     catch (const Failure &error)
     {
-        status.unsupported = error.unsupported;
-        return status.cancelled ? u"Cancelled."_s : error.message;
+        status.unsupported = error.problem == Problem::Unsupported;
+        const auto problem = status.cancelled ? Problem::Cancelled : error.problem;
+        // An unsupported video is exported in another way
+        if (problem == Problem::Unsupported)
+            qInfo("Clip export: %s", qUtf8Printable(error.detail));
+        else if (problem != Problem::Cancelled)
+            qWarning("Clip export: %s", qUtf8Printable(error.detail));
+        return failureText(problem);
     }
     catch (const std::bad_alloc &)
     {
-        return u"Not enough memory to export this clip."_s;
+        return failureText(Problem::Memory);
     }
 }
 

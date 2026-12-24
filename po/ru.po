@@ -45575,3 +45575,39 @@ msgstr "Плавно проявлять видео из чёрного за 0–
 #: src/libvlc-module.c
 msgid "Fade the last picture out to black over 0 to 10000 ms. The default of 0 ms disables fade-out."
 msgstr "Плавно гасить последний кадр до чёрного за 0–10000 мс. 0 мс (по умолчанию) отключает затухание."
+
+#: modules/gui/qt/terrikon/smart_clip.cpp
+msgid "This video cannot be cut exactly. Choose Re-encode and try again."
+msgstr "Это видео нельзя обрезать точно. Выберите «Перекодировать» и повторите попытку."
+
+#: modules/gui/qt/terrikon/smart_clip.cpp
+msgid "Could not read the video. Check that the file is available and not damaged."
+msgstr "Не удалось прочитать видео. Проверьте, что файл доступен и не повреждён."
+
+#: modules/gui/qt/terrikon/smart_clip.cpp
+msgid "Could not write the clip. Check the free disk space and the access to the folder."
+msgstr "Не удалось записать клип. Проверьте свободное место на диске и доступ к папке."
+
+#: modules/gui/qt/terrikon/smart_clip.cpp
+msgid "Could not prepare the clip. Choose Re-encode and try again."
+msgstr "Не удалось подготовить клип. Выберите «Перекодировать» и повторите попытку."
+
+#: modules/gui/qt/terrikon/smart_clip.cpp
+msgid "The video file changed during the export. Try again."
+msgstr "Видеофайл изменился во время экспорта. Повторите попытку."
+
+#: modules/gui/qt/terrikon/smart_clip.cpp
+msgid "Not enough memory for the clip. Close other programs and try again."
+msgstr "Не хватает памяти для клипа. Закройте другие программы и повторите попытку."
+
+#: modules/gui/qt/terrikon/smart_clip.cpp
+msgid "Could not start FFmpeg. Check it in Tools > Components."
+msgstr "Не удалось запустить FFmpeg. Проверьте его в меню «Инструменты > Компоненты»."
+
+#: modules/gui/qt/terrikon/smart_clip.cpp
+msgid "There are no video frames in the selected part. Choose a longer one."
+msgstr "В выбранном отрывке нет кадров видео. Выберите отрывок длиннее."
+
+#: modules/gui/qt/terrikon/smart_clip.cpp
+msgid "A selected audio track is not in the file. Choose the tracks again."
+msgstr "Выбранной аудиодорожки нет в файле. Выберите дорожки заново."
