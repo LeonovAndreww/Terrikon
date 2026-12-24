@@ -30,6 +30,7 @@
 #include <vlc_common.h>
 
 /* Auto-generated from .ui files */
+#include "draft_settings.hpp"
 #include "ui_sprefs_input.h"
 #include "ui_sprefs_audio.h"
 #include "ui_sprefs_video.h"
@@ -70,6 +71,7 @@ enum {
 };
 
 class ConfigControl;
+class QVBoxLayout;
 class QString;
 
 class SPrefsCatList : public QWidget
@@ -108,6 +110,7 @@ private:
     void configGenericNoUi(const char* option, QLabel* label, WidgetType* control);
     void configBool(const char* option, QAbstractButton* control);
     void setupPlayerStyles();
+    void setupSettingsPreview(QVBoxLayout &layout);
     void populatePlayerStyles(const QString &selected);
     void updatePlayerStyleControls();
     QString selectedPlayerStyle() const;
@@ -158,7 +161,7 @@ private:
     QScrollArea *m_scroller = nullptr;
     QGroupBox *m_compatibilityGroup = nullptr;
     QList<std::pair<const char *, QComboBox *>> m_compatibilityOptions;
-    QList<QPair<const char *, QAbstractButton *>> m_aidOptions;
+    prefs::DraftSettings m_drafts;
     Ui::SPrefsInterface m_interfaceUI;
     Ui::SPrefsVideo m_videoUI;
     Ui::SPrefsAudio m_audioUI;

@@ -29,12 +29,16 @@
 #include "terrikon/window_theme.hpp"
 #include "terrikon/components.hpp"
 #include "terrikon/diagnostics.hpp"
-#include "terrikon/player_aids.hpp"
 #include <QGroupBox>
 #include <QBoxLayout>
 #include "simple_preferences.hpp"
 #include <algorithm>
 #include <functional>
+#include "interface_additions.hpp"
+#include "preferences.hpp"
+#include "settings_page_model.hpp"
+#include "settings_preview_panel.hpp"
+#include "terrikon/settings_preview.hpp"
 #include "preferences_widgets.hpp"
 #include "dialogs/dialogs_provider.hpp"
 #include "maininterface/mainctx.hpp"
@@ -748,34 +752,14 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             ui.setupUi( panel );
             panel_label->setText( qtr("Interface Settings") );
             prefs::reflowInterface(ui, *panel);
-            const auto addAids = [&](const QString &title, bool library) {
-                auto *group = new QGroupBox(title, panel);
-                auto *layout = new QVBoxLayout(group);
-                for (const auto &aid : terrikon::playerAids)
-                {
-                    if (aid.library != library)
-                        continue;
-                    auto *box = new PrefsWrapCheckBox(qtr(aid.name), group);
-                    if (aid.description)
-                        box->setToolTip(qtr(aid.description));
-                    layout->addWidget(box);
-                    configBool(aid.option, box);
-                    m_aidOptions.append({aid.option, box});
-                }
-                if (!library)
-                {
-                    auto *volume = new PrefsWrapCheckBox(qtr("Stop volume steps at 100%"), group);
-                    layout->addWidget(volume);
-                    configBool(terrikon::volumeStepCap, volume);
-                    m_aidOptions.append({terrikon::volumeStepCap, volume});
-                }
-                if (auto *panelLayout = qobject_cast<QBoxLayout *>(panel->layout()))
-                    panelLayout->insertWidget(panelLayout->count() - 1, group);
-                else if (panel->layout())
-                    panel->layout()->addWidget(group);
-            };
-            addAids(qtr("Gestures and hints"), false);
-            addAids(qtr("Playback and library aids"), true);
+            const auto bind = [this](const char *option, QAbstractButton *box) { configBool(option, box); };
+            if (p_intf->p_mi)
+                prefs::addPlayerLook(*panel, p_intf->p_mi, m_drafts, bind,
+                    [this](const char *option, QLabel *label, QComboBox *combo) {
+                        configGeneric<StringListConfigControl>(option, label, combo);
+                    });
+            prefs::addAids(*panel, qtr("Gestures and hints"), false, bind);
+            prefs::addAids(*panel, qtr("Playback and library aids"), true, bind);
 
             if (auto *diagnostics = terrikon::Diagnostics::instance())
             {
@@ -783,7 +767,8 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 auto *layout = new QVBoxLayout(group);
                 auto *enabled = new PrefsWrapCheckBox(qtr("Keep a local diagnostics journal"), group);
                 enabled->setChecked(diagnostics->journalEnabled());
-                connect(enabled, &QCheckBox::toggled, diagnostics, &terrikon::Diagnostics::setJournalEnabled);
+                enabled->setObjectName(QStringLiteral("diagnosticsJournal"));
+                m_drafts.add(enabled, [diagnostics](const QVariant &on) { diagnostics->setJournalEnabled(on.toBool()); });
                 auto *help = new QLabel(qtr("The journal records player events and warning types, not typed text or media addresses. Windows hang dumps may contain parts of process memory, including private data. Windows crash dumps may also contain such data and are created independently of this setting. Nothing is sent automatically."), group);
                 help->setWordWrap(true);
                 auto *clear = new QPushButton(qtr("Delete journals and hang dumps"), group);
@@ -820,6 +805,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                     const auto &rule = terrikon::compatibilityRules[i];
                     auto *text = new QLabel(group);
                     auto *choice = new QComboBox(group);
+                    choice->setObjectName(QLatin1String(rule.option));
                     choice->setAccessibleName(MainCtx::compatibilityName(id));
                     choice->addItem(qtr("Automatic"), 1);
                     choice->addItem(qtr("Do not apply workaround"), 0);
@@ -888,27 +874,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
 
             /* Terrikon: a hand over what can be clicked, or the arrow */
             if( MainCtx *mainCtx = p_intf->p_mi )
-            {
-                for( int music = 0; music < 2; ++music )
-                {
-                    auto *pip = new PrefsWrapCheckBox( music ? qtr( "Minimizing during music shows the mini window" )
-                                                     : qtr( "Minimizing during a video goes to picture in picture" ), panel );
-                    pip->setChecked( music ? mainCtx->pipOnMinimizeMusic() : mainCtx->pipOnMinimizeVideo() );
-                    connect( pip, &QCheckBox::toggled, mainCtx, music ? &MainCtx::setPipOnMinimizeMusic
-                                                                      : &MainCtx::setPipOnMinimizeVideo );
-                    if( auto *panelLayout = qobject_cast<QBoxLayout *>( panel->layout() ) )
-                        panelLayout->insertWidget( panelLayout->count() - 1, pip );
-                    else if( panel->layout() )
-                        panel->layout()->addWidget( pip );
-                }
-                auto *hand = new PrefsWrapCheckBox( qtr( "Change the cursor over interactive elements" ), panel );
-                hand->setChecked( mainCtx->isPointingCursor() );
-                connect( hand, &QCheckBox::toggled, mainCtx, &MainCtx::setPointingCursor );
-                if( auto *panelLayout = qobject_cast<QBoxLayout *>( panel->layout() ) )
-                    panelLayout->insertWidget( panelLayout->count() - 1, hand );
-                else if( panel->layout() )
-                    panel->layout()->addWidget( hand );
-            }
+                prefs::addWindowBehavior( *panel, mainCtx, m_drafts );
 
 #ifndef _WIN32
             ui.langBox->hide();
@@ -1112,77 +1078,13 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             QObject::connect( ui.intfScaleFactorSpinBox, QOverload<int>::of(&QSpinBox::valueChanged)
                               , p_intf->p_mi , updateIntfUserScaleFactorFromControls );
 
-            /* Terrikon: the window's transparency, under the scale,
-             * applied at once */
+            /* Terrikon: the window's transparency, under the scale */
             if (auto *grid = qobject_cast<QGridLayout *>( ui.intfScaleFactorSlider->parentWidget()->layout() ))
             {
                 int row, col, rowSpan, colSpan, spinCol;
                 grid->getItemPosition( grid->indexOf( ui.intfScaleFactorSlider ), &row, &col, &rowSpan, &colSpan );
                 grid->getItemPosition( grid->indexOf( ui.intfScaleFactorSpinBox ), &row, &spinCol, &rowSpan, &colSpan );
-                int nextRow = grid->rowCount();
-                MainCtx *mi = p_intf->p_mi;
-                /* A slider and its number, applied as moved */
-                auto addSlider = [&]( const QString &text, const QString &tip, int max, const QString &suffix,
-                                      int value, std::function<void(int)> apply ) {
-                    auto *label = new QLabel( text );
-                    label->setWordWrap(true);
-                    auto *slider = new QSlider( Qt::Horizontal );
-                    auto *spin = new QSpinBox;
-                    slider->setRange( 0, max );
-                    spin->setRange( 0, max );
-                    spin->setSuffix( suffix );
-                    label->setBuddy( slider );
-                    label->setToolTip( tip );
-                    slider->setToolTip( tip );
-                    slider->setValue( value );
-                    spin->setValue( value );
-                    grid->addWidget( label, nextRow, 0, 1, col );
-                    grid->addWidget( slider, nextRow, col );
-                    grid->addWidget( spin, nextRow, spinCol );
-                    ++nextRow;
-                    QObject::connect( slider, &QSlider::valueChanged, spin, &QSpinBox::setValue );
-                    QObject::connect( spin, QOverload<int>::of( &QSpinBox::valueChanged ), slider, &QSlider::setValue );
-                    QObject::connect( slider, &QSlider::valueChanged, mi, apply );
-                    m_resetters.push_back( std::make_unique<PropertyResetter>( slider, "value" ) );
-                    return std::make_pair( slider, spin );
-                };
-                const QString percent = QStringLiteral( "%" );
-                addSlider( qtr( "Window transparency:" ), qtr( "How much of the desktop shows through the side bar" ),
-                           100, percent, qRound( mi->windowTransparency() * 100 ),
-                           [mi]( int v ) { mi->setWindowTransparency( v / 100. ); } );
-                addSlider( qtr( "Main area transparency:" ), qtr( "How much of the desktop shows through the main area, behind the tiles and the lists" ),
-                           100, percent, qRound( mi->windowContentTransparency() * 100 ),
-                           [mi]( int v ) { mi->setWindowContentTransparency( v / 100. ); } );
-
-                auto *typeLabel = new QLabel( qtr( "Kind of the transparency:" ) );
-                typeLabel->setWordWrap(true);
-                auto *type = new QComboBox;
-                type->addItem( qtr( "Acrylic: blurred, richer colors" ) );
-                type->addItem( qtr( "Frosted glass: blurred" ) );
-                type->addItem( qtr( "Clear glass: not blurred" ) );
-                type->setCurrentIndex( std::clamp( mi->windowBlurType(), 0, 2 ) );
-                typeLabel->setBuddy( type );
-                grid->addWidget( typeLabel, nextRow, 0, 1, col );
-                grid->addWidget( type, nextRow, col, 1, -1 );
-                ++nextRow;
-                QObject::connect( type, QOverload<int>::of( &QComboBox::currentIndexChanged ), mi, &MainCtx::setWindowBlurType );
-                m_resetters.push_back( std::make_unique<PropertyResetter>( type, "currentIndex" ) );
-
-                const auto blur = addSlider( qtr( "Blur:" ), qtr( "How much the desktop behind the window is blurred" ),
-                                             60, QString(), mi->windowBlur(),
-                                             [mi]( int v ) { mi->setWindowBlur( v ); } );
-                auto blurShown = [blur, type] {
-                    blur.first->setEnabled( type->currentIndex() != 2 );
-                    blur.second->setEnabled( type->currentIndex() != 2 );
-                };
-                blurShown();
-                QObject::connect( type, QOverload<int>::of( &QComboBox::currentIndexChanged ), blur.first, blurShown );
-
-                auto *unfocused = new PrefsWrapCheckBox( qtr( "Keep it when the window is not focused" ) );
-                unfocused->setChecked( mi->windowTransparentUnfocused() );
-                grid->addWidget( unfocused, nextRow, col, 1, -1 );
-                QObject::connect( unfocused, &QCheckBox::toggled, mi, &MainCtx::setWindowTransparentUnfocused );
-                m_resetters.push_back( std::make_unique<PropertyResetter>( unfocused, "checked" ) );
+                prefs::addWindowLook( *grid, col, spinCol, p_intf->p_mi, m_drafts );
             }
 
             DialogsProvider *provider = DialogsProvider::getInstance();
@@ -1386,9 +1288,55 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
     m_scroller->setWidget(panel);
     m_scroller->setWidgetResizable(true);
     m_scroller->setFrameStyle(QFrame::NoFrame);
-    panel_layout->addWidget(m_scroller);
-
     setLayout(panel_layout);
+    if (number == SPrefsInterface)
+        setupSettingsPreview(*panel_layout);
+    else
+        panel_layout->addWidget(m_scroller);
+}
+
+void SPrefsPanel::setupSettingsPreview(QVBoxLayout &layout)
+{
+    auto &ui = m_interfaceUI;
+    auto *shown = new PrefsWrapCheckBox(qtr("Show a preview of each setting"), this);
+    shown->setObjectName(QStringLiteral("settingsPreview"));
+    configBool("qt-settings-preview", shown);
+    auto *split = new prefs::SettingsSplit(m_scroller, this);
+    layout.addWidget(shown);
+    layout.addWidget(split, 1);
+
+    prefs::markParts(ui);
+    auto *model = new prefs::SettingsPageModel(this, [](const char *option) -> QVariant {
+        const module_config_t *config = config_FindConfig(option);
+        if (!config)
+            return {};
+        switch (CONFIG_CLASS(config->i_type))
+        {
+        case CONFIG_ITEM_FLOAT:  return double(config->orig.f);
+        case CONFIG_ITEM_STRING: return qfu(config->orig.psz);
+        default:                 return qlonglong(config->orig.i);
+        }
+    }, this);
+    const auto context = [this] {
+        const auto &ui = m_interfaceUI;
+        prefs::PictureContext context;
+        context.palette = palette();
+        context.style = [this](const QString &id) { return p_intf->p_mi->surfaceStyles()->catalog().find(id); };
+        context.playerStyle = selectedPlayerStyle();
+        context.playerTransparency = ui.playerReduceTransparencyCheck->isChecked() ? 0 : ui.playerTransparencySpin->value();
+        context.playerBlur = ui.playerBlurCheck->isChecked();
+        context.customAccent = m_customAccent;
+        return context;
+    };
+    const auto show = [this, split, model, context](bool on) {
+        auto *dialog = qobject_cast<PrefsDialog *>(window());
+        auto *pictures = dialog && on ? dialog->settingsPreviewModel() : nullptr;
+        if (pictures)
+            pictures->setEnabled(true);
+        split->setPanel(on ? new prefs::SettingsPreviewPanel(model, pictures, context) : nullptr);
+    };
+    show(var_InheritBool(p_intf, "qt-settings-preview"));
+    connect(shown, &QCheckBox::toggled, this, show);
 }
 
 void SPrefsPanel::revealCompatibility()
@@ -1803,6 +1751,7 @@ void SPrefsPanel::apply()
     /* Interfaces */
     case SPrefsInterface:
     {
+        m_drafts.save();
         for (const auto &[option, control] : m_compatibilityOptions)
             config_PutInt(option, control->currentData().toInt());
         getSettings()->setValue("MainWindow/color-scheme-index", m_interfaceUI.colorSchemeComboBox->currentIndex());

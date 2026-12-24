@@ -37,6 +37,7 @@
 #include "widgets/native/searchlineedit.hpp"
 #include "widgets/native/qvlcframe.hpp"
 #include "maininterface/mainctx.hpp"
+#include "terrikon/diagnostics.hpp"
 #include "terrikon/settings_preview.hpp"
 
 #include <QApplication>
@@ -196,7 +197,7 @@ PrefsDialog::PrefsDialog( QWindow *parent, qt_intf_t *_p_intf )
     BUTTONACT( expert, &PrefsDialog::setExpert );
 
     m_defaultGeometry = QVLCTools::restoreWidgetPosition(
-        p_intf, "Preferences", this, QSize(850, 700));
+        p_intf, "Preferences", this, QSize(1040, 760));
 }
 
 void PrefsDialog::showEvent(QShowEvent *event)
@@ -540,6 +541,9 @@ void PrefsDialog::reset()
         config_ResetAll();
         config_SaveConfigFile( p_intf );
         getSettings()->clear();
+        // The journal keeps its own state next to the setting.
+        if (auto *diagnostics = terrikon::Diagnostics::instance())
+            diagnostics->setJournalEnabled(false);
         p_intf->preferencesResetPending = true;
         if (p_intf->p_mi)
         {
@@ -562,7 +566,12 @@ void PrefsDialog::reset()
         // Recreate the same visible category from the new baseline, so
         // subsequent edits still have ordinary Cancel semantics.
         if (simple_tree)
+        {
+            // This rebuilds the default category and shows it, so it has to
+            // come before the return to the category on screen.
+            setSimple();
             simple_tree->switchPanel(category);
+        }
         if (view == ADVANCED)
             setAdvanced();
         else if (view == EXPERT)

@@ -746,10 +746,14 @@ modules/gui/qt/dialogs/preferences/expert_model.cpp
 modules/gui/qt/dialogs/preferences/expert_model.hpp
 modules/gui/qt/dialogs/preferences/expert_view.cpp
 modules/gui/qt/dialogs/preferences/expert_view.hpp
+modules/gui/qt/dialogs/preferences/interface_additions.hpp
 modules/gui/qt/dialogs/preferences/preferences.cpp
 modules/gui/qt/dialogs/preferences/preferences.hpp
 modules/gui/qt/dialogs/preferences/preferences_widgets.cpp
 modules/gui/qt/dialogs/preferences/preferences_widgets.hpp
+modules/gui/qt/dialogs/preferences/settings_page_model.cpp
+modules/gui/qt/dialogs/preferences/settings_preview_panel.cpp
+modules/gui/qt/dialogs/preferences/settings_table.cpp
 modules/gui/qt/dialogs/preferences/simple_preferences.cpp
 modules/gui/qt/dialogs/preferences/simple_preferences.hpp
 modules/gui/qt/dialogs/preferences/surface_style_editor.cpp
