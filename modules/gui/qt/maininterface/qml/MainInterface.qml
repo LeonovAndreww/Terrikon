@@ -621,7 +621,11 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: compatibilityNotice.top
+            // Do not take video space or acknowledge the pending banner
+            // while the actual interface window is fullscreen.
             visible: MainCtx.automaticUpdateNotice && !DialogsProvider.prefsDialogVisible
+                     && MainCtx.intfMainWindow
+                     && MainCtx.intfMainWindow.visibility !== Window.FullScreen
             height: visible ? updateNoticeRow.implicitHeight + 2 * VLCStyle.margin_small : 0
             color: theme.bg.primary
 

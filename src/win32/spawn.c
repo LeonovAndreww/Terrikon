@@ -30,7 +30,7 @@
 #include <vlc_common.h>
 #include <vlc_fs.h>
 #include <vlc_spawn.h>
-#include <vlc_memstream.h>
+#include "spawn_argv.h"
 #include <vlc_charset.h>
 
 static LPPROC_THREAD_ATTRIBUTE_LIST allow_hstd_inherit(HANDLE *handles)
@@ -91,9 +91,13 @@ static HANDLE dup_handle_from_fd(const int fd)
     return dup_inheritable_handle;
 }
 
+struct vlc_spawn_group {
+    HANDLE job, process;
+};
+
 static int vlc_spawn_inner(pid_t *restrict pid, const char *path,
                            const int fdv[4], const char *const *argv,
-                           bool search)
+                           bool search, vlc_spawn_group_t *group)
 {
     assert(pid != NULL);
     assert(path != NULL);
@@ -207,29 +211,26 @@ static int vlc_spawn_inner(pid_t *restrict pid, const char *path,
     }
 
     if (likely(argv[0])) {
-        struct vlc_memstream cmdline_s;
-        if (unlikely(vlc_memstream_open(&cmdline_s) != 0)) {
+        char *command = vlc_win32_spawn_command(argv);
+        if (unlikely(command == NULL)) {
             ret = ENOMEM;
             goto error;
         }
-        vlc_memstream_printf(&cmdline_s, "%s", argv[0]);
-        for (int argc = 1; argv[argc]; ++argc)
-            vlc_memstream_printf(&cmdline_s, " %s", argv[argc]);
-        if (vlc_memstream_close(&cmdline_s) != 0) {
-            ret = ENOMEM;
-            goto error;
-        }
-        cmdline = ToWide(cmdline_s.ptr);
-        free(cmdline_s.ptr);
+        cmdline = ToWide(command);
+        free(command);
         if (unlikely(cmdline == NULL)) {
             ret = ENOMEM;
             goto error;
         }
     }
 
-    BOOL bSuccess = CreateProcessW(application_name, cmdline, NULL,
-                                   NULL, TRUE,
-                                   EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+    DWORD flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW;
+    if (group)
+        flags |= CREATE_SUSPENDED;
+    BOOL bSuccess;
+retry_create:
+    bSuccess = CreateProcessW(application_name, cmdline, NULL,
+                                   NULL, TRUE, flags,
                                    NULL, NULL, &siEx.StartupInfo, &pi);
     if (!bSuccess) {
         switch (GetLastError()) {
@@ -249,12 +250,39 @@ static int vlc_spawn_inner(pid_t *restrict pid, const char *path,
         }
     }
 
-    pid_t id = GetProcessId(pi.hProcess);
-    if (unlikely(!id))
-        goto error;
-    *pid = id;
+    if (group) {
+        if (!AssignProcessToJobObject(group->job, pi.hProcess)) {
+            // Windows 7 does not support nested jobs. No uncontained
+            // fallback: the process is suspended and has not run.
+            TerminateProcess(pi.hProcess, 1);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            pi.hProcess = NULL;
+            JOBOBJECT_BASIC_LIMIT_INFORMATION enclosing;
+            if (!(flags & CREATE_BREAKAWAY_FROM_JOB)
+                && QueryInformationJobObject(NULL, JobObjectBasicLimitInformation,
+                                              &enclosing, sizeof(enclosing), NULL)
+                && (enclosing.LimitFlags & JOB_OBJECT_LIMIT_BREAKAWAY_OK)) {
+                flags |= CREATE_BREAKAWAY_FROM_JOB;
+                goto retry_create;
+            }
+            ret = EACCES;
+            goto error;
+        }
+        if (ResumeThread(pi.hThread) == (DWORD)-1) {
+            TerminateJobObject(group->job, 1);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            ret = EIO;
+            goto error;
+        }
+        group->process = pi.hProcess;
+    }
 
-    CloseHandle(pi.hProcess);
+    *pid = pi.dwProcessId;
+
+    if (!group)
+        CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
 
     ret = 0;
@@ -285,13 +313,51 @@ error:
 int vlc_spawnp(pid_t *restrict pid, const char *path,
                const int *fdv, const char *const *argv)
 {
-    return vlc_spawn_inner(pid, path, fdv, argv, true);
+    return vlc_spawn_inner(pid, path, fdv, argv, true, NULL);
 }
 
 int vlc_spawn(pid_t *restrict pid, const char *file,
               const int *fdv, const char *const *argv)
 {
-    return vlc_spawn_inner(pid, file, fdv, argv, false);
+    return vlc_spawn_inner(pid, file, fdv, argv, false, NULL);
+}
+
+int vlc_spawnp_group(vlc_spawn_group_t **group, const char *path,
+                     const int *fdv, const char *const *argv)
+{
+    vlc_spawn_group_t *child = calloc(1, sizeof(*child));
+    if (!child)
+        return ENOMEM;
+    child->job = CreateJobObjectW(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit = {0};
+    limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    int ret = EACCES;
+    if (child->job && SetInformationJobObject(child->job,
+            JobObjectExtendedLimitInformation, &limit, sizeof(limit))) {
+        pid_t pid;
+        ret = vlc_spawn_inner(&pid, path, fdv, argv, true, child);
+        if (!ret) {
+            *group = child;
+            return 0;
+        }
+    }
+    if (child->job)
+        CloseHandle(child->job);
+    if (child->process)
+        CloseHandle(child->process);
+    free(child);
+    return ret;
+}
+
+void vlc_spawn_group_stop(vlc_spawn_group_t *child)
+{
+    // The original, never-reopened process handle remains valid even if
+    // the extractor has exited. The private job also owns descendants.
+    TerminateJobObject(child->job, 1);
+    CloseHandle(child->job);
+    WaitForSingleObject(child->process, 1000);
+    CloseHandle(child->process);
+    free(child);
 }
 
 int vlc_waitpid(pid_t pid)

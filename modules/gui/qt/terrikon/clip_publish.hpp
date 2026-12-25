@@ -25,6 +25,8 @@
 #include <system_error>
 #include <cerrno>
 #include <QTemporaryDir>
+#include <QThread>
+#include <memory>
 
 #ifdef _WIN32
 # include <windows.h>
@@ -87,6 +89,37 @@ ClipPublish publishPosix(const std::filesystem::path &part,
 }
 }
 #endif
+
+// The process supervisor may exit before Windows completes termination
+// of the FFmpeg child and releases its output handle. Retain the original
+// owned directory through a short bounded cleanup retry (not a directory
+// scan). Publication failures that preserve the finished clip opt out.
+template<class Remove, class Wait>
+void removeClipStage(QTemporaryDir &stage, Remove remove, Wait wait)
+{
+    if (!stage.isValid() || !stage.autoRemove())
+        return;
+    for (unsigned delay = 1; ; delay *= 2)
+    {
+        if (remove(stage))
+        {
+            stage.setAutoRemove(false);
+            return;
+        }
+        if (delay > 64)
+            return;
+        wait(delay);
+    }
+}
+
+inline std::shared_ptr<QTemporaryDir> makeClipStage(const QString &pattern)
+{
+    return {new QTemporaryDir(pattern), [](QTemporaryDir *stage) {
+        removeClipStage(*stage, [](QTemporaryDir &dir) { return dir.remove(); },
+                        [](unsigned delay) { QThread::msleep(delay); });
+        delete stage;
+    }};
+}
 
 // Called only after encoding succeeded and atomic publication failed.
 inline void preserveFinishedClip(QTemporaryDir &staging)

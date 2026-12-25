@@ -91,6 +91,21 @@ int vlc_spawnp(pid_t *pid, const char *path, const int *fdv,
 VLC_API
 int vlc_waitpid(pid_t pid);
 
+/** An isolated child process group. The caller exclusively owns it. */
+typedef struct vlc_spawn_group vlc_spawn_group_t;
+
+/** Like vlc_spawnp(), but isolate the process and its ordinary descendants.
+ * Fails rather than launching without isolation. Stop the group exactly
+ * once, even on successful output, to release all owned process resources.
+ */
+VLC_API VLC_USED
+int vlc_spawnp_group(vlc_spawn_group_t **group, const char *path,
+                     const int *fdv, const char *const *argv);
+
+/** Force-stop the group and release its resources. */
+VLC_API
+void vlc_spawn_group_stop(vlc_spawn_group_t *group);
+
 /** @} */
 
 #endif

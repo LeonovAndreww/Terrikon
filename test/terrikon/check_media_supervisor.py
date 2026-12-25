@@ -18,7 +18,9 @@ def dead(pid):
     try:
         state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
         return state == "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
+        # The process can be reaped after opening /proc/PID/stat but
+        # before reading it; Linux then returns ESRCH instead of ENOENT.
         return True
 
 def wait_dead(pid):

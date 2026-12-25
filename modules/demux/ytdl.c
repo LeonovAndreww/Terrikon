@@ -216,28 +216,12 @@ size_t json_read(void *data, void *buf, size_t size)
 }
 
 struct ytdl_process {
-    pid_t pid;
-#ifdef _WIN32
-    HANDLE handle;
-#endif
+    vlc_spawn_group_t *group;
 };
 
 static void ytdl_reap(struct ytdl_process *child)
 {
-#ifdef _WIN32
-    if (child->handle) {
-        if (WaitForSingleObject(child->handle, 0) == WAIT_TIMEOUT) {
-            TerminateProcess(child->handle, 1);
-            WaitForSingleObject(child->handle, 1000);
-        }
-        CloseHandle(child->handle);
-    }
-#else
-    // Reap even when the extractor ignores SIGTERM. The PID cannot be
-    // reused until we collect this child.
-    kill(child->pid, SIGKILL);
-    vlc_waitpid(child->pid);
-#endif
+    vlc_spawn_group_stop(child->group);
 }
 
 static int ytdl_popen(struct ytdl_process *child, const char *argv[],
@@ -257,7 +241,7 @@ static int ytdl_popen(struct ytdl_process *child, const char *argv[],
         return -1;
     }
     int fdv[] = { input[0], output[1], -1, -1 };
-    int val = vlc_spawnp(&child->pid, argv[0], fdv, argv);
+    int val = vlc_spawnp_group(&child->group, argv[0], fdv, argv);
     vlc_close(input[0]);
     vlc_close(output[1]);
     if (val) {
@@ -266,9 +250,6 @@ static int ytdl_popen(struct ytdl_process *child, const char *argv[],
         errno = val;
         return -1;
     }
-#ifdef _WIN32
-    child->handle = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, child->pid);
-#endif
     char *line = malloc(length + 1);
     size_t written = 0;
     if (line) {

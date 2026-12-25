@@ -15,13 +15,15 @@ import threading
 import io
 import wave
 import re
+import signal
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 parser = argparse.ArgumentParser()
 parser.add_argument("runner")
 parser.add_argument("yt_dlp")
 parser.add_argument("--skip-timeout", action="store_true")
-parser.add_argument("--case", choices=("actual", "portrait", "audio", "video", "cancel", "timeout", "escaped", "lazy-queue", "split", "bad-audio"))
+parser.add_argument("--case", choices=("actual", "portrait", "audio", "video", "cancel", "next", "timeout", "escaped", "lazy-queue", "split", "bad-audio"))
 args = parser.parse_args()
 wav = bytes.fromhex("52494646a43e000057415645666d74201000000001000100401f0000803e00000200100064617461803e0000") + bytes(16000)
 requests = []
@@ -101,8 +103,9 @@ base = f"http://127.0.0.1:{server.server_port}"
 try:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        tool = root / "extractor"
+        tool = root / "extractor with spaces"
         log = root / "calls"
+        children = root / "children"
         tool.write_text(r'''#!/usr/bin/env python3
 import json, os, sys, subprocess, time
 from urllib.parse import urlsplit
@@ -122,7 +125,10 @@ if mode in ("actual", "lazy-queue"):
     else:
         result = subprocess.run([os.environ["FIXTURE_YTDLP"], "--ignore-config", "--no-cache-dir", *args])
     sys.exit(result.returncode)
-if mode in ("cancel", "timeout"):
+if mode in ("cancel", "next", "timeout"):
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    with open(os.environ["FIXTURE_CHILDREN"], "a") as out:
+        print(child.pid, file=out)
     time.sleep(60)
     sys.exit(1)
 base = url.rsplit("/", 1)[0]
@@ -153,7 +159,7 @@ else:
     print(json.dumps({"title":"fixture", "formats":formats}))
 ''')
         tool.chmod(0o755)
-        env = dict(os.environ, FIXTURE_CALLS=str(log), FIXTURE_YTDLP=os.path.abspath(args.yt_dlp),
+        env = dict(os.environ, FIXTURE_CALLS=str(log), FIXTURE_CHILDREN=str(children), FIXTURE_YTDLP=os.path.abspath(args.yt_dlp),
                    NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
                    XDG_CONFIG_HOME=str(root / "config"), XDG_CACHE_HOME=str(root / "cache"),
                    XDG_DATA_HOME=str(root / "data"))
@@ -169,6 +175,7 @@ else:
             requests.clear()
             headers_seen.clear()
             log.unlink(missing_ok=True)
+            children.unlink(missing_ok=True)
             subprocess.run([os.path.abspath(args.runner), base + page,
                             "default" if native_mode in ("escaped", "lazy-queue", "split", "bad-audio") else str(tool), native_mode],
                            env=dict(env, FIXTURE_MODE=mode), check=True, timeout=55 if native_mode == "lazy-queue" else 40)
@@ -184,12 +191,30 @@ else:
                            for path, _, _ in headers_seen)
                 if mode == "split":
                     assert len(calls) == 2, calls
+            if mode in ("cancel", "next", "timeout"):
+                assert children.exists(), "fixture extractor never spawned child"
+                pids = [int(pid) for pid in children.read_text().splitlines()]
+                def dead(pid):
+                    try:
+                        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+                    except (FileNotFoundError, ProcessLookupError):
+                        return True
+                try:
+                    until = time.monotonic() + 2
+                    while not all(map(dead, pids)) and time.monotonic() < until:
+                        time.sleep(.02)
+                    assert all(map(dead, pids)), "extractor descendant survived cancellation"
+                finally:
+                    for pid in pids:
+                        if not dead(pid):
+                            os.kill(pid, signal.SIGKILL)
             print(f"PASS {mode}: stdin and native lifecycle")
         run("actual", "/playlist", "playlist", ["/page1.wav", "/page2.wav"])
         run("portrait", "/portrait", "single", ["/correct.wav"])
         run("audio", "/audio", "single", ["/high.wav"])
         run("video", "/video", "single", ["/video.wav"])
         run("cancel", "/cancel", "cancel", [])
+        run("next", "/cancel", "next", ["/page1.wav"])
         run("escaped", "/portrait?sample=one%26two", "escaped", ["/correct.wav"])
         run("lazy-queue", "", "lazy-queue", ["/page1.wav", "/missing.wav", "/page2.wav"])
         run("split", "/split", "split", ["/video.avi", "/audio.wav"])

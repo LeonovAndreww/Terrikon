@@ -173,6 +173,21 @@ int vlc_spawnp(pid_t *pid, const char *path, const int *fds,
 }
 
 VLC_WEAK
+int vlc_spawnp_group(vlc_spawn_group_t **group, const char *path,
+                     const int *fdv, const char *const *argv)
+{
+    (void) group; (void) path; (void) fdv; (void) argv;
+    return ENOSYS;
+}
+
+VLC_WEAK
+void vlc_spawn_group_stop(vlc_spawn_group_t *group)
+{
+    (void) group;
+    vlc_assert_unreachable();
+}
+
+VLC_WEAK
 int vlc_waitpid(pid_t pid)
 {
     (void) pid;
