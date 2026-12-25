@@ -284,8 +284,13 @@ Function CheckBeforeSetup
     IfErrors space
   ${EndIf}
   loop:
+    StrCpy $R6 $R2
     Call NextInstalledFile
     StrCmp $R0 "" end
+    ${If} $R6 != 2
+    ${AndIf} $R2 == 2
+      StrCpy $R3 0 ; the packaged list follows, with the same files again
+    ${EndIf}
     Call CheckWritable
     Goto loop
   end:

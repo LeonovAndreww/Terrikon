@@ -607,4 +607,30 @@ run "$scratch/legacy.exe" /S
 test "$status" = 0 || fail "exit code $status"
 absent plugins/video_output/libvk_win32_plugin.dll
 
+echo 'The space of a file is counted once when the log is damaged'
+# A setup that also writes down how many KB it expects to be freed
+cp "$stage/helpers/install.nsh" "$scratch/install.nsh"
+awk '/^  space:/ { print "  FileOpen $9 \"C:\\freed.txt\" w"; print "  FileWrite $9 $R3"; print "  FileClose $9" } { print }' \
+    "$scratch/install.nsh" >"$stage/helpers/install.nsh"
+mv "$scratch/normal.exe" "$scratch/unchanged.exe"
+build normal 4.0.0-terrikon.8
+cp "$scratch/install.nsh" "$stage/helpers/install.nsh"
+run "$scratch/unchanged.exe" /S
+test "$status" = 0 || fail "exit code $status"
+head -c 1048576 /dev/zero >"$app/README.txt"
+freed()
+{
+    run "$scratch/normal.exe" /S
+    test "$status" = 0 || fail "exit code $status"
+    cat "$WINEPREFIX/drive_c/freed.txt"
+}
+complete=$(freed)
+head -c 1048576 /dev/zero >"$app/README.txt"
+printf ';Terrikon setup files\r\nREADME.txt\r\n' >"$scratch/log"
+cat "$scratch/log" >"$app/uninstall.log"
+damaged=$(freed)
+test "$complete" -ge 1024 || fail "only $complete KB counted"
+test $((damaged - complete)) -lt 500 || fail "$damaged KB counted instead of $complete"
+mv "$scratch/unchanged.exe" "$scratch/normal.exe"
+
 echo 'Windows setup passed'
