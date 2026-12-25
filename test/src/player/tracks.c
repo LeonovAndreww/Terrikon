@@ -116,7 +116,9 @@ test_tracks(struct ctx *ctx, bool packetized)
     }
 
     static const enum es_format_category_e cats[] = {
-        SPU_ES, VIDEO_ES, AUDIO_ES /* Test SPU before the vout is disabled */
+        /* Test SPU before the vout is disabled, and audio while the video is
+         * on: it cannot be cycled to off without */
+        SPU_ES, AUDIO_ES, VIDEO_ES
     };
     for (size_t i = 0; i < ARRAY_SIZE(cats); ++i)
     {
@@ -234,6 +236,8 @@ test_audio_cycle(struct ctx *ctx, size_t count, bool has_video, bool video)
         || vlc_player_GetTrackCount(player, VIDEO_ES) != has_video)
         vlc_player_CondWait(player, &ctx->wait);
     wait_audio_tracks(ctx, 1);
+    while ((vlc_player_GetSelectedTrack(player, VIDEO_ES) != NULL) != has_video)
+        vlc_player_CondWait(player, &ctx->wait);
     if (has_video && !video)
         vlc_player_UnselectTrackCategory(player, VIDEO_ES);
     while ((vlc_player_GetSelectedTrack(player, VIDEO_ES) != NULL) != video)

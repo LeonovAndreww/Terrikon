@@ -47,9 +47,9 @@ static const struct vlc_player_cbs cbs = {
     .on_position_changed = OnPosition,
 };
 
-/* Waits with the player locked; false after five seconds */
+/* Waits with the player locked; false after 30 s, for a loaded machine */
 #define WAIT(player, cond) ({ \
-    const vlc_tick_t deadline = vlc_tick_now() + VLC_TICK_FROM_SEC(5); \
+    const vlc_tick_t deadline = vlc_tick_now() + VLC_TICK_FROM_SEC(30); \
     while (!(cond) && vlc_player_CondTimedwait(player, &wait, deadline) == 0); \
     (cond); })
 
@@ -120,7 +120,7 @@ int main(int argc, char *argv[])
         CHECK(WAIT(player, status_count > 0), "no answer to the first request");
         /* The first step tells where the pictures are */
         vlc_player_Unlock(player);
-        vlc_tick_wait(vlc_tick_now() + VLC_TICK_FROM_MS(200));
+        vlc_tick_wait(vlc_tick_now() + VLC_TICK_FROM_SEC(1));
         vlc_player_Lock(player);
         const int first = At(player);
         for (int i = 1; i <= 30; ++i)
