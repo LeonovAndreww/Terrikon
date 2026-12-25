@@ -181,7 +181,7 @@ static int terrikon_media_helper(int argc, wchar_t **argv)
     FILETIME parent_created, own_created, ignored1, ignored2, ignored3;
     if (!GetProcessTimes(parent, &parent_created, &ignored1, &ignored2, &ignored3)
         || !GetProcessTimes(GetCurrentProcess(), &own_created, &ignored1, &ignored2, &ignored3)
-        || CompareFileTime(&parent_created, &own_created) >= 0
+        || CompareFileTime(&parent_created, &own_created) > 0
         || WaitForSingleObject(parent, 0) != WAIT_TIMEOUT)
     {
         CloseHandle(parent);
@@ -356,7 +356,7 @@ static bool terrikon_helper_path(const char *program, const char *launcher)
     const char *root = explicit_data ? data : home;
     if (!root || root[0] != '/')
         return false;
-    const size_t n = strlen(root) + 28;
+    const size_t n = strlen(root) + sizeof("/.local/share/terrikon/tools");
     char *tools = malloc(n);
     if (!tools)
         return false;

@@ -67,6 +67,17 @@ time.sleep(60)
     assert p.returncode == 7, (p.returncode, stderr)
     assert json.loads(stdout) == [args, "dummy input\n"]
 
+    # Without an explicit XDG override the default user tool directory
+    # is HOME/.local/share/terrikon/tools (and not a truncated pathname).
+    profile_tool = folder / ".local/share/terrikon/tools/ffmpeg"
+    profile_tool.parent.mkdir(parents=True)
+    shutil.copy2(tool, profile_tool)
+    old_data = environment.pop("XDG_DATA_HOME")
+    p = start(profile_tool, ["echo", "profile"])
+    stdout, stderr = p.communicate("dummy input\n", timeout=3)
+    assert p.returncode == 7 and json.loads(stdout) == [["profile"], "dummy input\n"], stderr
+    environment["XDG_DATA_HOME"] = old_data
+
     # Even a correctly named copy outside the allowed roots cannot run.
     wrong = folder / "other" / "ffmpeg"
     wrong.parent.mkdir()
