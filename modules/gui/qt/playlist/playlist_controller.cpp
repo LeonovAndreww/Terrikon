@@ -506,6 +506,28 @@ PlaylistController::replaceAndPlay(const QVector<Media> &media, int selected,
     submitMedia(media, selection, selected, std::move(ready));
 }
 
+// The core counter records explicit transport from outside this controller,
+// not automatic track transitions. The caller holds the playlist lock.
+std::uint64_t PlaylistController::externalPlayGenerationLocked() const
+{
+    Q_D(const PlaylistController);
+    return vlc_playlist_GetExternalPlayGeneration(d->m_playlist);
+}
+
+PlaylistController::Selection PlaylistController::beginPlaybackSelection(bool replace)
+{
+    Q_D(PlaylistController);
+    vlc_playlist_locker lock{d->m_playlist};
+    return m_playIntent.begin(replace, externalPlayGenerationLocked());
+}
+
+bool PlaylistController::acceptsPlaybackSelection(Selection selection) const
+{
+    Q_D(const PlaylistController);
+    vlc_playlist_locker lock{d->m_playlist};
+    return m_playIntent.accepts(selection, externalPlayGenerationLocked());
+}
+
 void
 PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selection> selection,
                                 std::optional<int> replace, PrepareSelected ready)
@@ -588,23 +610,18 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
             }
             if (!selected || *selected >= all.size())
                 return;
-            if (ready)
-                ready(all[*selected]);
             pending->next = pending->runs.size();
-            appendNow(all, selected, true);
-            reportPartialPlaylist();
+            if (appendNow(std::move(all), selected, true, selection, ready))
+                reportPartialPlaylist();
         }
         else
         {
             while (pending->next < pending->runs.size() && pending->ready[pending->next])
             {
                 const auto at = pending->next++;
-                const bool play = selection && at == 0 && acceptsPlaybackSelection(*selection);
-                // The preview position belongs to the actual play, not an
-                // append whose autoplay was superseded while resolving.
-                if (play && ready && !pending->runs[at].isEmpty())
-                    ready(pending->runs[at].front());
-                appendNow(pending->runs[at], play ? std::optional<int>(0) : std::nullopt, false);
+                const bool play = selection && at == 0;
+                appendNow(std::move(pending->runs[at]), play ? std::optional<int>(0) : std::nullopt,
+                          false, selection, ready);
             }
             reportPartialPlaylist();
         }
@@ -650,14 +667,27 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
     flush();
 }
 
-void
-PlaylistController::appendNow(const QVector<Media> &media, std::optional<int> start, bool replace)
+bool
+PlaylistController::appendNow(QVector<Media> media, std::optional<int> start, bool replace,
+                              std::optional<Selection> selection, PrepareSelected ready)
 {
     Q_D(PlaylistController);
     if (Q_UNLIKELY(media.isEmpty()))
-        return;
+        return false;
 
     vlc_playlist_locker locker(d->m_playlist);
+    // Recheck under the same lock as the actual mutation; external hotkeys or
+    // remote controls can run between a GUI callback's check and this lock.
+    if (selection && !m_playIntent.acceptsAppend(*selection))
+        return false;
+    if (start && (!selection || !m_playIntent.accepts(*selection, externalPlayGenerationLocked())))
+    {
+        if (replace)
+            return false;
+        start.reset();
+    }
+    if (start && ready)
+        ready(media[*start]);
     if (replace)
     {
         m_playIntent.queueCleared();
@@ -669,6 +699,7 @@ PlaylistController::appendNow(const QVector<Media> &media, std::optional<int> st
         throw std::bad_alloc();
     if (start && vlc_playlist_GoTo(d->m_playlist, offset + *start) == VLC_SUCCESS)
         vlc_playlist_Start(d->m_playlist);
+    return true;
 }
 
 void
@@ -680,7 +711,7 @@ PlaylistController::insert(size_t index, const QVector<Media> &media, bool start
         return;
 
     if (startPlaying)
-        beginPlaybackSelection();
+        m_playIntent.begin();
     else
         m_playIntent.queueEdited();
     vlc_playlist_locker locker(d->m_playlist);
@@ -989,7 +1020,7 @@ QString PlaylistController::orderedNextTitle() const
 
 void PlaylistController::play()
 {
-    beginPlaybackSelection();
+    m_playIntent.begin();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_playlist_Start( d->m_playlist );
@@ -997,7 +1028,7 @@ void PlaylistController::play()
 
 void PlaylistController::pause()
 {
-    beginPlaybackSelection();
+    m_playIntent.begin();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_playlist_Pause( d->m_playlist );
@@ -1005,7 +1036,7 @@ void PlaylistController::pause()
 
 void PlaylistController::stop()
 {
-    beginPlaybackSelection();
+    m_playIntent.begin();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_playlist_Stop( d->m_playlist );
@@ -1013,7 +1044,7 @@ void PlaylistController::stop()
 
 void PlaylistController::next()
 {
-    beginPlaybackSelection();
+    m_playIntent.begin();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_playlist_Next( d->m_playlist );
@@ -1021,7 +1052,7 @@ void PlaylistController::next()
 
 void PlaylistController::prev()
 {
-    beginPlaybackSelection();
+    m_playIntent.begin();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_playlist_Prev( d->m_playlist );
@@ -1029,7 +1060,7 @@ void PlaylistController::prev()
 
 void PlaylistController::prevOrReset()
 {
-    beginPlaybackSelection();
+    m_playIntent.begin();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     bool seek = false;
@@ -1049,7 +1080,7 @@ void PlaylistController::prevOrReset()
 
 void PlaylistController::togglePlayPause()
 {
-    beginPlaybackSelection();
+    m_playIntent.begin();
     Q_D(PlaylistController);
     vlc_playlist_locker lock{ d->m_playlist };
     vlc_player_t* player = vlc_playlist_GetPlayer( d->m_playlist );
@@ -1111,7 +1142,7 @@ void PlaylistController::goTo(uint index, bool startPlaying)
     size_t count = vlc_playlist_Count( d->m_playlist );
     if (count == 0 || index > count-1)
         return;
-    beginPlaybackSelection();
+    m_playIntent.begin();
     vlc_playlist_GoTo( d->m_playlist, index );
     if (startPlaying)
         vlc_playlist_Start( d->m_playlist );
