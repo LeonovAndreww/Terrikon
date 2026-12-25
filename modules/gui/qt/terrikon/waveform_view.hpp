@@ -42,6 +42,8 @@ class WaveformView : public QQuickPaintedItem
     /* Indexes of the tracks to draw; all of them when empty */
     Q_PROPERTY(QVariantList tracks READ tracks WRITE setTracks NOTIFY tracksChanged FINAL)
     Q_PROPERTY(Style style READ style WRITE setStyle NOTIFY styleChanged FINAL)
+    /* Fixed illustrative peaks; no media or loader needed. */
+    Q_PROPERTY(bool sample READ sample WRITE setSample NOTIFY sampleChanged FINAL)
 
 public:
     enum Style
@@ -63,12 +65,14 @@ public:
     qreal barStep() const { return m_barStep; }
     QVariantList tracks() const { return m_tracks; }
     Style style() const { return m_style; }
+    bool sample() const { return m_sample; }
 
     void setLoader(WaveformLoader *loader);
     void setColors(const QVariantList &colors);
     void setBarStep(qreal step);
     void setTracks(const QVariantList &tracks);
     void setStyle(Style style);
+    void setSample(bool sample);
 
     void paint(QPainter *painter) override;
 
@@ -78,6 +82,7 @@ signals:
     void barStepChanged();
     void tracksChanged();
     void styleChanged();
+    void sampleChanged();
 
 private:
     QPointer<WaveformLoader> m_loader;
@@ -85,6 +90,7 @@ private:
     qreal m_barStep = 2.;
     QVariantList m_tracks;
     Style m_style = Curve;
+    bool m_sample = false;
 };
 
 }

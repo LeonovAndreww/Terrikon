@@ -29,6 +29,7 @@
 #include <QPainterPath>
 
 #include <algorithm>
+#include <cmath>
 
 namespace terrikon {
 
@@ -93,16 +94,26 @@ void WaveformView::setStyle(Style style)
     update();
 }
 
+void WaveformView::setSample(bool sample)
+{
+    if (m_sample == sample)
+        return;
+    m_sample = sample;
+    emit sampleChanged();
+    update();
+}
+
 void WaveformView::paint(QPainter *painter)
 {
     const qreal w = width();
     const qreal h = height();
-    if (!m_loader || w <= 0. || h <= 0.)
+    if ((!m_sample && !m_loader) || w <= 0. || h <= 0.)
         return;
 
+    const int trackCount = m_sample ? 2 : m_loader->trackCount();
     QList<int> shown;
     if (m_tracks.isEmpty())
-        for (int t = 0; t < m_loader->trackCount(); ++t)
+        for (int t = 0; t < trackCount; ++t)
             shown << t;
     else
         for (const QVariant &track : m_tracks)
@@ -119,9 +130,25 @@ void WaveformView::paint(QPainter *painter)
     QList<int> drawn;
     for (int t : shown)
     {
-        if (t < 0 || t >= m_loader->trackCount() || !m_loader->isLoaded(t))
+        if (t < 0 || t >= trackCount)
             continue;
-        const QVariantList peaks = m_loader->peaks(t, count);
+        QVariantList peaks;
+        if (m_sample)
+        {
+            peaks.reserve(count);
+            for (int i = 0; i < count; ++i)
+            {
+                const qreal x = qreal(i) / (count - 1) + .3 * t;
+                peaks << .18 + .82 * std::abs(std::sin(x * 9.4)
+                    * std::cos(x * 23 + 1) * (.55 + .45 * std::sin(x * 3.1)));
+            }
+        }
+        else
+        {
+            if (!m_loader->isLoaded(t))
+                continue;
+            peaks = m_loader->peaks(t, count);
+        }
         if (peaks.size() < 2)
             continue;
         double loudest = 0.;
