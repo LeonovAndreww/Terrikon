@@ -120,3 +120,8 @@ for path in (nsis / "vlc.win32.nsi.in", *nsis.glob("helpers/*.nsh")):
 names = [set(re.findall(r"^\$\{LangFileString\} (\w+)", (nsis / f"languages/{name}Extra.nsh").read_text(encoding="utf-8"), re.M))
          for name in ("English", "Russian")]
 assert names[0] == names[1], f"setup texts in one language only: {names[0] ^ names[1]}"
+# The box for the description of a component holds two lines
+for name in ("English", "Russian"):
+    source = (nsis / f"languages/{name}Extra.nsh").read_text(encoding="utf-8")
+    for key, text in re.findall(r'^\$\{LangFileString\} (Desc_\w+)\s+(?:\\\n\s*)?"(.*)"$', source, re.M):
+        assert len(text) <= 90, f"{name}Extra.nsh: {key} is cut off in the setup: {len(text)} characters"

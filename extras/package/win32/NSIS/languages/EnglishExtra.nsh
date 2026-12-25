@@ -13,7 +13,7 @@ ${LangFileString} Name_SectionGroupOther "Other"
 ${LangFileString} Name_Section07 "Context menu"
 ${LangFileString} Name_Section08 "Reset settings and cache"
 ${LangFileString} Name_Section09 "FFmpeg and yt-dlp"
-${LangFileString} Desc_Section09 "Downloaded on first start. FFmpeg is used for clips, waveforms and seek bar thumbnails, yt-dlp for web links. Can be removed later in Tools > Components."
+${LangFileString} Desc_Section09 "Downloaded on first start. FFmpeg is used for clips and waveforms, yt-dlp for web links."
 
 ${LangFileString} Desc_Section01 \
     "Program files"
