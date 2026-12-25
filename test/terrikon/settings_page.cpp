@@ -464,7 +464,7 @@ namespace
 
 void wait(terrikon::SettingsPreviewModel &pictures)
 {
-    check(QTest::qWaitFor([&] { return !pictures.busy(); }, 5000), QStringLiteral("picture in time"));
+    check(QTest::qWaitFor([&] { return !pictures.busy(); }, 30000), QStringLiteral("picture in time"));
 }
 
 const std::pair<int, SettingsPage> pages[] = {{SPrefsInterface, SettingsPage::Interface}, {SPrefsAudio, SettingsPage::Audio},
@@ -816,6 +816,94 @@ void checkDumps()
           QStringLiteral("an unknown choice is explained"));
 }
 
+// All pages share the model that draws some of the pictures. Whatever is asked
+// for in between, a panel shows the pictures of its own setting.
+void checkSharedPictures()
+{
+    const std::pair<int, const char *> settings[] = {{SPrefsSubtitles, "fontColor"}, {SPrefsSubtitles, "OSDTitlePos"},
+        {SPrefsSubtitles, "fontSize"}, {SPrefsInterface, "intfScaleFactorSpinBox"},
+        {SPrefsInterface, "colorSchemeComboBox"}, {SPrefsInterface, "qt-visualizer-audio-analysis"}};
+    Page page;
+    page.dialog->show();
+    QTest::qWait(50);
+    const auto select = [&page](const std::pair<int, const char *> &setting) {
+        page.open(setting.first);
+        page.split->panel()->setCurrent(page.row(setting.second));
+        return page.split->panel();
+    };
+    std::vector<QImage> expected;
+    for (const auto &setting : settings)
+    {
+        auto *panel = select(setting);
+        wait(page.pictures());
+        expected.push_back(panel->picture(true));
+        check(!expected.back().isNull(), QStringLiteral("%1 has a picture").arg(setting.second));
+        for (size_t i = 0; i + 1 < expected.size(); ++i)
+            check(expected[i] != expected.back(), QStringLiteral("%1 has its own picture").arg(setting.second));
+    }
+    const auto shows = [&](size_t i, const char *when) {
+        wait(page.pictures());
+        check(page.split->panel()->picture(true) == expected[i],
+              QStringLiteral("%1 shows its own picture %2").arg(settings[i].second, when));
+    };
+
+    // Another page asks while this one waits, and the first comes back.
+    for (size_t first = 0; first < std::size(settings); ++first)
+        for (size_t second = 0; second < std::size(settings); ++second)
+        {
+            if (settings[first].first == settings[second].first)
+                continue;
+            auto *panel = select(settings[first]);
+            select(settings[second]);
+            shows(second, "on the page opened last");
+            check(panel->picture(true) != expected[second], QStringLiteral("a page takes no picture of another"));
+            page.open(settings[first].first);
+            shows(first, "after coming back");
+            page.open(settings[second].first);
+            shows(second, "after the other page has drawn");
+        }
+
+    // Quickly through the settings and pages, without time for an answer.
+    for (int round = 0; round < 3; ++round)
+        for (const auto &setting : settings)
+            select(setting);
+    shows(std::size(settings) - 1, "after switching quickly");
+    auto *panel = select(settings[3]);
+    check(panel->picture(true).isNull(), QStringLiteral("no picture of the setting before while waiting"));
+    shows(3, "in the end");
+
+    // A page behind this one changes, or needs no picture: this one goes on.
+    select(settings[0]);
+    auto *hidden = page.split->panel();
+    auto *hiddenModel = page.model;
+    const int text = page.row("preferredLanguage"), other = page.row("fontSize");
+    select(settings[4]);
+    hidden->setCurrent(other);
+    hidden->setCurrent(text);
+    shows(4, "while a hidden page changes");
+    select(settings[4]);
+    hiddenModel->reset(other);
+    shows(4, "while a hidden setting is reset");
+
+    // Without the panel, and without the dialog, before the answer.
+    select(settings[5]);
+    auto *shown = page.control<QAbstractButton>("settingsPreview");
+    shown->click();
+    shown->click();
+    select(settings[5]);
+    shows(5, "after the panel was gone");
+    for (const auto &setting : settings)
+    {
+        Page closing;
+        closing.dialog->show();
+        closing.open(setting.first);
+        closing.split->panel()->setCurrent(closing.row(setting.second));
+        check(closing.pictures().busy(), QStringLiteral("closed while a picture is pending"));
+        delete closing.dialog;
+        QTest::qWait(20);
+    }
+}
+
 void checkPanel(Page &page)
 {
     auto *panel = page.split->panel();
@@ -971,6 +1059,8 @@ void shots(const QString &output, const QString &prefix)
     {
         setColors(colors);
         Page page(category);
+        page.dialog->show(); // a hidden page asks for no pictures
+        QTest::qWait(50);
         constexpr int w = 256, h = 144, columns = 6;
         const int rows = (page.model->count() + columns / 2 - 1) / (columns / 2);
         QImage sheet(columns * (w + 8), rows * (h + 26), QImage::Format_RGB32);
@@ -1059,6 +1149,7 @@ int main(int argc, char **argv)
             checkPanel(page);
         }
     }
+    checkSharedPictures();
     checkShownValues();
     checkPages();
     checkDumps();

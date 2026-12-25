@@ -888,16 +888,15 @@ bool SettingPictures::usesModel(SettingPicture picture)
         || (picture >= P::SubtitlesOn && picture <= P::OsdPosition);
 }
 
-void SettingPictures::request(terrikon::SettingsPreviewModel &model, SettingPicture picture,
-                              const QVariant &before, const QVariant &after, const PictureContext &context)
+quint64 SettingPictures::request(terrikon::SettingsPreviewModel &model, SettingPicture picture,
+                                 const QVariant &before, const QVariant &after, const PictureContext &context)
 {
     if (picture == P::AudioAnalysis)
     {
         terrikon::AudioBarsSettingsPreview off, on;
         off.enabled = before.toBool();
         on.enabled = after.toBool();
-        model.request(off, on);
-        return;
+        return model.request(off, on);
     }
     if (picture >= P::OsdMessages && picture <= P::OsdPosition)
     {
@@ -912,8 +911,7 @@ void SettingPictures::request(terrikon::SettingsPreviewModel &model, SettingPict
                 preview.alignment = preview.alignmentFromVlc(value.toInt());
             return preview;
         };
-        model.request(draft(before), draft(after));
-        return;
+        return model.request(draft(before), draft(after));
     }
     if (picture >= P::SubtitlesOn && picture <= P::SubtitlePosition)
     {
@@ -934,8 +932,7 @@ void SettingPictures::request(terrikon::SettingsPreviewModel &model, SettingPict
             }
             return preview;
         };
-        model.request(draft(before), draft(after));
-        return;
+        return model.request(draft(before), draft(after));
     }
     const auto draft = [&](const QVariant &value) {
         terrikon::InterfaceSettingsPreview preview;
@@ -950,7 +947,7 @@ void SettingPictures::request(terrikon::SettingsPreviewModel &model, SettingPict
             preview.scale = value.toInt() / 100.;
         return preview;
     };
-    model.request(draft(before), draft(after));
+    return model.request(draft(before), draft(after));
 }
 
 QImage SettingPictures::paint(SettingPicture picture, const QVariant &value, const PictureContext &context,

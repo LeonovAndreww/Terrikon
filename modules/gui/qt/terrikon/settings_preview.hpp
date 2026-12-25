@@ -79,6 +79,7 @@ struct SettingsPreviewResult
     QImage before, after;
     Fidelity fidelity = Fidelity::None;
     Error error = Error::None;
+    quint64 request = 0; // the number of the request it answers
 };
 
 // GUI-thread model; consumes copies of draft options and produces value-owned
@@ -99,19 +100,22 @@ public:
     bool busy() const { return m_wanted; }
     SettingsPreviewResult result() const { return m_result; }
 
-    void request(const VideoFilterPreview &before, const VideoFilterPreview &after);
-    void request(const SubtitleSettingsPreview &before, const SubtitleSettingsPreview &after);
-    void request(const OsdSettingsPreview &before, const OsdSettingsPreview &after);
-    void request(const InterfaceSettingsPreview &before, const InterfaceSettingsPreview &after);
-    void request(const AudioBarsSettingsPreview &before, const AudioBarsSettingsPreview &after);
+    // Each returns the number of the request, or 0 when the model is disabled.
+    quint64 request(const VideoFilterPreview &before, const VideoFilterPreview &after);
+    quint64 request(const SubtitleSettingsPreview &before, const SubtitleSettingsPreview &after);
+    quint64 request(const OsdSettingsPreview &before, const OsdSettingsPreview &after);
+    quint64 request(const InterfaceSettingsPreview &before, const InterfaceSettingsPreview &after);
+    quint64 request(const AudioBarsSettingsPreview &before, const AudioBarsSettingsPreview &after);
     void cancel();
+    // Only if this request is still the newest one and not finished.
+    void cancel(quint64 request);
 
 signals:
     void changed();
 
 private:
     using Job = std::function<SettingsPreviewResult(const std::atomic_bool &)>;
-    void enqueue(Job job);
+    quint64 enqueue(Job job);
     void startPending();
     void invalidate();
 

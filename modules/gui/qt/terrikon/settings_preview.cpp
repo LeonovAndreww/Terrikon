@@ -413,9 +413,9 @@ void SettingsPreviewModel::setEnabled(bool enabled)
     emit changed();
 }
 
-void SettingsPreviewModel::request(const VideoFilterPreview &before, const VideoFilterPreview &after)
+quint64 SettingsPreviewModel::request(const VideoFilterPreview &before, const VideoFilterPreview &after)
 {
-    enqueue([parent = m_vlcParent, before, after](const std::atomic_bool &cancel) {
+    return enqueue([parent = m_vlcParent, before, after](const std::atomic_bool &cancel) {
         SettingsPreviewResult result;
         if (!parent)
         {
@@ -441,30 +441,30 @@ Qt::Alignment OsdSettingsPreview::alignmentFromVlc(int position)
     return align;
 }
 
-void SettingsPreviewModel::request(const SubtitleSettingsPreview &before, const SubtitleSettingsPreview &after)
+quint64 SettingsPreviewModel::request(const SubtitleSettingsPreview &before, const SubtitleSettingsPreview &after)
 {
-    enqueue([before, after](const std::atomic_bool &cancel) {
+    return enqueue([before, after](const std::atomic_bool &cancel) {
         return illustrate(before, after, cancel, paintSubtitle);
     });
 }
 
-void SettingsPreviewModel::request(const OsdSettingsPreview &before, const OsdSettingsPreview &after)
+quint64 SettingsPreviewModel::request(const OsdSettingsPreview &before, const OsdSettingsPreview &after)
 {
-    enqueue([before, after](const std::atomic_bool &cancel) {
+    return enqueue([before, after](const std::atomic_bool &cancel) {
         return illustrate(before, after, cancel, paintOsd);
     });
 }
 
-void SettingsPreviewModel::request(const InterfaceSettingsPreview &before, const InterfaceSettingsPreview &after)
+quint64 SettingsPreviewModel::request(const InterfaceSettingsPreview &before, const InterfaceSettingsPreview &after)
 {
-    enqueue([before, after](const std::atomic_bool &cancel) {
+    return enqueue([before, after](const std::atomic_bool &cancel) {
         return illustrate(before, after, cancel, paintInterface);
     });
 }
 
-void SettingsPreviewModel::request(const AudioBarsSettingsPreview &before, const AudioBarsSettingsPreview &after)
+quint64 SettingsPreviewModel::request(const AudioBarsSettingsPreview &before, const AudioBarsSettingsPreview &after)
 {
-    enqueue([before, after](const std::atomic_bool &cancel) {
+    return enqueue([before, after](const std::atomic_bool &cancel) {
         return illustrate(before, after, cancel, paintBars);
     });
 }
@@ -474,6 +474,12 @@ void SettingsPreviewModel::cancel()
     Q_ASSERT(QThread::currentThread() == thread());
     invalidate();
     emit changed();
+}
+
+void SettingsPreviewModel::cancel(quint64 request)
+{
+    if (m_wanted && request == m_revision)
+        cancel();
 }
 
 void SettingsPreviewModel::invalidate()
@@ -486,16 +492,18 @@ void SettingsPreviewModel::invalidate()
     m_result = {};
 }
 
-void SettingsPreviewModel::enqueue(Job job)
+quint64 SettingsPreviewModel::enqueue(Job job)
 {
     Q_ASSERT(QThread::currentThread() == thread());
     if (!m_enabled)
-        return;
+        return 0;
     invalidate();
+    const auto request = m_revision;
     m_pending = std::move(job);
     m_wanted = true;
     startPending();
     emit changed();
+    return request;
 }
 
 void SettingsPreviewModel::startPending()
@@ -512,6 +520,7 @@ void SettingsPreviewModel::startPending()
             if (m_enabled && revision == m_revision)
             {
                 m_result = std::move(result);
+                m_result.request = revision;
                 m_wanted = false;
             }
             startPending();
