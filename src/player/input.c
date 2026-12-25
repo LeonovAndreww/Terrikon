@@ -417,6 +417,9 @@ vlc_player_input_HandleStateEvent(struct vlc_player_input *input,
                 /* Contrary to the input_thread_t, an error is not a state */
                 input->error = VLC_PLAYER_ERROR_GENERIC;
                 vlc_player_SendEvent(input->player, on_error_changed, input->error);
+                if (!input->playing)
+                    vlc_player_SendEvent(input->player, on_media_opening_failed,
+                                         input_GetItem(input->thread));
             }
             /* input->playing monitor the OPENING_S -> PLAYING_S transition.
              * If input->playing is false, we have an error at the opening of
