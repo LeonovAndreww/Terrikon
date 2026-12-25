@@ -59,6 +59,7 @@ struct vlc_input_decoder_t {
     atomic_bool paused;
     unsigned flush_count;
     unsigned stop_frame_count;
+    vlc_tick_t previous_pts;
 };
 
 static struct vlc_list opened_decoders;
@@ -115,6 +116,7 @@ vlc_input_decoder_New(vlc_object_t *parent,
     atomic_init(&dec->paused, false);
     dec->flush_count = 0;
     dec->stop_frame_count = 0;
+    dec->previous_pts = VLC_TICK_INVALID;
     vlc_list_append(&dec->node, &opened_decoders);
     return dec;
 }
@@ -280,9 +282,10 @@ void vlc_input_decoder_FramePrevious(vlc_input_decoder_t *p_dec)
     (void)p_dec;
 }
 
-void vlc_input_decoder_StopFrameNext(vlc_input_decoder_t *p_dec)
+vlc_tick_t vlc_input_decoder_StopFrameNext(vlc_input_decoder_t *p_dec)
 {
     p_dec->stop_frame_count++;
+    return p_dec->previous_pts;
 }
 
 vlc_input_decoder_t *
@@ -900,6 +903,56 @@ static void test_frame_previous_at_end(void)
     can_pace_control = false;
 }
 
+/* A resumed reverse-step keeps decoded video while the demuxer has
+ * read ahead. The next PCR is later than the retained picture. */
+static void test_previous_frame_resume(float rate)
+{
+    can_pace_control = true;
+    mock_now = VLC_TICK_FROM_SEC(100);
+    const vlc_tick_t delay = VLC_TICK_FROM_SEC(1);
+    struct test_ctx ctx;
+    test_ctx_Init(&ctx, rate, delay);
+    struct vlc_input_es_out *out = ctx.out;
+    es_out_id_t *video = AddVideoTrack(out);
+    SendBlock(out, video);
+    for (vlc_tick_t pcr = 0; pcr <= delay; pcr += VLC_TICK_FROM_MS(100))
+        es_out_SetPCR(&out->out, VLC_TICK_0 + pcr);
+
+    struct vlc_input_decoder_t *dec =
+        vlc_list_first_entry_or_null(&opened_decoders,
+                                     struct vlc_input_decoder_t, node);
+    assert(dec != NULL && dec->started);
+    mock_now += VLC_TICK_FROM_SEC(1);
+    es_out_SetPauseState(out, true, true, mock_now);
+    es_out_SetFramePrevious(out);
+    const vlc_tick_t previous = VLC_TICK_0 + VLC_TICK_FROM_SEC(2);
+    dec->previous_pts = previous;
+    mock_now += VLC_TICK_FROM_SEC(1);
+    es_out_SetPauseState(out, false, false, mock_now);
+    assert(dec->stop_frame_count == 1);
+
+    /* No video flush: the next frame is already decoded. The new PCR
+     * starts a second later than that picture's timestamp. */
+    const vlc_tick_t first_pcr = previous + VLC_TICK_FROM_SEC(1);
+    SendBlock(out, video);
+    for (vlc_tick_t pcr = 0; pcr <= delay; pcr += VLC_TICK_FROM_MS(100))
+        es_out_SetPCR(&out->out, first_pcr + pcr);
+
+    vlc_clock_Lock(dec->clock);
+    /* The other output may establish the clock from the later data first,
+     * before the retained video picture is scheduled. */
+    vlc_clock_ConvertToSystem(dec->clock, mock_now, first_pcr, rate, NULL);
+    const vlc_tick_t due =
+        vlc_clock_ConvertToSystem(dec->clock, mock_now, previous, rate, NULL);
+    vlc_clock_Unlock(dec->clock);
+    assert(due >= mock_now && due < mock_now + delay);
+
+    es_out_Del(&out->out, video);
+    test_ctx_Destroy(&ctx);
+    mock_now = VLC_TICK_INVALID;
+    can_pace_control = false;
+}
+
 /* The outputs are paused shortly before they run dry, at any speed */
 static void test_stall_rate(float rate)
 {
@@ -957,6 +1010,9 @@ int main(void)
     test_pcr_while_paused(VLC_TICK_FROM_MS(300), VLC_TICK_FROM_MS(300), true);
 
     test_frame_previous_at_end();
+    test_previous_frame_resume(1.f);
+    test_previous_frame_resume(.5f);
+    test_previous_frame_resume(2.f);
 
     test_stall(true, STALL_GOES_ON);
     test_stall(true, STALL_RESTARTS);

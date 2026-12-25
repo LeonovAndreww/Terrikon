@@ -233,6 +233,7 @@ typedef struct
     bool        b_stall_timer;
     es_out_id_t *p_next_frame_es;
     bool         b_previous_frame; /* the last request, if there is an ES */
+    vlc_tick_t   i_resume_frame_pts; /* retained video before the next PCR */
     vlc_tick_t  i_pause_date;
 
     /* Current preroll */
@@ -1097,11 +1098,15 @@ static int EsOutSetRecord(es_out_sys_t *p_sys, bool b_record, const char *dir_pa
     return VLC_SUCCESS;
 }
 
-static es_out_id_t *EsOutStopNextFrame(es_out_sys_t *p_sys)
+static es_out_id_t *EsOutStopNextFrame(es_out_sys_t *p_sys,
+                                     vlc_tick_t *previous_pts)
 {
     if (p_sys->p_next_frame_es == NULL || p_sys->p_next_frame_es->p_dec == NULL)
         return NULL;
-    vlc_input_decoder_StopFrameNext(p_sys->p_next_frame_es->p_dec);
+    const vlc_tick_t previous =
+        vlc_input_decoder_StopFrameNext(p_sys->p_next_frame_es->p_dec);
+    if (previous_pts)
+        *previous_pts = previous;
     es_out_id_t *noflush_es = p_sys->p_next_frame_es;
     p_sys->p_next_frame_es = NULL;
     if (p_sys->i_last_pts_jitter != p_sys->i_pts_jitter)
@@ -1115,11 +1120,15 @@ static es_out_id_t *EsOutStopNextFrame(es_out_sys_t *p_sys)
     return noflush_es;
 }
 
-static void EsOutResumeFromNextFrame(es_out_sys_t *p_sys)
+static void EsOutResumeFromNextFrame(es_out_sys_t *p_sys, bool resume_playback)
 {
     assert( p_sys->p_next_frame_es != NULL );
     /* Flush every ES except the video one */
-    EsOutChangePosition(p_sys, EsOutStopNextFrame(p_sys));
+    vlc_tick_t previous = VLC_TICK_INVALID;
+    es_out_id_t *video = EsOutStopNextFrame(p_sys, &previous);
+    EsOutChangePosition(p_sys, video);
+    if (resume_playback && video && video->p_pgrm == p_sys->p_pgrm)
+        p_sys->i_resume_frame_pts = previous;
 }
 
 static void EsOutChangeOutputPause(es_out_sys_t *p_sys, bool b_paused, vlc_tick_t i_date)
@@ -1133,7 +1142,7 @@ static void EsOutChangeOutputPause(es_out_sys_t *p_sys, bool b_paused, vlc_tick_
     else
     {
         if( p_sys->p_next_frame_es != NULL )
-            EsOutResumeFromNextFrame(p_sys);
+            EsOutResumeFromNextFrame(p_sys, true);
 
         if( p_sys->i_buffering_extra_initial > 0 )
         {
@@ -1326,6 +1335,7 @@ static void EsOutChangePosition(es_out_sys_t *p_sys,
     es_out_id_t *p_es;
 
     input_SendEventCache( p_sys->p_input, 0.0 );
+    p_sys->i_resume_frame_pts = VLC_TICK_INVALID;
 
     EsOutResetClocks(p_sys);
 
@@ -1398,7 +1408,7 @@ static void EsOutDecodersStopBuffering(es_out_sys_t *p_sys, bool b_forced)
             EsOutResetClocks(p_sys);
             return;
         }
-        EsOutStopNextFrame(p_sys);
+        EsOutStopNextFrame(p_sys, NULL);
         EsOutChangePosition(p_sys, NULL);
         return;
     }
@@ -1467,8 +1477,22 @@ static void EsOutDecodersStopBuffering(es_out_sys_t *p_sys, bool b_forced)
 
     /* The preroll is stream time, unlike the pts_delay margin: convert it to
      * system time with the current rate. */
-    const vlc_tick_t update = i_current_date - i_buffering_duration
+    vlc_tick_t update = i_current_date - i_buffering_duration
         - (vlc_tick_t)(i_preroll_duration * (1.0 / p_sys->rate - 1.0));
+    /* The video decoder retains its resume picture and queued successors.
+     * The demuxer may already be a second ahead of them, so the first
+     * new PCR is not the start of playback. Anchor the retained picture
+     * instead of treating these valid pictures as late (and potentially
+     * dropping their reference packets in the decoder). */
+    if (p_sys->i_resume_frame_pts >= VLC_TICK_0
+     && p_sys->i_resume_frame_pts < i_stream_start && p_sys->rate > 0.f)
+    {
+        const double shift = (double)(i_stream_start - p_sys->i_resume_frame_pts)
+                           / p_sys->rate;
+        if (shift < (double)VLC_TICK_MAX && update < VLC_TICK_MAX - (vlc_tick_t)shift)
+            update += (vlc_tick_t)shift;
+    }
+    p_sys->i_resume_frame_pts = VLC_TICK_INVALID;
 
     /* The call order of these 3 input_clock_t/vlc_clock_main_t functions is
      * important:
@@ -1884,6 +1908,7 @@ static void EsOutProgramSelect(es_out_sys_t *p_sys, es_out_pgrm_t *p_pgrm)
     if( p_sys->p_pgrm == p_pgrm )
         return; /* Nothing to do */
 
+    p_sys->i_resume_frame_pts = VLC_TICK_INVALID;
     if( p_sys->p_pgrm )
     {
         es_out_pgrm_t *old = p_sys->p_pgrm;
@@ -2101,7 +2126,10 @@ static int EsOutProgramDel(es_out_sys_t *p_sys, input_source_t *source, int i_gr
 
     /* If program is selected we need to unselect it */
     if( p_sys->p_pgrm == p_pgrm )
+    {
+        p_sys->i_resume_frame_pts = VLC_TICK_INVALID;
         p_sys->p_pgrm = NULL;
+    }
 
     /* Update "program" variable */
     input_SendEventProgramDel( p_input, i_group );
@@ -3034,7 +3062,9 @@ static void EsOutUnselectEs(es_out_sys_t *p_sys, es_out_id_t *es, bool b_update)
     }
 
     if( p_sys->p_next_frame_es == es )
-        EsOutResumeFromNextFrame(p_sys);
+        EsOutResumeFromNextFrame(p_sys, false);
+    if( es->fmt.i_cat == VIDEO_ES && es->p_pgrm == p_sys->p_pgrm )
+        p_sys->i_resume_frame_pts = VLC_TICK_INVALID;
 
     EsOutDestroyDecoder(p_sys, es);
     es->forced = false;
@@ -4056,7 +4086,7 @@ static int EsOutVaControlLocked(es_out_sys_t *p_sys, input_source_t *source,
 
     case ES_OUT_RESET_PCR:
         msg_Dbg( p_sys->p_input, "ES_OUT_RESET_PCR called" );
-        EsOutStopNextFrame(p_sys);
+        EsOutStopNextFrame(p_sys, NULL);
         EsOutChangePosition(p_sys, NULL);
         return VLC_SUCCESS;
 
@@ -4476,7 +4506,7 @@ static int EsOutVaPrivControlLocked(es_out_sys_t *p_sys, input_source_t *source,
 
         if (buffering_duration == 0)
         {
-            EsOutResumeFromNextFrame(p_sys);
+            EsOutResumeFromNextFrame(p_sys, false);
             return VLC_SUCCESS;
         }
         /* Check if we have enough buffering to reach the current frame */
@@ -4680,6 +4710,7 @@ input_EsOutNew(input_thread_t *p_input, input_source_t *main_source, float rate,
     p_sys->b_active = false;
     p_sys->p_next_frame_es = NULL;
     p_sys->b_previous_frame = false;
+    p_sys->i_resume_frame_pts = VLC_TICK_INVALID;
     p_sys->i_mode   = ES_OUT_MODE_NONE;
     p_sys->input_type = input_type;
 

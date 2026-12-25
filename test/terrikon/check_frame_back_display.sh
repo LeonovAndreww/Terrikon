@@ -1,15 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Linux Meson build with libvlc, ts, avcodec, vmem, wdummy, adummy.
-# The default middle mode exercises the long-GOP regression. Explicit
-# boundary, eof and middle-resume modes are strict diagnostics for other
-# scenarios (known failures should still return nonzero).
+# The default middle-resume mode exercises the long-GOP reverse and
+# resume regression; middle checks stepping only. Explicit boundary and
+# eof modes report the remaining diagnostic failures.
 #   check_frame_back_display.sh BUILD_DIR [middle|middle-resume|boundary|eof] [audio|video]
 # BFRAMES=0 disables B frames; default 2.
 set -eu
 repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 build=$(CDPATH= cd -- "${1:?pass the Meson build directory}" && pwd)
-mode=${2:-middle}
+mode=${2:-middle-resume}
 case $mode in middle|middle-resume) gop=75 ;; boundary|eof) gop=25 ;; *) exit 2 ;; esac
 case ${3:-audio} in
     audio) set -- -f lavfi -i anullsrc=r=48000:cl=stereo -c:a aac ;;

@@ -148,9 +148,9 @@ void vlc_input_decoder_FramePrevious( vlc_input_decoder_t *p_dec );
 
 /*
  * This function reset the decoder for normal playback after a previous or a
- * next frame call.
+ * next frame call. Returns the last previous-frame PTS, if any.
  */
-void vlc_input_decoder_StopFrameNext( vlc_input_decoder_t *p_dec );
+vlc_tick_t vlc_input_decoder_StopFrameNext( vlc_input_decoder_t *p_dec );
 
 /**
  * This function Creates and adds the requested SubDec.

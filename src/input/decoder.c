@@ -3069,11 +3069,14 @@ static void StopFrameNextLocked(vlc_input_decoder_t *owner)
     vlc_fifo_Signal(owner->p_fifo);
 }
 
-void vlc_input_decoder_StopFrameNext(vlc_input_decoder_t *owner)
+vlc_tick_t vlc_input_decoder_StopFrameNext(vlc_input_decoder_t *owner)
 {
     vlc_fifo_Lock(owner->p_fifo);
+    const vlc_tick_t previous = owner->frames_countdown == -1
+                              ? owner->video.pf_pts : VLC_TICK_INVALID;
     StopFrameNextLocked(owner);
     vlc_fifo_Unlock(owner->p_fifo);
+    return previous;
 }
 
 void vlc_input_decoder_FrameNext( vlc_input_decoder_t *p_owner )
