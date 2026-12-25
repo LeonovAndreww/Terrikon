@@ -232,6 +232,7 @@ typedef struct
     vlc_timer_t stall_timer;
     bool        b_stall_timer;
     es_out_id_t *p_next_frame_es;
+    bool         b_previous_frame; /* the last request, if there is an ES */
     vlc_tick_t  i_pause_date;
 
     /* Current preroll */
@@ -1303,13 +1304,8 @@ static void EsOutChangeRate(es_out_sys_t *p_sys, float rate)
             vlc_input_decoder_ChangeRate( es->p_dec, rate );
 }
 
-static void EsOutChangePosition(es_out_sys_t *p_sys,
-                                es_out_id_t *p_next_frame_es)
+static void EsOutResetClocks(es_out_sys_t *p_sys)
 {
-    es_out_id_t *p_es;
-
-    input_SendEventCache( p_sys->p_input, 0.0 );
-
     es_out_pgrm_t *pgrm;
     vlc_list_foreach(pgrm, &p_sys->programs, node)
     {
@@ -1322,6 +1318,16 @@ static void EsOutChangePosition(es_out_sys_t *p_sys,
             vlc_clock_Unlock(pgrm->clocks.input);
         }
     }
+}
+
+static void EsOutChangePosition(es_out_sys_t *p_sys,
+                                es_out_id_t *p_next_frame_es)
+{
+    es_out_id_t *p_es;
+
+    input_SendEventCache( p_sys->p_input, 0.0 );
+
+    EsOutResetClocks(p_sys);
 
     foreach_es_then_es_slaves(p_es)
     {
@@ -1384,6 +1390,14 @@ static void EsOutDecodersStopBuffering(es_out_sys_t *p_sys, bool b_forced)
      * increase the buffering duration. */
     if (i_stream_duration < 0)
     {
+        /* Keep a step back, or its request would not be answered, nor any
+         * later one. It needs the data sent so far, that may hold the only
+         * key frame, and compares the dates of the pictures only. */
+        if (p_sys->p_next_frame_es != NULL && p_sys->b_previous_frame)
+        {
+            EsOutResetClocks(p_sys);
+            return;
+        }
         EsOutStopNextFrame(p_sys);
         EsOutChangePosition(p_sys, NULL);
         return;
@@ -1643,6 +1657,7 @@ static void EsOutFrameNext(es_out_sys_t *p_sys, bool previous)
         }
     }
 
+    p_sys->b_previous_frame = previous;
     if( previous )
         vlc_input_decoder_FramePrevious( p_sys->p_next_frame_es->p_dec );
     else
@@ -4664,6 +4679,7 @@ input_EsOutNew(input_thread_t *p_input, input_source_t *main_source, float rate,
 
     p_sys->b_active = false;
     p_sys->p_next_frame_es = NULL;
+    p_sys->b_previous_frame = false;
     p_sys->i_mode   = ES_OUT_MODE_NONE;
     p_sys->input_type = input_type;
 

@@ -269,7 +269,7 @@ DBUS_METHOD( GoTo )
     vlc_playlist_Lock(playlist);
     ssize_t track_index = vlc_playlist_IndexOfId( playlist, i_track_id );
     if ( track_index != -1 )
-        vlc_playlist_PlayAt(playlist, track_index );
+        vlc_playlist_PlayAtExternal(playlist, track_index );
     vlc_playlist_Unlock(playlist);
     if ( track_index == -1 )
         goto invalid_track_id;

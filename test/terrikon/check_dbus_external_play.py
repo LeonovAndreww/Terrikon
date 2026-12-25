@@ -22,6 +22,7 @@ STUBS = r"""
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/types.h>
 #define unlikely(x) (x)
 #define DBUS_METHOD(name) static int name(void *p_conn, const struct message *p_from, void *p_this)
 #define REPLY_INIT (void)p_conn; (void)p_this
@@ -69,6 +70,9 @@ static inline void vlc_playlist_PlayAt(vlc_playlist_t *p, size_t i)
 { assert(p->locked && i < p->count); p->played++; }
 static inline void vlc_playlist_PlayAtExternal(vlc_playlist_t *p, size_t i)
 { vlc_playlist_PlayAt(p, i); p->external++; }
+static ssize_t vlc_playlist_IndexOfId(vlc_playlist_t *p, uint64_t id)
+{ assert(p->locked); return id < p->count ? (ssize_t)id : -1; }
+#define InvalidTrackId(conn, from, id, self) ((void)(self), -1)
 """
 
 MAIN = r"""
@@ -80,6 +84,10 @@ int main(void)
     assert(PL->count == 2 && PL->played == 1 && PL->external == 1);
     assert(OpenUri(NULL, &(struct message) { NULL, false }, NULL) == 0);
     assert(PL->count == 3 && PL->played == 2 && PL->external == 2);
+    assert(GoTo(NULL, &(struct message) { "/track/1", false }, NULL) == 0);
+    assert(PL->count == 3 && PL->played == 3 && PL->external == 3);
+    assert(GoTo(NULL, &(struct message) { "/track/9", false }, NULL) == -1);
+    assert(!PL->locked && PL->played == 3 && PL->external == 3);
     return 0;
 }
 """
@@ -87,6 +95,7 @@ int main(void)
 with tempfile.TemporaryDirectory() as scratch:
     test = Path(scratch) / "dbus.c"
     test.write_text(STUBS + method("dbus_tracklist.c", "AddTrack")
+                    + method("dbus_tracklist.c", "GoTo")
                     + method("dbus_player.c", "OpenUri") + MAIN)
     runner = Path(scratch) / "dbus"
     subprocess.run(shlex.split(os.environ.get("CC", "cc"))
