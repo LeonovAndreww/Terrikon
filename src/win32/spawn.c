@@ -30,7 +30,7 @@
 #include <vlc_common.h>
 #include <vlc_fs.h>
 #include <vlc_spawn.h>
-#include <vlc_memstream.h>
+#include "spawn_argv.h"
 #include <vlc_charset.h>
 
 static LPPROC_THREAD_ATTRIBUTE_LIST allow_hstd_inherit(HANDLE *handles)
@@ -207,20 +207,13 @@ static int vlc_spawn_inner(pid_t *restrict pid, const char *path,
     }
 
     if (likely(argv[0])) {
-        struct vlc_memstream cmdline_s;
-        if (unlikely(vlc_memstream_open(&cmdline_s) != 0)) {
+        char *command = vlc_win32_spawn_command(argv);
+        if (unlikely(command == NULL)) {
             ret = ENOMEM;
             goto error;
         }
-        vlc_memstream_printf(&cmdline_s, "%s", argv[0]);
-        for (int argc = 1; argv[argc]; ++argc)
-            vlc_memstream_printf(&cmdline_s, " %s", argv[argc]);
-        if (vlc_memstream_close(&cmdline_s) != 0) {
-            ret = ENOMEM;
-            goto error;
-        }
-        cmdline = ToWide(cmdline_s.ptr);
-        free(cmdline_s.ptr);
+        cmdline = ToWide(command);
+        free(command);
         if (unlikely(cmdline == NULL)) {
             ret = ENOMEM;
             goto error;
