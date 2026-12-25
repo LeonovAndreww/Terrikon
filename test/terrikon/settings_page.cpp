@@ -1,42 +1,56 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Builds the Interface page of Preferences from its real form and rows, with
-// the defaults written in the sources, and checks the previews beside it.
+// Runs the real Preferences dialog on options with the defaults written in the
+// sources, and checks the previews of its Interface page and what is saved.
+// Only the player and the configuration store behind it are stand-ins.
 
 #ifdef HAVE_CONFIG_H
 # include "config.h"
 #endif
 
-#include "ui_sprefs_interface.h"
-#include "dialogs/preferences/interface_additions.hpp"
+#include "dialogs/preferences/complete_preferences.hpp"
+#include "dialogs/preferences/expert_view.hpp"
+#include "dialogs/preferences/preferences.hpp"
 #include "dialogs/preferences/settings_page_model.hpp"
 #include "dialogs/preferences/settings_preview_panel.hpp"
-#include "style/surface_style.hpp"
-#include "terrikon/compatibility.hpp"
+#include "maininterface/mainctx.hpp"
+#include "terrikon/diagnostics.hpp"
+#include "terrikon/player_aids.hpp"
 #include "terrikon/settings_preview.hpp"
 
+#include <vlc_config_cat.h>
+#include <vlc_media_library.h>
+#include <vlc_modules.h>
+#include <vlc_plugin.h>
+#include <vlc_variables.h>
+
 #include <QApplication>
-#include <QButtonGroup>
 #include <QCommandLineParser>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QEnterEvent>
 #include <QFile>
 #include <QFontDatabase>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
+#include <QResource>
+#include <QScrollArea>
 #include <QSet>
 #include <QSignalSpy>
-#include <QStyleFactory>
-#include <QStyleHints>
+#include <QStyle>
+#include <QTemporaryDir>
 #include <QTest>
-#include <QToolButton>
 #include <QTranslator>
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+class vlc::Compositor {}; // the interface object owns one
 
 namespace
 {
@@ -78,7 +92,7 @@ QHash<QString, QVariant> declaredDefaults(const QString &repo)
         const QString type = match.captured(1), value = match.captured(3).trimmed();
         QVariant parsed;
         if (type == QLatin1String("bool"))
-            parsed = qlonglong(value == QLatin1String("true"));
+            parsed = value == QLatin1String("true");
         else if (type.startsWith(QLatin1String("float")))
             parsed = value.toDouble();
         else if (type.startsWith(QLatin1String("integer")))
@@ -86,177 +100,135 @@ QHash<QString, QVariant> declaredDefaults(const QString &repo)
                    : value == QLatin1String("MainCtx::RAISE_VIDEO") ? 1
                    : value == QLatin1String("VLC_PLAYER_RESTORE_PLAYBACK_POS_ASK") ? 1 : value.toLongLong();
         else
-            parsed = value == QLatin1String("NULL") ? QString() : QString(value).remove(QLatin1Char('"'));
+            parsed = value == QLatin1String("NULL") || value == QLatin1String("nullptr") ? QString() : QString(value).remove(QLatin1Char('"'));
         result.insert(match.captured(2), parsed);
     }
     for (const auto &aid : terrikon::playerAids)
-        result.insert(QLatin1String(aid.option), qlonglong(aid.defaultEnabled));
+        result.insert(QLatin1String(aid.option), aid.defaultEnabled);
     return result;
 }
 
-// Stands in for MainCtx and counts what is written.
-struct Context
+// The configuration store. All options are in one module.
+struct Option
 {
-    int writes = 0;
-    double side = .55, area = 0, messages = .82, menus = 1;
-    int kind = 0, blur = 16;
-    bool unfocused = false, video = true, music = true, hand = true;
-
-    double windowTransparency() const { return side; }
-    double windowContentTransparency() const { return area; }
-    int windowBlurType() const { return kind; }
-    int windowBlur() const { return blur; }
-    bool windowTransparentUnfocused() const { return unfocused; }
-    bool pipOnMinimizeVideo() const { return video; }
-    bool pipOnMinimizeMusic() const { return music; }
-    bool isPointingCursor() const { return hand; }
-    double overlayOpacity() const { return messages; }
-    double panelOpacity() const { return menus; }
-    void setOverlayOpacity(double v) { messages = v; ++writes; }
-    void setPanelOpacity(double v) { menus = v; ++writes; }
-    void setWindowTransparency(double v) { side = v; ++writes; }
-    void setWindowContentTransparency(double v) { area = v; ++writes; }
-    void setWindowBlurType(int v) { kind = v; ++writes; }
-    void setWindowBlur(int v) { blur = v; ++writes; }
-    void setWindowTransparentUnfocused(bool v) { unfocused = v; ++writes; }
-    void setPipOnMinimizeVideo(bool v) { video = v; ++writes; }
-    void setPipOnMinimizeMusic(bool v) { music = v; ++writes; }
-    void setPointingCursor(bool v) { hand = v; ++writes; }
+    module_config_t item = {};
+    std::string name;
+    std::vector<int64_t> choices;
+    std::vector<std::string> texts;
 };
+std::map<std::string, Option> store;
+std::string mainModule = "core", skinsModule = "skins2";
 
-struct Page : QWidget
+bool isString(const module_config_t &item) { return CONFIG_CLASS(item.i_type) == CONFIG_ITEM_STRING; }
+
+void fillStore(const QHash<QString, QVariant> &defaults)
 {
-    Ui::SPrefsInterface ui;
-    Context context;
-    DraftSettings drafts;
-    SurfaceStyleCatalog styles;
-    QScrollArea *scroller;
+    for (auto it = defaults.cbegin(); it != defaults.cend(); ++it)
+    {
+        const std::string name = it.key().toStdString();
+        Option &option = store[name];
+        option.name = name;
+        auto &item = option.item;
+        item.psz_name = item.psz_text = option.name.c_str();
+        if (it->typeId() == QMetaType::Bool)
+        {
+            item.i_type = CONFIG_ITEM_BOOL;
+            item.orig.i = it->toBool();
+        }
+        else if (it->typeId() == QMetaType::Double)
+        {
+            item.i_type = CONFIG_ITEM_FLOAT;
+            item.orig.f = it->toFloat();
+            item.max.f = 100;
+        }
+        else if (it->typeId() == QMetaType::QString)
+        {
+            item.i_type = CONFIG_ITEM_STRING;
+            item.orig.psz = strdup(qtu(it->toString()));
+        }
+        else
+        {
+            item.i_type = CONFIG_ITEM_INTEGER;
+            item.orig.i = it->toLongLong();
+            item.max.i = it.key().endsWith("transparency") ? 100 : 180;
+        }
+    }
+    for (const auto &[name, count] : {std::pair{"qt-notification", 3}, {"qt-auto-raise", 4}, {"restore-playback-pos", 3}})
+        for (int i = 0; i < count; ++i)
+        {
+            store[name].choices.push_back(i);
+            store[name].texts.push_back("Choice " + std::to_string(i));
+        }
+    store["qt-waveform-style"].texts = {"curve", "bars", "mirror", "split", "off"};
+    config_ResetAll();
+}
+
+QStringList changedOptions()
+{
+    QStringList result;
+    for (const auto &[name, option] : store)
+        if (option.item.i_type == CONFIG_ITEM_FLOAT ? option.item.value.f != option.item.orig.f
+            : isString(option.item) ? qfu(option.item.value.psz) != qfu(option.item.orig.psz)
+            : option.item.value.i != option.item.orig.i)
+            result << QString::fromStdString(name);
+    return result;
+}
+
+struct Page
+{
+    QTemporaryDir folder;
+    QSettings settings {folder.filePath("settings.ini"), QSettings::IniFormat};
+    MainCtx context {folder.filePath("styles")};
+    qt_intf_t intf {};
+    QPointer<PrefsDialog> dialog;
+    SPrefsPanel *panel;
     SettingsPageModel *model;
     SettingsSplit *split;
 
-    Page(const QString &repo, const QHash<QString, QVariant> &defaults)
+    Page()
     {
-        auto *panel = new QWidget;
-        ui.setupUi(panel);
-        reflowInterface(ui, *panel);
-        const auto bind = [&](const char *option, QAbstractButton *box) {
-            check(defaults.contains(QLatin1String(option)), QStringLiteral("option %1").arg(option));
-            box->setChecked(defaults.value(QLatin1String(option)).toBool());
-        };
-        addPlayerLook(*panel, &context, drafts, bind, [](const char *, QLabel *, QComboBox *combo) {
-            for (const auto &[text, data] : {std::pair{"Smooth line", "curve"}, {"Thin columns", "bars"},
-                 {"Mirrored", "mirror"}, {"Above and below the bar (two tracks)", "split"}, {"Off", "off"}})
-                combo->addItem(qtr(text), data);
-        });
-        addAids(*panel, qtr("Gestures and hints"), false, bind);
-        addAids(*panel, qtr("Playback and library aids"), true, bind);
-        fillCombos();
-
-        const QDir folder(repo + "/modules/gui/qt/style/surfaces");
-        for (const QString &name : folder.entryList({QStringLiteral("*.json")}))
-            styles.addFile(name.chopped(5), read(folder.filePath(name)).toUtf8(), true, name);
-        styles.resolve();
-        auto *list = ui.playerStyleList;
-        list->setViewMode(QListView::IconMode);
-        list->setWrapping(true);
-        list->setResizeMode(QListView::Adjust);
-        list->setIconSize({136, 84});
-        list->setGridSize({152, 120});
-        list->setMinimumHeight(250);
-        for (const auto &style : styles.styles())
-        {
-            auto *item = new QListWidgetItem(QIcon(QPixmap::fromImage(SettingPictures::paint(
-                SettingPicture::PlayerStyle, style.id, pictureContext(), {136, 84}))), style.name(), list);
-            item->setData(Qt::UserRole, style.id);
-        }
-        setControlValue(list, SurfaceStyleCatalog::defaultId());
-        fitStyleCards(*list);
-
-        auto *grid = qobject_cast<QGridLayout *>(ui.intfScaleFactorSlider->parentWidget()->layout());
-        int row, col, spinCol, rows, columns;
-        grid->getItemPosition(grid->indexOf(ui.intfScaleFactorSlider), &row, &col, &rows, &columns);
-        grid->getItemPosition(grid->indexOf(ui.intfScaleFactorSpinBox), &row, &spinCol, &rows, &columns);
-        addWindowLook(*grid, col, spinCol, &context, drafts);
-
-        // Rows whose text depends on the running player.
-        auto *journal = new PrefsWrapCheckBox(qtr("Keep a local diagnostics journal"), panel);
-        journal->setObjectName(QStringLiteral("diagnosticsJournal"));
-        addToPage(*panel, journal);
-        for (const auto &rule : terrikon::compatibilityRules)
-        {
-            auto *choice = new QComboBox(panel);
-            choice->setObjectName(QLatin1String(rule.option));
-            choice->setAccessibleName(QLatin1String(rule.id));
-            choice->addItem(qtr("Automatic"), 1);
-            choice->addItem(qtr("Do not apply workaround"), 0);
-            addToPage(*panel, choice);
-        }
-        addWindowBehavior(*panel, &context, drafts);
-        markParts(ui);
-
-        scroller = new QScrollArea;
-        scroller->setWidget(panel);
-        scroller->setWidgetResizable(true);
-        scroller->setFrameStyle(QFrame::NoFrame);
-        auto *shown = new PrefsWrapCheckBox(qtr("Show a preview of each setting"), this);
-        shown->setObjectName(QStringLiteral("settingsPreview"));
-        shown->setChecked(true);
-        split = new SettingsSplit(scroller, this);
-        auto *layout = new QVBoxLayout(this);
-        layout->setContentsMargins(3, 3, 3, 3);
-        layout->addWidget(shown);
-        layout->addWidget(split, 1);
-        model = new SettingsPageModel(this, [defaults](const char *option) {
-            return defaults.value(QLatin1String(option));
-        }, this);
-        // Bring every control to its default, as a fresh profile has it.
-        for (int i = 0; i < model->count(); ++i)
-            model->reset(i);
+        terrikon::Diagnostics::instance()->journal = false;
+        intf.p_mi = &context;
+        intf.mainSettings = &settings;
+        dialog = new PrefsDialog(nullptr, &intf);
+        panel = dialog->findChild<SPrefsPanel *>();
+        model = panel->findChild<SettingsPageModel *>();
+        split = panel->findChild<SettingsSplit *>();
+        check(model && split->panel(), QStringLiteral("the page has the panel"));
+    }
+    ~Page()
+    {
+        delete dialog;
+        config_ResetAll();
     }
 
-    PictureContext pictureContext()
+    // Save and Cancel delete the dialog.
+    void press(const char *button)
     {
-        PictureContext result;
-        result.palette = palette();
-        result.style = [this](const QString &id) { return styles.find(id); };
-        result.playerStyle = controlValue(ui.playerStyleList).toString();
-        result.playerTransparency = ui.playerTransparencySpin->value();
-        result.playerBlur = ui.playerBlurCheck->isChecked();
+        for (auto *candidate : dialog->findChildren<QAbstractButton *>())
+            if (candidate->window() == dialog && candidate->text() == qtr(button))
+            {
+                candidate->click();
+                QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                return;
+            }
+        check(false, QStringLiteral("a button %1").arg(button));
+    }
+
+    template <typename T = QWidget>
+    T *control(const char *name) const
+    {
+        auto *result = panel->findChild<T *>(QLatin1String(name));
+        check(result, QStringLiteral("a control %1").arg(name));
         return result;
     }
 
-    void fillCombos()
+    terrikon::SettingsPreviewModel &pictures() { return *dialog->settingsPreviewModel(); }
+    QScrollArea *scroller() const
     {
-        const auto fill = [](QComboBox *combo, const QList<std::pair<QString, QVariant>> &items) {
-            for (const auto &[text, data] : items)
-                combo->addItem(text, data);
-        };
-        fill(ui.langCombo, {{QStringLiteral("Auto"), "auto"}, {QStringLiteral("American English"), "en"},
-                            {QStringLiteral("Русский"), "ru"}});
-        fill(ui.notificationCombo, {{qtr("Never"), 0}, {qtr("When minimized"), 1}, {qtr("Always"), 2}});
-        fill(ui.autoRaiseComboBox, {{qtr("Never"), 0}, {qtr("Video"), 1}, {qtr("Audio"), 2}, {qtr("Audio/Video"), 3}});
-        fill(ui.continuePlaybackComboBox, {{qtr("Never"), 0}, {qtr("Ask"), 1}, {qtr("Always"), 2}});
-        fill(ui.stylesCombo, {{qtr("System's default (%1)").arg("windows11"), "windows11"}});
-        ui.stylesCombo->insertSeparator(1);
-        fill(ui.stylesCombo, {{"windows11", "windows11"}, {"windowsvista", "windowsvista"}, {"Fusion", "Fusion"}});
-        fill(ui.accentColorMode, {{qtr("Monochrome"), "mono"}, {qtr("Terrikon orange"), "default"},
-                                  {qtr("System accent"), "system"}, {qtr("Custom"), "custom"}});
-        ui.accentColorButton->setText(QStringLiteral("#4C8FF0"));
-        ui.colorSchemeComboBox->addItems({qtr("System"), qtr("Day"), qtr("Night")});
-        ui.intfScaleFactorSpinBox->setRange(30, 300);
-        ui.intfScaleFactorSlider->setRange(30, 300);
-        connect(ui.intfScaleFactorSpinBox, &QSpinBox::valueChanged, ui.intfScaleFactorSlider, &QSlider::setValue);
-        ui.playerTransparencySpin->setRange(0, 100);
-        ui.updatesDays->setRange(0, 180);
-        ui.styleStackedWidget->setCurrentIndex(0);
-        // What the page does when a layout is clicked.
-        auto *group = new QButtonGroup(this);
-        group->addButton(ui.modernButton, 0);
-        group->addButton(ui.classicButton, 1);
-        connect(group, &QButtonGroup::idClicked, this, [this](int id) {
-            for (auto *box : {ui.menuBarCheck, ui.titleBarCheckBox, ui.pinVideoControlsCheckbox})
-                box->setChecked(id == 1);
-        });
+        for (QWidget *w = control("playPauseBox"); ; w = w->parentWidget())
+            if (auto *area = qobject_cast<QScrollArea *>(w))
+                return area;
     }
 
     int row(const char *control) const
@@ -269,12 +241,142 @@ struct Page : QWidget
     }
 };
 
+}
+
+// What the dialog needs of libvlccore: these come before the library.
+extern "C" {
+module_config_t *config_FindConfig(const char *name)
+{
+    const auto it = store.find(name);
+    return it == store.end() ? nullptr : &it->second.item;
+}
+int64_t config_GetInt(const char *name) { return config_FindConfig(name) ? config_FindConfig(name)->value.i : -1; }
+float config_GetFloat(const char *name) { return config_FindConfig(name) ? config_FindConfig(name)->value.f : -1; }
+char *config_GetPsz(const char *name)
+{
+    const auto *item = config_FindConfig(name);
+    return item && item->value.psz && *item->value.psz ? strdup(item->value.psz) : nullptr;
+}
+void config_PutInt(const char *name, int64_t value) { if (auto *item = config_FindConfig(name)) item->value.i = value; }
+void config_PutFloat(const char *name, float value) { if (auto *item = config_FindConfig(name)) item->value.f = value; }
+void config_PutPsz(const char *name, const char *value)
+{
+    if (auto *item = config_FindConfig(name))
+    {
+        free(item->value.psz);
+        item->value.psz = value && *value ? strdup(value) : nullptr;
+    }
+}
+ssize_t config_GetIntChoices(const char *name, int64_t **values, char ***texts)
+{
+    const auto &option = store[name];
+    const size_t count = option.choices.size();
+    *values = static_cast<int64_t *>(calloc(count + 1, sizeof(**values)));
+    *texts = static_cast<char **>(calloc(count + 1, sizeof(**texts)));
+    for (size_t i = 0; i < count; ++i)
+    {
+        (*values)[i] = option.choices[i];
+        (*texts)[i] = strdup(option.texts[i].c_str());
+    }
+    return count;
+}
+ssize_t config_GetPszChoices(const char *name, char ***values, char ***texts)
+{
+    const auto &option = store[name];
+    const size_t count = option.texts.size();
+    *values = static_cast<char **>(calloc(count + 1, sizeof(**values)));
+    *texts = static_cast<char **>(calloc(count + 1, sizeof(**texts)));
+    for (size_t i = 0; i < count; ++i)
+    {
+        (*values)[i] = strdup(option.texts[i].c_str());
+        (*texts)[i] = strdup(option.texts[i].c_str());
+    }
+    return count;
+}
+#undef vlc_object_parent
+vlc_object_t *vlc_object_parent(vlc_object_t *) { return nullptr; }
+#undef config_SaveConfigFile
+int config_SaveConfigFile(libvlc_int_t *) { return 0; }
+void config_ResetAll(void)
+{
+    for (auto &[name, option] : store)
+    {
+        if (isString(option.item))
+            config_PutPsz(name.c_str(), option.item.orig.psz);
+        else
+            option.item.value = option.item.orig;
+    }
+}
+#undef var_Inherit
+int var_Inherit(vlc_object_t *, const char *name, int type, vlc_value_t *value)
+{
+    const auto *item = config_FindConfig(name);
+    if (!item)
+        return VLC_ENOENT;
+    if (type == VLC_VAR_BOOL)
+        value->b_bool = item->value.i;
+    else if (type == VLC_VAR_INTEGER)
+        value->i_int = item->value.i;
+    else if (type == VLC_VAR_FLOAT)
+        value->f_float = item->value.f;
+    else
+        value->psz_string = strdup(item->value.psz ? item->value.psz : "");
+    return VLC_SUCCESS;
+}
+#undef vlc_ml_instance_get
+vlc_medialibrary_t *vlc_ml_instance_get(vlc_object_t *) { return nullptr; }
+
+// Two modules: the core with every option, and the skins without any.
+module_t *module_find(const char *name)
+{
+    return name == mainModule ? reinterpret_cast<module_t *>(&mainModule)
+         : name == skinsModule ? reinterpret_cast<module_t *>(&skinsModule) : nullptr;
+}
+const char *module_get_object(const module_t *module) { return reinterpret_cast<const std::string *>(module)->c_str(); }
+const char *module_get_name(const module_t *module, bool) { return module_get_object(module); }
+const char *module_get_help(const module_t *) { return nullptr; }
+const char *module_get_help_html(const module_t *) { return nullptr; }
+bool module_provides(const module_t *, const char *) { return false; }
+module_t **module_list_get(size_t *count)
+{
+    *count = 1;
+    auto **list = static_cast<module_t **>(calloc(2, sizeof(module_t *)));
+    list[0] = module_find("core");
+    return list;
+}
+void module_list_free(module_t **list) { free(list); }
+module_config_t *module_config_get(const module_t *module, unsigned *count)
+{
+    *count = 0;
+    if (module != module_find("core"))
+        return nullptr;
+    auto *items = static_cast<module_config_t *>(calloc(store.size() + 1, sizeof(module_config_t)));
+    items[*count].i_type = CONFIG_SUBCATEGORY;
+    items[(*count)++].value.i = SUBCAT_INTERFACE_GENERAL;
+    for (const auto &entry : store)
+        items[(*count)++] = entry.second.item;
+    return items;
+}
+void module_config_free(module_config_t *items) { free(items); }
+}
+
+QVLCDialog::QVLCDialog(QWindow *, qt_intf_t *intf) : p_intf(intf) {}
+void QVLCTools::saveWidgetPosition(qt_intf_t *, const QString &, QWidget *) {}
+bool QVLCTools::restoreWidgetPosition(qt_intf_t *, const QString &, QWidget *widget, QSize size, QPoint)
+{
+    widget->resize(size);
+    return true;
+}
+
+namespace
+{
+
 void wait(terrikon::SettingsPreviewModel &pictures)
 {
     check(QTest::qWaitFor([&] { return !pictures.busy(); }, 5000), QStringLiteral("picture in time"));
 }
 
-void checkRows(Page &page, terrikon::SettingsPreviewModel &pictures)
+void checkRows(Page &page)
 {
     auto &model = *page.model;
     check(model.count() == int(settingsTable().size()),
@@ -283,7 +385,7 @@ void checkRows(Page &page, terrikon::SettingsPreviewModel &pictures)
     // Nothing on the page may be left without a row.
     static const QSet<QString> actions {"toolbarEditor", "playerStyleDuplicate", "playerStyleEdit", "playerStyleImport",
         "playerStyleExport", "playerStyleDelete", "clearRecent", "assoButton", "qt_spinbox_lineedit", "ScrollLeftButton"};
-    for (auto *widget : page.scroller->widget()->findChildren<QWidget *>())
+    for (auto *widget : page.scroller()->widget()->findChildren<QWidget *>())
         if ((qobject_cast<QAbstractButton *>(widget) || qobject_cast<QComboBox *>(widget)
              || qobject_cast<QAbstractSpinBox *>(widget) || qobject_cast<QAbstractSlider *>(widget)
              || qobject_cast<QLineEdit *>(widget) || qobject_cast<QListWidget *>(widget))
@@ -301,28 +403,17 @@ void checkRows(Page &page, terrikon::SettingsPreviewModel &pictures)
         check(!model.control(i)->accessibleDescription().isEmpty(), id + " is described to screen readers");
         check(model.isDefault(i), id + " starts at its default");
 
+        page.split->panel()->setCurrent(i);
         const auto drawn = [&] {
-            const auto c = model.comparison(i);
-            QImage before, after;
-            if (SettingPictures::usesModel(info.picture))
-            {
-                SettingPictures::request(pictures, info.picture, c.before.picture, c.after.picture,
-                                         page.pictureContext());
-                wait(pictures);
-                before = pictures.result().before;
-                after = pictures.result().after;
-            }
-            else
-            {
-                before = SettingPictures::paint(info.picture, c.before.picture, page.pictureContext(), {320, 180});
-                if (c.after.value.isValid())
-                    after = SettingPictures::paint(info.picture, c.after.picture, page.pictureContext(), {320, 180});
-            }
-            check(!before.isNull() && !c.before.caption.isEmpty(), id + " has a picture");
-            check(c.before.chosen || c.after.chosen, id + " marks the chosen side");
-            if (info.picture == SettingPicture::NoEffect)
+            auto *panel = page.split->panel();
+            if (!panel) // the setting that hides it is off
                 return;
+            const auto c = model.comparison(i);
+            wait(page.pictures());
+            const QImage before = panel->picture(false), after = panel->picture(true);
+            check(!before.isNull() && !c.before.caption.isEmpty(), id + " has a picture");
             check(!after.isNull() && !c.after.caption.isEmpty(), id + " has a second picture");
+            check(c.before.chosen || c.after.chosen, id + " marks the chosen side");
             check(before != after, id + ": the pictures differ");
         };
         drawn();
@@ -330,11 +421,9 @@ void checkRows(Page &page, terrikon::SettingsPreviewModel &pictures)
         // Change the setting to something else and go back.
         const auto c = model.comparison(i);
         QVariant other = c.before.value == model.defaultValue(i) ? c.after.value : c.before.value;
-        if (info.picture == SettingPicture::NoEffect)
-            other = !model.value(i).toBool();
         QSignalSpy changed(&model, &SettingsPageModel::valueChanged);
         if (info.picture == SettingPicture::Layout)
-            page.ui.classicButton->click();
+            page.control<QAbstractButton>("classicButton")->click();
         else
             setControlValue(model.control(i), other);
         check(!model.isDefault(i), id + " can be changed");
@@ -343,42 +432,160 @@ void checkRows(Page &page, terrikon::SettingsPreviewModel &pictures)
         model.reset(i);
         check(model.isDefault(i), id + " goes back to its default");
     }
-    check(!page.ui.menuBarCheck->isChecked(), QStringLiteral("resetting the layout resets its options"));
+    check(!page.control<QAbstractButton>("menuBarCheck")->isChecked(), QStringLiteral("resetting the layout resets its options"));
 }
 
-void checkDrafts(Page &page)
+// Changes that do not come from the main control of a setting.
+void checkOtherControls(Page &page)
 {
-    page.drafts.save();
-    page.context.writes = 0;
+    auto *panel = page.split->panel();
+    auto *reset = panel->findChild<QPushButton *>();
+    const auto select = [&](const char *name) {
+        panel->setCurrent(page.row(name));
+        wait(page.pictures());
+        return panel->picture(true);
+    };
+
+    const QImage scale = select("intfScaleFactorSpinBox");
+    page.control<QSlider>("intfScaleFactorSlider")->setValue(180);
+    wait(page.pictures());
+    check(page.control<QSpinBox>("intfScaleFactorSpinBox")->value() == 180 && qFuzzyCompare(page.context.scale, 1.8),
+          QStringLiteral("the slider scales the player"));
+    check(reset->isEnabled() && panel->picture(true) != scale, QStringLiteral("the panel follows the slider of the scale"));
+    reset->click();
+    check(qFuzzyCompare(page.context.scale, 1.) && !reset->isEnabled(), QStringLiteral("the scale is reset"));
+
+    // Styles can change without a click in their list.
+    auto *styles = page.context.surfaceStyles();
+    const auto builtin = styles->catalog().styles();
+    QString error;
+    check(builtin.size() > 2 && styles->save(QStringLiteral("mine"), builtin.at(1).document, &error), error);
+    setControlValue(page.control("playerStyleList"), QStringLiteral("mine"));
+    const QImage mine = select("playerStyleList");
+    check(reset->isEnabled(), QStringLiteral("an own style is not the default"));
+    check(styles->save(QStringLiteral("mine"), builtin.at(2).document, &error), error);
+    check(panel->picture(true) != mine, QStringLiteral("the panel shows the edited style"));
+    check(styles->remove(QStringLiteral("mine"), &error), error);
+    check(!reset->isEnabled(), QStringLiteral("without the style the page is back at the default"));
+
+    // The words for screen readers are on the first stop of the keyboard too.
+    check(!page.control("intfScaleFactorSlider")->accessibleDescription().isEmpty(),
+          QStringLiteral("a slider is described"));
+}
+
+// The system title bar is on by default outside Windows.
+void checkLayout(const QString &name, bool titleBar)
+{
+    store.at("qt-titlebar").item.orig.i = titleBar;
+    config_ResetAll();
+    Page page;
+    auto &model = *page.model;
+    const int layout = page.row("modernButton");
+    auto *bar = page.control<QAbstractButton>("titleBarCheckBox");
+    auto *menu = page.control<QAbstractButton>("menuBarCheck");
+    auto *skins = page.control<QAbstractButton>("skins");
+    check(model.isDefault(layout), name + ": a new profile has the default layout");
+    check(model.valueText(layout, model.defaultValue(layout)) == (titleBar ? "Custom" : "Modern"), name + ": its name");
+    menu->setChecked(true);
+    check(!model.isDefault(layout), name + ": another mixture is not the default");
+    check(model.applies(layout) == SettingApplies::AfterSave, name + ": works without a restart");
+    skins->click();
+    check(!model.isDefault(layout) && model.applies(layout) == SettingApplies::Restart, name + ": skins need a restart");
+    model.reset(layout);
+    check(model.isDefault(layout) && bar->isChecked() == titleBar && !menu->isChecked() && !skins->isChecked(),
+          name + ": the reset goes to the defaults");
+    store.at("qt-titlebar").item.orig.i = false;
+}
+
+const char *const views[] = {"Main", "All, by module", "All, as a list"};
+
+// Changes something in each view, and one option in two of them.
+void editEverywhere(Page &page)
+{
+    page.press(views[0]);
     const auto turn = [&](const char *name, const QVariant &value) {
         setControlValue(page.model->control(page.row(name)), value);
     };
     turn("pointingCursor", false);
     turn("pipOnMinimizeVideo", false);
     turn("pipOnMinimizeMusic", false);
+    turn("pipOnMinimizeMusic", true);
+    turn("diagnosticsJournal", true);
     turn("qt-window-transparency", 90);
     turn("qt-window-blur-type", 2);
-    turn("qt-window-transparent-unfocused", true);
-    check(page.context.writes == 0, QStringLiteral("nothing is written before Save"));
-    turn("pipOnMinimizeMusic", true);
-    page.drafts.save();
-    check(page.context.writes == 5 && !page.context.hand && !page.context.video && page.context.music
-          && qFuzzyCompare(page.context.side, .9) && page.context.kind == 2 && page.context.unfocused,
-          QStringLiteral("Save writes what was changed, once"));
-    page.drafts.save();
-    check(page.context.writes == 5, QStringLiteral("a second Save writes nothing"));
-    for (int i = 0; i < page.model->count(); ++i)
-        page.model->reset(i);
+    turn("qt-seek-hints", false);
+    turn("playerTransparencySpin", 40);
+    turn("accentColorMode", 1);
+
+    page.press(views[1]);
+    auto *tree = page.dialog->findChild<PrefsTree *>();
+    tree->setCurrentItem(tree->topLevelItem(0));
+    bool found = false;
+    for (auto *panel : page.dialog->findChildren<AdvPrefsPanel *>())
+        for (auto *box : panel->findChildren<QCheckBox *>())
+            if (box->text() == QLatin1String("qt-pip-rounded"))
+            {
+                box->click();
+                found = true;
+            }
+    check(found, QStringLiteral("an option in the tree"));
+
+    page.press(views[2]);
+    auto *list = page.dialog->findChild<ExpertPrefsTable *>()->myModel();
+    for (int i = 0; i < list->rowCount(); ++i)
+    {
+        auto *option = list->itemAt(i)->getConfig();
+        if (!qstrcmp(option->psz_name, "qt-back-to-pip"))
+            list->toggleBoolean(list->index(i, 0));
+        else if (!qstrcmp(option->psz_name, "qt-player-transparency"))
+            option->value.i = 60;
+    }
 }
 
-void checkPanel(Page &page, terrikon::SettingsPreviewModel &pictures)
+void checkSave()
 {
-    page.resize(1100, 700);
-    page.show();
-    page.split->setPanel(new SettingsPreviewPanel(page.model, &pictures, [&page] { return page.pictureContext(); }));
-    page.activateWindow();
-    QApplication::processEvents();
+    auto &journal = terrikon::Diagnostics::instance()->journal;
+    for (const char *view : views)
+    {
+        const QString at = QStringLiteral("saved from \"%1\": ").arg(view);
+        Page page;
+        page.dialog->show();
+        editEverywhere(page);
+        page.press(view);
+        check(changedOptions().isEmpty() && !page.context.writes && !journal, at + "nothing is written before");
+        check(page.context.windowLook && qFuzzyCompare(page.context.windowLook->transparency, .9)
+              && page.context.windowLook->blurType == 2, at + "the window shows its transparency");
+        page.press("&Save");
+        check(!page.dialog, at + "the dialog closes");
+        check(changedOptions() == QStringList({"qt-accent-color", "qt-back-to-pip", "qt-pip-rounded",
+              "qt-player-transparency", "qt-seek-hints", "qt-window-blur-type", "qt-window-transparency"}),
+              at + "all edits and nothing else, not " + changedOptions().join(' '));
+        check(qFuzzyCompare(config_GetFloat("qt-window-transparency"), .9f), at + "the value");
+        check(page.context.writes == 2 && !page.context.hand && !page.context.video && journal,
+              at + "what is not an option");
+        check(config_GetInt("qt-player-transparency") == (view == views[0] ? 40 : 60), at + "the view on screen wins");
+        check(!page.context.windowLook, at + "the window uses the stored values");
+    }
+
+    Page page;
+    page.dialog->show();
+    editEverywhere(page);
+    page.press(views[0]);
+    page.control<QSlider>("intfScaleFactorSlider")->setValue(150);
+    page.press("&Cancel");
+    check(!page.dialog, QStringLiteral("Cancel closes the dialog"));
+    check(changedOptions().isEmpty(), QStringLiteral("Cancel stores nothing, not ") + changedOptions().join(' '));
+    check(!page.context.writes && !journal, QStringLiteral("Cancel changes nothing else"));
+    check(!page.context.windowLook && !page.context.appearance, QStringLiteral("Cancel ends the live previews"));
+    check(qFuzzyCompare(page.context.scale, 1.), QStringLiteral("Cancel puts the scale back"));
+}
+
+void checkPanel(Page &page)
+{
     auto *panel = page.split->panel();
+    page.dialog->resize(1100, 800);
+    page.dialog->activateWindow();
+    QApplication::processEvents();
     check(page.split->placement() == SettingsSplit::Right, QStringLiteral("the panel is on the right"));
 
     const int seek = page.row("qt-edge-double-click-seek");
@@ -389,43 +596,47 @@ void checkPanel(Page &page, terrikon::SettingsPreviewModel &pictures)
         QApplication::sendEvent(widget, &event);
         QTest::qWait(200);
     };
-    enter(page.ui.playPauseBox);
+    enter(page.control("playPauseBox"));
     check(panel->current() == seek, QStringLiteral("a resting pointer does not take the panel"));
     QCursor::setPos(QCursor::pos() + QPoint(7, 5));
     QTest::qWait(200); // for the events of the real pointer
-    enter(page.ui.accentColorLabel);
+    enter(page.control("accentColorLabel"));
     check(panel->current() == page.row("accentColorMode"),
           QStringLiteral("the panel follows the pointer, not %1").arg(page.model->name(panel->current())));
-    wait(pictures);
+    wait(page.pictures());
     check(!panel->picture(false).isNull() && panel->picture(false) != panel->picture(true),
           QStringLiteral("the panel shows the pictures of the accent"));
 
     // The button resets this setting only.
     auto *reset = panel->findChild<QPushButton *>();
-    page.ui.treePlaylist->setChecked(true);
+    auto *accent = page.control<QComboBox>("accentColorMode");
+    auto *embed = page.control<QAbstractButton>("embedVideo");
+    embed->setChecked(false);
     check(!reset->isEnabled(), QStringLiteral("nothing to reset"));
-    page.ui.accentColorMode->setCurrentIndex(1);
+    accent->setCurrentIndex(1);
     check(reset->isEnabled(), QStringLiteral("a change can be reset"));
-    reset->click();
-    check(page.ui.accentColorMode->currentIndex() == 0 && !reset->isEnabled() && page.ui.treePlaylist->isChecked(),
+    reset->setFocus();
+    QTest::keyClick(reset, Qt::Key_Space);
+    check(accent->currentIndex() == 0 && !reset->isEnabled() && !embed->isChecked(),
           QStringLiteral("the button resets one setting"));
-    page.ui.treePlaylist->setChecked(false);
+    check(accent->hasFocus(), QStringLiteral("the focus goes to the setting"));
+    embed->setChecked(true);
 
     // Other sizes, and no panel at all.
-    page.resize(560, 700);
-    QApplication::processEvents();
+    page.split->resize(560, 700);
     check(page.split->placement() == SettingsSplit::Below, QStringLiteral("a narrow page has it below"));
-    page.resize(560, 280);
-    QApplication::processEvents();
+    page.split->resize(560, 15 * page.split->fontMetrics().height());
     check(page.split->placement() == SettingsSplit::Folded, QStringLiteral("a small page folds it"));
-    page.split->setPanel(nullptr);
-    check(page.scroller->size() == page.split->size(), QStringLiteral("without a panel the settings get the room"));
-    enter(page.ui.playPauseBox); // the filters are gone with the panel
-    page.hide();
+    auto *shown = page.control<QAbstractButton>("settingsPreview");
+    shown->click();
+    check(!page.split->panel() && page.scroller()->size() == page.split->size(),
+          QStringLiteral("without a panel the settings get the room"));
+    enter(page.control("playPauseBox")); // the filters are gone with the panel
+    shown->click();
+    check(page.split->panel(), QStringLiteral("the panel comes back"));
 }
 
-// For looking at the page: the dialog around it is a stand-in made of the
-// same layouts, the page and the panel are the real ones.
+// Translations for screenshots.
 class PoTranslator : public QTranslator
 {
 public:
@@ -478,67 +689,25 @@ void setColors(const QString &colors)
     QApplication::setPalette(p);
 }
 
-void shots(const QString &repo, const QHash<QString, QVariant> &defaults, terrikon::SettingsPreviewModel &pictures,
-           const QString &output, const QString &prefix)
+void shots(const QString &output, const QString &prefix)
 {
     QDir().mkpath(output);
     const auto shot = [&](const QString &name, const QString &colors, QSize size, const char *control) {
         setColors(colors);
-        QDialog dialog;
-        auto *layout = new QVBoxLayout(&dialog);
-        layout->setContentsMargins(9, 9, 9, 9);
-        auto *categories = new QWidget;
-        auto *flow = new FlowLayout(categories);
-        for (const char *title : {"Interface", "Audio", "Video", "Subtitles / OSD", "Input / Codecs", "Hotkeys"})
-        {
-            auto *button = new QToolButton;
-            button->setText(qtr(title));
-            QPixmap icon(repo + "/modules/gui/qt/pixmaps/prefs/spref_"
-                         + QString(title).section(' ', 0, 0).toLower() + ".svg");
-            button->setIcon(icon);
-            button->setIconSize({48, 48});
-            button->setMinimumWidth(88);
-            button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-            button->setAutoRaise(true);
-            flow->addWidget(button);
-        }
-        auto *body = new QWidget;
-        auto *bodyLayout = new QVBoxLayout(body);
-        bodyLayout->setContentsMargins(6, 0, 0, 3);
-        auto *title = new QLabel(qtr("Interface Settings"));
-        QFont font = title->font();
-        font.setPointSize(font.pointSize() + 6);
-        title->setFont(font);
-        bodyLayout->addWidget(title);
-        auto *page = new Page(repo, defaults);
-        page->split->setPanel(new SettingsPreviewPanel(page->model, &pictures,
-                                                       [page] { return page->pictureContext(); }));
-        bodyLayout->addWidget(page, 1);
-        layoutSimplePanels(*layout, *categories, *body);
-        auto *types = new QGroupBox(qtr("Show settings"));
-        auto *typesLayout = new FlowLayout(types);
-        for (const char *view : {"Main", "All, by module", "All, as a list"})
-            typesLayout->addWidget(new QRadioButton(qtr(view)));
-        auto *buttons = new QDialogButtonBox;
-        buttons->addButton(qtr("&Save"), QDialogButtonBox::AcceptRole);
-        buttons->addButton(qtr("&Cancel"), QDialogButtonBox::RejectRole);
-        buttons->addButton(qtr("&Reset Preferences"), QDialogButtonBox::ResetRole);
-        auto *footer = new QWidget;
-        layoutFooter(*footer, *types, *buttons);
-        layout->addWidget(footer);
-
-        dialog.resize(size);
-        dialog.show();
-        const int row = page->row(control);
-        page->model->control(row)->setFocus();
-        page->split->panel()->setCurrent(row);
+        Page page;
+        page.dialog->show();
+        QTest::qWait(50); // the dialog fits itself to the screen first
+        page.dialog->resize(size);
+        const int row = page.row(control);
+        page.model->control(row)->setFocus();
+        page.split->panel()->setCurrent(row);
         QTest::qWait(50);
-        page->scroller->ensureWidgetVisible(page->model->control(row), 0, 120);
-        wait(pictures);
+        page.scroller()->ensureWidgetVisible(page.model->control(row), 0, 120);
+        wait(page.pictures());
         QTest::qWait(50);
-        check(dialog.grab().save(output + '/' + prefix + name + ".png"), name);
+        check(page.dialog->grab().save(output + '/' + prefix + name + ".png"), name);
         std::printf("%s%s: placement %d, dialog %dx%d\n", qPrintable(prefix), qPrintable(name),
-                    int(page->split->placement()), dialog.width(), dialog.height());
+                    int(page.split->placement()), page.dialog->width(), page.dialog->height());
     };
     const QSize small(1024, 728), large(1920, 1040), usual(1040, 760);
     for (const QString &colors : {QStringLiteral("light"), QStringLiteral("dark"), QStringLiteral("contrast")})
@@ -556,35 +725,23 @@ void shots(const QString &repo, const QHash<QString, QVariant> &defaults, terrik
     for (const QString &colors : {QStringLiteral("light"), QStringLiteral("dark")})
     {
         setColors(colors);
-        Page page(repo, defaults);
+        Page page;
         constexpr int w = 256, h = 144, columns = 6;
         const int rows = (page.model->count() + columns / 2 - 1) / (columns / 2);
         QImage sheet(columns * (w + 8), rows * (h + 26), QImage::Format_RGB32);
-        sheet.fill(page.palette().color(QPalette::Window));
+        sheet.fill(page.panel->palette().color(QPalette::Window));
         QPainter painter(&sheet);
-        painter.setPen(page.palette().color(QPalette::WindowText));
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.setPen(page.panel->palette().color(QPalette::WindowText));
         for (int i = 0; i < page.model->count(); ++i)
         {
             const auto c = page.model->comparison(i);
-            const auto picture = page.model->info(i).picture;
             const QPoint at((i % (columns / 2)) * 2 * (w + 8), i / (columns / 2) * (h + 26));
-            QImage before, after;
-            if (SettingPictures::usesModel(picture))
-            {
-                SettingPictures::request(pictures, picture, c.before.picture, c.after.picture, page.pictureContext());
-                wait(pictures);
-                before = pictures.result().before;
-                after = pictures.result().after;
-            }
-            else
-            {
-                before = SettingPictures::paint(picture, c.before.picture, page.pictureContext(), {w, h});
-                if (c.after.value.isValid())
-                    after = SettingPictures::paint(picture, c.after.picture, page.pictureContext(), {w, h});
-            }
+            page.split->panel()->setCurrent(i);
+            wait(page.pictures());
+            const QImage before = page.split->panel()->picture(false), after = page.split->panel()->picture(true);
             painter.drawImage(QRect(at, QSize(w, h)), before);
-            if (!after.isNull())
-                painter.drawImage(QRect(at + QPoint(w + 4, 0), QSize(w, h)), after);
+            painter.drawImage(QRect(at + QPoint(w + 4, 0), QSize(w, h)), after);
             painter.drawText(QRect(at + QPoint(0, h), QSize(2 * w, 22)), Qt::AlignLeft | Qt::AlignVCenter,
                              page.model->name(i) + " [" + c.before.caption + " | " + c.after.caption + ']');
         }
@@ -606,11 +763,14 @@ int main(int argc, char **argv)
     QCommandLineParser arguments;
     arguments.addOptions({{"shots", "folder for screenshots", "folder"}, {"prefix", "of their names", "text"},
                           {"font", "font file", "file"}, {"po", "translation", "file"},
-                          {"scale", "of the screen", "factor"}});
+                          {"scale", "of the screen", "factor"}, {"resources", "of the interface", "file"}});
     arguments.addPositionalArgument("repo", "source tree");
     arguments.process(app);
     check(arguments.positionalArguments().size() == 1, QStringLiteral("the source tree is given"));
     const QString repo = arguments.positionalArguments().first();
+    for (const QString &file : arguments.values("resources"))
+        check(QResource::registerResource(file), file);
+    app.setProperty("initialStyle", app.style()->name());
     if (arguments.isSet("font"))
     {
         const int id = QFontDatabase::addApplicationFont(arguments.value("font"));
@@ -626,18 +786,23 @@ int main(int argc, char **argv)
         check(!info.option || defaults.contains(QLatin1String(info.option)),
               QStringLiteral("the option %1 exists").arg(info.option));
 
-    // No VLC object: pictures of filters are the only ones that need it.
-    terrikon::SettingsPreviewModel pictures(nullptr, true);
+    fillStore(defaults);
     if (arguments.isSet("shots"))
     {
-        shots(repo, defaults, pictures, arguments.value("shots"), arguments.value("prefix"));
+        shots(arguments.value("shots"), arguments.value("prefix"));
         return 0;
     }
+    int count;
     {
-        Page page(repo, defaults);
-        checkRows(page, pictures);
-        checkDrafts(page);
-        checkPanel(page, pictures);
-        std::printf("%d settings: pictures, texts, resets, drafts and the panel passed\n", page.model->count());
+        Page page;
+        count = page.model->count();
+        page.dialog->show();
+        checkRows(page);
+        checkOtherControls(page);
+        checkPanel(page);
     }
+    checkLayout(QStringLiteral("Windows"), false);
+    checkLayout(QStringLiteral("elsewhere"), true);
+    checkSave();
+    std::printf("%d settings: pictures, texts, resets, the panel, Save and Cancel passed\n", count);
 }

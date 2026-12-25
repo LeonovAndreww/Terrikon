@@ -191,7 +191,7 @@ SettingsPreviewPanel::SettingsPreviewPanel(SettingsPageModel *model, terrikon::S
     connect(m_reset, &QPushButton::clicked, this, [this] {
         if (m_current < 0)
             return;
-        // The button is disabled now, and would pass the focus on to
+        // The reset disables this button, which would pass the focus on to
         // whatever comes after the page.
         if (m_reset->hasFocus())
             m_model->control(m_current)->setFocus();

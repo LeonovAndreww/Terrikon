@@ -17,11 +17,19 @@ the audio bars use the model described below. Pictures are still, so there is
 no motion to reduce.
 
 What the controls hold is a draft, also after a reset to the default. Values
-that are not VLC options are written by `DraftSettings` on Save.
+that are not VLC options are written by `DraftSettings` on Save. Save goes
+through all views of the dialog, so a page writes only the controls that were
+changed (`ConfigControl::applyChanges()`, `SPrefsPanel::edited()`).
+`MainCtx::setWindowLookPreview()` shows the transparency on the real window
+meanwhile.
 
-`test/terrikon/check_settings_page.sh /path/to/build` builds the page and
-checks that each control has a row, two different pictures, a text and a
-working reset. With `--shots FOLDER` it saves pictures of the page.
+A change made with the signals of the control blocked does not reach the
+panel; call `SettingsPageModel::notifyChanged()` after it.
+
+`test/terrikon/check_settings_page.sh /path/to/build` runs the real dialog on
+stand-ins for the player and the configuration store. It checks that each
+control has a row, two different pictures, a text and a working reset, and
+what Save and Cancel leave behind. With `--shots FOLDER` it saves pictures of the page.
 
 ## The model
 

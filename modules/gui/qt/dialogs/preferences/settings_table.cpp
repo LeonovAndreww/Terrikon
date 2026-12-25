@@ -156,6 +156,8 @@ const std::vector<SettingInfo> &settingsTable()
      N_("Audio tracks chosen in one file, and their volumes, are chosen again in files with the same track names.")},
     {"qt-auto-local-lyrics", "qt-auto-local-lyrics", P::Lyrics, Next,
      N_("Shows the words of a song when a file with them is on this computer. Nothing is downloaded.")},
+    {"qt-autoplay-policy", "qt-autoplay-policy", P::EndControls, Save,
+     N_("The last video stays on its final frame, and the queue has an Autoplay switch. When off, playback just stops at the end.")},
     {"qt-last-playback-marker", "qt-last-playback-marker", P::LastPosition, Save,
      N_("Marks the place on the time line where you stopped last time. Click it to go there.")},
     {"qt-visualizer-audio-analysis", "qt-visualizer-audio-analysis", P::AudioAnalysis, Save,
