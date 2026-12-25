@@ -430,6 +430,10 @@ ${MementoSection} "$(Name_Section09)" SEC09
   SectionIn 1 3
 ${MementoSectionEnd}
 
+${MementoSection} "$(Name_Section10)" SEC10
+  SectionIn 1 3
+${MementoSectionEnd}
+
 ${MementoSectionDone}
 
 ; Installer section descriptions
@@ -444,7 +448,39 @@ ${MementoSectionDone}
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC06} "$(Desc_Section06)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC07} "$(Desc_Section07)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC09} "$(Desc_Section09)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC10} "$(Desc_Section10)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; /NAME=0 or /NAME=1 on the command line, for silent installations
+!macro ChoiceSwitch NAME SECTION
+  ClearErrors
+  ${GetOptions} $R0 "/${NAME}=" $R1
+  ${IfNot} ${Errors}
+    ${If} $R1 == "1"
+      !insertmacro SelectSection ${SECTION}
+    ${ElseIf} $R1 == "0"
+      !insertmacro UnselectSection ${SECTION}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+Function ReadChoices
+  ; Up to terrikon.7 one box, SEC09, stood for both tools.
+  ClearErrors
+  ReadRegDWORD $0 ${MEMENTO_REGISTRY_ROOT} "${MEMENTO_REGISTRY_KEY}" "MementoSection_SEC09"
+  ${IfNot} ${Errors}
+  ${AndIf} $0 == 0
+    ReadRegDWORD $0 ${MEMENTO_REGISTRY_ROOT} "${MEMENTO_REGISTRY_KEY}" "MementoSection_SEC10"
+    ${If} ${Errors}
+      !insertmacro UnselectSection ${SEC10}
+    ${EndIf}
+  ${EndIf}
+
+  ${GetParameters} $R0
+  !insertmacro ChoiceSwitch "FFMPEG" ${SEC09}
+  !insertmacro ChoiceSwitch "YTDLP" ${SEC10}
+  ClearErrors
+FunctionEnd
 
 Function ConfigureComponentSection
   Push $0
@@ -463,6 +499,9 @@ components_checked:
     !insertmacro UnselectSection ${SEC09}
     SectionSetInstTypes ${SEC09} 0
     SectionSetText ${SEC09} ""
+    !insertmacro UnselectSection ${SEC10}
+    SectionSetInstTypes ${SEC10} 0
+    SectionSetText ${SEC10} ""
   ${EndIf}
   Pop $0
 FunctionEnd
@@ -515,6 +554,7 @@ WinTooOld:
     Quit
 
 WinOk:
+  Call ReadChoices
   Call ConfigureComponentSection
   ; See if a other bitness VLC version exists
   !ifdef VLC_64BIT_INSTALLER
@@ -808,8 +848,16 @@ Section -Post
   !insertmacro RequireUpdateWrite
   ; Setup may run as another account. Publish the option with the
   ; installation; each unelevated player profile handles its own tools.
-  SectionGetFlags ${SEC09} $0
-  IntOp $0 $0 & ${SF_SELECTED}
+  ; 1 and 0 keep their meaning, both tools or none.
+  StrCpy $0 0
+  ${If} ${SectionIsSelected} ${SEC09}
+  ${AndIf} ${SectionIsSelected} ${SEC10}
+    StrCpy $0 1
+  ${ElseIf} ${SectionIsSelected} ${SEC09}
+    StrCpy $0 "ffmpeg"
+  ${ElseIf} ${SectionIsSelected} ${SEC10}
+    StrCpy $0 "yt-dlp"
+  ${EndIf}
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "InstallComponents" "$0"
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "" "$INSTDIR\terrikon.exe"
   !insertmacro RequireUpdateWrite

@@ -358,7 +358,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/release.h \
 	terrikon/update_assets.hpp terrikon/update_installer_guard.hpp \
 	terrikon/diagnostics.cpp terrikon/diagnostics.hpp terrikon/diagnostics_journal.hpp \
-	terrikon/component_integrity.hpp \
+	terrikon/component_integrity.hpp terrikon/setup_choices.hpp \
 	terrikon/clip_publish.hpp terrikon/gui_media_process.hpp terrikon/clipboard_clips.hpp terrikon/windows_explorer.hpp \
 	terrikon/clip_selection.cpp terrikon/clip_selection.hpp \
 	terrikon/compatibility.hpp \

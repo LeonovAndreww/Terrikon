@@ -395,7 +395,8 @@ wait "$player" || :
 pages() # option, list entry, button; the setup to run
 {
     timeout 100 wine "$scratch/helper.exe" pages "$1" "$2" "$3" >"$scratch/pages" 2>/dev/null & pressing=$!
-    run "$4"
+    shift 3
+    run "$@"
     kill "$pressing" 2>/dev/null || :
     wait "$pressing" 2>/dev/null || :
 }
@@ -419,5 +420,39 @@ pages '' 2 1 "$scratch/normal.exe"
 test "$status" = 0 || fail "exit code $status"
 version 8
 test "$(saved_language)" = ru || fail 'the language was not saved'
+
+echo 'FFmpeg and yt-dlp are chosen separately'
+memento='HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Terrikon'
+machine() # value
+{
+    run reg query 'HKLM\Software\Terrikon' /reg:64 /v "$1"
+    sed -n "s/.*$1 *REG_SZ *//p" "$scratch/run.log" | tr -d '\r'
+}
+silent() # switches
+{
+    run "$scratch/normal.exe" /S "$@"
+    test "$status" = 0 || fail "exit code $status"
+}
+# Wine may lack the Windows tools that the download needs.
+for tool in curl tar; do
+    cp "$scratch/helper.exe" "$WINEPREFIX/drive_c/windows/system32/$tool.exe"
+done
+silent /FFMPEG=1 /YTDLP=1
+test "$(machine InstallComponents)" = 1 || fail 'both'
+silent /YTDLP=0
+test "$(machine InstallComponents)" = ffmpeg || fail 'FFmpeg alone'
+silent # keeps the choice
+test "$(machine InstallComponents)" = ffmpeg || fail 'the choice was not kept'
+silent /FFMPEG=0 /YTDLP=1
+test "$(machine InstallComponents)" = yt-dlp || fail 'yt-dlp alone'
+# The one box of an earlier setup stands for both.
+for old in 0 1; do
+    run reg add "$memento" /reg:64 /f /v MementoSection_SEC09 /t REG_DWORD /d $old
+    test "$status" = 0 || fail 'cannot write the registry'
+    run reg delete "$memento" /reg:64 /f /v MementoSection_SEC10
+    test "$status" = 0 || fail 'the choice is not saved under this name'
+    silent
+    test "$(machine InstallComponents)" = $old || fail "one box, $old"
+done
 
 echo 'Windows setup passed'
