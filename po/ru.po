@@ -31848,7 +31848,7 @@ msgstr "Дополнения для воспроизведения и медиа
 
 #: modules/gui/qt/playlist/playlist_controller.cpp:391
 msgid "Check yt-dlp in Tools > Components."
-msgstr "Проверьте yt-dlp в меню «Инструменты» > «Компоненты»."
+msgstr "Проверьте yt-dlp в меню «Инструменты > Компоненты»."
 
 #: modules/gui/qt/qt.cpp:258
 msgid "Allow April Fools' illustration in About"
