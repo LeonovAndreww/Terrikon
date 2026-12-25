@@ -70,7 +70,7 @@ enum {
     CachingHigher = 1000
 };
 
-namespace prefs { class SettingsPageModel; }
+namespace prefs { class SettingsPageModel; struct PictureContext; }
 class ConfigControl;
 class QVBoxLayout;
 class QString;
@@ -112,6 +112,8 @@ private:
     void configBool(const char* option, QAbstractButton* control);
     void setupPlayerStyles();
     void setupSettingsPreview(QVBoxLayout &layout);
+    void markSettingParts();
+    prefs::PictureContext pictureContext() const;
     void populatePlayerStyles(const QString &selected);
     void updatePlayerStyleControls();
     QString selectedPlayerStyle() const;

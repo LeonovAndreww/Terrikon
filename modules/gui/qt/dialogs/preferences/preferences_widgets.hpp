@@ -222,11 +222,11 @@ public:
     int getValue() const override;
 protected:
     void changeVisibility( bool ) override;
+    bool eventFilter( QObject *, QEvent * ) override;
 private:
     QLabel *label;
     QAbstractButton *color_but;
     QPixmap *color_px;
-    int i_color;
     void finish();
 private slots:
     void selectColor();

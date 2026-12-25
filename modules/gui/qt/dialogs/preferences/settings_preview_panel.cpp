@@ -266,10 +266,17 @@ void SettingsPreviewPanel::refresh()
     QFont font = m_text->font();
     font.setBold(m_model->applies(row) == SettingApplies::Restart);
     m_applies->setFont(font);
-    m_default->setText(qtr("Default: %1").arg(m_model->valueText(row, m_model->defaultValue(row))));
+    const QVariant plain = m_model->defaultValue(row);
+    m_default->setText(plain.isValid() ? qtr("Default: %1").arg(m_model->valueText(row, plain)) : QString());
+    m_default->setVisible(plain.isValid());
+    m_reset->setVisible(plain.isValid());
     m_reset->setEnabled(m_model->control(row)->isEnabled() && !m_model->isDefault(row));
 
     const auto picture = m_model->info(row).picture;
+    // Some settings are only about words, files or addresses.
+    m_view->setVisible(picture != SettingPicture::None);
+    if (picture == SettingPicture::None)
+        return;
     const auto comparison = m_model->comparison(row);
     m_view->setAccessibleName(m_model->name(row));
     m_view->setAccessibleDescription(comparison.after.value.isValid()

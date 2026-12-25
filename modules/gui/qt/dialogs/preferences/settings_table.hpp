@@ -25,12 +25,24 @@ enum class SettingPicture
     Waveform, SeekThumbnails, MessageOpacity, PanelOpacity, LeaveToPip, RoundedPip,
     MinimizeVideo, MinimizeMusic, HandCursor,
     Journal, Workaround, PreviewPanel,
+    // Drawn by SettingsPreviewModel, with the other subtitle settings
+    SubtitlesOn, SubtitleFont, SubtitleSize, SubtitleColor, SubtitleOutline, SubtitleOutlineColor,
+    SubtitleShadow, SubtitleBackground, SubtitlePosition, OsdMessages, OsdTitle, OsdPosition,
+    // Small drawings, see settings_media_pictures.cpp
+    KeepPitch, Normalize, NormalizeLevel, ReplayGain,
+    Fullscreen, Decorations, Deinterlace, DeinterlaceMode, AspectRatio,
+    SnapshotFolder, SnapshotPrefix, SnapshotNumbers, SnapshotFormat,
+    SecondSubtitlesPlace, SecondSubtitlesOffset, PostProcessing, LoopFilter,
+    WheelVertical, WheelHorizontal,
+    None, // a picture would not explain anything
 };
+
+enum class SettingsPage { Interface, Audio, Video, Subtitles, Input, Hotkeys };
 
 enum class SettingApplies { AfterSave, NextMedia, Restart };
 
-// One row per setting of the Interface page. Adding a setting to the page is
-// one row here and, unless an existing picture fits, one drawing.
+// One row per setting of a page. Adding a setting to a page is one row here
+// and, unless an existing picture fits, one drawing.
 struct SettingInfo
 {
     const char *control;    // object name of its main control
@@ -47,7 +59,7 @@ struct SettingInfo
     const char *example = nullptr;
 };
 
-const std::vector<SettingInfo> &settingsTable();
+const std::vector<SettingInfo> &settingsTable(SettingsPage page);
 
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Runs the real Preferences dialog on options with the defaults written in the
-// sources, and checks the previews of its Interface page and what is saved.
+// sources, and checks the previews on its pages and what is saved.
 // Only the player and the configuration store behind it are stand-ins.
 
 #ifdef HAVE_CONFIG_H
@@ -29,6 +29,7 @@
 #include <QEnterEvent>
 #include <QFile>
 #include <QFontDatabase>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPointer>
 #include <QPushButton>
@@ -41,12 +42,14 @@
 #include <QStyle>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QTranslator>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -78,6 +81,17 @@ QHash<QString, QVariant> declaredDefaults(const QString &repo)
     QHash<QString, QVariant> result;
     QString code = read(repo + "/modules/gui/qt/qt.cpp") + read(repo + "/src/libvlc-module.c")
                  + read(repo + "/modules/gui/skins2/src/skin_main.cpp");
+    for (const char *module : {"audio_output/mmdevice.c", "audio_output/waveout.c", "audio_output/alsa.c",
+             "audio_output/oss.c", "audio_output/kai.c", "audio_output/file.c", "audio_filter/normvol.c",
+             "misc/audioscrobbler.c", "video_output/win32/direct3d9.c", "text_renderer/freetype/freetype.c",
+             "codec/subsdec.c", "codec/avcodec/avcodec.c", "demux/mkv/mkv.cpp", "demux/avi/avi.c",
+             "access/live555.cpp", "access/cdda.c"})
+        code += read(repo + "/modules/" + module);
+    code += read(repo + "/modules/codec/x264.c").replace("SOUT_CFG_PREFIX \"", "\"sout-x264-");
+    code += read(repo + "/modules/video_filter/postproc.c").replace("FILTER_PREFIX \"", "\"postproc-");
+    static const QHash<QString, QString> constants {{"ppsz_replay_gain_mode[0]", "none"}, {"DEFAULT_FAMILY", "Arial"}, {"DEFAULT_FONT_FILE", "Arial"},
+        {"SUBPICTURE_ALIGN_BOTTOM", "8"}, {"MS_FROM_VLC_TICK(DEFAULT_PTS_DELAY)", "300"}, {"PP_QUALITY_MAX", "6"},
+        {"DVD_DEVICE", ""}, {"VCD_DEVICE", ""}, {"CD_DEVICE", ""}};
     static const QRegularExpression define(QStringLiteral("#define (TERRIKON_COMPAT_\\w+_OPT) (\"[^\"]+\")"));
     for (auto it = define.globalMatch(read(repo + "/include/vlc_terrikon_compat.h")); it.hasNext();)
     {
@@ -85,20 +99,24 @@ QHash<QString, QVariant> declaredDefaults(const QString &repo)
         code.replace(QRegularExpression(match.captured(1) + QStringLiteral("\\b")), match.captured(2));
     }
     static const QRegularExpression option(QStringLiteral(
-        "add_(bool|integer|float|string|loadfile|integer_with_range|float_with_range)\\s*\\(\\s*\"([^\"]+)\"\\s*(?:/\\*.*?\\*/)?,\\s*([^,]+),"));
+        "add_(bool|integer|float|string|loadfile|savefile|directory|font|password|module|module_list|rgb|integer_with_range|float_with_range)\\s*\\(\\s*\"([^\"]+)\"\\s*(?:/\\*.*?\\*/)?,\\s*([^,]+),"));
     for (auto it = option.globalMatch(code); it.hasNext();)
     {
         const auto match = it.next();
-        const QString type = match.captured(1), value = match.captured(3).trimmed();
+        const QString type = match.captured(1);
+        // add_module() has the kind of the module before the default.
+        const QString word = type.startsWith(QLatin1String("module"))
+            ? code.mid(match.capturedEnd(), 80).section(QLatin1Char(','), 0, 0).trimmed() : match.captured(3).trimmed();
+        const QString value = constants.value(word, word);
         QVariant parsed;
         if (type == QLatin1String("bool"))
             parsed = value == QLatin1String("true");
         else if (type.startsWith(QLatin1String("float")))
-            parsed = value.toDouble();
-        else if (type.startsWith(QLatin1String("integer")))
+            parsed = QString(value).remove(QLatin1Char('f')).toDouble();
+        else if (type.startsWith(QLatin1String("integer")) || type == QLatin1String("rgb"))
             parsed = value == QLatin1String("NOTIFICATION_MINIMIZED") ? 1
                    : value == QLatin1String("MainCtx::RAISE_VIDEO") ? 1
-                   : value == QLatin1String("VLC_PLAYER_RESTORE_PLAYBACK_POS_ASK") ? 1 : value.toLongLong();
+                   : value == QLatin1String("VLC_PLAYER_RESTORE_PLAYBACK_POS_ASK") ? 1 : value.toLongLong(nullptr, 0);
         else
             parsed = value == QLatin1String("NULL") || value == QLatin1String("nullptr") ? QString() : QString(value).remove(QLatin1Char('"'));
         result.insert(match.captured(2), parsed);
@@ -114,10 +132,12 @@ struct Option
     module_config_t item = {};
     std::string name;
     std::vector<int64_t> choices;
-    std::vector<std::string> texts;
+    std::vector<std::string> texts, values; // without values the texts are the values
 };
 std::map<std::string, Option> store;
 std::string mainModule = "core", skinsModule = "skins2";
+// Only asked whether they exist.
+const std::set<std::string> otherModules {"normvol", "freetype", "live555", "audioscrobbler", "cdda", "mmdevice", "waveout"};
 
 bool isString(const module_config_t &item) { return CONFIG_CLASS(item.i_type) == CONFIG_ITEM_STRING; }
 
@@ -160,6 +180,62 @@ void fillStore(const QHash<QString, QVariant> &defaults)
             store[name].texts.push_back("Choice " + std::to_string(i));
         }
     store["qt-waveform-style"].texts = {"curve", "bars", "mirror", "split", "off"};
+    const auto choices = [](const char *name, std::vector<int64_t> values, std::vector<std::string> texts) {
+        store.at(name).choices = std::move(values);
+        store.at(name).texts = std::move(texts);
+    };
+    const auto strings = [](const char *name, std::vector<std::string> values, std::vector<std::string> texts = {}) {
+        store.at(name).texts = texts.empty() ? values : std::move(texts);
+        store.at(name).values = std::move(values);
+    };
+    choices("deinterlace", {0, -1, 1}, {"Off", "Automatic", "On"});
+    choices("video-title-position", {0, 1, 2, 4, 8, 5, 6, 9, 10}, {"Center", "Left", "Right", "Top", "Bottom",
+            "Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"});
+    choices("secondary-sub-alignment", {-1, 0, 1, 2, 4, 8, 5, 6, 9, 10}, {"Unset", "Center", "Left", "Right", "Top",
+            "Bottom", "Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"});
+    choices("freetype-outline-thickness", {0, 2, 4, 6}, {"None", "Thin", "Normal", "Thick"});
+    choices("avcodec-skiploopfilter", {0, 1, 2, 3, 4}, {"None", "Non-ref", "Bidir", "Non-key", "All"});
+    choices("avi-index", {0, 1, 2, 3}, {"Ask for action", "Always fix", "Never fix", "Fix when necessary"});
+    choices("mmdevice-passthrough", {0, 1, 2}, {"Disabled", "Enabled (AC3/DTS only)", "Enabled"});
+    for (const char *wheel : {"hotkeys-y-wheel-mode", "hotkeys-x-wheel-mode"})
+        choices(wheel, {-1, 0, 2, 3}, {"Ignore", "Volume control", "Position control", "Position control reversed"});
+    strings("deinterlace-mode", {"auto", "discard", "blend", "mean", "bob", "linear", "x", "yadif", "yadif2x", "phosphor", "ivtc"},
+            {"Auto", "Discard", "Blend", "Mean", "Bob", "Linear", "X", "Yadif", "Yadif (2x)", "Phosphor", "Film NTSC (IVTC)"});
+    strings("aout", {"any", "mmdevice", "waveout", "afile", "none"}, {"Automatic", "Windows Multimedia Device output",
+            "WaveOut audio output", "File audio output", "Disable"});
+    strings("vout", {"any", "direct3d11", "direct3d9", "none"}, {"Automatic", "Direct3D11 video output",
+            "Direct3D9 video output", "Disable"});
+    strings("dec-dev", {"any", "d3d11va", "none"}, {"Automatic", "Direct3D11 video acceleration", "Disable"});
+    strings("audio-visual", {"any", "visual", "none"}, {"Automatic", "Visualizer filter", "Disable"});
+    strings("audio-replay-gain-mode", {"none", "track", "album"}, {"None", "Track", "Album"});
+    for (const char *device : {"mmdevice-audio-device", "waveout-audio-device"})
+        strings(device, {store.at(device).item.orig.psz, "speakers"}, {"Default", "Speakers"});
+    strings("snapshot-format", {"png", "jpg", "tiff", "webp"});
+    strings("subsdec-encoding", {"", "UTF-8", "CP1251"}, {"Default (Windows-1252)", "Universal (UTF-8)", "Russian (Windows-1251)"});
+    strings("sout-x264-preset", {"ultrafast", "fast", "medium", "slow"});
+    strings("sout-x264-tune", {"film", "animation", "grain"});
+    strings("sout-x264-profile", {"baseline", "main", "high"});
+    store.at("sub-text-scale").item.min.i = 10;
+    store.at("sub-text-scale").item.max.i = 500;
+    // The labels that come from the options.
+    for (const auto &[name, text] : {std::pair{"freetype-color", "Text default color"}, {"freetype-outline-color", "Outline color"},
+             {"hotkeys-y-wheel-mode", "Mouse wheel vertical axis control"},
+             {"hotkeys-x-wheel-mode", "Mouse wheel horizontal axis control"},
+             {"qt-disable-volume-keys", "Ignore keyboard volume buttons."}})
+        store.at(name).item.psz_text = text;
+    static const char *const keys[][3] = {{"key-toggle-fullscreen", "Fullscreen", "f"}, {"key-play-pause", "Play/Pause", "Space"},
+        {"key-faster", "Faster", "+"}, {"key-slower", "Slower", "-"}, {"key-next", "Next", "n"}, {"key-prev", "Previous", "p"},
+        {"key-stop", "Stop", "s"}, {"key-quit", "Quit", "Ctrl+q"}, {"key-vol-up", "Volume up", "Ctrl+Up"},
+        {"key-vol-down", "Volume down", "Ctrl+Down"}, {"key-vol-mute", "Mute", "m"}};
+    for (const auto &[name, text, key] : keys)
+    {
+        Option &option = store[name];
+        option.name = name;
+        option.item.psz_name = option.name.c_str();
+        option.item.psz_text = text;
+        option.item.i_type = CONFIG_ITEM_KEY;
+        option.item.orig.psz = strdup(key);
+    }
     config_ResetAll();
 }
 
@@ -185,13 +261,22 @@ struct Page
     SettingsPageModel *model;
     SettingsSplit *split;
 
-    Page()
+    explicit Page(int category = SPrefsInterface, bool crashDumpsKnown = true)
     {
-        terrikon::Diagnostics::instance()->journal = false;
+        *terrikon::Diagnostics::instance() = {};
+        if (!crashDumpsKnown)
+            terrikon::Diagnostics::instance()->crashes.reset();
         intf.p_mi = &context;
         intf.mainSettings = &settings;
         dialog = new PrefsDialog(nullptr, &intf);
-        panel = dialog->findChild<SPrefsPanel *>();
+        open(category);
+    }
+    void open(int category)
+    {
+        dialog->findChild<SPrefsCatList *>()->switchPanel(category);
+        for (auto *candidate : dialog->findChildren<SPrefsPanel *>())
+            if (candidate->isVisibleTo(candidate->parentWidget()))
+                panel = candidate;
         model = panel->findChild<SettingsPageModel *>();
         split = panel->findChild<SettingsSplit *>();
         check(model && split->panel(), QStringLiteral("the page has the panel"));
@@ -226,7 +311,7 @@ struct Page
     terrikon::SettingsPreviewModel &pictures() { return *dialog->settingsPreviewModel(); }
     QScrollArea *scroller() const
     {
-        for (QWidget *w = control("playPauseBox"); ; w = w->parentWidget())
+        for (QWidget *w = model->control(1); ; w = w->parentWidget())
             if (auto *area = qobject_cast<QScrollArea *>(w))
                 return area;
     }
@@ -288,11 +373,16 @@ ssize_t config_GetPszChoices(const char *name, char ***values, char ***texts)
     *texts = static_cast<char **>(calloc(count + 1, sizeof(**texts)));
     for (size_t i = 0; i < count; ++i)
     {
-        (*values)[i] = strdup(option.texts[i].c_str());
-        (*texts)[i] = strdup(option.texts[i].c_str());
+        (*values)[i] = strdup((option.values.empty() ? option.texts : option.values)[i].c_str());
+        // The real one translates them too.
+        (*texts)[i] = strdup(qtu(qtr(option.texts[i].c_str())));
     }
     return count;
 }
+static bool reportsToLastFm = false;
+bool config_ExistIntf(const char *) { return reportsToLastFm; }
+void config_AddIntf(const char *) { reportsToLastFm = true; }
+void config_RemoveIntf(const char *) { reportsToLastFm = false; }
 #undef vlc_object_parent
 vlc_object_t *vlc_object_parent(vlc_object_t *) { return nullptr; }
 #undef config_SaveConfigFile
@@ -330,7 +420,8 @@ vlc_medialibrary_t *vlc_ml_instance_get(vlc_object_t *) { return nullptr; }
 module_t *module_find(const char *name)
 {
     return name == mainModule ? reinterpret_cast<module_t *>(&mainModule)
-         : name == skinsModule ? reinterpret_cast<module_t *>(&skinsModule) : nullptr;
+         : name == skinsModule ? reinterpret_cast<module_t *>(&skinsModule)
+         : otherModules.count(name) ? reinterpret_cast<module_t *>(const_cast<std::string *>(&*otherModules.find(name))) : nullptr;
 }
 const char *module_get_object(const module_t *module) { return reinterpret_cast<const std::string *>(module)->c_str(); }
 const char *module_get_name(const module_t *module, bool) { return module_get_object(module); }
@@ -376,15 +467,28 @@ void wait(terrikon::SettingsPreviewModel &pictures)
     check(QTest::qWaitFor([&] { return !pictures.busy(); }, 5000), QStringLiteral("picture in time"));
 }
 
-void checkRows(Page &page)
+const std::pair<int, SettingsPage> pages[] = {{SPrefsInterface, SettingsPage::Interface}, {SPrefsAudio, SettingsPage::Audio},
+    {SPrefsVideo, SettingsPage::Video}, {SPrefsSubtitles, SettingsPage::Subtitles},
+    {SPrefsInputAndCodecs, SettingsPage::Input}, {SPrefsHotkeys, SettingsPage::Hotkeys}};
+
+void checkRows(Page &page, SettingsPage kind)
 {
     auto &model = *page.model;
-    check(model.count() == int(settingsTable().size()),
-          QStringLiteral("%1 of %2 settings on the page").arg(model.count()).arg(settingsTable().size()));
+    // These depend on the system.
+    static const QSet<QString> elsewhere {"mmdevice-audio-device", "waveout-audio-device", "alsa-audio-device",
+        "oss-audio-device", "kai-audio-device", "qt-disable-volume-keys"};
+    for (const auto &info : settingsTable(kind))
+    {
+        bool found = elsewhere.contains(info.control);
+        for (int i = 0; i < model.count(); ++i)
+            found |= !qstrcmp(model.info(i).control, info.control);
+        check(found, QStringLiteral("%1 is on its page").arg(info.control));
+    }
 
     // Nothing on the page may be left without a row.
     static const QSet<QString> actions {"toolbarEditor", "playerStyleDuplicate", "playerStyleEdit", "playerStyleImport",
-        "playerStyleExport", "playerStyleDelete", "clearRecent", "assoButton", "qt_spinbox_lineedit", "ScrollLeftButton"};
+        "playerStyleExport", "playerStyleDelete", "clearRecent", "assoButton", "qt_spinbox_lineedit", "ScrollLeftButton",
+        "fastSeekBox", "kvaFixT23", "kvaVideoMode"};
     for (auto *widget : page.scroller()->widget()->findChildren<QWidget *>())
         if ((qobject_cast<QAbstractButton *>(widget) || qobject_cast<QComboBox *>(widget)
              || qobject_cast<QAbstractSpinBox *>(widget) || qobject_cast<QAbstractSlider *>(widget)
@@ -397,16 +501,19 @@ void checkRows(Page &page)
     {
         const auto &info = model.info(i);
         const QString id = QLatin1String(info.control);
+        const bool pictures = info.picture != SettingPicture::None;
         check(!model.name(i).isEmpty(), id + " has a name");
         check(model.text(i).size() > 20 && model.text(i).endsWith('.'), id + " has a sentence");
         check(!model.appliesText(i).isEmpty(), id + " says when it applies");
         check(!model.control(i)->accessibleDescription().isEmpty(), id + " is described to screen readers");
-        check(model.isDefault(i), id + " starts at its default");
+        check(model.isDefault(i), id + " starts at its default, not " + model.valueText(i, model.value(i)));
 
         page.split->panel()->setCurrent(i);
         const auto drawn = [&] {
             auto *panel = page.split->panel();
             if (!panel) // the setting that hides it is off
+                return;
+            if (!pictures)
                 return;
             const auto c = model.comparison(i);
             wait(page.pictures());
@@ -418,6 +525,8 @@ void checkRows(Page &page)
         };
         drawn();
 
+        if (!model.defaultValue(i).isValid())
+            continue; // a table
         // Change the setting to something else and go back.
         const auto c = model.comparison(i);
         QVariant other = c.before.value == model.defaultValue(i) ? c.after.value : c.before.value;
@@ -432,7 +541,9 @@ void checkRows(Page &page)
         model.reset(i);
         check(model.isDefault(i), id + " goes back to its default");
     }
-    check(!page.control<QAbstractButton>("menuBarCheck")->isChecked(), QStringLiteral("resetting the layout resets its options"));
+    check(changedOptions().isEmpty(), QStringLiteral("nothing is written while trying"));
+    if (kind == SettingsPage::Interface)
+        check(!page.control<QAbstractButton>("menuBarCheck")->isChecked(), QStringLiteral("resetting the layout resets its options"));
 }
 
 // Changes that do not come from the main control of a setting.
@@ -580,6 +691,96 @@ void checkSave()
     check(qFuzzyCompare(page.context.scale, 1.), QStringLiteral("Cancel puts the scale back"));
 }
 
+// What the pages show for a new profile and for values from elsewhere.
+void checkShownValues()
+{
+    {
+        Page page;
+        check(page.control<QComboBox>("langCombo")->itemText(0) == qtr("Auto"), QStringLiteral("the automatic language is translated"));
+        page.open(SPrefsAudio);
+        for (const auto *list : page.panel->findChildren<QComboBox *>())
+            check(!list->isVisibleTo(page.panel) || list->count(), "an empty list on the audio page: " + list->objectName());
+        page.open(SPrefsHotkeys);
+        for (const auto *label : page.panel->findChildren<QLabel *>())
+            check(label->text() != qtr("Search"), QStringLiteral("the search field says so itself"));
+    }
+    {
+        Page page(SPrefsInputAndCodecs);
+        check(page.control<QComboBox>("cachingCombo")->currentText() == qtr("Normal"), QStringLiteral("normal caching"));
+        for (const char *name : {"presetBox", "tuneBox"})
+            check(page.control<QComboBox>(name)->currentText() == qtr("Default"), QStringLiteral("no value for %1").arg(name));
+        check(page.control<QComboBox>("profileBox")->currentText() == "high", QStringLiteral("the profile"));
+        page.control<QComboBox>("cachingCombo")->setCurrentIndex(4);
+        page.control<QComboBox>("presetBox")->setCurrentText("ultrafast");
+        page.press("&Save");
+        check(changedOptions() == QStringList({"disc-caching", "file-caching", "live-caching", "network-caching", "sout-x264-preset"})
+              && config_GetInt("file-caching") > 1000 && config_GetInt("live-caching") == 500,
+              "high latency and a preset, not " + changedOptions().join(' '));
+        check(Page(SPrefsInputAndCodecs).control<QComboBox>("cachingCombo")->currentIndex() == 4, QStringLiteral("high latency is kept"));
+    }
+    config_PutInt("freetype-outline-thickness", 3);
+    {
+        Page page(SPrefsSubtitles);
+        check(page.control<QComboBox>("effect")->currentText() == "3", QStringLiteral("an outline set in the player"));
+        check(page.control<QSpinBox>("fontSize")->value() == 100, QStringLiteral("the size of the text"));
+        page.model->reset(page.row("effect"));
+        check(page.model->isDefault(page.row("effect")), QStringLiteral("the usual outline"));
+    }
+    config_ResetAll();
+}
+
+// A change on each page: Save writes these and nothing else.
+void checkPages()
+{
+    const auto change = [](Page &page) {
+        const auto turn = [&page](int category, const char *name, const QVariant &value) {
+            page.open(category);
+            setControlValue(page.control(name), value);
+        };
+        turn(SPrefsAudio, "autoscaleBox", false);
+        turn(SPrefsAudio, "lastfm", true);
+        turn(SPrefsVideo, "snapshotsPrefix", "film-");
+        turn(SPrefsSubtitles, "fontColor", 0xFFFF00);
+        turn(SPrefsSubtitles, "fontSize", 150);
+        turn(SPrefsInputAndCodecs, "live555TransportRTSP_TCPRadio", true);
+        turn(SPrefsHotkeys, "hotkeys-y-wheel-mode", 2);
+    };
+    {
+        Page page;
+        for (const auto &[category, kind] : pages)
+            page.open(category);
+        page.press("&Save");
+        check(changedOptions().isEmpty(), "looking at the pages stores nothing, not " + changedOptions().join(' '));
+    }
+    {
+        Page page;
+        change(page);
+        check(changedOptions().isEmpty() && !reportsToLastFm, QStringLiteral("nothing is written before Save"));
+        page.press("&Cancel");
+        check(changedOptions().isEmpty() && !reportsToLastFm, QStringLiteral("Cancel on all pages"));
+    }
+    {
+        // One switch for the preview on all pages, also on those opened later.
+        Page page;
+        page.open(SPrefsAudio);
+        page.control<QAbstractButton>("settingsPreview")->click();
+        check(!page.split->panel(), QStringLiteral("no panel here"));
+        for (const auto &[category, kind] : pages)
+        {
+            page.dialog->findChild<SPrefsCatList *>()->switchPanel(category);
+            for (auto *split : page.dialog->findChildren<SettingsSplit *>())
+                check(!split->panel(), QStringLiteral("no panel on any page"));
+        }
+    }
+    Page page;
+    change(page);
+    page.press("&Save");
+    check(changedOptions() == QStringList({"audio-time-stretch", "freetype-color", "hotkeys-y-wheel-mode", "rtsp-tcp",
+          "snapshot-prefix", "sub-text-scale"}) && reportsToLastFm, "one edit of each, not " + changedOptions().join(' '));
+    check(config_GetInt("freetype-color") == 0xFFFF00 && config_GetInt("sub-text-scale") == 150, QStringLiteral("their values"));
+    reportsToLastFm = false;
+}
+
 void checkPanel(Page &page)
 {
     auto *panel = page.split->panel();
@@ -692,9 +893,10 @@ void setColors(const QString &colors)
 void shots(const QString &output, const QString &prefix)
 {
     QDir().mkpath(output);
-    const auto shot = [&](const QString &name, const QString &colors, QSize size, const char *control) {
+    const auto shot = [&](const QString &name, const QString &colors, QSize size, const char *control,
+                          int category = SPrefsInterface) {
         setColors(colors);
-        Page page;
+        Page page(category);
         page.dialog->show();
         QTest::qWait(50); // the dialog fits itself to the screen first
         page.dialog->resize(size);
@@ -720,12 +922,20 @@ void shots(const QString &output, const QString &prefix)
     shot("low", "dark", {960, 480}, "qt-next-video-card");
     shot("narrow", "light", {620, 728}, "queueFolderNeighbors");
     shot("tiny", "light", {512, 344}, "queueFolderNeighbors");
+    static const struct { const char *name; int category; const char *control; } others[] = {
+        {"interface", SPrefsInterface, "diagnosticsJournal"}, {"audio", SPrefsAudio, "autoscaleBox"},
+        {"video", SPrefsVideo, "deinterlaceBox"}, {"subtitles", SPrefsSubtitles, "fontSize"},
+        {"input", SPrefsInputAndCodecs, "loopFilterBox"}, {"hotkeys", SPrefsHotkeys, "hotkeys-y-wheel-mode"}};
+    for (const auto &other : others)
+        for (const QString &colors : {QStringLiteral("light"), QStringLiteral("dark")})
+            shot(QStringLiteral("page-%1-%2").arg(other.name, colors), colors, usual, other.control, other.category);
 
     // All pictures on one sheet.
+    for (const auto &[category, kind] : pages)
     for (const QString &colors : {QStringLiteral("light"), QStringLiteral("dark")})
     {
         setColors(colors);
-        Page page;
+        Page page(category);
         constexpr int w = 256, h = 144, columns = 6;
         const int rows = (page.model->count() + columns / 2 - 1) / (columns / 2);
         QImage sheet(columns * (w + 8), rows * (h + 26), QImage::Format_RGB32);
@@ -739,6 +949,11 @@ void shots(const QString &output, const QString &prefix)
             const QPoint at((i % (columns / 2)) * 2 * (w + 8), i / (columns / 2) * (h + 26));
             page.split->panel()->setCurrent(i);
             wait(page.pictures());
+            if (page.model->info(i).picture == SettingPicture::None)
+            {
+                painter.drawText(QRect(at, QSize(2 * w, h)), Qt::AlignCenter | Qt::TextWordWrap, page.model->name(i) + '\n' + page.model->text(i));
+                continue;
+            }
             const QImage before = page.split->panel()->picture(false), after = page.split->panel()->picture(true);
             painter.drawImage(QRect(at, QSize(w, h)), before);
             painter.drawImage(QRect(at + QPoint(w + 4, 0), QSize(w, h)), after);
@@ -746,7 +961,7 @@ void shots(const QString &output, const QString &prefix)
                              page.model->name(i) + " [" + c.before.caption + " | " + c.after.caption + ']');
         }
         painter.end();
-        sheet.save(output + '/' + prefix + "sheet-" + colors + ".png");
+        sheet.save(output + '/' + prefix + "sheet-" + QString::number(category) + '-' + colors + ".png");
     }
 }
 
@@ -771,20 +986,24 @@ int main(int argc, char **argv)
     for (const QString &file : arguments.values("resources"))
         check(QResource::registerResource(file), file);
     app.setProperty("initialStyle", app.style()->name());
-    if (arguments.isSet("font"))
+    // The first one is for the interface, the others can be chosen in it.
+    const QStringList fonts = arguments.values("font");
+    for (const QString &file : fonts)
     {
-        const int id = QFontDatabase::addApplicationFont(arguments.value("font"));
-        QFont font(QFontDatabase::applicationFontFamilies(id).value(0), 9);
-        QApplication::setFont(font);
+        const int id = QFontDatabase::addApplicationFont(file);
+        check(id >= 0, file);
+        if (file == fonts.first())
+            QApplication::setFont(QFont(QFontDatabase::applicationFontFamilies(id).value(0), 9));
     }
     PoTranslator translator(arguments.values("po"));
     if (arguments.isSet("po"))
         QCoreApplication::installTranslator(&translator);
 
     const auto defaults = declaredDefaults(repo);
-    for (const auto &info : settingsTable())
-        check(!info.option || defaults.contains(QLatin1String(info.option)),
-              QStringLiteral("the option %1 exists").arg(info.option));
+    for (const auto &[category, kind] : pages)
+        for (const auto &info : settingsTable(kind))
+            check(!info.option || defaults.contains(QLatin1String(info.option)),
+                  QStringLiteral("the option %1 exists").arg(info.option));
 
     fillStore(defaults);
     if (arguments.isSet("shots"))
@@ -792,15 +1011,21 @@ int main(int argc, char **argv)
         shots(arguments.value("shots"), arguments.value("prefix"));
         return 0;
     }
-    int count;
+    int count = 0;
+    for (const auto &[category, kind] : pages)
     {
-        Page page;
-        count = page.model->count();
+        Page page(category);
+        count += page.model->count();
         page.dialog->show();
-        checkRows(page);
-        checkOtherControls(page);
-        checkPanel(page);
+        checkRows(page, kind);
+        if (kind == SettingsPage::Interface)
+        {
+            checkOtherControls(page);
+            checkPanel(page);
+        }
     }
+    checkShownValues();
+    checkPages();
     checkLayout(QStringLiteral("Windows"), false);
     checkLayout(QStringLiteral("elsewhere"), true);
     checkSave();

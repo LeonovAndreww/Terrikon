@@ -5,8 +5,10 @@
 #include <QAbstractButton>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFontComboBox>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QRadioButton>
 #include <QSlider>
 #include <QSpinBox>
 #include <QVariant>
@@ -18,10 +20,17 @@
 namespace prefs
 {
 
-// What a control holds, whatever its kind: checked, index, number, text or,
-// for a list, the id stored in the selected item.
+// A colour button keeps its colour here, as 0xRRGGBB.
+inline constexpr char colorProperty[] = "settingColor";
+
+// What a control holds, whatever its kind: checked, index, number, text,
+// colour or, for a list, the id stored in the selected item.
 inline QVariant controlValue(const QWidget *control)
 {
+    if (const QVariant color = control->property(colorProperty); color.isValid())
+        return color;
+    if (auto *font = qobject_cast<const QFontComboBox *>(control))
+        return font->currentFont().family();
     if (auto *button = qobject_cast<const QAbstractButton *>(control))
         return button->isChecked();
     if (auto *combo = qobject_cast<const QComboBox *>(control))
@@ -41,7 +50,18 @@ inline QVariant controlValue(const QWidget *control)
 
 inline void setControlValue(QWidget *control, const QVariant &value)
 {
-    if (auto *button = qobject_cast<QAbstractButton *>(control))
+    if (control->property(colorProperty).isValid())
+        control->setProperty(colorProperty, value.toInt());
+    else if (auto *font = qobject_cast<QFontComboBox *>(control))
+        font->setCurrentFont(QFont(value.toString()));
+    else if (qobject_cast<QRadioButton *>(control) && !value.toBool())
+    {
+        // Only another button of the group switches a radio button off.
+        for (auto *other : control->parentWidget()->findChildren<QRadioButton *>(Qt::FindDirectChildrenOnly))
+            if (other != control)
+                other->setChecked(true);
+    }
+    else if (auto *button = qobject_cast<QAbstractButton *>(control))
         button->setChecked(value.toBool());
     else if (auto *combo = qobject_cast<QComboBox *>(control))
         combo->setCurrentIndex(value.toInt());

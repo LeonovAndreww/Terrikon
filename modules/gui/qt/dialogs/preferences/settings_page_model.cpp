@@ -8,9 +8,11 @@
 #include "draft_settings.hpp"
 #include "qt.hpp"
 
+#include <QEvent>
 #include <QGuiApplication>
 #include <QLabel>
 #include <QStyleHints>
+#include <QTreeWidget>
 
 #include <algorithm>
 
@@ -29,7 +31,7 @@ QString plainText(QString text)
 }
 }
 
-SettingsPageModel::SettingsPageModel(QWidget *page, const Defaults &defaults, QObject *parent)
+SettingsPageModel::SettingsPageModel(SettingsPage kind, QWidget *page, const Defaults &defaults, QObject *parent)
     : QObject(parent)
 {
     const auto widgets = page->findChildren<QWidget *>();
@@ -43,7 +45,7 @@ SettingsPageModel::SettingsPageModel(QWidget *page, const Defaults &defaults, QO
         if (auto *button = find(name))
             m_layouts << button;
 
-    for (const auto &info : settingsTable())
+    for (const auto &info : settingsTable(kind))
     {
         auto *control = find(info.control);
         if (!control)
@@ -59,6 +61,7 @@ SettingsPageModel::SettingsPageModel(QWidget *page, const Defaults &defaults, QO
             if (auto *label = qobject_cast<QLabel *>(widget); label && row.widgets.contains(label->buddy()))
                 row.widgets << label;
         row.defaultValue = info.option ? fromStored(row, stored)
+                         : qobject_cast<QTreeWidget *>(control) ? QVariant()
                          : qobject_cast<QAbstractButton *>(control) && info.picture != SettingPicture::Layout
                          ? QVariant(info.fallback != 0) : QVariant(info.fallback);
         m_rows << row;
@@ -95,16 +98,30 @@ void SettingsPageModel::watch(int row)
         for (auto *button : m_layouts)
             connect(qobject_cast<QAbstractButton *>(button), &QAbstractButton::toggled, this, notify);
     }
+    else if (control->property(colorProperty).isValid())
+        control->installEventFilter(this);
+    else if (auto *font = qobject_cast<QFontComboBox *>(control))
+        connect(font, &QFontComboBox::currentFontChanged, this, notify);
     else if (auto *button = qobject_cast<QAbstractButton *>(control))
         connect(button, &QAbstractButton::toggled, this, notify);
     else if (auto *combo = qobject_cast<QComboBox *>(control))
         connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, notify);
     else if (auto *spin = qobject_cast<QSpinBox *>(control))
         connect(spin, QOverload<int>::of(&QSpinBox::valueChanged), this, notify);
+    else if (auto *spin = qobject_cast<QDoubleSpinBox *>(control))
+        connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, notify);
     else if (auto *edit = qobject_cast<QLineEdit *>(control))
         connect(edit, &QLineEdit::textChanged, this, notify);
     else if (auto *list = qobject_cast<QListWidget *>(control))
         connect(list, &QListWidget::currentItemChanged, this, notify);
+}
+
+bool SettingsPageModel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::DynamicPropertyChange
+        && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == colorProperty)
+        notifyChanged(watched);
+    return QObject::eventFilter(watched, event);
 }
 
 int SettingsPageModel::indexOf(const QObject *widget) const
@@ -164,6 +181,10 @@ QString SettingsPageModel::appliesText(int row) const
 
 QVariant SettingsPageModel::fromStored(const Row &row, const QVariant &stored) const
 {
+    if (row.control->property(colorProperty).isValid())
+        return stored.toInt();
+    if (qobject_cast<QFontComboBox *>(row.control))
+        return stored.toString();
     if (auto *combo = qobject_cast<QComboBox *>(row.control))
     {
         for (int i = 0; i < combo->count(); ++i)
@@ -177,6 +198,8 @@ QVariant SettingsPageModel::fromStored(const Row &row, const QVariant &stored) c
         // Shares of 1 are shown in percent.
         return stored.typeId() == QMetaType::Double && spin->suffix() == QLatin1String("%")
             ? qRound(stored.toDouble() * 100) : stored.toInt();
+    if (qobject_cast<QDoubleSpinBox *>(row.control))
+        return stored.toDouble();
     return stored.toString();
 }
 
@@ -213,12 +236,25 @@ QString SettingsPageModel::valueText(int index, const QVariant &value) const
         auto *button = qobject_cast<QAbstractButton *>(m_layouts.value(value.toInt()));
         return button ? plainText(button->text()) : qtr("Custom");
     }
+    if (row.control->property(colorProperty).isValid())
+        return QColor(QRgb(value.toInt())).name().toUpper();
+    if (qobject_cast<QFontComboBox *>(row.control))
+        return value.toString();
+    if (auto *radio = qobject_cast<QRadioButton *>(row.control))
+    {
+        // The name of the button that is on.
+        for (auto *part : row.widgets)
+            if (auto *other = qobject_cast<QRadioButton *>(part); other && (other == radio) == value.toBool())
+                return plainText(other->text());
+    }
     if (qobject_cast<QAbstractButton *>(row.control))
         return value.toBool() ? qtr("On") : qtr("Off");
     if (auto *combo = qobject_cast<QComboBox *>(row.control))
         return combo->itemText(value.toInt());
     if (auto *spin = qobject_cast<QSpinBox *>(row.control))
         return spin->prefix() + spin->locale().toString(value.toInt()) + spin->suffix();
+    if (auto *spin = qobject_cast<QDoubleSpinBox *>(row.control))
+        return spin->textFromValue(value.toDouble());
     if (auto *list = qobject_cast<QListWidget *>(row.control))
         for (int i = 0; i < list->count(); ++i)
             if (list->item(i)->data(Qt::UserRole) == value)
@@ -228,6 +264,8 @@ QString SettingsPageModel::valueText(int index, const QVariant &value) const
 
 QVariant SettingsPageModel::pictureValue(const Row &row, const QVariant &value) const
 {
+    if (qobject_cast<QFontComboBox *>(row.control))
+        return value;
     if (auto *combo = qobject_cast<QComboBox *>(row.control))
         if (combo->itemData(value.toInt()).isValid())
             return combo->itemData(value.toInt());
@@ -245,7 +283,7 @@ SettingsPageModel::Comparison SettingsPageModel::comparison(int index) const
 
     if (info.picture == SettingPicture::Layout)
         return {side(0), side(1)};
-    if (qobject_cast<QAbstractButton *>(row.control))
+    if (qobject_cast<QAbstractButton *>(row.control) && !row.control->property(colorProperty).isValid())
         return {side(false), side(true)};
     if (info.picture == SettingPicture::ColorScheme)
     {

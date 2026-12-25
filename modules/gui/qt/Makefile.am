@@ -194,6 +194,7 @@ libqt_plugin_la_SOURCES = \
 	dialogs/preferences/preferences_widgets.hpp \
 	dialogs/preferences/settings_page_model.cpp \
 	dialogs/preferences/settings_page_model.hpp \
+	dialogs/preferences/settings_media_pictures.cpp \
 	dialogs/preferences/settings_pictures.cpp \
 	dialogs/preferences/settings_pictures.hpp \
 	dialogs/preferences/settings_preview_panel.cpp \
