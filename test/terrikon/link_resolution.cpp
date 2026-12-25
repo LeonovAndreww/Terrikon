@@ -35,10 +35,45 @@ int main(int argc, char **argv)
     QTimer::singleShot(10000, &app, [&app] { app.exit(2); });
     const QUrl source(qEnvironmentVariable("TERRIKON_RESOLUTION_CASE") == "stdin-credentials"
         ? QStringLiteral("https://fixture-user:fixture-password@example.invalid/fixture?token=fixture-token")
-        : QStringLiteral("https://example.invalid/fixture"));
+        : qEnvironmentVariable("TERRIKON_RESOLUTION_ADDRESS", QStringLiteral("https://example.invalid/fixture")));
     terrikon::resolveLink(&app, source,
                          [&](const terrikon::ResolvedLink &link) {
         qInfo("%s", qPrintable(link.error.isEmpty() ? link.mrl : link.error));
+        if (QByteArray(argv[2]) == "lazy-real")
+        {
+            if (!link.error.isEmpty() || link.playlist.size() != 30)
+                return app.exit(1);
+            for (qsizetype i = 0; i < link.playlist.size(); ++i)
+            {
+                const auto encoded = link.playlist[i].mrl.toLatin1();
+                const QString expected = source.resolved(QUrl(QStringLiteral("/entry%1.wav").arg(i))).toString();
+                if (!encoded.startsWith("ytdl://page/")
+                    || QUrl::fromPercentEncoding(encoded.mid(12)) != expected)
+                    return app.exit(1);
+            }
+            return app.exit(0);
+        }
+        if (QByteArray(argv[2]) == "lazy30")
+        {
+            if (!link.error.isEmpty() || link.playlist.size() != 29 || link.skippedPlaylistEntries != 1)
+                return app.exit(1);
+            int index = 0;
+            for (const auto &entry : link.playlist)
+            {
+                if (index == 4)
+                    ++index;
+                const QString expected = QStringLiteral("https://www.youtube.com/watch?v=video%1")
+                    .arg(index, 6, 10, QLatin1Char('0'));
+                const auto encoded = entry.mrl.toLatin1();
+                if (!encoded.startsWith("ytdl://page/")
+                    || QUrl::fromPercentEncoding(encoded.mid(12)) != expected
+                    || QUrl(entry.mrl).toEncoded() != encoded
+                    || entry.title != QStringLiteral("Item %1").arg(index))
+                    return app.exit(1);
+                ++index;
+            }
+            return app.exit(0);
+        }
         if (QByteArray(argv[2]) == "missing-tool")
         {
             app.exit(!link.toolMissing || link.error.isEmpty());
@@ -91,6 +126,10 @@ int main(int argc, char **argv)
                  || link.passthrough || !link.error.isEmpty() || link.mrl != QStringLiteral("https://example.invalid/") + video
                  || link.options.contains(QStringLiteral(":input-slave=https://example.invalid/a"))
                         != separateAudio);
+#ifdef WITH_LAZY_PLAYLIST
+    }, {}, qEnvironmentVariable("TERRIKON_RESOLUTION_CASE").startsWith(QLatin1String("lazy")));
+#else
     });
+#endif
     return app.exec();
 }

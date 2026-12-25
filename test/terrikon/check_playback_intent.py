@@ -71,6 +71,7 @@ def playlist_test(src):
             if (afterUnlock) { auto action = std::move(afterUnlock); afterUnlock = {}; action(); }
         }
     };
+    bool module_exists(const char *) { return true; }
     #define VLC_SUCCESS 0
     template<class T> QVector<T> toRaw(const QVector<Media>& media) {
         QVector<T> out; for (const auto &item : media) out << item.raw(); return out;
@@ -152,7 +153,7 @@ def playlist_test(src):
     };
     static QVector<std::function<void(const ResolvedLink &)>> pending;
     static std::function<bool()> lastValidity;
-    void resolveLink(QObject *, const QUrl &, std::function<void(const ResolvedLink &)> done, std::function<bool()> current = {})
+    void resolveLink(QObject *, const QUrl &, std::function<void(const ResolvedLink &)> done, std::function<bool()> current = {}, bool = false)
     { lastValidity = std::move(current); pending.append(std::move(done)); }
     }
     ''')

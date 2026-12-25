@@ -40,6 +40,29 @@ if case == "stdin-credentials":
     print(json.dumps({"extractor": "fixture", "url": "https://example.invalid/stream"}))
     sys.exit(0)
 assert address == "https://example.invalid/fixture"
+if case == "lazy30":
+    assert "--flat-playlist" in args
+    entries = [{"_type": "url", "ie_key": "Youtube", "url": f"video{i:06d}",
+                "title": f"Item {i}"} for i in range(30)]
+    entries[4] = None
+    print(json.dumps({"_type": "playlist", "playlist_count": 30, "entries": entries}))
+    sys.exit(0)
+if case == "lazy-delegated":
+    if "--flat-playlist" in args:
+        print(json.dumps({"_type": "url", "url": "https://example.invalid/page"}))
+    else:
+        print(json.dumps({"extractor": "fixture", "url": "https://example.invalid/stream"}))
+    with open(os.environ["TERRIKON_LAZY_CALLS"], "a") as out:
+        print("flat" if "--flat-playlist" in args else "full", file=out)
+    sys.exit(0)
+if case == "lazy-unsupported":
+    if "--flat-playlist" in args:
+        print(json.dumps({"_type": "playlist", "entries": [{"_type": "url", "url": "rtmp://example.invalid/stream"}]}))
+    else:
+        print(json.dumps({"_type": "playlist", "entries": [
+            {"extractor": "fixture", "title": "Part one", "url": "https://example.invalid/one"},
+            {"extractor": "fixture", "title": "Part two", "url": "https://example.invalid/two"}]}))
+    sys.exit(0)
 if case == "extractor-error":
     print("test error https://example.invalid/fixture?sample=1", file=sys.stderr)
     sys.exit(1)
