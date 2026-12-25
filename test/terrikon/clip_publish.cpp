@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <cassert>
+#include <thread>
 
 using namespace terrikon;
 namespace fs = std::filesystem;
@@ -42,6 +43,56 @@ int main()
     write(output, "existing clip");
     assert(publishNewClip(native(part), native(output)) == ClipPublish::Occupied);
     assert(read(part) == "finished clip" && read(output) == "existing clip");
+
+    // Simulate a sharing violation while an asynchronously terminated
+    // child still owns the file, then let the real Qt directory remove it.
+    {
+        QTemporaryDir stage(destination.filePath(QStringLiteral(".terrikon-clip-XXXXXX")));
+        assert(stage.isValid());
+        const QString path = stage.path();
+        write(stage.filePath(QStringLiteral("clip.mp4")), "partial");
+        unsigned removals = 0, waited = 0;
+        removeClipStage(stage, [&](QTemporaryDir &dir) {
+            return ++removals >= 3 && dir.remove();
+        }, [&](unsigned delay) { waited += delay; });
+        assert(removals == 3 && waited == 3 && !QFileInfo::exists(path));
+        assert(read(output) == "existing clip");
+    }
+    {
+        QString path;
+        {
+            auto stage = makeClipStage(destination.filePath(QStringLiteral(".terrikon-clip-XXXXXX")));
+            path = stage->path();
+            write(stage->filePath(QStringLiteral("clip.mp4")), "finished");
+            preserveFinishedClip(*stage);
+        }
+        assert(QFileInfo::exists(path));
+    }
+    {
+        QTemporaryDir stage;
+        unsigned attempts = 0, waited = 0;
+        removeClipStage(stage, [&](QTemporaryDir &) { ++attempts; return false; },
+                        [&](unsigned delay) { waited += delay; });
+        assert(attempts == 8 && waited == 127 && stage.autoRemove());
+    }
+#ifdef _WIN32
+    {
+        // Native Windows fixture: keep the partial file non-share-delete
+        // until after the first deletion attempt.
+        auto stage = makeClipStage(destination.filePath(QStringLiteral(".terrikon-clip-XXXXXX")));
+        const auto path = stage->path();
+        const auto part = stage->filePath(QStringLiteral("clip.mp4"));
+        write(part, "partial");
+        HANDLE file = CreateFileW(native(part).c_str(), GENERIC_READ,
+                                  FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        assert(file != INVALID_HANDLE_VALUE);
+        assert(!stage->remove());
+        std::thread release([file] { QThread::msleep(8); CloseHandle(file); });
+        stage.reset();
+        release.join();
+        assert(!QFileInfo::exists(path));
+    }
+#endif
 
 #ifndef _WIN32
     unsigned linkCalls = 0;

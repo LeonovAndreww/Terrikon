@@ -1373,7 +1373,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         /* Encoding only. A private directory on the output volume
          * owns every intermediate file, including an abandoned plan. */
         const QFileInfo out(output);
-        p.staging = std::make_shared<QTemporaryDir>(out.dir().filePath(QStringLiteral(".terrikon-clip-XXXXXX")));
+        p.staging = makeClipStage(out.dir().filePath(QStringLiteral(".terrikon-clip-XXXXXX")));
         if (!p.staging->isValid())
         {
             p.error = qtr("Could not create a temporary folder for the clip.");
