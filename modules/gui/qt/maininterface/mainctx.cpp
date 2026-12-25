@@ -38,6 +38,7 @@
 #include "mainctx.hpp"
 #include "terrikon/video_preview.hpp"
 #include "terrikon/player_aids.hpp"
+#include "terrikon/setup_choices.hpp"
 #include "mainctx_submodels.hpp"
 #include "medialibrary/mlhelper.hpp"
 
@@ -348,7 +349,9 @@ MainCtx::MainCtx(qt_intf_t *_p_intf)
         // Do not contact the update service until a prior launch has
         // actually presented the opt-out. Explicit Help > Check for
         // Updates is unaffected.
-        if (!getSettings()->value(QStringLiteral("Updates/AutomaticNoticeShown"), false).toBool())
+        // The Windows setup may have asked already.
+        if (!terrikon::setupUpdateCheck()
+            && !getSettings()->value(QStringLiteral("Updates/AutomaticNoticeShown"), false).toBool())
             m_automaticUpdateNotice = true;
         else
         {
