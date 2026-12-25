@@ -634,7 +634,6 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 ui.lastfm_zone->setVisible( ui.lastfm->isChecked() );
 
                 connect( ui.lastfm, &QCheckBox::toggled, ui.lastfm_zone, &QWidget::setVisible );
-                connect( ui.lastfm, &QtCheckboxChanged, this, &SPrefsPanel::lastfm_Changed );
             }
             else
             {
@@ -1813,6 +1812,9 @@ void SPrefsPanel::apply()
             qs_filter.append( "normvol" );
         if( !b_checked && qs_filter.contains( "normvol" ) )
             qs_filter.removeAll( "normvol" );
+
+        if( edited( m_audioUI.lastfm ) )
+            lastfm_Changed( m_audioUI.lastfm->checkState() );
 
         if( edited( m_audioUI.volNormBox ) )
             config_PutPsz( "audio-filter", qtu( qs_filter.join( ":" ) ) );
