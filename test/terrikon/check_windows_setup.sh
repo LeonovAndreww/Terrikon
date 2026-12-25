@@ -521,4 +521,23 @@ wait "$player" || :
 grep -q 'Nothing has been removed yet' "$scratch/pages" || { cat "$scratch/pages"; fail 'no message'; }
 present terrikon.exe uninstall.exe uninstall.log
 
+echo 'Another program in the default folder is refused as well'
+run "$app/uninstall.exe" /S
+wineserver -w
+for program in vlc.exe player.exe; do
+    rm -rf "$app"
+    mkdir "$app"
+    echo theirs >"$app/$program"
+    echo theirs >"$app/libvlc.dll"
+    run "$scratch/normal.exe" /S
+    test "$status" = 2 || fail "exit code $status with $program"
+    test "$(cat "$app"/* | uniq)" = theirs || fail 'its files were replaced'
+done
+# A file that an old uninstaller left, next to a tool of the user
+rm -rf "$app"
+mkdir "$app"
+echo old >"$app/libvlc.dll"
+run "$scratch/normal.exe" /S
+test "$status" = 0 || fail "exit code $status"
+
 echo 'Windows setup passed'

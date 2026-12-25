@@ -124,9 +124,6 @@ Function CheckInstallFolder
   ${AndIf} $PreviousInstallDir == $INSTDIR
     Return
   ${EndIf}
-  ${If} $INSTDIR == "${DEFAULT_FOLDER}"
-    Return ; files that an earlier removal could not delete
-  ${EndIf}
   ${If} ${FileExists} "$INSTDIR\vlc.exe"
     StrCpy $R0 1
   ${ElseIf} ${FileExists} "$INSTDIR\terrikon.exe"
@@ -138,6 +135,21 @@ Function CheckInstallFolder
     FileClose $0
     ${If} $1 != "${LOG_BEGIN}$\r$\n"
       StrCpy $R0 1
+    ${EndIf}
+  ${ElseIf} $INSTDIR == "${DEFAULT_FOLDER}"
+    ; An uninstaller up to terrikon.7 may have left files that were in use.
+    ; With the program of somebody else next to it, libvlc.dll is not ours.
+    ${If} ${FileExists} "$INSTDIR\libvlc.dll"
+      FindFirst $0 $1 "$INSTDIR\*.exe"
+      ${DoWhile} $1 != ""
+        ${If} $1 != "uninstall.exe"
+        ${AndIf} $1 != "vlc-cache-gen.exe"
+        ${AndIf} $1 != "vlc-preparser.exe"
+          StrCpy $R0 1
+        ${EndIf}
+        FindNext $0 $1
+      ${Loop}
+      FindClose $0
     ${EndIf}
   ${ElseIf} ${FileExists} "$INSTDIR\unins*.exe"
   ${OrIf} ${FileExists} "$INSTDIR\libvlc.dll"
