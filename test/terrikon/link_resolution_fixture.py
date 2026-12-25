@@ -73,7 +73,8 @@ if case == "nonzero-single":
     print(json.dumps({"extractor": "fixture", "url": "https://example.invalid/one"}))
     sys.exit(1)
 if case in ("generic", "generic-key", "generic-embedded", "generic-hls",
-            "generic-direct-hls", "generic-query", "generic-split", "supported"):
+            "generic-direct-hls", "generic-redirect-hls", "generic-page-hls",
+            "generic-query", "generic-split", "supported"):
     extractor = {"extractor_key": "Generic"} if case == "generic-key" else {
         "extractor": "fixture" if case == "supported" else "generic"}
     source = address
@@ -85,6 +86,13 @@ if case in ("generic", "generic-key", "generic-embedded", "generic-hls",
         info.update(protocol="m3u8_native", manifest_url=source if case == "generic-direct-hls"
                     else "https://example.invalid/embedded.m3u8",
                     url="https://example.invalid/variant.m3u8")
+    elif case in ("generic-redirect-hls", "generic-page-hls"):
+        # Generic extractor response for a redirect to an M3U manifest;
+        # an embedded manifest keeps the containing page as webpage_url.
+        manifest = "https://example.invalid/channels.m3u"
+        info.update(protocol="m3u8_native", original_url=source,
+                    webpage_url=manifest if case == "generic-redirect-hls" else source,
+                    manifest_url=manifest, url="https://example.invalid/variant.m3u8")
     elif case == "generic-query":
         info["url"] = source + "?quality=1"
     elif case == "generic-split":

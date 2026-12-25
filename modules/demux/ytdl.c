@@ -28,9 +28,14 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>         /* STDERR_FILENO */
+#include <unistd.h>
 #ifdef _WIN32
-# include <processthreadsapi.h>
+# include <winsock2.h>
+# include <windows.h>
+# include <fcntl.h>
+#else
+# include <fcntl.h>
+# include <poll.h>
 #endif
 
 #include "json/json.h"
@@ -44,81 +49,244 @@
 #include <vlc_spawn.h>
 #include <vlc_strings.h>
 #include <vlc_interrupt.h>
+#include <vlc_rand.h>
+
+/* Keep the address off the command line, and bound the entire exchange,
+ * including writing the address when the extractor has not started reading. */
+#define YTDL_TIMEOUT VLC_TICK_FROM_SEC(30)
+#define YTDL_MAX_URL 32768
 
 struct ytdl_json {
     struct vlc_logger *logger;
     int fd;
+    vlc_tick_t deadline;
+    bool failed;
 };
+
+static int remaining_ms(vlc_tick_t deadline)
+{
+    vlc_tick_t left = deadline - vlc_tick_now();
+    if (vlc_killed() || left <= 0)
+        return 0;
+    return (int)((left + VLC_TICK_FROM_MS(1) - 1) / VLC_TICK_FROM_MS(1));
+}
+
+#ifdef _WIN32
+/* The child gets an ordinary synchronous standard handle; only the
+ * parent end is overlapped. CRT read/write on an overlapped standard
+ * handle is not portable across extractor builds. */
+static int ytdl_pipe(int fds[2], bool parent_reads)
+{
+    uint64_t random;
+    vlc_rand_bytes(&random, sizeof(random));
+    wchar_t name[96];
+    swprintf(name, ARRAY_SIZE(name), L"\\\\.\\pipe\\Terrikon-ytdl-%lu-%016llx",
+             (unsigned long)GetCurrentProcessId(), (unsigned long long)random);
+    // As with CreatePipe, the server is always the read end. Closing
+    // the writer delivers EOF after the buffered bytes have been read.
+    HANDLE reader = CreateNamedPipeW(name, PIPE_ACCESS_INBOUND
+        | (parent_reads ? FILE_FLAG_OVERLAPPED : 0) | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        1, 4096, 4096, 0, NULL);
+    if (reader == INVALID_HANDLE_VALUE) {
+        errno = EIO;
+        return -1;
+    }
+    HANDLE writer = CreateFileW(name, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                                parent_reads ? 0 : FILE_FLAG_OVERLAPPED, NULL);
+    if (writer == INVALID_HANDLE_VALUE) {
+        CloseHandle(reader);
+        errno = EIO;
+        return -1;
+    }
+    HANDLE parent = parent_reads ? reader : writer;
+    HANDLE child = parent_reads ? writer : reader;
+    int p = _open_osfhandle((intptr_t)parent,
+        (parent_reads ? _O_RDONLY : _O_WRONLY) | _O_BINARY | _O_NOINHERIT);
+    if (p < 0) {
+        CloseHandle(parent);
+        CloseHandle(child);
+        return -1;
+    }
+    int c = _open_osfhandle((intptr_t)child,
+        (parent_reads ? _O_WRONLY : _O_RDONLY) | _O_BINARY | _O_NOINHERIT);
+    if (c < 0) {
+        vlc_close(p);
+        CloseHandle(child);
+        return -1;
+    }
+    fds[parent_reads ? 0 : 1] = p;
+    fds[parent_reads ? 1 : 0] = c;
+    return 0;
+}
+
+static ssize_t pipe_io(int fd, void *buf, size_t size, bool writing,
+                       vlc_tick_t deadline)
+{
+    if (!remaining_ms(deadline))
+        return -1;
+    HANDLE handle = (HANDLE)_get_osfhandle(fd);
+    OVERLAPPED ov = {0};
+    ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!ov.hEvent)
+        return -1;
+    DWORD count = 0;
+    DWORD length = (DWORD)__MIN(size, (size_t)UINT32_MAX);
+    BOOL ok = writing ? WriteFile(handle, buf, length, &count, &ov)
+                      : ReadFile(handle, buf, length, &count, &ov);
+    DWORD error = ok ? ERROR_SUCCESS : GetLastError();
+    bool cancelled = false;
+    if (!ok && error == ERROR_IO_PENDING) {
+        while (WaitForSingleObject(ov.hEvent, 0) == WAIT_TIMEOUT) {
+            int left = remaining_ms(deadline);
+            if (!left || vlc_msleep_i11e(VLC_TICK_FROM_MS(__MIN(left, 20)))) {
+                cancelled = true;
+                // Cancel only our operation and wait for its completion
+                // before the OVERLAPPED and buffer leave scope.
+                CancelIo(handle);
+                break;
+            }
+        }
+        ok = GetOverlappedResult(handle, &ov, &count, TRUE);
+        error = ok ? ERROR_SUCCESS : GetLastError();
+    }
+    CloseHandle(ov.hEvent);
+    if (cancelled || vlc_killed())
+        return -1;
+    if (ok)
+        return count;
+    if (!writing && (error == ERROR_BROKEN_PIPE || error == ERROR_HANDLE_EOF))
+        return 0;
+    return -1;
+}
+#else
+static int ytdl_pipe(int fds[2], bool parent_reads)
+{
+    if (vlc_pipe(fds))
+        return -1;
+    int fd = fds[parent_reads ? 0 : 1];
+    int flags = fcntl(fd, F_GETFL);
+    if (flags != -1 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) != -1)
+        return 0;
+    vlc_close(fds[0]);
+    vlc_close(fds[1]);
+    return -1;
+}
+
+static ssize_t pipe_io(int fd, void *buf, size_t size, bool writing,
+                       vlc_tick_t deadline)
+{
+    for (;;) {
+        int left = remaining_ms(deadline);
+        if (!left)
+            return -1;
+        struct pollfd pollfd = { .fd = fd, .events = writing ? POLLOUT : POLLIN };
+        if (vlc_poll_i11e(&pollfd, 1, left) <= 0)
+            return -1;
+        ssize_t val = writing ? vlc_write(fd, buf, size) : read(fd, buf, size);
+        if (val >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
+            return val;
+    }
+}
+#endif
 
 void json_parse_error(void *data, const char *msg)
 {
     struct ytdl_json *sys = data;
-
-    vlc_error(sys->logger, "%s", msg);
+    if (!sys->failed && !vlc_killed())
+        vlc_error(sys->logger, "%s", msg);
 }
 
 size_t json_read(void *data, void *buf, size_t size)
 {
     struct ytdl_json *sys = data;
-
-    while (!vlc_killed()) {
-        ssize_t val = vlc_read_i11e(sys->fd, buf, size);
-
-        if (val >= 0)
-            return val;
+    if (sys->failed)
+        return 0;
+    ssize_t val = pipe_io(sys->fd, buf, size, false, sys->deadline);
+    if (val < 0) {
+        sys->failed = true;
+        return 0;
     }
-
-    return 0;
+    return val;
 }
 
-static int ytdl_popen(pid_t *restrict pid, const char *argv[])
-{
-    int fds[2];
-
-    if (vlc_pipe(fds))
-        return -1;
-
-    int fdv[] = { -1, fds[1], STDERR_FILENO, -1 };
-    int val = vlc_spawnp(pid, argv[0], fdv, argv);
-
-    vlc_close(fds[1]);
-
-    if (val) {
-        vlc_close(fds[0]);
-        errno = val;
-        return -1;
-    }
-
-    return fds[0];
-}
-
+struct ytdl_process {
+    pid_t pid;
 #ifdef _WIN32
-static int vlc_kill(pid_t pid, int signum)
+    HANDLE handle;
+#endif
+};
+
+static void ytdl_reap(struct ytdl_process *child)
 {
-    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
-    BOOL res;
-
-    if (h == NULL) {
-        errno = ESRCH;
-        return -1;
+#ifdef _WIN32
+    if (child->handle) {
+        if (WaitForSingleObject(child->handle, 0) == WAIT_TIMEOUT) {
+            TerminateProcess(child->handle, 1);
+            WaitForSingleObject(child->handle, 1000);
+        }
+        CloseHandle(child->handle);
     }
+#else
+    // Reap even when the extractor ignores SIGTERM. The PID cannot be
+    // reused until we collect this child.
+    kill(child->pid, SIGKILL);
+    vlc_waitpid(child->pid);
+#endif
+}
 
-    if (signum > 0)
-        res = TerminateProcess(h, signum);
-    else
-        res = TRUE;
-
-    CloseHandle(h);
-
-    if (!res) {
+static int ytdl_popen(struct ytdl_process *child, const char *argv[],
+                      const char *address, vlc_tick_t deadline)
+{
+    size_t length = strlen(address);
+    if (length == 0 || length > YTDL_MAX_URL || strpbrk(address, "\r\n")) {
         errno = EINVAL;
         return -1;
     }
-
-    return 0;
-}
-#define kill(p, s) vlc_kill(p, s)
+    int input[2], output[2];
+    if (ytdl_pipe(input, false))
+        return -1;
+    if (ytdl_pipe(output, true)) {
+        vlc_close(input[0]);
+        vlc_close(input[1]);
+        return -1;
+    }
+    int fdv[] = { input[0], output[1], -1, -1 };
+    int val = vlc_spawnp(&child->pid, argv[0], fdv, argv);
+    vlc_close(input[0]);
+    vlc_close(output[1]);
+    if (val) {
+        vlc_close(input[1]);
+        vlc_close(output[0]);
+        errno = val;
+        return -1;
+    }
+#ifdef _WIN32
+    child->handle = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, child->pid);
 #endif
+    char *line = malloc(length + 1);
+    size_t written = 0;
+    if (line) {
+        memcpy(line, address, length);
+        line[length] = '\n';
+        while (written < length + 1) {
+            ssize_t n = pipe_io(input[1], line + written, length + 1 - written,
+                                true, deadline);
+            if (n <= 0)
+                break;
+            written += n;
+        }
+        free(line);
+    }
+    vlc_close(input[1]);
+    if (written != length + 1) {
+        vlc_close(output[0]);
+        ytdl_reap(child);
+        errno = EINTR;
+        return -1;
+    }
+    return output[0];
+}
 
 struct ytdl_playlist {
     struct json_object json;
@@ -163,6 +331,8 @@ static bool FormatHasTrack(const struct json_object *fmt, const char *codec)
  * the lowest resolution (or the highest if there is no preference). */
 static int CompareHeight(double h_a, double h_b, double pref_height)
 {
+    if (isnan(h_a) != isnan(h_b))
+        return isnan(h_a) ? -1 : +1;
     if (isnan(pref_height)) {
         if (isgreater(h_a, h_b))
             return +1;
@@ -208,6 +378,10 @@ static void AddFormatTracks(struct ytdl_tracks *t,
 
     if (FormatHasTrack(fmt, "vcodec")) {
         double height = json_get_num(fmt, "height");
+        const double width = json_get_num(fmt, "width");
+        // yt-dlp's res selector uses the shorter edge (including Shorts).
+        if (isgreater(width, 0.))
+            height = isgreater(height, 0.) ? fmin(height, width) : width;
 
         if (isnan(t->height) || CompareHeight(height, t->height,
                                               pref_height) > 0)
@@ -250,13 +424,13 @@ static void GetFormatTracks(struct ytdl_tracks *t,
 static int CompareTracks(const struct ytdl_tracks *a,
                          const struct ytdl_tracks *b, double pref_height)
 {
-    /* Prefer non-mute formats */
-    if (a->audio != b->audio)
-        return a->audio ? +1 : -1;
-
-    /* Prefer non-blind formats */
+    /* Never choose an audio-only format instead of available video.
+     * Among video formats prefer one with audio. Audio-only sources
+     * still select audio and its best bitrate/language. */
     if (a->video != b->video)
         return a->video ? +1 : -1;
+    if (a->audio != b->audio)
+        return a->audio ? +1 : -1;
 
     /* Prefer the original audio language over dubs */
     if (isgreater(a->lang, b->lang))
@@ -625,14 +799,16 @@ static int OpenCommon(vlc_object_t *obj, const char *src_url)
     if (unlikely(path == NULL))
         return VLC_EINVAL;
 
-    struct ytdl_json jsdata;
-    pid_t pid;
+    struct ytdl_json jsdata = {
+        .logger = s->obj.logger,
+        .deadline = vlc_tick_now() + YTDL_TIMEOUT,
+    };
+    struct ytdl_process child;
     const char *argv[] = {
-        path, "--flat-playlist", "--dump-single-json", "--", src_url, NULL
+        path, "--flat-playlist", "--dump-single-json", "--batch-file", "-", NULL
     };
 
-    jsdata.logger = s->obj.logger;
-    jsdata.fd = ytdl_popen(&pid, argv);
+    jsdata.fd = ytdl_popen(&child, argv, src_url, jsdata.deadline);
 
     if (jsdata.fd == -1) {
         msg_Dbg(obj, "cannot start %s: %s", path, vlc_strerror_c(errno));
@@ -644,13 +820,19 @@ static int OpenCommon(vlc_object_t *obj, const char *src_url)
 
     int val = json_parse(&jsdata, &sys->json);
 
-    kill(pid, SIGTERM);
     vlc_close(jsdata.fd);
-    vlc_waitpid(pid);
+    ytdl_reap(&child);
 
+    if (val == 0 && (jsdata.failed || vlc_killed())) {
+        json_free(&sys->json);
+        val = 1;
+    }
     if (val) {
         /* Location not handled */
-        msg_Dbg(s, "cannot extract infos");
+        if (vlc_tick_now() >= jsdata.deadline)
+            msg_Warn(s, "extractor timed out");
+        else if (!vlc_killed())
+            msg_Dbg(s, "cannot extract infos");
         return VLC_EGENERIC;
     }
 
@@ -687,9 +869,9 @@ static int OpenCommon(vlc_object_t *obj, const char *src_url)
             demux = vlc_demux_NewURL(obj, url, &sys->esout.out);
 
             if (demux == NULL)
-                msg_Err(s, "cannot open URL: %s", url);
+                msg_Err(s, "cannot open the extracted stream");
             else
-                msg_Dbg(s, "redirecting to: %s", url);
+                msg_Dbg(s, "redirecting to the extracted stream");
          }
     }
 

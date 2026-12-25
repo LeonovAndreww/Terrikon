@@ -163,6 +163,9 @@ private:
 
     quint64 loadItems(const QVector<int> &index, ItemCallback cb);
     quint64 loadPlaybackItems(const QVector<int> &indexes, ItemCallback cb);
+    std::function<void(ItemCallback)> playbackItemsQuery(const QVector<int> &indexes);
+    void loadPlaybackRange(const QVector<int> &indexes, int selected, MLItemId expected,
+                           std::function<void(const QVariantList &, int)> deliver);
     quint64 m_playbackRowsRevision = 0;
 
 

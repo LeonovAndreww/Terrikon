@@ -129,10 +129,20 @@ static bool waitForClipHelper(QProcess &process, int timeout, const std::atomic_
         && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
 }
 
+// Each exporter and its in-flight workers share this bounded cache.
+// A worker may outlive its UI or application; never use destructible
+// function-static Qt objects from that worker.
+struct ClipProbeCache
+{
+    QMutex mutex;
+    QHash<QString, QStringList> encoders;
+    QHash<QString, bool> mp4;
+};
+
 /* Cache successful probes by executable identity. A missing component,
  * a timed-out launch or a subsequently installed build must not determine
  * encoder choices for the rest of the session. Called from workers. */
-static QStringList probeEncoders(const std::atomic_bool *cancelled = nullptr)
+static QStringList probeEncoders(ClipProbeCache &state, const std::atomic_bool *cancelled = nullptr)
 {
     if (cancelled && *cancelled)
         return {};
@@ -142,11 +152,9 @@ static QStringList probeEncoders(const std::atomic_bool *cancelled = nullptr)
     const QFileInfo info(ffmpeg);
     const QString key = ffmpeg + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
                       + QString::number(info.lastModified().toMSecsSinceEpoch());
-    static QMutex mutex;
-    static QHash<QString, QStringList> cache;
     {
-        QMutexLocker locker(&mutex);
-        if (const auto hit = cache.constFind(key); hit != cache.constEnd())
+        QMutexLocker locker(&state.mutex);
+        if (const auto hit = state.encoders.constFind(key); hit != state.encoders.constEnd())
             return hit.value();
     }
     QProcess process;
@@ -155,16 +163,18 @@ static QStringList probeEncoders(const std::atomic_bool *cancelled = nullptr)
     if (!waitForClipHelper(process, 5000, cancelled))
         return {};
     QStringList encoders;
-    static const QRegularExpression line(QStringLiteral("^\\s*V\\S*\\s+(\\S+)"));
+    const QRegularExpression line(QStringLiteral("^\\s*V\\S*\\s+(\\S+)"));
     for (const QString &text : QString::fromUtf8(process.readAllStandardOutput()).split(QLatin1Char('\n')))
         if (const auto match = line.match(text); match.hasMatch())
             encoders << match.captured(1);
+    if (cancelled && *cancelled)
+        return {};
     if (!encoders.isEmpty())
     {
-        QMutexLocker locker(&mutex);
-        if (cache.size() >= 16)
-            cache.clear();
-        cache.insert(key, encoders);
+        QMutexLocker locker(&state.mutex);
+        if (state.encoders.size() >= 16)
+            state.encoders.clear();
+        state.encoders.insert(key, encoders);
     }
     return encoders;
 }
@@ -265,9 +275,9 @@ static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, 
           QStringLiteral("-of"), QStringLiteral("csv=p=0"), input }, cancelled);
     if (!output)
         return std::nullopt;
-    static const QStringList videoOk = { QStringLiteral("h264"), QStringLiteral("hevc"), QStringLiteral("av1"),
+    const QStringList videoOk = { QStringLiteral("h264"), QStringLiteral("hevc"), QStringLiteral("av1"),
                                          QStringLiteral("mpeg4"), QStringLiteral("vp9") };
-    static const QStringList audioOk = { QStringLiteral("aac"), QStringLiteral("mp3"), QStringLiteral("opus"),
+    const QStringList audioOk = { QStringLiteral("aac"), QStringLiteral("mp3"), QStringLiteral("opus"),
                                          QStringLiteral("flac"), QStringLiteral("ac3"), QStringLiteral("eac3"),
                                          QStringLiteral("alac") };
     bool videoSeen = false, found = false;
@@ -296,13 +306,11 @@ static std::optional<bool> probeFitsMp4(const QString &input, bool videoCopied, 
     return found ? std::optional<bool>(true) : std::nullopt;
 }
 
-static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
+static bool fitsMp4(ClipProbeCache &state, const QString &input, bool videoCopied, bool audioCopied,
                     bool allAudio, const QList<int> &audioTracks, const std::atomic_bool *cancelled)
 {
     if (!videoCopied && !audioCopied)
         return true;
-    static QMutex mutex;
-    static QHash<QString, bool> known;
     const QFileInfo info(input);
     QString key = input + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
         + QString::number(info.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|')
@@ -311,18 +319,18 @@ static bool fitsMp4(const QString &input, bool videoCopied, bool audioCopied,
     for (const int track : audioTracks)
         key += QLatin1Char('|') + QString::number(track);
     {
-        QMutexLocker lock(&mutex);
-        if (const auto it = known.constFind(key); it != known.constEnd())
+        QMutexLocker lock(&state.mutex);
+        if (const auto it = state.mp4.constFind(key); it != state.mp4.constEnd())
             return it.value();
     }
     const auto fits = probeFitsMp4(input, videoCopied, audioCopied, allAudio, audioTracks, cancelled);
     if (fits.has_value())
     {
         // A transient ffprobe failure or a missing component must not stick.
-        QMutexLocker lock(&mutex);
-        if (known.size() >= 64)
-            known.clear();
-        known.insert(key, *fits);
+        QMutexLocker lock(&state.mutex);
+        if (state.mp4.size() >= 64)
+            state.mp4.clear();
+        state.mp4.insert(key, *fits);
     }
     return fits.value_or(false);
 }
@@ -395,7 +403,7 @@ static std::optional<QVector<SubtitleTrack>> subtitleTracks(const QString &input
 
 static bool isTextSubtitle(const QString &codec)
 {
-    static const QStringList text = { QStringLiteral("subrip"), QStringLiteral("srt"), QStringLiteral("ass"),
+    const QStringList text = { QStringLiteral("subrip"), QStringLiteral("srt"), QStringLiteral("ass"),
                                       QStringLiteral("ssa"), QStringLiteral("webvtt"), QStringLiteral("mov_text"),
                                       QStringLiteral("text") };
     return text.contains(codec);
@@ -525,10 +533,14 @@ struct SubtitleCue
     QString text;
 };
 
-/* "HH:MM:SS,mmm" in seconds, -1 when it is not one */
-static double srtTime(QStringView t)
+static QRegularExpression subtitleTimeFormat()
 {
-    static const QRegularExpression format(QStringLiteral("^(\\d+):(\\d\\d):(\\d\\d)[,.](\\d{1,3})$"));
+    return QRegularExpression(QStringLiteral("^(\\d+):(\\d\\d):(\\d\\d)[,.](\\d{1,3})$"));
+}
+
+/* "HH:MM:SS,mmm" in seconds, -1 when it is not one */
+static double srtTime(QStringView t, const QRegularExpression &format)
+{
     const auto m = format.matchView(t.trimmed());
     if (!m.hasMatch())
         return -1.;
@@ -553,6 +565,7 @@ static QVector<SubtitleCue> readSrt(const QString &path)
         return {};
     const QString all = QString::fromUtf8(file.readAll()).replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     QVector<SubtitleCue> cues;
+    const auto format = subtitleTimeFormat();
     for (const QString &block : all.split(QStringLiteral("\n\n"), Qt::SkipEmptyParts))
     {
         QStringList lines = block.split(QLatin1Char('\n'));
@@ -562,8 +575,8 @@ static QVector<SubtitleCue> readSrt(const QString &path)
             continue;
         const QString timing = lines.takeFirst();
         const qsizetype arrow = timing.indexOf(QStringLiteral("-->"));
-        const double from = srtTime(QStringView(timing).left(arrow));
-        const double to = srtTime(QStringView(timing).mid(arrow + 3).trimmed().split(QLatin1Char(' ')).first());
+        const double from = srtTime(QStringView(timing).left(arrow), format);
+        const double to = srtTime(QStringView(timing).mid(arrow + 3).trimmed().split(QLatin1Char(' ')).first(), format);
         if (from < 0. || to < from || lines.isEmpty())
             continue;
         cues.push_back({ from, to, lines.join(QLatin1Char('\n')) });
@@ -622,6 +635,7 @@ static AssClip clipAss(const QString &input, const QString &output, double start
     bool events = false;
     int keep = 0;
     qsizetype startCol = -1, endCol = -1;
+    const auto format = subtitleTimeFormat();
     const QRegularExpression timedTag(QStringLiteral(R"(\\(?:k[of]?\d|kt\d|t\(|move\(|fad(?:e)?\())"),
                                       QRegularExpression::CaseInsensitiveOption);
     const auto script = QString::fromUtf8(in.readAll()).split(QLatin1Char('\n'));
@@ -653,8 +667,8 @@ static AssClip clipAss(const QString &input, const QString &output, double start
         auto fields = line.mid(9).split(QLatin1Char(','));
         if (startCol < 0 || endCol < 0 || fields.size() <= std::max(startCol, endCol))
             return AssClip::Error;
-        const double cueStart = srtTime(QStringView(fields.at(startCol)));
-        const double cueEnd = srtTime(QStringView(fields.at(endCol)));
+        const double cueStart = srtTime(QStringView(fields.at(startCol)), format);
+        const double cueEnd = srtTime(QStringView(fields.at(endCol)), format);
         if (cueStart < 0. || cueEnd < cueStart)
             return AssClip::Error;
         const double from = std::max(start, cueStart) - start;
@@ -1041,6 +1055,7 @@ static QString seconds(double value)
 ClipExporter::ClipExporter(QObject *parent, bool lazy)
     : QObject(parent)
     , m_smartPoll(this)
+    , m_probeCache(std::make_shared<ClipProbeCache>())
 {
     m_smartPoll.setInterval(150);
     connect(&m_smartPoll, &QTimer::timeout, this, [this] {
@@ -1101,6 +1116,9 @@ void ClipExporter::prepare()
 void ClipExporter::refreshEncoders(bool retry)
 {
     const quint64 request = ++m_encoderRequest;
+    if (m_encoderCancelled)
+        *m_encoderCancelled = true;
+    const auto cancelled = m_encoderCancelled = std::make_shared<std::atomic_bool>(false);
     m_encoderPending = true;
     const auto complete = [this, request, retry](const QStringList &encoders) {
         if (request != m_encoderRequest)
@@ -1119,7 +1137,8 @@ void ClipExporter::refreshEncoders(bool retry)
         ++m_encoderRevision;
         emit encodersChanged();
     };
-    offThreadLatest(this, MediaTaskScope::EncoderProbe, [] { return probeEncoders(); }, complete,
+    offThreadLatest(this, MediaTaskScope::EncoderProbe,
+                     [cache = m_probeCache, cancelled] { return probeEncoders(*cache, cancelled.get()); }, complete,
                      MediaTaskLane::Background, [this, request] { return request == m_encoderRequest; },
                      [complete] { complete({}); });
 }
@@ -1128,6 +1147,8 @@ ClipExporter::~ClipExporter()
 {
     resetSaveAs();
     stopMeasuring();
+    if (m_encoderCancelled)
+        *m_encoderCancelled = true;
     if (m_smart)
         m_smart->cancelled = true;
     /* A plan still reading in the background stops at once */
@@ -1150,9 +1171,11 @@ static bool validClipRange(double start, double end)
 
 ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &passLogPrefix,
                                        std::shared_ptr<std::atomic_bool> cancelled, bool requireMatroska,
-                                       PlanUse use)
+                                       PlanUse use, std::shared_ptr<ClipProbeCache> cache)
 {
     Plan p;
+    if (!cache)
+        cache = std::make_shared<ClipProbeCache>();
     if (cancelled && *cancelled)
     {
         p.error = qtr("Cancelled.");
@@ -1243,7 +1266,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
     p.automaticContainer = extension.isEmpty();
     bool mp4Capable = !requireMatroska && extension != QLatin1String("mkv")
         && (extension == QLatin1String("mp4") || outputTracks <= 1)
-        && fitsMp4(input, copyVideo && !smart, audioCopied, allAudio, selectedAudio, cancelled.get());
+        && fitsMp4(*cache, input, copyVideo && !smart, audioCopied, allAudio, selectedAudio, cancelled.get());
     QList<SubtitleOverlap> overlaps;
     std::optional<qint64> subtitleCheckedThroughUs;
     if (mp4Capable && !vertical && !sizeLimited && !sample)
@@ -1369,7 +1392,7 @@ ClipExporter::Plan ClipExporter::plan(const QVariantMap &params, const QString &
         return p;
     }
 
-    const QString encoder = copyVideo ? QString() : videoEncoder(codec, probeEncoders(cancelled.get()));
+    const QString encoder = copyVideo ? QString() : videoEncoder(codec, probeEncoders(*cache, cancelled.get()));
     if (!copyVideo && encoder.isEmpty())
     {
         p.error = qtr("This FFmpeg has no encoder for the chosen codec. Choose another codec.");
@@ -1689,8 +1712,8 @@ void ClipExporter::planInBackground(const QVariantMap &params, std::function<voi
         apply(std::move(p));
     };
     offThread(this, [params, prefix, cancelled, clipboardDirectory = m_plan.clipboardDirectory,
-                     requireMatroska = m_requireMatroska] {
-        auto planned = plan(params, prefix, cancelled, requireMatroska);
+                     requireMatroska = m_requireMatroska, cache = m_probeCache] {
+        auto planned = plan(params, prefix, cancelled, requireMatroska, PlanUse::Export, cache);
         // Size retries use the already chosen output and must keep its owner
         // alive through the background planning and any cancellation.
         if (!planned.clipboardDirectory && !params.value(QStringLiteral("output")).toString().isEmpty())
@@ -2037,7 +2060,9 @@ void ClipExporter::measureNextSample()
     const quint64 request = m_measureRequest;
     m_samplePlanning = true;
     emit measuredChanged();
-    offThreadLatest(this, MediaTaskScope::ClipSample, [params, use] { return plan(params, QString(), {}, false, use); },
+    offThreadLatest(this, MediaTaskScope::ClipSample, [params, use, cache = m_probeCache] {
+        return plan(params, QString(), {}, false, use, cache);
+    },
               [this, length](const Plan &p) {
         m_samplePlanning = false;
         if (!p.error.isEmpty() || p.passes.size() != 1 || !m_meterTmp || !m_meterTmp->isValid())
@@ -2155,8 +2180,8 @@ bool ClipExporter::requestSaveAs(const QVariantMap &params)
         });
         dialog->open();
     };
-    offThread(this, [params, cancelled] {
-        return plan(params, QString(), cancelled, false, PlanUse::Suggestion);
+    offThread(this, [params, cancelled, cache = m_probeCache] {
+        return plan(params, QString(), cancelled, false, PlanUse::Suggestion, cache);
     }, complete, MediaTaskLane::User, [complete] {
         Plan failure;
         failure.error = mediaTasksBusyText();

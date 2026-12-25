@@ -22,6 +22,8 @@
 #include <QProxyStyle>
 #include <QStyleOption>
 #include <QStyleHints>
+#include <QScopedValueRollback>
+#include <optional>
 #include <algorithm>
 #include <cmath>
 
@@ -32,7 +34,10 @@ namespace
 class DarkFusionStyle final : public QProxyStyle
 {
 public:
-    DarkFusionStyle() : QProxyStyle(QStringLiteral("Fusion")) {}
+    DarkFusionStyle() : QProxyStyle(QStringLiteral("Fusion"))
+    {
+        setObjectName(QStringLiteral("terrikon-dark-fusion"));
+    }
 
     void drawPrimitive(PrimitiveElement element, const QStyleOption *option,
                        QPainter *painter, const QWidget *widget) const override
@@ -136,24 +141,98 @@ QIcon WindowTheme::categoryIcon(const QIcon &source, const QSize &size,
     return result;
 }
 
+namespace
+{
+class WidgetStyleController : public QObject
+{
+public:
+    explicit WidgetStyleController(QApplication &app)
+        : QObject(&app), m_app(app),
+          m_initialStyle(app.property("initialStyle").toString().isEmpty()
+                       ? app.style()->name() : app.property("initialStyle").toString()),
+          m_initialStylesheet(app.styleSheet())
+    {
+        QObject::connect(app.styleHints(), &QStyleHints::colorSchemeChanged, this,
+                         [this](Qt::ColorScheme scheme) {
+            if (m_automatic)
+                applyAutomatic(scheme);
+        });
+    }
+
+    bool apply(const QString &style)
+    {
+        if (style.isEmpty())
+        {
+            m_automatic = true;
+            m_dark.reset(); // Explicit preview may have replaced the style.
+            const bool ok = applyAutomatic(m_app.styleHints()->colorScheme());
+            if (ok)
+                m_app.setStyleSheet(m_initialStylesheet + QStringLiteral(
+                    "QMenu { padding: 6px 0px; }"
+                    "QMenu::item { padding: 7px 32px 7px 30px; }"
+                    "QMenu::separator { height: 1px; margin: 5px 12px; }"
+                    "QMenu::icon { padding-left: 10px; }"
+                    "QMenu::indicator { width: 14px; height: 14px; left: 9px; }"));
+            return ok;
+        }
+
+        QScopedValueRollback applying(m_applying, true);
+        QScopedValueRollback automatic(m_automatic, false);
+        if (!QApplication::setStyle(style))
+            return false;
+        automatic.commit();
+        m_dark.reset();
+        m_app.setStyleSheet(m_initialStylesheet);
+        return true;
+    }
+
+private:
+    bool applyAutomatic(Qt::ColorScheme scheme)
+    {
+        const bool dark = scheme == Qt::ColorScheme::Dark;
+        if (m_applying || m_dark == dark)
+            return true;
+        QScopedValueRollback applying(m_applying, true);
+        // Qt owns the palette (including High Contrast) in both paths.
+        if (dark)
+            QApplication::setStyle(new DarkFusionStyle);
+        else if (!QApplication::setStyle(m_initialStyle))
+            return false;
+        m_dark = dark;
+        return true;
+    }
+
+    QApplication &m_app;
+    const QString m_initialStyle;
+    const QString m_initialStylesheet;
+    bool m_automatic = false;
+    bool m_applying = false;
+    std::optional<bool> m_dark;
+};
+
+WidgetStyleController &styleController(QApplication &app)
+{
+    static constexpr const char key[] = "terrikonWidgetStyleController";
+    auto *controller = static_cast<WidgetStyleController *>(app.property(key).value<QObject *>());
+    if (!controller)
+    {
+        controller = new WidgetStyleController(app);
+        app.setProperty(key, QVariant::fromValue(static_cast<QObject *>(controller)));
+    }
+    return *controller;
+}
+}
+
 void WindowTheme::install(QApplication &app, bool automaticStyle)
 {
-    if (!automaticStyle)
-        return;
+    auto &controller = styleController(app);
+    if (automaticStyle)
+        controller.apply(QString());
+}
 
-    // MainCtx already requests the preferred scheme via QStyleHints.
-    // Qt and the system own the palette and native window/menu rendering,
-    // including High Contrast. Fusion follows the Qt palette in dark mode.
-    if (app.styleHints()->colorScheme() == Qt::ColorScheme::Dark)
-        QApplication::setStyle(new DarkFusionStyle);
-
-    // Keep the player menu spacing without overriding native colours.
-    app.setStyleSheet(QStringLiteral(
-        "QMenu { padding: 6px 0px; }"
-        "QMenu::item { padding: 7px 32px 7px 30px; }"
-        "QMenu::separator { height: 1px; margin: 5px 12px; }"
-        "QMenu::icon { padding-left: 10px; }"
-        "QMenu::indicator { width: 14px; height: 14px; left: 9px; }"));
+bool WindowTheme::applyStyle(QApplication &app, const QString &style)
+{
+    return styleController(app).apply(style);
 }
 
 }

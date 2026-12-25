@@ -219,7 +219,7 @@ FunctionEnd
 ; Wait for the player to close, without killing it ;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-!macro CheckRunningProcesses UN
+!macro CheckRunningProcesses UN TEXT
 Function ${UN}CheckRunningProcesses
   ; The launcher exits after Windows starts the elevated installer.
   ; Check immediately, then wait up to 30 seconds for that shutdown.
@@ -239,8 +239,8 @@ Function ${UN}CheckRunningProcesses
     ; Do not terminate playback or continue writing when the check fails.
     ; This may be a second window, or a player in another Windows session.
     BringToFront
-    !insertmacro RetryOrStop "$(MessageBox_CloseBeforeSetup)" retry
+    !insertmacro RetryOrStop "${TEXT}" retry
 FunctionEnd
 !macroend
-!insertmacro CheckRunningProcesses ""
-!insertmacro CheckRunningProcesses "un."
+!insertmacro CheckRunningProcesses "" "$(MessageBox_CloseBeforeSetup)"
+!insertmacro CheckRunningProcesses "un." "$(MessageBox_CloseBeforeUninstall)"

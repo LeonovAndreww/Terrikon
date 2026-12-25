@@ -616,13 +616,64 @@ Item {
             }
         }
 
+        Rectangle {
+            id: automaticUpdateNotice
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: compatibilityNotice.top
+            visible: MainCtx.automaticUpdateNotice && !DialogsProvider.prefsDialogVisible
+            height: visible ? updateNoticeRow.implicitHeight + 2 * VLCStyle.margin_small : 0
+            color: theme.bg.primary
+
+            property bool saveFailed: false
+
+            // A first-run banner is only acknowledged once a frame of the
+            // visible interface has actually been submitted.
+            function requestFrame() {
+                if (visible)
+                    MainCtx.waitForAutomaticUpdateNoticeFrame(automaticUpdateNotice)
+            }
+
+            Component.onCompleted: requestFrame()
+            onVisibleChanged: requestFrame()
+            Window.onWindowChanged: requestFrame()
+            Connections {
+                target: automaticUpdateNotice.Window.window
+                function onVisibleChanged() { automaticUpdateNotice.requestFrame() }
+            }
+
+            RowLayout {
+                id: updateNoticeRow
+                anchors.fill: parent
+                anchors.margins: VLCStyle.margin_small
+                Text {
+                    Layout.fillWidth: true
+                    text: automaticUpdateNotice.saveFailed
+                          ? qsTr("Could not save the update preference. Try again.")
+                          : qsTr("Automatic update checks are on. The first automatic check will be on a later launch.")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: theme.fg.primary
+                    font.pixelSize: VLCStyle.fontSize_normal
+                }
+                Widgets.ButtonExt {
+                    text: qsTr("Turn off")
+                    onClicked: automaticUpdateNotice.saveFailed = !MainCtx.dismissAutomaticUpdateNotice(true)
+                }
+                Widgets.TextToolButton {
+                    text: qsTr("Dismiss")
+                    onClicked: MainCtx.dismissAutomaticUpdateNotice(false)
+                }
+            }
+        }
+
         Loader {
             id: viewLoader
 
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: compatibilityNotice.top
+            anchors.bottom: automaticUpdateNotice.top
 
             focus: true
             // If there is depth buffer, clipping is not necessary:

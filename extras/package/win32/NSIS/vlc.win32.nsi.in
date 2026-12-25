@@ -46,6 +46,7 @@ Var PreviousVersionState
 Var PreviousInstallDir
 Var UninstallLog
 Var PlayerLanguage
+Var UpdateCheckAsked
 
 Var 32bitUninstaller
 Var 32bitPath
@@ -119,6 +120,7 @@ RequestExecutionLevel admin
     !insertmacro MUI_PAGE_LICENSE "COPYING.txt"
   ; Components page
     !define MUI_PAGE_CUSTOMFUNCTION_PRE PageComponentsPre
+    !define MUI_PAGE_CUSTOMFUNCTION_LEAVE PageComponentsLeave
     !insertmacro MUI_PAGE_COMPONENTS
   ; Directory page
     !define MUI_PAGE_CUSTOMFUNCTION_PRE PageDirectoryPre
@@ -129,6 +131,12 @@ RequestExecutionLevel admin
   ; Finish page for interactive installs.
     !define MUI_FINISHPAGE_RUN
     !define MUI_FINISHPAGE_RUN_FUNCTION AppExecAs
+    ; Windows lets only the user choose the default player, in its settings.
+    !define MUI_FINISHPAGE_SHOWREADME
+    !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+    !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(Finish_DefaultPlayer)"
+    !define MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenDefaultApps
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW PageFinishShow
     !define MUI_FINISHPAGE_LINK "$(Link_VisitWebsite)"
     !define MUI_FINISHPAGE_LINK_LOCATION "${PRODUCT_WEB_SITE}"
     !define MUI_FINISHPAGE_NOREBOOTSUPPORT
@@ -430,6 +438,15 @@ ${MementoSection} "$(Name_Section09)" SEC09
   SectionIn 1 3
 ${MementoSectionEnd}
 
+${MementoSection} "$(Name_Section10)" SEC10
+  SectionIn 1 3
+${MementoSectionEnd}
+
+; Only the default of the player; each user can change it in Preferences.
+${MementoSection} "$(Name_Section11)" SEC11
+  SectionIn 1 2 3
+${MementoSectionEnd}
+
 ${MementoSectionDone}
 
 ; Installer section descriptions
@@ -444,7 +461,46 @@ ${MementoSectionDone}
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC06} "$(Desc_Section06)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC07} "$(Desc_Section07)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC09} "$(Desc_Section09)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC10} "$(Desc_Section10)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC11} "$(Desc_Section11)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; /NAME=0 or /NAME=1 on the command line, for silent installations
+!macro ChoiceSwitch NAME SECTION
+  ClearErrors
+  ${GetOptions} $R0 "/${NAME}=" $R1
+  ${IfNot} ${Errors}
+    ${If} $R1 == "1"
+      !insertmacro SelectSection ${SECTION}
+    ${ElseIf} $R1 == "0"
+      !insertmacro UnselectSection ${SECTION}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+Function ReadChoices
+  ; Up to terrikon.7 one box, SEC09, stood for both tools.
+  ClearErrors
+  ReadRegDWORD $0 ${MEMENTO_REGISTRY_ROOT} "${MEMENTO_REGISTRY_KEY}" "MementoSection_SEC09"
+  ${IfNot} ${Errors}
+  ${AndIf} $0 == 0
+    ReadRegDWORD $0 ${MEMENTO_REGISTRY_ROOT} "${MEMENTO_REGISTRY_KEY}" "MementoSection_SEC10"
+    ${If} ${Errors}
+      !insertmacro UnselectSection ${SEC10}
+    ${EndIf}
+  ${EndIf}
+
+  ${GetParameters} $R0
+  !insertmacro ChoiceSwitch "FFMPEG" ${SEC09}
+  !insertmacro ChoiceSwitch "YTDLP" ${SEC10}
+  ; Not /UPDATE...: that would be taken for /update.
+  !insertmacro ChoiceSwitch "CHECKUPDATES" ${SEC11}
+  ${If} $R1 == "0"
+  ${OrIf} $R1 == "1"
+    StrCpy $UpdateCheckAsked 1
+  ${EndIf}
+  ClearErrors
+FunctionEnd
 
 Function ConfigureComponentSection
   Push $0
@@ -463,6 +519,9 @@ components_checked:
     !insertmacro UnselectSection ${SEC09}
     SectionSetInstTypes ${SEC09} 0
     SectionSetText ${SEC09} ""
+    !insertmacro UnselectSection ${SEC10}
+    SectionSetInstTypes ${SEC10} 0
+    SectionSetText ${SEC10} ""
   ${EndIf}
   Pop $0
 FunctionEnd
@@ -503,9 +562,10 @@ ${Endif}
 !endif
 ; An existing installation stays in its folder. Otherwise $INSTDIR is already
 ; the folder given with /D, or the default one.
-ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
-${If} $0 != ""
-  StrCpy $INSTDIR $0
+ReadRegStr $PreviousInstallDir HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
+Call CheckPrevInstallDirExists
+${If} $PreviousInstallDir != ""
+  StrCpy $INSTDIR $PreviousInstallDir
 ${EndIf}
 Goto WinOk
 
@@ -515,6 +575,7 @@ WinTooOld:
     Quit
 
 WinOk:
+  Call ReadChoices
   Call ConfigureComponentSection
   ; See if a other bitness VLC version exists
   !ifdef VLC_64BIT_INSTALLER
@@ -774,6 +835,10 @@ Function PageComponentsPre
 done:
 FunctionEnd
 
+Function PageComponentsLeave
+  StrCpy $UpdateCheckAsked 1
+FunctionEnd
+
 Function PageDirectoryPre
   ${If} $ReinstallType != ""
     Abort
@@ -786,6 +851,24 @@ Function PageDirectoryLeave
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(MessageBox_FolderInUse)"
     Abort
   ${EndIf}
+FunctionEnd
+
+; Before Windows 10 there is no such page, and as another user the setup would
+; open the settings of the wrong account.
+Function PageFinishShow
+  ${nsProcess::ShellIsOurs} $0
+  ${IfNot} ${AtLeastWin10}
+  ${OrIf} $0 != 1
+    ShowWindow $mui.FinishPage.ShowReadme ${SW_HIDE}
+  ${EndIf}
+FunctionEnd
+
+Function OpenDefaultApps
+  StrCpy $0 "ms-settings:defaultapps"
+  ${If} ${AtLeastBuild} 22000 ; Windows 11 can show the page of one program
+    StrCpy $0 "$0?registeredAppMachine=Terrikon"
+  ${EndIf}
+  Exec '"$WINDIR\explorer.exe" "$0"'
 FunctionEnd
 
 Function .OnInstSuccess
@@ -808,9 +891,22 @@ Section -Post
   !insertmacro RequireUpdateWrite
   ; Setup may run as another account. Publish the option with the
   ; installation; each unelevated player profile handles its own tools.
-  SectionGetFlags ${SEC09} $0
-  IntOp $0 $0 & ${SF_SELECTED}
+  ; 1 and 0 keep their meaning, both tools or none.
+  StrCpy $0 0
+  ${If} ${SectionIsSelected} ${SEC09}
+  ${AndIf} ${SectionIsSelected} ${SEC10}
+    StrCpy $0 1
+  ${ElseIf} ${SectionIsSelected} ${SEC09}
+    StrCpy $0 "ffmpeg"
+  ${ElseIf} ${SectionIsSelected} ${SEC10}
+    StrCpy $0 "yt-dlp"
+  ${EndIf}
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "InstallComponents" "$0"
+  ${If} $UpdateCheckAsked == 1 ; else the player still has to ask
+    SectionGetFlags ${SEC11} $0
+    IntOp $0 $0 & ${SF_SELECTED}
+    WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "UpdateCheck" "$0"
+  ${EndIf}
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "" "$INSTDIR\terrikon.exe"
   !insertmacro RequireUpdateWrite
   ${If} $PlayerLanguage != ""

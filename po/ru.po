@@ -31846,6 +31846,18 @@ msgstr "Воспроизводить видео в миниатюре. Откл�
 msgid "Playback and library aids"
 msgstr "Дополнения для воспроизведения и медиатеки"
 
+#: modules/gui/qt/playlist/playlist_controller.cpp:391
+msgid "Check yt-dlp in Tools > Components."
+msgstr "Проверьте yt-dlp в меню «Инструменты > Компоненты»."
+
+#: modules/gui/qt/qt.cpp:258
+msgid "Allow April Fools' illustration in About"
+msgstr "Первоапрельская картинка в окне «О программе»"
+
+#: modules/gui/qt/qt.cpp:260
+msgid "Change only the About dialog illustration on April 1. The Terrikon window and taskbar icon never change."
+msgstr "1 апреля меняется только картинка в окне «О программе». Значки окна и панели задач остаются прежними."
+
 #~ msgid "Select \"Advanced Options\" to see all options."
 #~ msgstr "Нажмите «Дополнительные параметры», чтобы увидеть все опции."
 
@@ -45858,10 +45870,6 @@ msgid "Changes the look of buttons and lists in windows like this one."
 msgstr "Меняет вид кнопок и списков в таких окнах, как это."
 
 #: modules/gui/qt/dialogs/preferences/settings_table.cpp
-msgid "Only skins use this option. In this interface the controls always appear when you move the mouse."
-msgstr "Эту настройку используют только оболочки. В этом интерфейсе кнопки всегда появляются при движении мыши."
-
-#: modules/gui/qt/dialogs/preferences/settings_table.cpp
 msgid "Pauses playback while the window is minimized."
 msgstr "Ставит воспроизведение на паузу, пока окно свёрнуто."
 
@@ -45934,16 +45942,8 @@ msgid "How solid the menus of the player, the queue and the clip panel are."
 msgstr "Насколько непрозрачны меню плеера, очередь и панель клипа."
 
 #: modules/gui/qt/dialogs/preferences/settings_table.cpp
-msgid "The video goes on in a small view when you go back to the library. When off, it stops."
-msgstr "Видео продолжается в мини-окне, когда вы возвращаетесь в медиатеку. Если выключить, оно остановится."
-
-#: modules/gui/qt/dialogs/preferences/settings_table.cpp
 msgid "Rounds the corners of the small window that stays on top. Windows 10 always draws them square."
 msgstr "Скругляет углы мини-окна поверх остальных. В Windows 10 углы всегда прямые."
-
-#: modules/gui/qt/dialogs/preferences/settings_table.cpp
-msgid "This interface always shows the queue as a plain list, so this option changes nothing here."
-msgstr "Этот интерфейс всегда показывает очередь простым списком, поэтому здесь настройка ничего не меняет."
 
 #: modules/gui/qt/dialogs/preferences/settings_table.cpp
 msgid "Starting the player again shows the window that is already open."
@@ -46242,3 +46242,64 @@ msgstr "Не удалось сохранить клип как %1. Выбери�
 #: modules/gui/qt/terrikon/media_tools.cpp
 msgid "Could not make the clip. Check the video or choose other settings, and try again."
 msgstr "Не удалось создать клип. Проверьте видео или выберите другие настройки и повторите попытку."
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Use Terrikon end-of-playback controls"
+msgstr "Использовать функции Terrikon в конце воспроизведения"
+
+#: modules/gui/qt/terrikon/player_aids.hpp
+msgid "Hold the last frame at the end and allow the play queue Autoplay switch. Disable to use VLC's normal end-of-playback behavior."
+msgstr "Оставлять в конце последний кадр и показывать в очереди переключатель автовоспроизведения. Если выключить, в конце плеер ведёт себя как обычный VLC."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "The video goes on in a small view when you go back to the library. When off, it is paused."
+msgstr "Видео продолжается в мини-окне, когда вы возвращаетесь в медиатеку. Если выключить, оно встанет на паузу."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp
+msgid "The last video stays on its final frame, and the queue has an Autoplay switch. When off, playback just stops at the end."
+msgstr "Последнее видео остаётся на последнем кадре, а в очереди есть переключатель автовоспроизведения. Если выключить, в конце воспроизведение просто остановится."
+
+#: modules/gui/qt/qt.cpp
+msgid "Only custom skins use this option. The standard interface shows its controls when the mouse moves."
+msgstr "Эту настройку используют только оболочки. В обычном интерфейсе кнопки появляются при движении мыши."
+
+#: src/libvlc-module.c
+msgid "The play queue can use a tree to categorize some items, like the contents of a directory. The standard interface always shows a plain list and ignores this option."
+msgstr "Очередь воспроизведения может показывать некоторые элементы деревом, например содержимое папки. Обычный интерфейс всегда показывает простой список и не учитывает эту настройку."
+
+#: modules/gui/qt/medialibrary/medialib.cpp
+msgid "Selection changed"
+msgstr "Выбор изменился"
+
+#: modules/gui/qt/medialibrary/medialib.cpp
+msgid "The list changed before all selected media could be identified."
+msgstr "Список изменился раньше, чем плеер нашёл все выбранные файлы."
+
+#: modules/gui/qt/medialibrary/mlmediamodel.cpp
+msgid "The file is still at its original location. The move to the trash was not confirmed."
+msgstr "Файл остался на прежнем месте. Перемещение в корзину не подтверждено."
+
+#: modules/gui/qt/playlist/playlist_controller.cpp
+msgid "Playlist partially added"
+msgstr "Плейлист добавлен не полностью"
+
+#: modules/gui/qt/playlist/playlist_controller.cpp
+msgid "Unavailable playlist entries skipped: %1"
+msgstr "Пропущено недоступных элементов плейлиста: %1"
+
+#: modules/gui/qt/terrikon/media_folders.cpp
+msgid "Folder choice canceled"
+msgstr "Папки не добавлены"
+
+#: modules/gui/qt/terrikon/media_folders.cpp
+msgid "Drop the folders again to choose what to do with them."
+msgstr "Перетащите папки ещё раз, чтобы выбрать, что с ними делать."
+
+msgid "Automatic update checks are on. The first automatic check will be on a later launch."
+msgstr "Автоматическая проверка обновлений включена. Первая проверка пройдёт при одном из следующих запусков."
+
+msgid "Turn off"
+msgstr "Выключить"
+
+msgid "Could not save the update preference. Try again."
+msgstr "Не удалось сохранить настройку обновлений. Повторите попытку."

@@ -25,6 +25,7 @@
 #include "gui_media_process.hpp"
 #include "media_tools.hpp"
 #include "component_integrity.hpp"
+#include "setup_choices.hpp"
 
 #include <QDateTime>
 #include <QTemporaryDir>
@@ -242,19 +243,15 @@ void Components::installAskedByInstaller()
 #else
     if (!supportsAutomaticTools())
         return;
-    const QSettings machine(QStringLiteral("HKEY_LOCAL_MACHINE\\Software\\Terrikon"),
-                            sizeof(void *) == 8 ? QSettings::Registry64Format : QSettings::Registry32Format);
-    const QString installDir = machine.value(QStringLiteral("InstallDir")).toString();
-    const QString registered = installDir.isEmpty() ? QString() : QDir(installDir).canonicalPath();
-    if (registered.isEmpty() || registered.compare(QDir(QCoreApplication::applicationDirPath()).canonicalPath(),
-                                                   Qt::CaseInsensitive) != 0)
+    if (!setupChoice(QStringLiteral("InstallDir")).isValid())
         return; // a test or portable copy must not consume the installed copy's choice
 
     const QString registryUser = QStringLiteral("HKEY_CURRENT_USER\\Software\\Terrikon");
     QSettings legacy(registryUser, QSettings::NativeFormat);
-    const QVariant requested = machine.value(QStringLiteral("InstallComponents"));
-    if (!(requested.isValid() ? requested.toInt() != 0
-                             : legacy.value(QStringLiteral("InstallComponents")).toInt() != 0))
+    const QVariant requested = setupChoice(QStringLiteral("InstallComponents"));
+    const QStringList tools = requestedTools(requested.isValid() ? requested
+        : legacy.value(QStringLiteral("InstallComponents")));
+    if (tools.isEmpty())
         return;
     const auto stateKey = QStringLiteral("Components/installer-request-completed");
     QSettings profile(QSettings::IniFormat, QSettings::UserScope,
@@ -268,7 +265,7 @@ void Components::installAskedByInstaller()
     profile.sync();
     legacy.remove(QStringLiteral("InstallComponents"));
     bool any = false;
-    for (const auto &tool : { QStringLiteral("ffmpeg"), QStringLiteral("yt-dlp") })
+    for (const auto &tool : tools)
     {
         const Spec *spec = specOf(tool);
         if (spec && !installed(tool) && downloadBlock(*spec).isEmpty())

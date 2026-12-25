@@ -37,6 +37,8 @@ TERRIKON_RESOLUTION_CASE=generic "$scratch/check" unused passthrough
 TERRIKON_RESOLUTION_CASE=generic-key "$scratch/check" unused passthrough
 TERRIKON_RESOLUTION_CASE=generic-hls "$scratch/check" variant.m3u8 combined
 TERRIKON_RESOLUTION_CASE=generic-direct-hls "$scratch/check" unused passthrough
+TERRIKON_RESOLUTION_CASE=generic-redirect-hls "$scratch/check" unused passthrough
+TERRIKON_RESOLUTION_CASE=generic-page-hls "$scratch/check" variant.m3u8 combined
 TERRIKON_RESOLUTION_CASE=generic-query "$scratch/check" 'fixture?quality=1' combined
 TERRIKON_RESOLUTION_CASE=generic-split "$scratch/check" stream split
 TERRIKON_RESOLUTION_CASE=supported "$scratch/check" stream combined

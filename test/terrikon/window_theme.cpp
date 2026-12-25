@@ -1,6 +1,7 @@
 #include "terrikon/window_theme.hpp"
 
 #include <QApplication>
+#include <QStyleHints>
 #include <QImage>
 #include <QMenu>
 #include <QPainter>
@@ -217,4 +218,36 @@ int main(int argc, char **argv)
     checkMenu(menu, QColor("#f7f4e7"), QColor("#1b2823"));
     checkMenu(menu, QColor("#202025"), QColor("#efeded"));
     checkMenu(menu, Qt::black, Qt::yellow); // Runtime switch to high-contrast colours.
+
+    // Offscreen does not implement the platform colour-scheme preference.
+    // Deliver its public change signal to exercise the real controller and
+    // QWidget style swap, independent of the host desktop theme.
+    const auto changeScheme = [&app](Qt::ColorScheme scheme) {
+        app.styleHints()->colorSchemeChanged(scheme);
+        app.processEvents();
+    };
+    const auto styleName = [&app] {
+        // Qt's stylesheet proxy deliberately has no public name.
+        const QString sheet = app.styleSheet();
+        app.setStyleSheet(QString());
+        const QString name = app.style()->objectName();
+        app.setStyleSheet(sheet);
+        return name;
+    };
+    changeScheme(Qt::ColorScheme::Dark);
+    assert(styleName() == QStringLiteral("terrikon-dark-fusion"));
+    changeScheme(Qt::ColorScheme::Light);
+    assert(styleName().compare(QStringLiteral("fusion"), Qt::CaseInsensitive) == 0);
+    changeScheme(Qt::ColorScheme::Dark);
+    assert(styleName() == QStringLiteral("terrikon-dark-fusion"));
+    changeScheme(Qt::ColorScheme::Unknown);
+    assert(styleName().compare(QStringLiteral("fusion"), Qt::CaseInsensitive) == 0);
+    assert(terrikon::WindowTheme::applyStyle(app, QStringLiteral("Fusion")));
+    changeScheme(Qt::ColorScheme::Dark);
+    assert(styleName().compare(QStringLiteral("fusion"), Qt::CaseInsensitive) == 0);
+    assert(app.styleSheet().isEmpty());
+    assert(terrikon::WindowTheme::applyStyle(app, QString()));
+    changeScheme(Qt::ColorScheme::Dark);
+    assert(styleName() == QStringLiteral("terrikon-dark-fusion"));
+    assert(!app.styleSheet().isEmpty());
 }
