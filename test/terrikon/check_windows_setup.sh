@@ -57,7 +57,7 @@ static BOOL CALLBACK choose(HWND window, LPARAM unused)
         SendMessageA(window, CB_SETCURSEL, list_entry, 0);
     text[0] = 0;
     SendMessageA(window, WM_GETTEXT, sizeof(text), (LPARAM)text);
-    if (!strcmp(name, "Button") && !strcmp(text, option))
+    if (!strcmp(name, "Button") && IsWindowVisible(window) && !strcmp(text, option))
         SendMessageA(window, BM_CLICK, 0, 0);
     return TRUE;
 }
@@ -68,6 +68,8 @@ static BOOL CALLBACK go_on(HWND window, LPARAM unused)
     GetClassNameA(window, name, sizeof(name));
     GetWindowTextA(window, title, sizeof(title));
     HWND next = GetDlgItem(window, strstr(title, "Uninstall") ? button : 1);
+    if (!next && GetDlgItem(window, IDRETRY)) /* a message box: stop */
+        next = GetDlgItem(window, IDCANCEL);
     if (!strcmp(name, "#32770") && IsWindowVisible(window) && next && IsWindowEnabled(next))
     {
         printf("%s\n", title);
@@ -80,6 +82,12 @@ static BOOL CALLBACK go_on(HWND window, LPARAM unused)
 }
 int main(int argc, char **argv)
 {
+    if (strstr(argv[0], "explorer.exe"))
+    {
+        FILE *opened = fopen("C:\\opened.txt", "a");
+        fprintf(opened, "%s\n", argc > 1 ? argv[1] : "");
+        return fclose(opened);
+    }
     if (argc == 5 && !strcmp(argv[1], "pages"))
     {
         option = argv[2];
@@ -333,7 +341,15 @@ for arguments in /S /update; do
     test ! -e "$WINEPREFIX/drive_c/Third" || fail 'a second copy was installed'
     version 8
 done
-run "$other/uninstall.exe" /S
+# A registered folder that is gone, also with its drive, is no installation.
+for gone in 'C:\Other' 'Q:\Gone'; do
+    rm -rf "$other" "$WINEPREFIX/drive_c/Third"
+    run reg add 'HKLM\Software\Terrikon' /reg:64 /f /v InstallDir /d "$gone"
+    run "$scratch/normal.exe" /S '/D=C:\Third'
+    test "$status" = 0 || fail "exit code $status"
+    test -e "$WINEPREFIX/drive_c/Third/uninstall.exe" && test ! -e "$other" || fail "/D was ignored for $gone"
+done
+run "$WINEPREFIX/drive_c/Third/uninstall.exe" /S
 wineserver -w
 
 echo 'A refused update is shown, also to clients that pass /S'
@@ -395,7 +411,8 @@ wait "$player" || :
 pages() # option, list entry, button; the setup to run
 {
     timeout 100 wine "$scratch/helper.exe" pages "$1" "$2" "$3" >"$scratch/pages" 2>/dev/null & pressing=$!
-    run "$4"
+    shift 3
+    run "$@"
     kill "$pressing" 2>/dev/null || :
     wait "$pressing" 2>/dev/null || :
 }
@@ -419,5 +436,89 @@ pages '' 2 1 "$scratch/normal.exe"
 test "$status" = 0 || fail "exit code $status"
 version 8
 test "$(saved_language)" = ru || fail 'the language was not saved'
+
+echo 'FFmpeg and yt-dlp are chosen separately'
+memento='HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Terrikon'
+machine() # value
+{
+    run reg query 'HKLM\Software\Terrikon' /reg:64 /v "$1"
+    sed -n "s/.*$1 *REG_SZ *//p" "$scratch/run.log" | tr -d '\r'
+}
+silent() # switches
+{
+    run "$scratch/normal.exe" /S "$@"
+    test "$status" = 0 || fail "exit code $status"
+}
+# Wine may lack the Windows tools that the download needs.
+for tool in curl tar; do
+    cp "$scratch/helper.exe" "$WINEPREFIX/drive_c/windows/system32/$tool.exe"
+done
+silent /FFMPEG=1 /YTDLP=1
+test "$(machine InstallComponents)" = 1 || fail 'both'
+silent /YTDLP=0
+test "$(machine InstallComponents)" = ffmpeg || fail 'FFmpeg alone'
+silent # keeps the choice
+test "$(machine InstallComponents)" = ffmpeg || fail 'the choice was not kept'
+silent /FFMPEG=0 /YTDLP=1
+test "$(machine InstallComponents)" = yt-dlp || fail 'yt-dlp alone'
+# The one box of an earlier setup stands for both.
+for old in 0 1; do
+    run reg add "$memento" /reg:64 /f /v MementoSection_SEC09 /t REG_DWORD /d $old
+    test "$status" = 0 || fail 'cannot write the registry'
+    run reg delete "$memento" /reg:64 /f /v MementoSection_SEC10
+    test "$status" = 0 || fail 'the choice is not saved under this name'
+    silent
+    test "$(machine InstallComponents)" = $old || fail "one box, $old"
+done
+
+echo 'The update check is a default, written only if somebody was asked'
+run "$app/uninstall.exe" /S
+wineserver -w
+silent
+test -z "$(machine UpdateCheck)" || fail 'nobody was asked'
+silent /CHECKUPDATES=0
+test "$(machine UpdateCheck)" = 0 || fail 'the switch was ignored'
+silent
+test "$(machine UpdateCheck)" = 0 || fail 'the choice was not kept'
+run "$app/uninstall.exe" /S
+wineserver -w
+pages '' 0 1 "$scratch/normal.exe"
+test "$(machine UpdateCheck)" = 1 || fail 'the page with the choice was shown'
+
+echo 'The last page offers to choose the default player in Windows'
+cp "$scratch/helper.exe" "$WINEPREFIX/drive_c/windows/explorer.exe"
+opened="$WINEPREFIX/drive_c/opened.txt"
+first_installation() # option
+{
+    run "$app/uninstall.exe" /S
+    wineserver -w
+    rm -f "$opened"
+    pages "$1" 0 1 "$scratch/legacy.exe"
+    test "$status" = 0 || fail "exit code $status"
+    sleep 2
+}
+choice='Choose the default player in Windows settings'
+first_installation ''
+! grep -q ms-settings "$opened" || fail 'it is ticked'
+first_installation "$choice"
+grep -q '^ms-settings:defaultapps' "$opened" || fail 'the settings were not opened'
+run reg add 'HKCU\Software\Wine' /f /v Version /d win7
+wineserver -w
+first_installation "$choice"
+! grep -q ms-settings "$opened" || fail 'offered on Windows 7'
+
+echo 'The uninstaller says that nothing is removed while the player is open'
+hold_player
+timeout 100 wine "$scratch/helper.exe" pages '' 0 1 >"$scratch/pages" 2>/dev/null & pressing=$!
+run "$app/uninstall.exe"
+i=0
+until grep -q 'Nothing has been removed yet' "$scratch/pages" || test $i = 60; do sleep 0.5; i=$((i + 1)); done
+sleep 2
+kill "$pressing" 2>/dev/null || :
+wait "$pressing" 2>/dev/null || :
+release
+wait "$player" || :
+grep -q 'Nothing has been removed yet' "$scratch/pages" || { cat "$scratch/pages"; fail 'no message'; }
+present terrikon.exe uninstall.exe uninstall.log
 
 echo 'Windows setup passed'
