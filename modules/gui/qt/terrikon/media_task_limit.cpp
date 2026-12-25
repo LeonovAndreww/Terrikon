@@ -23,6 +23,7 @@
 
 #include "qt.hpp"
 #include "media_tools.hpp"
+#include "media_helper_process.hpp"
 
 #include <mutex>
 #include <system_error>
@@ -59,12 +60,14 @@ const MediaTaskLimit &mediaTaskLimit()
 
 void openMediaTasks()
 {
+    openMediaHelpers();
     mediaTaskLimit().open();
     LatestMediaTaskQueue::open();
 }
 
 void closeMediaTasks()
 {
+    closeMediaHelpers();
     LatestMediaTaskQueue::close();
     mediaTaskLimit().close();
 }

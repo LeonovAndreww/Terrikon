@@ -18,6 +18,7 @@
 #include <QFileInfo>
 #include <QObject>
 #include <QProcess>
+#include "media_helper_process.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -473,7 +474,7 @@ void runFfmpeg(const SmartClip &clip, const QStringList &args, SmartClipStatus &
     checkCancelled(status);
     const double progressStart = status.progress;
     QProcess ffmpeg;
-    ffmpeg.start(clip.ffmpeg, ffmpegBase() + args);
+    startMediaHelper(ffmpeg, clip.ffmpeg, ffmpegBase() + args);
     if (!ffmpeg.waitForStarted(2000))
         fail(Problem::StartFfmpeg, u"ffmpeg could not be started."_s);
     QByteArray pending;
@@ -481,9 +482,10 @@ void runFfmpeg(const SmartClip &clip, const QStringList &args, SmartClipStatus &
     while (true)
     {
         const bool done = ffmpeg.waitForFinished(50);
-        if (status.cancelled)
+        if (status.cancelled || mediaHelperStopRequested(ffmpeg))
         {
-            ffmpeg.kill();
+            status.cancelled = true;
+            killMediaHelper(&ffmpeg);
             ffmpeg.waitForFinished(1000);
             checkCancelled(status);
         }

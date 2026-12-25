@@ -296,31 +296,31 @@ private:
         }, Qt::QueuedConnection);
         QTimer::singleShot(30000, process, [process, timedOut] {
             *timedOut = true;
-            process->kill();
+            killMediaHelper(process);
         });
         auto *check = new QTimer(process);
         connect(check, &QTimer::timeout, process, [process, request] {
             if (!request.valid())
-                process->kill();
+                killMediaHelper(process);
         });
         check->start(250);
-        connect(request.context.data(), &QObject::destroyed, process, [process] { process->kill(); });
+        connect(request.context.data(), &QObject::destroyed, process, [process] { killMediaHelper(process); });
         // The batch reader accepts one encoded URL from stdin. In
         // particular, authentication and signed query parameters must not
         // be visible in the child process command line.
         connect(process, &QProcess::started, process, [process, request] {
             if (!request.valid())
             {
-                process->kill();
+                killMediaHelper(process);
                 return;
             }
             const QByteArray address = request.url.toEncoded() + '\n';
             if (process->write(address) != address.size())
-                process->kill();
+                killMediaHelper(process);
             process->closeWriteChannel();
         });
         process->setStandardErrorFile(QProcess::nullDevice());
-        process->start(ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--ignore-errors"), QStringLiteral("--no-warnings"),
+        startMediaHelper(*process, ytdlp, { QStringLiteral("--no-playlist"), QStringLiteral("--ignore-errors"), QStringLiteral("--no-warnings"),
                                 QStringLiteral("--format-sort-force"), QStringLiteral("-S"), QStringLiteral("res:1080,ie_pref"),
                                 QStringLiteral("-f"), QStringLiteral("bv*+ba/b"),
                                 // --no-playlist keeps watch links with a collection parameter

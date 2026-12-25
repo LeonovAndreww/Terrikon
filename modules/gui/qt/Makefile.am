@@ -360,7 +360,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/diagnostics.cpp terrikon/diagnostics.hpp terrikon/diagnostics_journal.hpp \
 	terrikon/crash_dump_preference.hpp \
 	terrikon/component_integrity.hpp \
-	terrikon/clip_publish.hpp terrikon/gui_media_process.hpp terrikon/clipboard_clips.hpp terrikon/windows_explorer.hpp \
+	terrikon/clip_publish.hpp terrikon/media_helper_process.hpp terrikon/gui_media_process.hpp terrikon/clipboard_clips.hpp terrikon/windows_explorer.hpp \
 	terrikon/clip_selection.cpp terrikon/clip_selection.hpp \
 	terrikon/compatibility.hpp \
 	terrikon/clip_packets.hpp terrikon/queue_selection.hpp terrikon/media_trash.hpp \
