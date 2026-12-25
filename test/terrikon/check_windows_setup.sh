@@ -68,6 +68,8 @@ static BOOL CALLBACK go_on(HWND window, LPARAM unused)
     GetClassNameA(window, name, sizeof(name));
     GetWindowTextA(window, title, sizeof(title));
     HWND next = GetDlgItem(window, strstr(title, "Uninstall") ? button : 1);
+    if (!next && GetDlgItem(window, IDRETRY)) /* a message box: stop */
+        next = GetDlgItem(window, IDCANCEL);
     if (!strcmp(name, "#32770") && IsWindowVisible(window) && next && IsWindowEnabled(next))
     {
         printf("%s\n", title);
@@ -504,5 +506,19 @@ run reg add 'HKCU\Software\Wine' /f /v Version /d win7
 wineserver -w
 first_installation "$choice"
 ! grep -q ms-settings "$opened" || fail 'offered on Windows 7'
+
+echo 'The uninstaller says that nothing is removed while the player is open'
+hold_player
+timeout 100 wine "$scratch/helper.exe" pages '' 0 1 >"$scratch/pages" 2>/dev/null & pressing=$!
+run "$app/uninstall.exe"
+i=0
+until grep -q 'Nothing has been removed yet' "$scratch/pages" || test $i = 60; do sleep 0.5; i=$((i + 1)); done
+sleep 2
+kill "$pressing" 2>/dev/null || :
+wait "$pressing" 2>/dev/null || :
+release
+wait "$player" || :
+grep -q 'Nothing has been removed yet' "$scratch/pages" || { cat "$scratch/pages"; fail 'no message'; }
+present terrikon.exe uninstall.exe uninstall.log
 
 echo 'Windows setup passed'
