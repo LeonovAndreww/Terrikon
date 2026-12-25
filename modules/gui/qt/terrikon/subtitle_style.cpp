@@ -30,6 +30,7 @@
 #include <vlc_variables.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace terrikon {
 
@@ -41,10 +42,28 @@ static const char outlineVar[] = "freetype-outline-thickness";
 SubtitleStyle::SubtitleStyle(qt_intf_t *intf, QObject *parent)
     : QObject(parent)
     , m_intf(intf)
+    , m_stored(stored())
 {
     vlc_object_t *libvlc = VLC_OBJECT(vlc_object_instance(m_intf));
     var_Create(libvlc, backgroundVar, VLC_VAR_INTEGER | VLC_VAR_DOINHERIT);
     var_Create(libvlc, outlineVar, VLC_VAR_INTEGER | VLC_VAR_DOINHERIT);
+}
+
+SubtitleStyle::Stored SubtitleStyle::stored()
+{
+    return {config_GetInt("sub-text-scale"), config_GetInt(backgroundVar), config_GetInt(outlineVar)};
+}
+
+void SubtitleStyle::reload()
+{
+    /* Only what changed, to keep a size given on the command line */
+    const Stored old = std::exchange(m_stored, stored());
+    if (m_stored.scale != old.scale)
+        setTextScale(int(m_stored.scale));
+    if (m_stored.background != old.background)
+        setBackgroundOpacity(int(m_stored.background));
+    if (m_stored.outline != old.outline)
+        setOutline(int(m_stored.outline));
 }
 
 int SubtitleStyle::textScale() const

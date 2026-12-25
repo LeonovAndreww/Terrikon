@@ -471,7 +471,6 @@ private:
     void buildAppHotkeysList( QWidget *rootWidget );
     void finish();
     QLabel *label;
-    QLabel *searchLabel;
     SearchLineEdit *actionSearch;
     QComboBox *searchOption;
     QLabel *searchOptionLabel;

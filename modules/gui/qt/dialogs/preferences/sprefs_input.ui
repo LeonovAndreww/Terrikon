@@ -303,7 +303,7 @@
         <item>
          <widget class="QRadioButton" name="live555TransportHTTPRadio">
           <property name="text">
-           <string>HTTP (default)</string>
+           <string>UDP (default)</string>
           </property>
           <property name="checkable">
            <bool>true</bool>

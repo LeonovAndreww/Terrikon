@@ -34,6 +34,7 @@
 #include "simple_preferences.hpp"
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include "interface_additions.hpp"
 #include "preferences.hpp"
 #include "settings_page_model.hpp"
@@ -218,6 +219,17 @@ static int getDefaultAudioVolume(const char *aout)
     return -1;
 }
 
+static const char *const cachingOptions[] = {
+    "file-caching", "network-caching", "disc-caching", "live-caching"
+};
+
+/* "Normal" is the default of each option, the others are shares of it. */
+static int64_t cachingFor(const char *option, int policy)
+{
+    const module_config_t *config = config_FindConfig(option);
+    return config ? config->orig.i * policy / CachingNormal : 0;
+}
+
 static const QString styleSettingsKey = QStringLiteral("MainWindow/QtStyle");
 
 class PropertyResetter
@@ -364,7 +376,7 @@ void SPrefsPanel::configGenericNoUi(const char* option, QLabel* label, WidgetTyp
     {
         control->setVisible( false );
         if( label )
-            label->setEnabled( false );
+            label->setVisible( false );
     }
 }
 
@@ -486,7 +498,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                                  ui.snapshotsDirectory, ui.snapshotsDirectoryBrowse );
             configGeneric<StringConfigControl>( "snapshot-prefix", ui.prefixLabel, ui.snapshotsPrefix );
             configBool( "snapshot-sequential", ui.snapshotsSequentialNumbering );
-            configGeneric<StringListConfigControl>( "snapshot-format", ui.arLabel, ui.snapshotsFormat );
+            configGeneric<StringListConfigControl>( "snapshot-format", ui.formatLabel, ui.snapshotsFormat );
 
             break;
         }
@@ -543,7 +555,6 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
 #endif
 
 #ifdef _WIN32
-            audioControl("directx", "directx-audio-device" );
             audioControl("waveout", "waveout-audio-device" );
 
 #elif defined( __OS2__ )
@@ -623,7 +634,6 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 ui.lastfm_zone->setVisible( ui.lastfm->isChecked() );
 
                 connect( ui.lastfm, &QCheckBox::toggled, ui.lastfm_zone, &QWidget::setVisible );
-                connect( ui.lastfm, &QtCheckboxChanged, this, &SPrefsPanel::lastfm_Changed );
             }
             else
             {
@@ -708,12 +718,14 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 ui.live555TransportLabel->hide();
             }
             configGeneric<StringListConfigControl>( "dec-dev", ui.hwAccelLabel, ui.hwAccelModule );
-            configBool( "input-fast-seek", ui.fastSeekBox );
+            /* The player no longer reads this option: it chooses precise or
+             * fast seeking by itself. */
+            ui.fastSeekBox->hide();
             configGeneric<IntegerListConfigControl>( "avcodec-skiploopfilter", ui.filterLabel, ui.loopFilterBox );
-            configGeneric<StringListConfigControl>( "sout-x264-tune", ui.x264Label, ui.tuneBox );
-            configGeneric<StringListConfigControl>( "sout-x264-preset", ui.x264Label, ui.presetBox );
-            configGeneric<StringListConfigControl>( "sout-x264-profile", ui.x264profileLabel, ui.profileBox );
-            configGeneric<StringConfigControl>( "sout-x264-level", ui.x264profileLabel, ui.levelBox );
+            configGeneric<StringListConfigControl>( "sout-x264-tune", ui.x264profileLabel, ui.tuneBox );
+            configGeneric<StringListConfigControl>( "sout-x264-preset", ui.x264profileLabel, ui.presetBox );
+            configGeneric<StringListConfigControl>( "sout-x264-profile", ui.x264Label, ui.profileBox );
+            configGeneric<StringConfigControl>( "sout-x264-level", ui.x264Label, ui.levelBox );
             configBool( "mkv-preload-local-dir", ui.mkvPreloadBox );
 
             /* Caching */
@@ -725,20 +737,20 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             ui.cachingCombo->addItem( qtr("High latency"), QVariant( CachingHigh ) );
             ui.cachingCombo->addItem( qtr("Higher latency"), QVariant( CachingHigher ) );
 
-#define TestCaC( name, factor ) \
-    b_cache_equal =  b_cache_equal && \
-     ( i_cache * factor == config_GetInt( name ) );
             /* Select the accurate value of the ComboBox */
-            bool b_cache_equal = true;
-            int i_cache = config_GetInt( "file-caching" );
-
-            TestCaC( "network-caching", 10/3 );
-            TestCaC( "disc-caching", 1);
-            TestCaC( "live-caching", 1 );
-            if( b_cache_equal )
-                ui.cachingCombo->setCurrentIndex(
-                    ui.cachingCombo->findData( QVariant( i_cache ) ) );
-#undef TestCaC
+            for( int i = 1; i < ui.cachingCombo->count(); i++ )
+            {
+                const int policy = ui.cachingCombo->itemData( i ).toInt();
+                if( std::all_of( std::begin( cachingOptions ), std::end( cachingOptions ),
+                        [policy]( const char *option ) {
+                            const int64_t value = config_GetInt( option );
+                            return value == cachingFor( option, policy )
+                                /* what these choices stored for files before */
+                                || ( value == policy && policy != CachingNormal
+                                     && !strcmp( option, "file-caching" ) );
+                        } ) )
+                    ui.cachingCombo->setCurrentIndex( i );
+            }
 
             break;
         }
@@ -880,7 +892,9 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             ui.langBox->hide();
 #else
             for( size_t i = 0; i < ARRAY_SIZE( language_map ); i++)
-                ui.langCombo->addItem( qfu( language_map[i].name ), language_map[i].iso );
+                // Languages have their own names; only the first entry is a word.
+                ui.langCombo->addItem( i ? qfu( language_map[i].name ) : qfut( language_map[i].name ),
+                                       language_map[i].iso );
             WCHAR language[TERRIKON_LANGUAGE_CAPACITY];
             terrikon_load_win_language(language);
             const int selected = ui.langCombo->findData(QString::fromWCharArray(language));
@@ -1169,7 +1183,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             configGeneric<StringConfigControl>( "sub-language", ui.subLangLabel,
                             ui.preferredLanguage );
 
-            configGeneric<IntegerListConfigControl>( "freetype-rel-fontsize",
+            configGeneric<IntegerRangeConfigControl>( "sub-text-scale",
                             ui.fontSizeLabel, ui.fontSize );
 
             configGeneric<FontConfigControl>( "freetype-font", ui.fontLabel, ui.font );
@@ -1743,19 +1757,15 @@ void SPrefsPanel::apply()
                 config_PutPsz( "cd-audio", devicepath.constData() );
         }
 
-#define CaC( name, factor ) config_PutInt( name, i_comboValue * factor )
         /* Caching */
         QComboBox *cachingCombo = m_inputCodecUI.cachingCombo;
         int i_comboValue = cachingCombo->itemData( cachingCombo->currentIndex() ).toInt();
         if( i_comboValue && edited( cachingCombo ) )
         {
-            CaC( "file-caching", 1 );
-            CaC( "network-caching", 10/3 );
-            CaC( "disc-caching", 1 );
-            CaC( "live-caching", 1 );
+            for( const char *option : cachingOptions )
+                config_PutInt( option, cachingFor( option, i_comboValue ) );
         }
         break;
-#undef CaC
     }
 
     /* Interfaces */
@@ -1804,6 +1814,9 @@ void SPrefsPanel::apply()
             qs_filter.append( "normvol" );
         if( !b_checked && qs_filter.contains( "normvol" ) )
             qs_filter.removeAll( "normvol" );
+
+        if( edited( m_audioUI.lastfm ) )
+            lastfm_Changed( m_audioUI.lastfm->checkState() );
 
         if( edited( m_audioUI.volNormBox ) )
             config_PutPsz( "audio-filter", qtu( qs_filter.join( ":" ) ) );
@@ -1887,13 +1900,15 @@ void SPrefsPanel::lastfm_Changed( int i_state )
 
 void SPrefsPanel::changeStyle()
 {
-    const QString style = m_interfaceUI.stylesCombo->currentData().toString();
+    // Empty for the default, which also follows the dark mode of the system.
+    const auto *combo = m_interfaceUI.stylesCombo;
+    const QString style = combo->currentIndex() > 0 ? combo->currentData().toString() : QString();
 
     QMetaObject::invokeMethod( qApp, [style]() {
         // Queue this call in order to prevent
         // updating the preferences dialog when
         // it is rejected:
-        QApplication::setStyle( style );
+        terrikon::WindowTheme::applyStyle( *qApp, style );
     }, Qt::QueuedConnection );
 }
 

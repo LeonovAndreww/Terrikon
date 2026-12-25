@@ -523,6 +523,25 @@ void StringListConfigControl::finish(module_config_t *p_module_config )
 
     char **values, **texts;
     ssize_t count = config_GetPszChoices( p_item->psz_name, &values, &texts );
+
+    /* The default and the current value can be missing in the list. Without
+     * an entry of their own the first one would look chosen. */
+    for( const char *own : { p_item->orig.psz, p_item->value.psz } )
+    {
+        const QString value = qfu( own );
+        bool listed = combo->findData( value ) >= 0;
+        for( ssize_t i = 0; i < count && texts && !listed; i++ )
+            listed = values[i] && ( value == qfu( values[i] )
+                     /* No module and any module mean the same */
+                     || ( value.isEmpty() && !strcmp( values[i], "any" ) ) );
+        if( listed || count <= 0 )
+            continue;
+        combo->addItem( !value.isEmpty() ? value
+                        : qfu( p_item->orig.psz ).isEmpty() ? qtr( "Default" ) : qtr( "None" ), value );
+        if( value == qfu( p_item->value.psz ) )
+            combo->setCurrentIndex( combo->count() - 1 );
+    }
+
     for( ssize_t i = 0; i < count && texts; i++ )
     {
         if( texts[i] == NULL || values[i] == NULL )
@@ -1039,6 +1058,12 @@ void IntegerListConfigControl::finish( module_config_t *p_module_config )
     }
     free( texts );
     free( values );
+    /* A value set elsewhere, for example with the slider of the player */
+    if( count > 0 && combo->findData( qlonglong(p_module_config->value.i) ) < 0 )
+    {
+        combo->addItem( QString::number( p_module_config->value.i ), qlonglong(p_module_config->value.i) );
+        combo->setCurrentIndex( combo->count() - 1 );
+    }
     if( p_item->psz_longtext )
     {
         QString tipText = qfut(p_item->psz_longtext );
@@ -1291,8 +1316,8 @@ KeySelectorControl::KeySelectorControl( QWidget *p ) : ConfigControl( nullptr )
     label = new QLabel( qtr( "Action hotkey mappings." ), p );
 
     label->setWordWrap( true );
-    searchLabel = new QLabel( qtr( "Search" ), p );
     actionSearch = new SearchLineEdit();
+    actionSearch->setAccessibleName( qtr( "Search" ) );
 
     searchOptionLabel = new QLabel( qtr("in") );
     searchOption = new QComboBox();
@@ -1331,8 +1356,7 @@ void KeySelectorControl::insertInto( QGridLayout *l, int line )
 {
     QGridLayout *gLayout = new QGridLayout();
     gLayout->addWidget( label, 0, 0, 1, 4 );
-    gLayout->addWidget( searchLabel, 1, 0, 1, 1 );
-    gLayout->addWidget( actionSearch, 1, 1, 1, 1 );
+    gLayout->addWidget( actionSearch, 1, 0, 1, 2 );
     gLayout->addWidget( searchOptionLabel, 1, 2, 1, 1 );
     gLayout->addWidget( searchOption, 1, 3, 1, 1 );
     gLayout->addWidget( table, 2, 0, 1, 4 );
@@ -1372,7 +1396,7 @@ void KeySelectorControl::finish()
             continue;
         /* Terrikon: a key without a name (an internal one) made an empty,
          * yet editable, row */
-        if( p_config_item->psz_text == NULL || p_config_item->psz_text[0] == ' ' )
+        if( p_config_item->psz_text == NULL || p_config_item->psz_text[0] == '\0' )
             continue;
 
         /* Capture global key items to fill in afterwards */
