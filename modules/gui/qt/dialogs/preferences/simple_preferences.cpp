@@ -34,6 +34,7 @@
 #include "simple_preferences.hpp"
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include "interface_additions.hpp"
 #include "preferences.hpp"
 #include "settings_page_model.hpp"
@@ -216,6 +217,17 @@ static int getDefaultAudioVolume(const char *aout)
 #endif
 
     return -1;
+}
+
+static const char *const cachingOptions[] = {
+    "file-caching", "network-caching", "disc-caching", "live-caching"
+};
+
+/* "Normal" is the default of each option, the others are shares of it. */
+static int64_t cachingFor(const char *option, int policy)
+{
+    const module_config_t *config = config_FindConfig(option);
+    return config ? config->orig.i * policy / CachingNormal : 0;
 }
 
 static const QString styleSettingsKey = QStringLiteral("MainWindow/QtStyle");
@@ -724,20 +736,20 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             ui.cachingCombo->addItem( qtr("High latency"), QVariant( CachingHigh ) );
             ui.cachingCombo->addItem( qtr("Higher latency"), QVariant( CachingHigher ) );
 
-#define TestCaC( name, factor ) \
-    b_cache_equal =  b_cache_equal && \
-     ( i_cache * factor == config_GetInt( name ) );
             /* Select the accurate value of the ComboBox */
-            bool b_cache_equal = true;
-            int i_cache = config_GetInt( "file-caching" );
-
-            TestCaC( "network-caching", 10/3 );
-            TestCaC( "disc-caching", 1);
-            TestCaC( "live-caching", 1 );
-            if( b_cache_equal )
-                ui.cachingCombo->setCurrentIndex(
-                    ui.cachingCombo->findData( QVariant( i_cache ) ) );
-#undef TestCaC
+            for( int i = 1; i < ui.cachingCombo->count(); i++ )
+            {
+                const int policy = ui.cachingCombo->itemData( i ).toInt();
+                if( std::all_of( std::begin( cachingOptions ), std::end( cachingOptions ),
+                        [policy]( const char *option ) {
+                            const int64_t value = config_GetInt( option );
+                            return value == cachingFor( option, policy )
+                                /* what these choices stored for files before */
+                                || ( value == policy && policy != CachingNormal
+                                     && !strcmp( option, "file-caching" ) );
+                        } ) )
+                    ui.cachingCombo->setCurrentIndex( i );
+            }
 
             break;
         }
@@ -1744,19 +1756,15 @@ void SPrefsPanel::apply()
                 config_PutPsz( "cd-audio", devicepath.constData() );
         }
 
-#define CaC( name, factor ) config_PutInt( name, i_comboValue * factor )
         /* Caching */
         QComboBox *cachingCombo = m_inputCodecUI.cachingCombo;
         int i_comboValue = cachingCombo->itemData( cachingCombo->currentIndex() ).toInt();
         if( i_comboValue && edited( cachingCombo ) )
         {
-            CaC( "file-caching", 1 );
-            CaC( "network-caching", 10/3 );
-            CaC( "disc-caching", 1 );
-            CaC( "live-caching", 1 );
+            for( const char *option : cachingOptions )
+                config_PutInt( option, cachingFor( option, i_comboValue ) );
         }
         break;
-#undef CaC
     }
 
     /* Interfaces */
