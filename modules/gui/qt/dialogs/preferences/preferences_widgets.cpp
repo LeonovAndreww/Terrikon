@@ -1291,8 +1291,8 @@ KeySelectorControl::KeySelectorControl( QWidget *p ) : ConfigControl( nullptr )
     label = new QLabel( qtr( "Action hotkey mappings." ), p );
 
     label->setWordWrap( true );
-    searchLabel = new QLabel( qtr( "Search" ), p );
     actionSearch = new SearchLineEdit();
+    actionSearch->setAccessibleName( qtr( "Search" ) );
 
     searchOptionLabel = new QLabel( qtr("in") );
     searchOption = new QComboBox();
@@ -1331,8 +1331,7 @@ void KeySelectorControl::insertInto( QGridLayout *l, int line )
 {
     QGridLayout *gLayout = new QGridLayout();
     gLayout->addWidget( label, 0, 0, 1, 4 );
-    gLayout->addWidget( searchLabel, 1, 0, 1, 1 );
-    gLayout->addWidget( actionSearch, 1, 1, 1, 1 );
+    gLayout->addWidget( actionSearch, 1, 0, 1, 2 );
     gLayout->addWidget( searchOptionLabel, 1, 2, 1, 1 );
     gLayout->addWidget( searchOption, 1, 3, 1, 1 );
     gLayout->addWidget( table, 2, 0, 1, 4 );
@@ -1372,7 +1371,7 @@ void KeySelectorControl::finish()
             continue;
         /* Terrikon: a key without a name (an internal one) made an empty,
          * yet editable, row */
-        if( p_config_item->psz_text == NULL || p_config_item->psz_text[0] == ' ' )
+        if( p_config_item->psz_text == NULL || p_config_item->psz_text[0] == '\0' )
             continue;
 
         /* Capture global key items to fill in afterwards */
