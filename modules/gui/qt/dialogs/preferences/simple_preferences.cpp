@@ -486,7 +486,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                                  ui.snapshotsDirectory, ui.snapshotsDirectoryBrowse );
             configGeneric<StringConfigControl>( "snapshot-prefix", ui.prefixLabel, ui.snapshotsPrefix );
             configBool( "snapshot-sequential", ui.snapshotsSequentialNumbering );
-            configGeneric<StringListConfigControl>( "snapshot-format", ui.arLabel, ui.snapshotsFormat );
+            configGeneric<StringListConfigControl>( "snapshot-format", ui.formatLabel, ui.snapshotsFormat );
 
             break;
         }
@@ -709,10 +709,10 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             configGeneric<StringListConfigControl>( "dec-dev", ui.hwAccelLabel, ui.hwAccelModule );
             configBool( "input-fast-seek", ui.fastSeekBox );
             configGeneric<IntegerListConfigControl>( "avcodec-skiploopfilter", ui.filterLabel, ui.loopFilterBox );
-            configGeneric<StringListConfigControl>( "sout-x264-tune", ui.x264Label, ui.tuneBox );
-            configGeneric<StringListConfigControl>( "sout-x264-preset", ui.x264Label, ui.presetBox );
-            configGeneric<StringListConfigControl>( "sout-x264-profile", ui.x264profileLabel, ui.profileBox );
-            configGeneric<StringConfigControl>( "sout-x264-level", ui.x264profileLabel, ui.levelBox );
+            configGeneric<StringListConfigControl>( "sout-x264-tune", ui.x264profileLabel, ui.tuneBox );
+            configGeneric<StringListConfigControl>( "sout-x264-preset", ui.x264profileLabel, ui.presetBox );
+            configGeneric<StringListConfigControl>( "sout-x264-profile", ui.x264Label, ui.profileBox );
+            configGeneric<StringConfigControl>( "sout-x264-level", ui.x264Label, ui.levelBox );
             configBool( "mkv-preload-local-dir", ui.mkvPreloadBox );
 
             /* Caching */
