@@ -545,7 +545,15 @@ void PrefsDialog::reset()
         getSettings()->clear();
         // The journal keeps its own state next to the setting.
         if (auto *diagnostics = terrikon::Diagnostics::instance())
+        {
             diagnostics->setJournalEnabled(false);
+            diagnostics->setHangDumpsEnabled(true);
+#ifdef _WIN32
+            if (diagnostics->crashDumpsEnabled() == std::optional(false) && !diagnostics->setCrashDumpsEnabled(true))
+                QMessageBox::warning(this, qtr("Diagnostics"),
+                    qtr("The choice about memory snapshots after a crash could not be saved. The settings folder may be read-only."));
+#endif
+        }
         p_intf->preferencesResetPending = true;
         if (p_intf->p_mi)
         {

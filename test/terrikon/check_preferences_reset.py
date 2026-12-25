@@ -86,13 +86,17 @@ void config_ResetAll() {
     ctx.unfocused=false; ctx.type=0;
 }
 void config_SaveConfigFile(Intf*) {}
-bool journal = true;
+bool journal = true, hangDumps = false;
+std::optional<bool> crashDumps = false;
 namespace terrikon {
 namespace WindowTheme { void applyStyle(QApplication &, const QString &) {} }
 bool saveWindowsLanguage(const QString &) { return true; }
 struct Diagnostics {
     static Diagnostics *instance() { static Diagnostics d; return &d; }
     void setJournalEnabled(bool on) { journal = on; }
+    void setHangDumpsEnabled(bool on) { hangDumps = on; }
+    std::optional<bool> crashDumpsEnabled() const { return crashDumps; }
+    bool setCrashDumpsEnabled(bool on) { crashDumps = on; return true; }
 }; }
 struct QVLCTools {
     static void saveWidgetPosition(Intf*, const char*, QWidget*) {}
@@ -216,6 +220,10 @@ int main(int argc,char **argv) {
             ctx.renderedPanel==100 && !ctx.renderedUnfocused,"other transparency notifies missing");
         require(dlg.simple_panels[0]->slider.value()==55 &&
             dlg.simple_panels[0]->spin.value()==55,"reset controls stayed stale");
+        require(!journal && hangDumps,"the diagnostics are not back at their defaults");
+#ifdef _WIN32
+        require(crashDumps==true,"crash dumps are not back at their default");
+#endif
         // A further ordinary edit and cancel must roll back to the reset baseline.
         dlg.simple_panels[0]->slider.setValue(10);
         dlg.cancel();

@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include "interface_additions.hpp"
 #include "preferences.hpp"
 #include "settings_page_model.hpp"
@@ -787,11 +788,42 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 m_drafts.add(enabled, [diagnostics](const QVariant &on) { diagnostics->setJournalEnabled(on.toBool()); });
                 auto *help = new QLabel(qtr("The journal records player events and warning types, not typed text or media addresses. Windows hang dumps may contain parts of process memory, including private data. Windows crash dumps may also contain such data and are created independently of this setting. Nothing is sent automatically."), group);
                 help->setWordWrap(true);
+#ifdef _WIN32
+                auto *hangs = new PrefsWrapCheckBox(qtr("Save a memory snapshot when the player hangs"), group);
+                hangs->setObjectName(QStringLiteral("hangDumps"));
+                hangs->setChecked(diagnostics->hangDumpsEnabled());
+                m_drafts.add(hangs, [diagnostics](const QVariant &on) { diagnostics->setHangDumpsEnabled(on.toBool()); });
+                // The watchdog runs with the journal.
+                hangs->setEnabled(enabled->isChecked());
+                connect(enabled, &QCheckBox::toggled, hangs, &QWidget::setEnabled);
+
+                auto *crashes = new PrefsWrapCheckBox(qtr("Save a memory snapshot when the player crashes"), group);
+                crashes->setObjectName(QStringLiteral("crashDumps"));
+                const std::optional<bool> crashDumps = diagnostics->crashDumpsEnabled();
+                crashes->setChecked(crashDumps.value_or(false));
+                crashes->setEnabled(crashDumps.has_value());
+                m_drafts.add(crashes, [this, diagnostics](const QVariant &on) {
+                    if (!diagnostics->setCrashDumpsEnabled(on.toBool()))
+                        QMessageBox::warning(this, qtr("Diagnostics"),
+                            qtr("The choice about memory snapshots after a crash could not be saved. The settings folder may be read-only."));
+                });
+#endif
                 auto *clear = new QPushButton(qtr("Delete journals and hang dumps"), group);
                 auto *status = new QLabel(group);
                 status->setWordWrap(true);
                 layout->addWidget(enabled);
                 layout->addWidget(help);
+#ifdef _WIN32
+                layout->addWidget(hangs);
+                layout->addWidget(crashes);
+                if (!crashDumps)
+                {
+                    auto *why = new QLabel(qtr("The choice about crashes cannot be changed: the settings folder cannot be read."), group);
+                    why->setObjectName(QStringLiteral("crashDumpsProblem"));
+                    why->setWordWrap(true);
+                    layout->addWidget(why);
+                }
+#endif
                 layout->addWidget(clear, 0, Qt::AlignLeft);
                 layout->addWidget(status);
                 connect(clear, &QPushButton::clicked, status, [diagnostics, status] {

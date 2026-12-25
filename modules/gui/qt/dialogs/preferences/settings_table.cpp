@@ -184,6 +184,10 @@ const std::vector<SettingInfo> &interfaceTable()
     // Diagnostics and compatibility
     {"diagnosticsJournal", nullptr, P::Journal, Save,
      N_("Writes player events to a file on this computer, to help find the cause of a problem. Nothing is sent.")},
+    {"hangDumps", nullptr, P::None, Save,
+     N_("Saves a part of the player's memory to a file when it stops responding, while the journal is on. The file can contain names of files, addresses and other private data. It stays on this computer unless you send it to someone."), nullptr, 1},
+    {"crashDumps", nullptr, P::None, Restart,
+     N_("Saves a part of the player's memory to a file when it crashes. The file can contain names of files, addresses and other private data. It stays on this computer unless you send it to someone."), nullptr, 1},
     {"terrikon-compat-vboxgl-gdi", "terrikon-compat-vboxgl-gdi", P::Workaround, Next,
      N_("Shows video in a simpler way inside VirtualBox, where the usual one can crash."), nullptr, 0, "0"},
     {"terrikon-compat-win7-raster", "terrikon-compat-win7-raster", P::Workaround, Restart,

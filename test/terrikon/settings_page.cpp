@@ -476,7 +476,7 @@ void checkRows(Page &page, SettingsPage kind)
     auto &model = *page.model;
     // These depend on the system.
     static const QSet<QString> elsewhere {"mmdevice-audio-device", "waveout-audio-device", "alsa-audio-device",
-        "oss-audio-device", "kai-audio-device", "qt-disable-volume-keys"};
+        "oss-audio-device", "kai-audio-device", "qt-disable-volume-keys", "hangDumps", "crashDumps"};
     for (const auto &info : settingsTable(kind))
     {
         bool found = elsewhere.contains(info.control);
@@ -781,6 +781,41 @@ void checkPages()
     reportsToLastFm = false;
 }
 
+void checkDumps()
+{
+    auto &diagnostics = *terrikon::Diagnostics::instance();
+    {
+        Page page;
+        auto *hangs = page.control<QAbstractButton>("hangDumps"), *crashes = page.control<QAbstractButton>("crashDumps");
+        check(hangs->isChecked() && !hangs->isEnabled(), QStringLiteral("hangs are watched with the journal only"));
+        page.control<QAbstractButton>("diagnosticsJournal")->setChecked(true);
+        check(hangs->isEnabled() && crashes->isEnabled(), QStringLiteral("both can be changed"));
+        hangs->click();
+        crashes->click();
+        check(diagnostics.hangs && *diagnostics.crashes, QStringLiteral("dumps change on Save only"));
+        page.press("&Save");
+        check(!diagnostics.hangs && !*diagnostics.crashes, QStringLiteral("dumps are off"));
+    }
+    {
+        Page page;
+        diagnostics.readOnly = true;
+        page.control<QAbstractButton>("crashDumps")->click();
+        QString message;
+        QTimer::singleShot(0, [&message] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            {
+                message = box->text();
+                box->accept();
+            }
+        });
+        page.press("&Save");
+        check(!message.isEmpty() && *diagnostics.crashes, QStringLiteral("a failure is shown"));
+    }
+    Page page(SPrefsInterface, false);
+    check(!page.control("crashDumps")->isEnabled() && !page.control<QLabel>("crashDumpsProblem")->text().isEmpty(),
+          QStringLiteral("an unknown choice is explained"));
+}
+
 void checkPanel(Page &page)
 {
     auto *panel = page.split->panel();
@@ -923,7 +958,7 @@ void shots(const QString &output, const QString &prefix)
     shot("narrow", "light", {620, 728}, "queueFolderNeighbors");
     shot("tiny", "light", {512, 344}, "queueFolderNeighbors");
     static const struct { const char *name; int category; const char *control; } others[] = {
-        {"interface", SPrefsInterface, "diagnosticsJournal"}, {"audio", SPrefsAudio, "autoscaleBox"},
+        {"interface", SPrefsInterface, "crashDumps"}, {"audio", SPrefsAudio, "autoscaleBox"},
         {"video", SPrefsVideo, "deinterlaceBox"}, {"subtitles", SPrefsSubtitles, "fontSize"},
         {"input", SPrefsInputAndCodecs, "loopFilterBox"}, {"hotkeys", SPrefsHotkeys, "hotkeys-y-wheel-mode"}};
     for (const auto &other : others)
@@ -1026,6 +1061,7 @@ int main(int argc, char **argv)
     }
     checkShownValues();
     checkPages();
+    checkDumps();
     checkLayout(QStringLiteral("Windows"), false);
     checkLayout(QStringLiteral("elsewhere"), true);
     checkSave();

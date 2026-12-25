@@ -32330,6 +32330,50 @@ msgstr ""
 "Клавиши громкости на клавиатуре всегда меняют громкость системы. Если "
 "выключить, в окне плеера они меняют его громкость."
 
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:188
+msgid ""
+"Saves a part of the player's memory to a file when it stops responding, "
+"while the journal is on. The file can contain names of files, addresses and "
+"other private data. It stays on this computer unless you send it to someone."
+msgstr ""
+"Если плеер завис при включённом журнале, часть его памяти сохраняется в "
+"файл. В нём могут быть имена файлов, адреса и другие личные данные. Файл "
+"остаётся на этом компьютере, пока вы сами его не отправите."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:190
+msgid ""
+"Saves a part of the player's memory to a file when it crashes. The file can "
+"contain names of files, addresses and other private data. It stays on this "
+"computer unless you send it to someone."
+msgstr ""
+"При сбое плеера часть его памяти сохраняется в файл. В нём могут быть имена "
+"файлов, адреса и другие личные данные. Файл остаётся на этом компьютере, "
+"пока вы сами его не отправите."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:792
+msgid "Save a memory snapshot when the player hangs"
+msgstr "Сохранять дамп памяти при зависании плеера"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:800
+msgid "Save a memory snapshot when the player crashes"
+msgstr "Сохранять дамп памяти при сбое плеера"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:808
+msgid ""
+"The choice about memory snapshots after a crash could not be saved. The "
+"settings folder may be read-only."
+msgstr ""
+"Не удалось сохранить настройку дампов памяти при сбое. Возможно, папка "
+"настроек доступна только для чтения."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:821
+msgid ""
+"The choice about crashes cannot be changed: the settings folder cannot be "
+"read."
+msgstr ""
+"Настройку дампов при сбое изменить нельзя: не удаётся прочитать папку "
+"настроек."
+
 #: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:1420
 msgid "This is a subtitle."
 msgstr "Так выглядит субтитр."
