@@ -159,7 +159,9 @@ Function CheckInstallFolder
 FunctionEnd
 
 ; Read the log up to the next file that a Terrikon setup installed.
-; $R0: its name, empty at the end. $R2: 1 between LOG_BEGIN and LOG_END.
+; $R0: its name, empty at the end. $R2: 1 between LOG_BEGIN and LOG_END, 2 after
+; LOG_END. Without LOG_END the rest of the log could not be read, or it comes
+; from an old setup: go on with the names that this setup knows.
 Function NextInstalledFile
   next:
     ClearErrors
@@ -173,7 +175,7 @@ Function NextInstalledFile
       StrCpy $R2 1
       Goto next
     StrCmp $R0 "${LOG_END}" 0 +3
-      StrCpy $R2 0
+      StrCpy $R2 2
       Goto next
     StrCmp $R2 1 0 unmarked
       Call CheckLogEntry
@@ -187,6 +189,12 @@ Function NextInstalledFile
     ReadINIStr $R1 "$PLUGINSDIR\files.ini" "earlier" "$R0"
     StrCmp $R1 1 found next
   end:
+    StrCmp $R2 2 known
+      StrCpy $R2 2
+      FileClose $UninstallLog
+      FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
+      Goto next
+  known:
     StrCpy $R0 ""
   found:
     ClearErrors
@@ -202,6 +210,7 @@ Function OpenOldLog
     ClearErrors
     FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
     ${If} ${Errors} ; lost: look for the files that Terrikon is known to have
+      StrCpy $R2 2
       ClearErrors
       FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
     ${EndIf}
@@ -267,6 +276,7 @@ Function CheckBeforeSetup
   StrCpy $R3 0
   Call OpenOldLog
   ${If} ${Errors} ; not registered, but the files may be there
+    StrCpy $R2 2
     ClearErrors
     FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
     IfErrors space

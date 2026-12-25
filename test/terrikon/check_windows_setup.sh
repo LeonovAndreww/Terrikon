@@ -107,6 +107,18 @@ int main(int argc, char **argv)
             Sleep(50);
         return 0;
     }
+    if (argc == 4 && !strcmp(argv[1], "lock")) /* reading it fails after a few lines */
+    {
+        HANDLE file = CreateFileA(argv[2], GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+        if (file == INVALID_HANDLE_VALUE || !LockFile(file, 60, 0, 0x10000, 0))
+            return 1;
+        puts("held");
+        fflush(stdout);
+        while (GetFileAttributesA(argv[3]) == INVALID_FILE_ATTRIBUTES)
+            Sleep(50);
+        return 0;
+    }
     for (int i = 0; i < 1200; ++i, Sleep(50))
     {
         HWND box = FindWindowA("#32770", "Terrikon Setup");
@@ -556,5 +568,34 @@ test "$status" = 0 || fail "exit code $status"
 absent plugins/video_output/libvk_win32_plugin.dll
 present plugins/codec/libmine_plugin.dll
 rm "$app/plugins/codec/libmine_plugin.dll"
+
+echo 'A log that cannot be read to its end does not leave the program behind'
+for damage in lock cut lost; do
+    run "$scratch/normal.exe" /S
+    test "$status" = 0 || fail "exit code $status"
+    case $damage in
+        lock)
+            rm -f "$WINEPREFIX/drive_c/release" "$scratch/held"
+            wine "$scratch/helper.exe" lock 'C:\Program Files\Terrikon\uninstall.log' 'C:\release' >"$scratch/held" 2>/dev/null &
+            until grep -q held "$scratch/held"; do sleep 0.1; done ;;
+        cut)
+            head -c 60 "$app/uninstall.log" >"$scratch/log"
+            cat "$scratch/log" >"$app/uninstall.log" ;;
+        lost) rm "$app/uninstall.log" ;;
+    esac
+    run "$app/uninstall.exe" /S
+    i=0
+    while test -e "$app/uninstall.exe" && test $i -lt 40; do sleep 0.5; i=$((i + 1)); done
+    sleep 1
+    release
+    wait
+    absent terrikon.exe README.txt libvlc.dll plugins/video_output/libvk_win32_plugin.dll locale
+done
+run "$scratch/normal.exe" /S
+head -c 60 "$app/uninstall.log" >"$scratch/log"
+cat "$scratch/log" >"$app/uninstall.log"
+run "$scratch/legacy.exe" /S
+test "$status" = 0 || fail "exit code $status"
+absent plugins/video_output/libvk_win32_plugin.dll
 
 echo 'Windows setup passed'
