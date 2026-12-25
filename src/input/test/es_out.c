@@ -737,9 +737,12 @@ static void SleepMs(unsigned ms)
 static bool StallWatchPauses(struct vlc_input_decoder_t *dec)
 {
     const unsigned count = atomic_load(&fifo_size_count);
-    while (!atomic_load(&dec->paused)
-        && atomic_load(&fifo_size_count) - count < 4)
+    for (unsigned i = 0; !atomic_load(&dec->paused)
+                      && atomic_load(&fifo_size_count) - count < 4; ++i)
+    {
+        assert(i < 3000); /* the watch does not check at all */
         SleepMs(10);
+    }
     return atomic_load(&dec->paused);
 }
 
