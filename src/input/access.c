@@ -88,7 +88,7 @@ static stream_t *accessNewAttachment(vlc_object_t *parent,
  *****************************************************************************/
 static stream_t *access_New(vlc_object_t *parent, input_thread_t *input,
                             es_out_t *out, bool preparsing, bool primary,
-                            const char *mrl)
+                            const char *mrl, const struct vlc_access_http_headers *headers)
 {
     struct vlc_access_private *priv;
     char *redirv[MAX_REDIR];
@@ -113,6 +113,18 @@ static stream_t *access_New(vlc_object_t *parent, input_thread_t *input,
 
     if (unlikely(access->psz_url == NULL))
         goto error;
+
+    // Override HTTP variables on this access alone, before opening it.
+    if (headers)
+    {
+        if ((headers->user_agent
+             && (var_Create(access, "http-user-agent", VLC_VAR_STRING) != VLC_SUCCESS
+                 || var_SetString(access, "http-user-agent", headers->user_agent) != VLC_SUCCESS))
+            || (headers->referrer
+                && (var_Create(access, "http-referrer", VLC_VAR_STRING) != VLC_SUCCESS
+                    || var_SetString(access, "http-referrer", headers->referrer) != VLC_SUCCESS)))
+            goto error;
+    }
 
     while (redirc < MAX_REDIR)
     {
@@ -182,7 +194,7 @@ error:
 
 stream_t *vlc_access_NewMRL(vlc_object_t *parent, const char *mrl)
 {
-    return access_New(parent, NULL, NULL, false, false, mrl);
+    return access_New(parent, NULL, NULL, false, false, mrl, NULL);
 }
 
 bool vlc_access_ReportFatalRead(stream_t *access)
@@ -203,6 +215,46 @@ bool vlc_access_ReportFatalRead(stream_t *access)
     }
     vlc_mutex_unlock(&priv->lock_control);
     return active;
+}
+
+static bool valid_temporary_header(const char *value)
+{
+    return !value || (strlen(value) <= 8192 && !strpbrk(value, "\r\n"));
+}
+
+int vlc_access_SetTemporaryAudioSlave(stream_t *access, const char *uri,
+                                     const char *user_agent, const char *referrer)
+{
+    struct vlc_access_private *access_priv = vlc_stream_Private(access);
+    if (!access_priv->primary_input || !uri || strlen(uri) > 32768
+        || strpbrk(uri, "\r\n") || !valid_temporary_header(user_agent)
+        || !valid_temporary_header(referrer))
+        return VLC_EINVAL;
+    input_thread_private_t *priv = input_priv(access_priv->primary_input);
+    if (priv->type != INPUT_TYPE_PLAYBACK || priv->master->p_demux || priv->temporary_audio)
+        return VLC_EINVAL;
+    vlc_url_t parsed;
+    const int ret = vlc_UrlParse(&parsed, uri);
+    const bool valid = ret == 0 && parsed.psz_host && *parsed.psz_host
+        && parsed.psz_protocol && (!strcasecmp(parsed.psz_protocol, "http")
+                                   || !strcasecmp(parsed.psz_protocol, "https"));
+    vlc_UrlClean(&parsed);
+    if (!valid)
+        return VLC_EINVAL;
+
+    struct temporary_audio_slave *slave = calloc(1, sizeof(*slave));
+    if (!slave)
+        return VLC_ENOMEM;
+    slave->uri = strdup(uri);
+    slave->user_agent = user_agent ? strdup(user_agent) : NULL;
+    slave->referrer = referrer ? strdup(referrer) : NULL;
+    if (!slave->uri || (user_agent && !slave->user_agent) || (referrer && !slave->referrer))
+    {
+        input_TemporaryAudioDelete(slave);
+        return VLC_ENOMEM;
+    }
+    priv->temporary_audio = slave;
+    return VLC_SUCCESS;
 }
 
 /*****************************************************************************
@@ -305,9 +357,9 @@ static void AStreamDestroy(stream_t *s)
 
 stream_t *stream_AccessNew(vlc_object_t *parent, input_thread_t *input,
                            es_out_t *out, bool preparsing, bool primary,
-                           const char *url)
+                           const char *url, const struct vlc_access_http_headers *headers)
 {
-    stream_t *access = access_New(parent, input, out, preparsing, primary, url);
+    stream_t *access = access_New(parent, input, out, preparsing, primary, url, headers);
     if (access == NULL)
         return NULL;
 

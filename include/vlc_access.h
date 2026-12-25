@@ -66,6 +66,20 @@ VLC_API stream_t *vlc_access_NewMRL(vlc_object_t *obj, const char *mrl);
 VLC_API bool vlc_access_ReportFatalRead(stream_t *access);
 
 /**
+ * Supply one complementary audio stream for the current primary playback.
+ *
+ * Call synchronously from the primary access's successful open, before its
+ * demuxer has been assigned. The URI and optional HTTP headers are copied;
+ * they are used only for this input, never stored in its playlist item.
+ * The input opens the slave before playback starts, using ordinary slave
+ * synchronization and seeking. A failed required slave fails the input.
+ * Independent accesses and preparsing cannot register a slave.
+ */
+VLC_API int vlc_access_SetTemporaryAudioSlave(stream_t *access, const char *uri,
+                                             const char *user_agent, const char *referrer);
+
+
+/**
  * \defgroup access_helper Access Helpers
  * @{
  */

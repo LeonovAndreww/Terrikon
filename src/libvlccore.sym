@@ -1,6 +1,7 @@
 access_vaDirectoryControlHelper
 vlc_access_NewMRL
 vlc_access_ReportFatalRead
+vlc_access_SetTemporaryAudioSlave
 aout_BitsPerSample
 aout_ChannelExtract
 aout_ChannelReorder

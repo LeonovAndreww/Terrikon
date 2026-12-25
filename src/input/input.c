@@ -94,7 +94,8 @@ static void MRLSections( const char *, int *, int *, int *, int *);
 static input_source_t *InputSourceNew( const char *psz_mrl );
 static int InputSourceInit( input_source_t *in, input_thread_t *p_input,
                             const char *psz_mrl,
-                            const char *psz_forced_demux, bool b_in_can_fail );
+                            const char *psz_forced_demux, bool b_in_can_fail,
+                            const struct vlc_access_http_headers * );
 static void InputSourceDestroy( input_source_t * );
 static void InputSourceMeta( input_thread_t *, input_source_t *, vlc_meta_t * );
 
@@ -119,6 +120,9 @@ static void AppendAttachment(input_thread_t* p_input,
 
 static int input_SlaveSourceAdd( input_thread_t *, enum slave_type,
                                  const char *, unsigned );
+static int input_SlaveSourceAddWithHeaders(input_thread_t *, enum slave_type,
+    const char *, unsigned, const struct vlc_access_http_headers *);
+
 static char *input_SubtitleFile2Uri( input_thread_t *, const char * );
 static void input_ChangeState( input_thread_t *p_input, int i_state, vlc_tick_t ); /* TODO fix name */
 
@@ -296,6 +300,7 @@ input_thread_t * input_Create( vlc_object_t *p_parent, input_item_t *p_item,
     if( unlikely(priv == NULL) )
         return NULL;
 
+    priv->temporary_audio = NULL;
     priv->master = InputSourceNew( NULL );
     if( !priv->master )
     {
@@ -467,6 +472,7 @@ static void Destroy(input_thread_t *input)
         input_resource_Release(priv->p_resource);
 
     input_source_Release(priv->master);
+    input_TemporaryAudioDelete(priv->temporary_audio);
     input_item_Release(priv->p_item);
 
     if (priv->stats != NULL)
@@ -1468,7 +1474,7 @@ static int Init( input_thread_t * p_input )
     if( master == NULL )
         goto error;
     int ret = InputSourceInit( master, p_input, priv->p_item->psz_uri,
-                               NULL, false );
+                               NULL, false, NULL );
     if( ret != VLC_SUCCESS )
     {
         InputSourceDestroy( master );
@@ -1489,6 +1495,22 @@ static int Init( input_thread_t * p_input )
     {
         StartTitle( p_input, false );
         SetSubtitlesOptions( p_input );
+        if (priv->temporary_audio)
+        {
+            struct temporary_audio_slave *slave = priv->temporary_audio;
+            priv->temporary_audio = NULL;
+            const struct vlc_access_http_headers headers = {
+                .user_agent = slave->user_agent, .referrer = slave->referrer,
+            };
+            const int added = input_SlaveSourceAddWithHeaders(p_input, SLAVE_TYPE_GENERIC,
+                slave->uri, SLAVE_ADD_FORCED, &headers);
+            input_TemporaryAudioDelete(slave);
+            if (added != VLC_SUCCESS)
+            {
+                InputSourceDestroy(master);
+                goto error;
+            }
+        }
         LoadSlaves( p_input );
         InitPrograms( p_input );
 
@@ -2905,7 +2927,8 @@ InputStreamHandleAnchor( input_thread_t *p_input, input_source_t *source,
 
 static demux_t *InputDemuxNew( input_thread_t *p_input, es_out_t *p_es_out,
                                input_source_t *p_source, const char *url,
-                               const char *psz_demux, const char *psz_anchor )
+                               const char *psz_demux, const char *psz_anchor,
+                               const struct vlc_access_http_headers *headers )
 {
     input_thread_private_t *priv = input_priv(p_input );
     vlc_object_t *obj = VLC_OBJECT(p_input);
@@ -2914,7 +2937,7 @@ static demux_t *InputDemuxNew( input_thread_t *p_input, es_out_t *p_es_out,
     bool preparsing = priv->type == INPUT_TYPE_PREPARSING;
     stream_t *p_stream = stream_AccessNew( obj, p_input, p_es_out,
                                            preparsing, p_source == priv->master,
-                                           url );
+                                           url, headers );
     if( p_stream == NULL )
         return NULL;
 
@@ -2994,7 +3017,8 @@ static input_source_t *InputSourceNew( const char *psz_mrl )
 
 static int InputSourceInit( input_source_t *in, input_thread_t *p_input,
                             const char *psz_mrl,
-                            const char *psz_forced_demux, bool b_in_can_fail )
+                            const char *psz_forced_demux, bool b_in_can_fail,
+                            const struct vlc_access_http_headers *headers )
 {
     input_thread_private_t *priv = input_priv(p_input);
     const char *psz_access, *psz_demux, *psz_path, *psz_anchor;
@@ -3078,7 +3102,8 @@ static int InputSourceInit( input_source_t *in, input_thread_t *p_input,
 
         if( es_out )
             in->p_demux = InputDemuxNew( p_input, &es_out->out, in, url,
-                                         psz_demux, psz_newanchor ? psz_newanchor : psz_anchor );
+                                         psz_demux, psz_newanchor ? psz_newanchor : psz_anchor,
+                                         headers );
         free( url );
     }
     else
@@ -3725,6 +3750,13 @@ static int input_SlaveSourceAdd( input_thread_t *p_input,
                                  enum slave_type i_type, const char *psz_uri,
                                  unsigned i_flags )
 {
+    return input_SlaveSourceAddWithHeaders(p_input, i_type, psz_uri, i_flags, NULL);
+}
+
+static int input_SlaveSourceAddWithHeaders(input_thread_t *p_input,
+    enum slave_type i_type, const char *psz_uri, unsigned i_flags,
+    const struct vlc_access_http_headers *headers)
+{
     input_thread_private_t *priv = input_priv(p_input);
     const char *psz_forced_demux;
     const bool b_can_fail = i_flags & SLAVE_ADD_CANFAIL;
@@ -3755,10 +3787,10 @@ static int input_SlaveSourceAdd( input_thread_t *p_input,
 
     int ret = InputSourceInit( p_source, p_input, psz_uri,
                                psz_forced_demux,
-                               b_can_fail || psz_forced_demux );
+                               b_can_fail || psz_forced_demux, headers );
 
     if( psz_forced_demux && ret != VLC_SUCCESS )
-        ret = InputSourceInit( p_source, p_input, psz_uri, NULL, b_can_fail );
+        ret = InputSourceInit( p_source, p_input, psz_uri, NULL, b_can_fail, headers );
 
     if( ret != VLC_SUCCESS )
     {

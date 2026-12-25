@@ -503,6 +503,25 @@ typedef struct
     input_control_param_t param;
 } input_control_t;
 
+/* A resolved companion stream is owned by one input, never by the item. */
+struct temporary_audio_slave
+{
+    char *uri;
+    char *user_agent;
+    char *referrer;
+};
+
+static inline void input_TemporaryAudioDelete(struct temporary_audio_slave *slave)
+{
+    if (slave)
+    {
+        free(slave->uri);
+        free(slave->user_agent);
+        free(slave->referrer);
+        free(slave);
+    }
+}
+
 /** Private input fields */
 typedef struct input_thread_private_t
 {
@@ -562,6 +581,7 @@ typedef struct input_thread_private_t
     /* Slave sources (subs, and others) */
     size_t         i_slave;
     input_source_t **slave;
+    struct temporary_audio_slave *temporary_audio;
     float          slave_subs_rate;
 
     /* Resources */
