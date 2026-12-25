@@ -20,7 +20,7 @@ enum class SettingPicture
     OneInstance, OneInstanceFiles, Enqueue, LastFrame, FolderQueue, ContinuePlayback,
     SaveRecent, ContinueWatching, Metadata, WebLinks, UpdateCheck, UpdateDays,
     HoldSpeed, EdgeSeek, EdgeButtons, NextCard, PlaybackHints, SeekHints, MiddleScroll,
-    ChapterSkip, VolumeCap, EscapeBack, FolderDrop, RememberTracks, Lyrics, LastPosition,
+    ChapterSkip, VolumeCap, EscapeBack, FolderDrop, RememberTracks, Lyrics, EndControls, LastPosition,
     SlowWaveforms, HoverPreview,
     Waveform, SeekThumbnails, MessageOpacity, PanelOpacity, LeaveToPip, RoundedPip,
     MinimizeVideo, MinimizeMusic, HandCursor,

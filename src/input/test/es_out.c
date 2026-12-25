@@ -62,7 +62,11 @@ struct vlc_input_decoder_t {
 
 static struct vlc_list opened_decoders;
 
-static vlc_tick_t mock_now = VLC_TICK_INVALID;
+/* Also read by the timer of the stall watch */
+static _Atomic vlc_tick_t mock_now = VLC_TICK_INVALID;
+
+/* The stall watch asks for it each time it checks the outputs */
+static atomic_uint fifo_size_count;
 
 vlc_tick_t vlc_tick_now(void)
 {
@@ -207,6 +211,7 @@ void vlc_input_decoder_Flush(vlc_input_decoder_t *owner)
 size_t vlc_input_decoder_GetFifoSize(vlc_input_decoder_t *owner)
 {
     (void)owner;
+    atomic_fetch_add(&fifo_size_count, 1);
     return 0;
 }
 
@@ -727,6 +732,17 @@ static void SleepMs(unsigned ms)
                                    .tv_nsec = ms % 1000 * 1000000L }, NULL);
 }
 
+/* Let the stall watch decide at the current mock time, however long its timer
+ * takes on a busy machine. It pauses at its second check in a row. */
+static bool StallWatchPauses(struct vlc_input_decoder_t *dec)
+{
+    const unsigned count = atomic_load(&fifo_size_count);
+    while (!atomic_load(&dec->paused)
+        && atomic_load(&fifo_size_count) - count < 4)
+        SleepMs(10);
+    return atomic_load(&dec->paused);
+}
+
 /* The demuxer waits for its data: the audio decoder is always empty, but the
  * output plays on from the caching reserve. */
 enum stall_end
@@ -740,6 +756,7 @@ static void test_stall(bool enabled, enum stall_end end)
 {
     can_pace_control = true;
     stall_pause = enabled;
+    mock_now = VLC_TICK_FROM_SEC(100);
 
     struct test_ctx ctx;
     test_ctx_Init(&ctx, 1.f, VLC_TICK_FROM_SEC(1));
@@ -763,12 +780,18 @@ static void test_stall(bool enabled, enum stall_end end)
     /* A short wait is covered by the reserve */
     input_thread_private_t *priv = input_priv(ctx.input);
     atomic_store(&priv->demux_start, vlc_tick_now());
-    SleepMs(400);
-    assert(!atomic_load(&dec->paused));
+    mock_now += VLC_TICK_FROM_MS(400);
+    assert(!enabled || !StallWatchPauses(dec));
 
     /* A long one is not */
-    SleepMs(700);
-    assert(atomic_load(&dec->paused) == enabled);
+    mock_now += VLC_TICK_FROM_MS(700);
+    if (enabled)
+        assert(StallWatchPauses(dec));
+    else
+    {
+        SleepMs(400); /* there is no watch to wait for */
+        assert(!atomic_load(&dec->paused));
+    }
     atomic_store(&priv->demux_start, VLC_TICK_INVALID);
 
     if (end == STALL_RESTARTS)
@@ -820,6 +843,7 @@ static void test_stall(bool enabled, enum stall_end end)
     es_out_Del(&out->out, audio_track);
     test_ctx_Destroy(&ctx);
 
+    mock_now = VLC_TICK_INVALID;
     stall_pause = true;
     can_pace_control = false;
 }
@@ -861,6 +885,7 @@ static void test_frame_previous_at_end(void)
 static void test_stall_rate(float rate)
 {
     can_pace_control = true;
+    mock_now = VLC_TICK_FROM_SEC(100);
 
     struct test_ctx ctx;
     test_ctx_Init(&ctx, rate, VLC_TICK_FROM_SEC(1));
@@ -886,14 +911,16 @@ static void test_stall_rate(float rate)
 
     input_thread_private_t *priv = input_priv(ctx.input);
     atomic_store(&priv->demux_start, vlc_tick_now());
-    vlc_tick_wait(dry - VLC_TICK_FROM_MS(500));
-    assert(!atomic_load(&dec->paused));
-    vlc_tick_wait(dry);
-    assert(atomic_load(&dec->paused));
+    /* The core looks at 100 ms of the stream less, 200 ms at half speed */
+    mock_now = dry - VLC_TICK_FROM_MS(600);
+    assert(!StallWatchPauses(dec));
+    mock_now = dry - VLC_TICK_FROM_MS(350);
+    assert(StallWatchPauses(dec));
     atomic_store(&priv->demux_start, VLC_TICK_INVALID);
 
     es_out_Del(&out->out, audio_track);
     test_ctx_Destroy(&ctx);
+    mock_now = VLC_TICK_INVALID;
     can_pace_control = false;
 }
 
