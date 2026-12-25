@@ -83,7 +83,7 @@ os.execv(real, [real, *sys.argv[1:]])
     assert(probe.write(script) == script.size());
     probe.close();
     assert(probe.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
-    qputenv("PATH", tools.path().toLocal8Bit() + ':' + qgetenv("PATH"));
+    qputenv("PATH", QByteArray(tools.path().toLocal8Bit() + ':' + qgetenv("PATH")));
     qputenv("SAVE_AS_MARKER", marker.toLocal8Bit());
     qputenv("SAVE_AS_PROBE", realProbe.toLocal8Bit());
     qputenv("SAVE_AS_DELAY", "1");
