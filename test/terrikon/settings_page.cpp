@@ -596,7 +596,7 @@ void checkLayout(const QString &name, bool titleBar)
     auto *menu = page.control<QAbstractButton>("menuBarCheck");
     auto *skins = page.control<QAbstractButton>("skins");
     check(model.isDefault(layout), name + ": a new profile has the default layout");
-    check(model.valueText(layout, model.defaultValue(layout)) == (titleBar ? "Custom" : "Modern"), name + ": its name");
+    check(model.valueText(layout, model.defaultValue(layout)) == (titleBar ? qtr("Custom") : qtr("Modern")), name + ": its name");
     menu->setChecked(true);
     check(!model.isDefault(layout), name + ": another mixture is not the default");
     check(model.applies(layout) == SettingApplies::AfterSave, name + ": works without a restart");
