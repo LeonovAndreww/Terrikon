@@ -443,6 +443,8 @@ def library_test(source):
         quint64 m_playbackRowsRevision = 0;
         struct { QTimer m_additions; } privateData;
         void requestResetForAddedMedia();
+        void updateItemInCache(const MLItemId &);
+        void resetRequested() { ++m_playbackRowsRevision; }
         std::vector<MLItem> cache;
         explicit MLBaseModel(MediaLib *lib) : m_mediaLib(lib)
         {
@@ -462,12 +464,20 @@ def library_test(source):
             pendingRows = rows;
             pending = std::move(callback);
         }
-        void complete(int missingRow = -1)
+        void loadPlaybackRange(const QVector<int> &indexes, int selected, MLItemId expected,
+                               std::function<void(const QVariantList &, int)> deliver);
+        auto playbackItemsQuery(const QVector<int> &rows)
+        {
+            return [this, rows](ItemCallback callback) {
+                loadPlaybackItems(rows, std::move(callback));
+            };
+        }
+        void complete(int missingRow = -1, int shift = 0)
         {
             if (!pending) return;
             std::vector<std::unique_ptr<MLItem>> fresh;
             for (int row : pendingRows)
-                fresh.push_back(row == missingRow ? nullptr : std::make_unique<MLItem>(MLItem{row + 1}));
+                fresh.push_back(row == missingRow ? nullptr : std::make_unique<MLItem>(MLItem{row + 1 + shift}));
             auto callback = std::move(pending);
             pending = {};
             callback(1, fresh);
@@ -477,6 +487,8 @@ def library_test(source):
     print(source[start:end])
     event_start = source.index("void MLBaseModel::requestResetForAddedMedia()")
     print(source[event_start:source.index("\n}", event_start)+2])
+    update_start = source.index("void MLBaseModel::updateItemInCache(")
+    print(source[update_start:source.index("\n}", update_start)+2])
     print(r'''
     }
     int main(int argc, char **argv)
@@ -512,10 +524,62 @@ def library_test(source):
         model.complete();
         assert(library.selected == 1 && library.played.size() == 100 && library.incomplete == 1);
 
+        model.privateData.m_additions.stop();
+        // Metadata notifications do not prove that this whole-list query changed.
+        model.playFrom(5);
+        model.updateItemInCache({42});
+        model.complete();
+        if (!model.pending)
+        {
+            qCritical("A metadata update discarded the remaining whole-list selection");
+            return 3;
+        }
+        model.updateItemInCache({43}); // another update while retrying
+        model.complete();
+        assert(!model.pending);
+        assert(library.selected == 6 && library.played.size() == 300 && library.incomplete == 1);
+
+        // New Music/Favorites use addAndPlay with a delegate ID and
+        // a contiguous tail, not the playFrom entry point.
+        fixture::QModelIndexList tail;
+        for (int row = 5; row < 300; ++row) tail.push_back({&model, row});
+        model.addAndPlay(tail, {}, QVariant::fromValue(Id{6}));
+        model.updateItemInCache({44});
+        model.complete();
+        if (!model.pending)
+        {
+            qCritical("A metadata update truncated the New Music selection");
+            return 4;
+        }
+        model.updateItemInCache({45});
+        model.complete();
+        assert(!model.pending && library.selected == 6 && library.played.size() == 295);
+        assert(library.incomplete == 1);
+
+        model.addAndPlay(tail, {}, QVariant::fromValue(Id{6}));
+        model.updateItemInCache({46});
+        model.complete(-1, 1);
+        assert(model.pending);
+        model.complete(-1, 1);
+        assert(!model.pending && library.selected == 6 && library.played.size() == 1);
+        assert(library.incomplete == 1);
+
+        // A genuine positional shift must never play the replacement row.
         model.playFrom(5);
         model.requestResetForAddedMedia();
-        model.complete();
-        assert(library.selected == 6 && library.played.size() == 1 && library.incomplete == 2);
+        model.complete(-1, 1);
+        assert(model.pending);
+        model.complete(-1, 1);
+        assert(!model.pending);
+        assert(library.selected == 6 && library.played.size() == 1 && library.incomplete == 1);
+
+        // A source disappears: hand the exact original ID to the real
+        // MediaLib availability check, not another position in this query.
+        model.playFrom(5);
+        model.complete(5);
+        assert(model.pending);
+        model.complete(5);
+        assert(library.selected == 6 && library.played.size() == 1);
         model.playFrom(5);
         model.complete();
         assert(library.selected == 6 && library.played.size() == 300);

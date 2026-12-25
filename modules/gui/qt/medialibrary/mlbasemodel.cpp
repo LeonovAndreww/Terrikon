@@ -247,6 +247,21 @@ quint64 MLBaseModel::loadPlaybackItems(const QVector<int> &indexes, ItemCallback
     return loader->loadItemsTask(d->m_offset, indexes, std::move(cb), m_mediaLib);
 }
 
+// The whole-list action can repeat its read without adopting the view's
+// new sort, filter, parent or offset. The queued task retains its own MLOp.
+std::function<void(MLBaseModel::ItemCallback)>
+MLBaseModel::playbackItemsQuery(const QVector<int> &indexes)
+{
+    Q_D(MLBaseModel);
+    auto loader = std::shared_ptr<MLListCacheLoader>(createMLLoader());
+    const QPointer<MediaLib> library(m_mediaLib);
+    return [loader, library, offset = d->m_offset, indexes](ItemCallback cb) {
+        if (library)
+            loader->loadItemsTask(offset, indexes, std::move(cb), library);
+    };
+}
+
+
 void MLBaseModel::getData(const QModelIndexList &indexes, QJSValue callback)
 {
     if (!callback.isCallable()) // invalid argument
@@ -433,6 +448,32 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
         return;
     }
 
+    // MediaView's explicit delegate ID means "play this song and the
+    // following range", not a bulk selection of independently chosen rows.
+    // Fetch its contiguous range as a single snapshot, not a mixture of
+    // cached IDs and positions read after a metadata change.
+    if (selectedIdentity.isValid())
+    {
+        QVector<int> rows;
+        rows.reserve(list.size());
+        for (const auto &index : list)
+        {
+            if (!index.isValid() || index.model() != this
+                || (!rows.isEmpty() && index.row() != rows.back() + 1))
+                break;
+            rows.push_back(index.row());
+        }
+        if (rows.size() == list.size())
+        {
+            loadPlaybackRange(rows, 0, selectedIdentity.value<MLItemId>(),
+                [library, selection, options](const QVariantList &resolved, int) {
+                    if (library)
+                        library->addAndPlay(resolved, options, selection, true);
+                });
+            return;
+        }
+    }
+
     const QPointer<MLBaseModel> model(this);
     const auto revision = m_playbackRowsRevision;
     loadPlaybackItems(uncachedRows, [model, revision, library, selection, options, strict,
@@ -465,6 +506,59 @@ void MLBaseModel::addAndPlay(const QModelIndexList &list, const QStringList &opt
     });
 }
 
+void MLBaseModel::loadPlaybackRange(const QVector<int> &indexes, int selected, MLItemId expected,
+                                    std::function<void(const QVariantList &, int)> deliver)
+{
+    const QPointer<MediaLib> library(m_mediaLib);
+    const QPointer<MLBaseModel> model(this);
+    const auto revision = m_playbackRowsRevision;
+    const auto query = playbackItemsQuery(indexes);
+
+    // Each read of the contiguous list is one ML query. A metadata event
+    // says only that an ID changed, not whether its sort or membership did.
+    // Keep the original query and make at most one fresh read after a change.
+    const auto playSnapshot = [selected, expected, deliver]
+        (std::vector<std::unique_ptr<MLItem>> &items) {
+        QVariantList ids;
+        const auto start = terrikon::appendSelectedQueueIds(static_cast<int>(items.size()), selected, expected, ids,
+            [&items](int i) -> std::optional<MLItemId> {
+                if (!items[i] || !items[i]->getId().isValid())
+                    return std::nullopt;
+                return items[i]->getId();
+            },
+            [](const MLItemId &id) { return QVariant::fromValue(id); });
+        if (!start)
+            return false;
+        deliver(ids, *start);
+        return true;
+    };
+    const auto playSelected = [deliver, expected] {
+        deliver({QVariant::fromValue(expected)}, 0);
+    };
+
+    query([model, revision, library, query, playSnapshot, playSelected]
+          (quint64, std::vector<std::unique_ptr<MLItem>> &items) {
+        if (!library)
+            return;
+        if (!model || model->m_mediaLib != library)
+        {
+            playSelected();
+            return;
+        }
+        if (model->m_playbackRowsRevision == revision && playSnapshot(items))
+            return;
+
+        query([playSnapshot, playSelected]
+              (quint64, std::vector<std::unique_ptr<MLItem>> &fresh) {
+            // A subsequent event doesn't invalidate a coherent snapshot.
+            // If the chosen occurrence shifted or vanished, play only the
+            // original ID (MediaLib checks existence), not a different row.
+            if (!playSnapshot(fresh))
+                playSelected();
+        });
+    });
+}
+
 void MLBaseModel::playFrom(int row)
 {
     const int count = rowCount();
@@ -484,35 +578,11 @@ void MLBaseModel::playFrom(int row)
     QVector<int> indx(count);
     std::iota(indx.begin(), indx.end(), 0);
 
-    const QPointer<MLBaseModel> model(this);
-    const auto revision = m_playbackRowsRevision;
-    ItemCallback play = [model, revision, library, selection, row, expected = selected->getId()](quint64,
-                                                                 std::vector<std::unique_ptr<MLItem>> &items)
-    {
-        if (!library)
-            return;
-        if (!model || model->m_mediaLib != library || model->m_playbackRowsRevision != revision)
-        {
-            library->playbackSelectionIncomplete(selection);
-            library->playFrom({QVariant::fromValue(expected)}, 0, selection);
-            return;
-        }
-
-        QVariantList ids;
-        const auto start = terrikon::appendSelectedQueueIds(static_cast<int>(items.size()), row, expected, ids,
-            [&items](int i) -> std::optional<MLItemId> {
-                if (!items[i])
-                    return std::nullopt;
-                return items[i]->getId();
-            },
-            [](const MLItemId &id) { return QVariant::fromValue(id); });
-        if (start)
-            library->playFrom(ids, *start, selection);
-        else
-            library->playbackSelectionUnavailable(selection);
-    };
-
-    loadPlaybackItems(indx, play);
+    loadPlaybackRange(indx, row, selected->getId(),
+        [library, selection](const QVariantList &ids, int start) {
+            if (library)
+                library->playFrom(ids, start, selection);
+        });
 }
 
 vlc_ml_sorting_criteria_t MLBaseModel::getMLSortingCriteria() const
@@ -702,6 +772,8 @@ MLItem *MLBaseModel::findInCache(const MLItemId& id, int *index) const
 
 void MLBaseModel::updateItemInCache(const MLItemId&)
 {
+    // MEDIA_UPDATED does not identify changed fields. Unseen positions in
+    // a partial selection cannot safely be reused after sorting/filtering.
     ++m_playbackRowsRevision;
     Q_D(MLBaseModel);
     // Imports can report a metadata update immediately after an addition.
