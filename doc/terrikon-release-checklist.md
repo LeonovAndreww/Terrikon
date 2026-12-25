@@ -82,7 +82,7 @@ between test and release if the source or bundled dependencies changed.
   or D3DCompiler; with a supported compiler installed, test D3D11 again.
 - Before Windows 10 the installer does not offer the optional tools and
   the player does not download or update them. On newer Windows the
-  combined installer option requires system curl and tar; within the app,
+  two installer options require system curl and tar; within the app,
   curl alone is enough for the yt-dlp download. Verify that manually
   installed, compatible binaries remain discoverable.
 
