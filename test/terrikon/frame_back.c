@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Steps back from the end of a real file: FILE LENGTH_MS [start-time]. The
+/* Steps back in a real file: FILE LENGTH_MS [start-time|middle]. The
  * video must have 25 frames per second and last until the end. */
 #include <vlc_common.h>
 #include <vlc_player.h>
@@ -86,7 +86,8 @@ static void StepBack(vlc_player_t *player, unsigned count, int expected)
 
 int main(int argc, char *argv[])
 {
-    const bool start = argc == 4;
+    const bool middle = argc == 4 && !strcmp(argv[3], "middle");
+    const bool start = argc == 4 && !middle;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc != 3 && argc != 4)
         return 2;
@@ -110,6 +111,22 @@ int main(int argc, char *argv[])
         input_item_AddOption(item, "start-time=4", VLC_INPUT_OPTION_TRUSTED);
     vlc_player_SetCurrentMedia(player, item);
     vlc_player_Start(player);
+    if (middle)
+    {
+        CHECK(WAIT(player, At(player) >= 4000), "4 s were not reached");
+        vlc_player_Pause(player);
+        WAIT(player, vlc_player_GetState(player) == VLC_PLAYER_STATE_PAUSED);
+        vlc_player_PreviousVideoFrame(player);
+        CHECK(WAIT(player, status_count > 0), "no answer to the first request");
+        /* The first step tells where the pictures are */
+        vlc_player_Unlock(player);
+        vlc_tick_wait(vlc_tick_now() + VLC_TICK_FROM_MS(200));
+        vlc_player_Lock(player);
+        const int first = At(player);
+        for (int i = 1; i <= 30; ++i)
+            StepBack(player, 1, first - i * FRAME_MS);
+        goto end;
+    }
     if (!start)
     {
         CHECK(WAIT(player, last_time != VLC_TICK_INVALID), "nothing was played");
@@ -138,6 +155,7 @@ int main(int argc, char *argv[])
     CHECK(lowest >= first - 7 * FRAME_MS - 2,
           "went on from %d ms, not %d", lowest, first - 6 * FRAME_MS);
 
+end:
     vlc_player_Stop(player);
     WAIT(player, vlc_player_GetState(player) == VLC_PLAYER_STATE_STOPPED);
     vlc_player_Unlock(player);
