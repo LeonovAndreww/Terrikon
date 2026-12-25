@@ -7,6 +7,7 @@
 #include <vlc_url.h>
 #include <vlc/vlc.h>
 #include "../../lib/libvlc_internal.h"
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -104,7 +105,15 @@ int main(int argc, char *argv[])
     vlc_player_t *player = vlc_player_New(VLC_OBJECT(vlc->p_libvlc_int),
                                           VLC_PLAYER_LOCK_NORMAL);
     vlc_player_Lock(player);
-    vlc_player_AddListener(player, &cbs, NULL);
+    vlc_player_listener_id *listener = vlc_player_AddListener(player, &cbs, NULL);
+    if (listener == NULL)
+    {
+        vlc_player_Unlock(player);
+        vlc_player_Delete(player);
+        free(mrl);
+        libvlc_release(vlc);
+        return 2;
+    }
     vlc_player_SetPlayAndPause(player, true);
     input_item_t *item = input_item_New(mrl, "file");
     if (start)
@@ -158,6 +167,7 @@ int main(int argc, char *argv[])
 end:
     vlc_player_Stop(player);
     WAIT(player, vlc_player_GetState(player) == VLC_PLAYER_STATE_STOPPED);
+    vlc_player_RemoveListener(player, listener);
     vlc_player_Unlock(player);
     vlc_player_Delete(player);
     input_item_Release(item);

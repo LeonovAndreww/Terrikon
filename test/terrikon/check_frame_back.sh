@@ -37,9 +37,15 @@ for name in video.mp4 video.mkv video.ts sound.mp4 sound.mkv sound.ts "video.mkv
             "sound.mp4 middle" "sound.mkv middle" "sound.ts middle" "long.ts middle"; do
     # The time of a TS counts from its first PCR, ahead of the pictures
     case $name in *.ts) length=6740 ;; *) length=6000 ;; esac
-    echo "$name: $(${RUNNER:-} "$player/frame_back.exe" ${name%% *} $length ${name#"${name%% *}"} \
-        2>"$scratch/errors" || :)" >"$scratch/result"
-    cat "$scratch/result"
-    grep -q ': ok' "$scratch/result" || failed=1
+    if result=$(${RUNNER:-} "$player/frame_back.exe" ${name%% *} $length ${name#"${name%% *}"} \
+        2>"$scratch/errors"); then
+        echo "$name: $result"
+        printf '%s\n' "$result" | grep -qx 'ok' || failed=1
+    else
+        status=$?
+        printf '%s: %s (exit %s)\n' "$name" "$result" "$status"
+        cat "$scratch/errors" >&2
+        failed=1
+    fi
 done
 exit $failed
