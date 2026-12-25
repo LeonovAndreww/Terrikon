@@ -136,24 +136,26 @@ Function CheckInstallFolder
     ${If} $1 != "${LOG_BEGIN}$\r$\n"
       StrCpy $R0 1
     ${EndIf}
-  ${ElseIf} $INSTDIR == "${DEFAULT_FOLDER}"
-    ; An uninstaller up to terrikon.7 may have left files that were in use.
-    ; With the program of somebody else next to it, libvlc.dll is not ours.
-    ${If} ${FileExists} "$INSTDIR\libvlc.dll"
-      FindFirst $0 $1 "$INSTDIR\*.exe"
-      ${DoWhile} $1 != ""
-        ${If} $1 != "uninstall.exe"
-        ${AndIf} $1 != "vlc-cache-gen.exe"
-        ${AndIf} $1 != "vlc-preparser.exe"
-          StrCpy $R0 1
-        ${EndIf}
-        FindNext $0 $1
-      ${Loop}
-      FindClose $0
+  ${Else}
+    ; A program of somebody else, whatever it is
+    FindFirst $0 $1 "$INSTDIR\*.exe"
+    ${DoWhile} $1 != ""
+      ${If} $1 != "uninstall.exe"
+      ${AndIf} $1 != "vlc-cache-gen.exe"
+      ${AndIf} $1 != "vlc-preparser.exe"
+        StrCpy $R0 1
+      ${EndIf}
+      FindNext $0 $1
+    ${Loop}
+    FindClose $0
+    ; An uninstaller up to terrikon.7 may have left files of the same names as
+    ; those of VLC, but only in the default folder they are likely to be ours.
+    ${If} $INSTDIR != "${DEFAULT_FOLDER}"
+      ${If} ${FileExists} "$INSTDIR\unins*.exe"
+      ${OrIf} ${FileExists} "$INSTDIR\libvlc.dll"
+        StrCpy $R0 1
+      ${EndIf}
     ${EndIf}
-  ${ElseIf} ${FileExists} "$INSTDIR\unins*.exe"
-  ${OrIf} ${FileExists} "$INSTDIR\libvlc.dll"
-    StrCpy $R0 1
   ${EndIf}
   ClearErrors
 FunctionEnd
@@ -200,34 +202,30 @@ Function NextInstalledFile
     ClearErrors
 FunctionEnd
 
-; The registered installation, or files that its uninstaller could not delete.
-; Without our first line it may be the uninstall.log of another program.
+; The log of the registered installation, or of files that its uninstaller could
+; not delete. Without our first line it may belong to another program. If there
+; is no log, look for the files that Terrikon is known to have: they are in the
+; way of this installation, and an old plugin must not stay beside new ones.
 Function OpenOldLog
   StrCpy $R2 0
-  SetErrors
-  ${If} $PreviousVersion != ""
-  ${AndIf} $PreviousInstallDir == $INSTDIR
-    ClearErrors
-    FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
-    ${If} ${Errors} ; lost: look for the files that Terrikon is known to have
-      StrCpy $R2 2
+  ClearErrors
+  FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
+  ${IfNot} ${Errors}
+    ${If} $PreviousVersion != ""
+    ${AndIf} $PreviousInstallDir == $INSTDIR
+      Return
+    ${EndIf}
+    FileRead $UninstallLog $R0
+    ${If} $R0 == "${LOG_BEGIN}$\r$\n"
+      StrCpy $R2 1
       ClearErrors
-      FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
+      Return
     ${EndIf}
-  ${Else}
-    ClearErrors
-    FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
-    ${IfNot} ${Errors}
-      FileRead $UninstallLog $R0
-      ${If} $R0 == "${LOG_BEGIN}$\r$\n"
-        StrCpy $R2 1
-        ClearErrors
-      ${Else}
-        FileClose $UninstallLog
-        SetErrors
-      ${EndIf}
-    ${EndIf}
+    FileClose $UninstallLog
   ${EndIf}
+  StrCpy $R2 2
+  ClearErrors
+  FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
 FunctionEnd
 
 ; Check that $R0 can be replaced and add its size to $R3, in KB.
@@ -275,15 +273,15 @@ FunctionEnd
 Function CheckBeforeSetup
   StrCpy $R3 0
   Call OpenOldLog
-  ${If} ${Errors} ; not registered, but the files may be there
-    StrCpy $R2 2
-    ClearErrors
-    FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
-    IfErrors space
-  ${EndIf}
+  IfErrors space
   loop:
+    StrCpy $R6 $R2
     Call NextInstalledFile
     StrCmp $R0 "" end
+    ${If} $R6 != 2
+    ${AndIf} $R2 == 2
+      StrCpy $R3 0 ; the packaged list follows, with the same files again
+    ${EndIf}
     Call CheckWritable
     Goto loop
   end:

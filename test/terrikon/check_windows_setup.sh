@@ -540,20 +540,26 @@ echo 'Another program in the default folder is refused as well'
 run "$app/uninstall.exe" /S
 wineserver -w
 for program in vlc.exe player.exe; do
+for library in libvlc.dll other.dll; do
     rm -rf "$app"
     mkdir "$app"
     echo theirs >"$app/$program"
-    echo theirs >"$app/libvlc.dll"
+    echo theirs >"$app/$library"
     run "$scratch/normal.exe" /S
     test "$status" = 2 || fail "exit code $status with $program"
     test "$(cat "$app"/* | uniq)" = theirs || fail 'its files were replaced'
+    test "$(ls "$app" | wc -l)" = 2 || fail 'files were added'
 done
-# A file that an old uninstaller left, next to a tool of the user
-rm -rf "$app"
-mkdir "$app"
-echo old >"$app/libvlc.dll"
-run "$scratch/normal.exe" /S
-test "$status" = 0 || fail "exit code $status"
+done
+# Files that an old uninstaller left, and documents of the user
+for file in libvlc.dll uninstall.exe vlc-cache-gen.exe notes.txt; do
+    rm -rf "$app"
+    mkdir -p "$app/papers"
+    echo old >"$app/$file"
+    run "$scratch/normal.exe" /S
+    test "$status" = 0 || fail "exit code $status with $file"
+    present terrikon.exe papers
+done
 
 echo 'A plugin left by an incomplete removal does not stay in the other variant'
 run "$scratch/normal.exe" /S
@@ -600,5 +606,50 @@ cat "$scratch/log" >"$app/uninstall.log"
 run "$scratch/legacy.exe" /S
 test "$status" = 0 || fail "exit code $status"
 absent plugins/video_output/libvk_win32_plugin.dll
+
+echo 'The space of a file is counted once when the log is damaged'
+# A setup that also writes down how many KB it expects to be freed
+cp "$stage/helpers/install.nsh" "$scratch/install.nsh"
+awk '/^  space:/ { print "  FileOpen $9 \"C:\\freed.txt\" w"; print "  FileWrite $9 $R3"; print "  FileClose $9" } { print }' \
+    "$scratch/install.nsh" >"$stage/helpers/install.nsh"
+mv "$scratch/normal.exe" "$scratch/unchanged.exe"
+build normal 4.0.0-terrikon.8
+cp "$scratch/install.nsh" "$stage/helpers/install.nsh"
+run "$scratch/unchanged.exe" /S
+test "$status" = 0 || fail "exit code $status"
+head -c 1048576 /dev/zero >"$app/README.txt"
+freed()
+{
+    run "$scratch/normal.exe" /S
+    test "$status" = 0 || fail "exit code $status"
+    cat "$WINEPREFIX/drive_c/freed.txt"
+}
+complete=$(freed)
+head -c 1048576 /dev/zero >"$app/README.txt"
+printf ';Terrikon setup files\r\nREADME.txt\r\n' >"$scratch/log"
+cat "$scratch/log" >"$app/uninstall.log"
+damaged=$(freed)
+test "$complete" -ge 1024 || fail "only $complete KB counted"
+test $((damaged - complete)) -lt 500 || fail "$damaged KB counted instead of $complete"
+mv "$scratch/unchanged.exe" "$scratch/normal.exe"
+
+echo 'Old plugins do not stay in a folder that is not registered'
+# Left by an old uninstaller, or an installation from before Windows was
+# installed again, with the log of terrikon.7
+for left in plugin installation; do
+    run "$app/uninstall.exe" /S
+    wineserver -w
+    rm -rf "$app"
+    old_installation
+    run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
+    if test $left = plugin; then
+        rm "$app/uninstall.log" "$app/terrikon.exe"
+    fi
+    run "$scratch/legacy.exe" /S
+    test "$status" = 0 || fail "exit code $status"
+    absent plugins/codec/librav1e_plugin.dll plugins/video_output/libplacebo_plugin.dll
+    present notes.txt lua/playlist/mine.lua lua/playlist/unlogged.lua
+    ! grep -q 'mine\|notes' "$app/uninstall.log" || fail "the user's files are recorded"
+done
 
 echo 'Windows setup passed'
