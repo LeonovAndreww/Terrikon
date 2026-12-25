@@ -360,7 +360,7 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
     const int64_t pos = p_sys->read_offset;
 #else
     const off_t pos = p_sys->can_recover ? lseek(fd, 0, SEEK_CUR) : -1;
-    bool missing = false; /* the file could not be opened again */
+    bool missing = false; /* the file could not be opened again or not at pos */
 #endif
     bool cancelled = false;
     file_read_error_t read_error;
@@ -503,8 +503,20 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
                 if (lseek(nfd, pos, SEEK_SET) != pos)
 #endif
                 {
+#ifdef _WIN32
+                    read_error = GetLastError();
+#else
+                    read_error = errno;
+                    missing = true;
+#endif
                     vlc_close(nfd);
-                    break;
+                    /* The drive can go away again after the opening */
+                    if (!file_error_CanRetry(read_error, remote))
+                        break;
+#ifdef _WIN32
+                    next_attempt = vlc_tick_now() + interval;
+#endif
+                    continue;
                 }
                 if (vlc_tick_now() >= deadline || vlc_killed() ||
                     (waiting != NULL && vlc_dialog_is_cancelled(p_access, waiting)))
