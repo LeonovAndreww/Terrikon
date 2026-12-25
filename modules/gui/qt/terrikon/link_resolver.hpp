@@ -59,7 +59,7 @@ struct ResolvedLink
  * is gone by then. */
 void resolveLink(QObject *context, const QUrl &url,
                  const std::function<void(const ResolvedLink &)> &done,
-                 std::function<bool()> current = {});
+                 std::function<bool()> current = {}, bool lazyPlaylists = false);
 
 /* Clear the shared queue after GuiMediaProcess::shutdownAll on the GUI thread. */
 void shutdownLinkResolver();

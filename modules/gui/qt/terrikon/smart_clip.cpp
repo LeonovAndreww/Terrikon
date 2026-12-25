@@ -18,6 +18,7 @@
 #include <QFileInfo>
 #include <QObject>
 #include <QProcess>
+#include "media_helper_process.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -109,7 +110,7 @@ void check(int result, Problem problem, const QString &action)
 
 void checkCancelled(const SmartClipStatus &status)
 {
-    if (status.cancelled)
+    if (status.isCancelled())
         fail(Problem::Cancelled, {});
 }
 
@@ -158,7 +159,7 @@ public:
             check(AVERROR(ENOMEM), Problem::Memory, u"Could not allocate a media reader."_s);
         format->interrupt_callback = {
             [](void *opaque) -> int {
-                return static_cast<SmartClipStatus *>(opaque)->cancelled.load();
+                return static_cast<SmartClipStatus *>(opaque)->isCancelled();
             }, &status
         };
         // All inputs here are user-selected local files or private work files.
@@ -473,7 +474,7 @@ void runFfmpeg(const SmartClip &clip, const QStringList &args, SmartClipStatus &
     checkCancelled(status);
     const double progressStart = status.progress;
     QProcess ffmpeg;
-    ffmpeg.start(clip.ffmpeg, ffmpegBase() + args);
+    startMediaHelper(ffmpeg, clip.ffmpeg, ffmpegBase() + args);
     if (!ffmpeg.waitForStarted(2000))
         fail(Problem::StartFfmpeg, u"ffmpeg could not be started."_s);
     QByteArray pending;
@@ -481,9 +482,10 @@ void runFfmpeg(const SmartClip &clip, const QStringList &args, SmartClipStatus &
     while (true)
     {
         const bool done = ffmpeg.waitForFinished(50);
-        if (status.cancelled)
+        if (status.isCancelled() || mediaHelperStopRequested(ffmpeg))
         {
-            ffmpeg.kill();
+            status.cancelled = true;
+            killMediaHelper(&ffmpeg);
             ffmpeg.waitForFinished(1000);
             checkCancelled(status);
         }
@@ -793,7 +795,7 @@ public:
         check(result, Problem::Convert, u"Could not create the clip container."_s);
         format->interrupt_callback = {
             [](void *opaque) -> int {
-                return static_cast<SmartClipStatus *>(opaque)->cancelled.load();
+                return static_cast<SmartClipStatus *>(opaque)->isCancelled();
             }, &status
         };
         check(avio_open2(&format->pb, path.constData(), AVIO_FLAG_WRITE, &format->interrupt_callback, nullptr),

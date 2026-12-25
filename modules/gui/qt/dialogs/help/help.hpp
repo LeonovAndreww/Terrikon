@@ -115,6 +115,7 @@ public:
 public:
     explicit UpdateModel(qt_intf_t * p_intf);
     ~UpdateModel();
+    void beginShutdown();
 
     /* Release number of this build (N of 4.0.0-terrikon.N), 0 if none */
     static int currentRelease();

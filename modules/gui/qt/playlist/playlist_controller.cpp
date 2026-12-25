@@ -26,6 +26,7 @@
 #include "terrikon/library_append.hpp"
 #include "playlist_controller_p.hpp"
 #include <vlc_player.h>
+#include <vlc_modules.h>
 #include "queue_snapshot.hpp"
 #include "util/model_recovery_snapshot.hpp"
 #include "util/network_mrl.hpp"
@@ -695,7 +696,7 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
             pending->ready[run] = true;
             --pending->outstanding;
             flush();
-        }, isCurrent);
+        }, isCurrent, module_exists("ytdl"));
     }
     flush();
 }

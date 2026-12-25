@@ -11,6 +11,7 @@
 #include <QList>
 #include <QString>
 #include <atomic>
+#include <memory>
 #include <optional>
 
 namespace terrikon {
@@ -59,6 +60,9 @@ struct SmartClip
 struct SmartClipStatus
 {
     std::atomic_bool cancelled{false};
+    // Set before launching the worker; unchanged throughout its lifetime.
+    std::shared_ptr<const std::atomic_bool> session;
+    bool isCancelled() const { return cancelled || (session && !*session); }
     std::atomic<double> progress{0.};
     // Set with the error when the video is one the exact cut does not
     // handle (another codec, an H.264 variant it cannot splice)

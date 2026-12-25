@@ -7,6 +7,7 @@
 #ifndef TERRIKON_GUI_MEDIA_PROCESS_HPP
 #define TERRIKON_GUI_MEDIA_PROCESS_HPP
 
+#include "media_helper_process.hpp"
 #include <QCoreApplication>
 #include <QDeadlineTimer>
 #include <QDebug>
@@ -72,7 +73,7 @@ public:
         // Kill every child before waiting on any. All use the same deadline.
         for (const auto &process : snapshot)
             if (process && process->state() != QProcess::NotRunning)
-                process->kill();
+                killMediaHelper(process);
         for (const auto &process : snapshot)
             if (process && process->state() != QProcess::NotRunning && !deadline.hasExpired())
                 process->waitForFinished(static_cast<int>(deadline.remainingTime()));
@@ -95,7 +96,7 @@ public:
             for (const auto &process : snapshot)
                 while (process && process->state() != QProcess::NotRunning)
                 {
-                    process->kill();
+                    killMediaHelper(process);
                     if (!process->waitForFinished(-1) && process->state() != QProcess::NotRunning)
                         QThread::msleep(20);
                 }

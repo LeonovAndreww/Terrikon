@@ -43,8 +43,14 @@ stream_t *vlc_stream_AttachmentNew(vlc_object_t *p_this,
 /**
  * This function creates a raw stream_t from an URL.
  */
+struct vlc_access_http_headers
+{
+    const char *user_agent;
+    const char *referrer;
+};
+
 stream_t *stream_AccessNew(vlc_object_t *, input_thread_t *, es_out_t *, bool, bool,
-                           const char *);
+                           const char *, const struct vlc_access_http_headers *);
 
 /**
  * Probes stream filters automatically.

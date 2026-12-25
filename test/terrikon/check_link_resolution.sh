@@ -8,6 +8,7 @@ headers=${RESOLVER_HEADERS:-$src}
 playlist=
 if grep -q 'QVector<ResolvedMedia> playlist' "$qt/terrikon/link_resolver.hpp"; then playlist=-DWITH_PLAYLIST; fi
 if grep -q skippedPlaylistEntries "$qt/terrikon/link_resolver.hpp"; then playlist="$playlist -DWITH_PARTIAL_PLAYLIST"; fi
+if grep -q lazyPlaylists "$qt/terrikon/link_resolver.hpp"; then playlist="$playlist -DWITH_LAZY_PLAYLIST"; fi
 : "${VLC_BUILD:?set VLC_BUILD to the local VLC build directory}"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -42,6 +43,13 @@ TERRIKON_RESOLUTION_CASE=generic-page-hls "$scratch/check" variant.m3u8 combined
 TERRIKON_RESOLUTION_CASE=generic-query "$scratch/check" 'fixture?quality=1' combined
 TERRIKON_RESOLUTION_CASE=generic-split "$scratch/check" stream split
 TERRIKON_RESOLUTION_CASE=supported "$scratch/check" stream combined
+if grep -q lazyPlaylists "$qt/terrikon/link_resolver.hpp"; then
+    export TERRIKON_LAZY_CALLS="$scratch/lazy-calls"
+    TERRIKON_RESOLUTION_CASE=lazy30 "$scratch/check" unused lazy30
+    TERRIKON_RESOLUTION_CASE=lazy-delegated "$scratch/check" stream combined
+    test "$(cat "$TERRIKON_LAZY_CALLS")" = "$(printf 'flat\nfull')"
+    TERRIKON_RESOLUTION_CASE=lazy-unsupported "$scratch/check" unused playlist
+fi
 if [ "${1:-}" = --fixture-only ]; then
     exit 0
 fi
@@ -52,3 +60,7 @@ TERRIKON_RESOLUTION_CASE=combined "$scratch/check" c1080 combined
 TERRIKON_RESOLUTION_CASE=only "$scratch/check" one combined
 TERRIKON_RESOLUTION_CASE=vertical "$scratch/check" v1080 split
 TERRIKON_RESOLUTION_CASE=over "$scratch/check" small combined
+
+if grep -q lazyPlaylists "$qt/terrikon/link_resolver.hpp"; then
+    python3 "$repo/test/terrikon/check_lazy_playlist.py" "$scratch/check" "$TERRIKON_YTDLP"
+fi

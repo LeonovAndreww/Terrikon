@@ -165,8 +165,9 @@ QString systemTool(const char *name)
     return QStandardPaths::findExecutable(QLatin1String(name));
 #endif
     /* curl and tar come with Windows 10 and later */
-    return QDir(qEnvironmentVariable("SystemRoot", QStringLiteral("C:\\Windows")))
-        .filePath(QStringLiteral("System32/%1.exe").arg(QLatin1String(name)));
+    const QString directory = mediaSystemDirectory();
+    return directory.isEmpty() ? QString{} : QDir(directory)
+        .filePath(QStringLiteral("%1.exe").arg(QLatin1String(name)));
 }
 
 QString downloadBlock(const Spec &spec)
@@ -218,7 +219,7 @@ struct Components::InstallJob
     {
         cancelled.store(true, std::memory_order_relaxed);
         if (process)
-            process->kill();
+            killMediaHelper(process);
     }
 
 };
@@ -358,9 +359,9 @@ QString Components::version(const QString &id) const
      * nothing waits for it, so the limit is only for one that hangs */
     QTimer::singleShot(30000, process, [process, done] {
         done(QString());
-        process->kill();
+        killMediaHelper(process);
     });
-    process->start(tool, { id == QLatin1String("yt-dlp") ? QStringLiteral("--version")
+    startMediaHelper(*process, tool, { id == QLatin1String("yt-dlp") ? QStringLiteral("--version")
                                                           : QStringLiteral("-version") });
     return {};
 }
@@ -476,7 +477,7 @@ void Components::install(const QString &id)
         // Also cover a cancellation received while the child is starting.
         connect(child, &QProcess::started, this, [job, child] {
             if (job->cancelled.load(std::memory_order_relaxed))
-                child->kill();
+                killMediaHelper(child);
         });
     };
     auto curl = new GuiMediaProcess(this);
@@ -623,7 +624,7 @@ void Components::install(const QString &id)
                     error = qtr("The file could not be put in place.");
                 completeInstall(id, job, error);
             });
-            tar->start();
+            startMediaHelper(*tar);
             emit changed(id);
         }, MediaTaskLane::User, [this, id, job] {
             return m_installs.value(id) == job;
@@ -634,7 +635,7 @@ void Components::install(const QString &id)
             emit changed(id);
         });
     });
-    curl->start();
+    startMediaHelper(*curl);
     emit changed(id);
 }
 
@@ -907,9 +908,9 @@ void Components::updateYtdlpInBackground()
      * kill() ends in finished(), which deletes it */
     QTimer::singleShot(300000, process, [process] {
         if (process->state() != QProcess::NotRunning)
-            process->kill();
+            killMediaHelper(process);
     });
-    process->start(ytdlp, { QStringLiteral("-U") });
+    startMediaHelper(*process, ytdlp, { QStringLiteral("-U") });
 }
 
 void Components::showDialog()

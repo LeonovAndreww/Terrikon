@@ -23,6 +23,7 @@
 
 #include "qt.hpp"
 #include "media_tools.hpp"
+#include "media_helper_process.hpp"
 
 #include <mutex>
 #include <system_error>
@@ -57,14 +58,21 @@ const MediaTaskLimit &mediaTaskLimit()
 
 }
 
+std::shared_ptr<const std::atomic_bool> mediaTaskTicket()
+{
+    return mediaTaskLimit().ticket();
+}
+
 void openMediaTasks()
 {
+    openMediaHelpers();
     mediaTaskLimit().open();
     LatestMediaTaskQueue::open();
 }
 
 void closeMediaTasks()
 {
+    closeMediaHelpers();
     LatestMediaTaskQueue::close();
     mediaTaskLimit().close();
 }

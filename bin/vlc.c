@@ -44,6 +44,9 @@
 #endif
 
 #include "../lib/libvlc_internal.h"
+#ifndef __OS2__
+# include "terrikon_media_helper.h"
+#endif
 
 #ifdef __OS2__
 # include <iconv.h>
@@ -127,6 +130,10 @@ int main(int argc, const char *argv[])
      * NOTE WELL: This is a documented requirement of `libvlc_new()`.
      */
     signal (SIGCHLD, SIG_DFL);
+#ifndef __OS2__
+    if (argc > 1 && !strcmp(argv[1], TERRIKON_HELPER_MODE))
+        return terrikon_media_helper(argc, argv);
+#endif
 #ifdef __GLIBC__
     /* Many decoder/vout/UI threads make glibc create an arena per thread,
      * which keeps freed frame pools resident (~20% RSS after playback).

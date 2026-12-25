@@ -45,6 +45,7 @@
 #include <dbghelp.h>
 #include <terrikon_language_win32.h>
 #include "terrikon_crashdump.h"
+#include "terrikon_media_helper.h"
 #include "terrikon_portable_cache.h"
 #include "terrikon_portable_import.h"
 
@@ -390,6 +391,12 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
     wchar_t **wargv = CommandLineToArgvW (GetCommandLine (), &argc);
     if (wargv == NULL)
         return 1;
+    if (argc > 1 && !wcscmp(wargv[1], TERRIKON_HELPER_MODE))
+    {
+        const int result = terrikon_media_helper(argc, wargv);
+        LocalFree(wargv);
+        return result;
+    }
     if (argc > 1 && !wcscmp(wargv[1], CRASH_WORKER))
     {
         const int result = terrikon_dump_child(argc, wargv);

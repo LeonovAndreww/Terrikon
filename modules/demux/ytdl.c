@@ -24,6 +24,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <math.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -42,6 +43,7 @@
 #include <vlc_common.h>
 #include <vlc_configuration.h>
 #include <vlc_demux.h>
+#include <vlc_access.h>
 #include <vlc_stream.h>
 #include <vlc_fs.h>
 #include <vlc_input_item.h>
@@ -50,6 +52,9 @@
 #include <vlc_strings.h>
 #include <vlc_interrupt.h>
 #include <vlc_rand.h>
+#include <vlc_url.h>
+#include <vlc_charset.h>
+#include <sys/stat.h>
 
 /* Keep the address off the command line, and bound the entire exchange,
  * including writing the address when the extractor has not started reading. */
@@ -499,7 +504,7 @@ static void SetHTTPHeader(vlc_object_t *obj, const struct json_object *headers,
 {
     const char *value = json_get_str(headers, name);
 
-    if (value != NULL) {
+    if (value != NULL && strlen(value) <= 8192 && !strpbrk(value, "\r\n")) {
         var_Create(obj, varname, VLC_VAR_STRING);
         var_SetString(obj, varname, value);
     }
@@ -787,7 +792,115 @@ static void Close(vlc_object_t *obj)
     json_free(&sys->json);
 }
 
-static int OpenCommon(vlc_object_t *obj, const char *src_url)
+/* An explicitly deferred page must still play after queue restore or a
+ * portable move. Do not persist or elevate a tool path from a playlist.
+ * Honor an explicit native ytdl-path, searching Terrikon's installed
+ * component locations only for its default name. */
+static bool IsLazyTool(const char *path)
+{
+    struct stat info;
+    if (!path || vlc_stat(path, &info) != 0 || !S_ISREG(info.st_mode))
+        return false;
+#ifndef _WIN32
+    return access(path, X_OK) == 0;
+#else
+    return true;
+#endif
+}
+
+static char *FindLazyTool(void)
+{
+    char *directory = NULL;
+#ifdef _WIN32
+    DWORD size = GetEnvironmentVariableW(L"LOCALAPPDATA", NULL, 0);
+    if (size && size <= 32768) {
+        wchar_t *wide = vlc_alloc(size, sizeof(*wide));
+        if (wide) {
+            DWORD copied = GetEnvironmentVariableW(L"LOCALAPPDATA", wide, size);
+            if (copied && copied < size) {
+                char *local = FromWide(wide);
+                if (local) {
+                    if (asprintf(&directory, "%s/terrikon", local) < 0)
+                        directory = NULL;
+                    free(local);
+                }
+            }
+            free(wide);
+        }
+    }
+#else
+    // Match Qt's GenericDataLocation, which does not follow an optional
+    // portable VLC_USERDATA_PATH override.
+    const char *data = getenv("XDG_DATA_HOME");
+    const char *home = getenv("HOME");
+    if (data && data[0] == '/') {
+        if (asprintf(&directory, "%s/terrikon", data) < 0)
+            directory = NULL;
+    } else if (home && home[0] == '/') {
+        if (asprintf(&directory, "%s/.local/share/terrikon", home) < 0)
+            directory = NULL;
+    } else
+        directory = config_GetUserDir(VLC_USERDATA_DIR);
+#endif
+    char *candidate = NULL;
+    if (directory) {
+        if (asprintf(&candidate, "%s/tools/yt-dlp" EXEEXT, directory) >= 0) {
+            if (IsLazyTool(candidate)) {
+                free(directory);
+                return candidate;
+            }
+            free(candidate);
+            candidate = NULL;
+        }
+        free(directory);
+    }
+    // The portable Windows package keeps libvlccore beside the executable.
+    // A normal Linux installation can fall through to PATH.
+    candidate = config_GetSysPath(VLC_PKG_LIB_DIR, "yt-dlp" EXEEXT);
+    if (candidate && IsLazyTool(candidate))
+        return candidate;
+    free(candidate);
+    candidate = config_GetSysPath(VLC_PKG_LIB_DIR, "tools/yt-dlp" EXEEXT);
+    if (candidate && IsLazyTool(candidate))
+        return candidate;
+    free(candidate);
+    return NULL;
+}
+
+/* For a deferred page use the formats selected by yt-dlp, not a new
+ * ranking of the entire format list. Separate streams keep their own URL
+ * and headers; a malformed selection must not turn into a silent video. */
+static const struct json_object *PickLazyFormat(const struct json_object *entry,
+                                                const struct json_object **audio)
+{
+    const struct json_value *formats = json_get(entry, "requested_formats");
+    *audio = NULL;
+    if (!formats)
+        return json_get_str(entry, "url") ? entry : NULL;
+    if (formats->type != JSON_ARRAY || formats->array.size != 2)
+        return NULL;
+    const struct json_object *video = NULL;
+    for (size_t i = 0; i < formats->array.size; ++i)
+    {
+        const struct json_value *value = &formats->array.entries[i];
+        if (value->type != JSON_OBJECT)
+            return NULL;
+        const struct json_object *format = &value->object;
+        const char *v = json_get_str(format, "vcodec");
+        const char *a = json_get_str(format, "acodec");
+        if (!v || !a || !json_get_str(format, "url"))
+            return NULL;
+        if (strcmp(v, "none") && !strcmp(a, "none") && !video)
+            video = format;
+        else if (!strcmp(v, "none") && strcmp(a, "none") && !*audio)
+            *audio = format;
+        else
+            return NULL;
+    }
+    return video && *audio ? video : NULL;
+}
+
+static int OpenCommon(vlc_object_t *obj, const char *src_url, bool lazyPage)
 {
     stream_t *s = (stream_t *)obj;
 
@@ -798,15 +911,39 @@ static int OpenCommon(vlc_object_t *obj, const char *src_url)
     char *path = var_InheritString(obj, "ytdl-path");
     if (unlikely(path == NULL))
         return VLC_EINVAL;
+    if (lazyPage && !strcmp(path, "yt-dlp" EXEEXT)) {
+        char *installed = FindLazyTool();
+        if (installed) {
+            free(path);
+            path = installed;
+        }
+    }
 
     struct ytdl_json jsdata = {
         .logger = s->obj.logger,
         .deadline = vlc_tick_now() + YTDL_TIMEOUT,
     };
     struct ytdl_process child;
-    const char *argv[] = {
-        path, "--flat-playlist", "--dump-single-json", "--batch-file", "-", NULL
-    };
+    const char *argv[14] = { path };
+    unsigned count = 1;
+    char sort[64];
+    if (lazyPage) {
+        int64_t resolution = var_InheritInteger(s, "preferred-resolution");
+        if (resolution <= 0)
+            resolution = 1080;
+        snprintf(sort, sizeof(sort), "res:%" PRId64 ",ie_pref", resolution);
+        argv[count++] = "--no-playlist";
+        argv[count++] = "--format-sort-force";
+        argv[count++] = "-S";
+        argv[count++] = sort;
+        argv[count++] = "-f";
+        argv[count++] = "bv*+ba/b";
+    } else
+        argv[count++] = "--flat-playlist";
+    argv[count++] = "--dump-single-json";
+    argv[count++] = "--batch-file";
+    argv[count++] = "-";
+    argv[count] = NULL;
 
     jsdata.fd = ytdl_popen(&child, argv, src_url, jsdata.deadline);
 
@@ -840,6 +977,10 @@ static int OpenCommon(vlc_object_t *obj, const char *src_url)
     sys->source = NULL;
 
     if (json_get(&sys->json, "entries") != NULL) {
+        if (lazyPage) {
+            json_free(&sys->json);
+            return VLC_EGENERIC;
+        }
         /* Playlist */
         s->pf_readdir = ReadDir;
         s->pf_control = Control;
@@ -849,11 +990,13 @@ static int OpenCommon(vlc_object_t *obj, const char *src_url)
     /* Redirect if there is a single URL, so that we can refresh it every
      * time it is opened.
      */
-    const struct json_object *fmt = PickFormat(s, &sys->json);
+    const struct json_object *audio = NULL;
+    const struct json_object *fmt = lazyPage ? PickLazyFormat(&sys->json, &audio)
+                                             : PickFormat(s, &sys->json);
     stream_t *demux = NULL;
 
     if (fmt != NULL) {
-        const char *url = FormatURL(fmt);
+        const char *url = lazyPage ? json_get_str(fmt, "url") : FormatURL(fmt);
 
         if (url != NULL) {
             sys->esout.out.cbs = &ytdl_esout_cbs;
@@ -867,6 +1010,16 @@ static int OpenCommon(vlc_object_t *obj, const char *src_url)
             var_Create(obj, "ytdl", VLC_VAR_BOOL);
             SetHTTPHeaders(obj, fmt);
             demux = vlc_demux_NewURL(obj, url, &sys->esout.out);
+            if (demux && audio) {
+                const struct json_object *headers = json_get_object(audio, "http_headers");
+                const char *agent = headers ? json_get_str(headers, "User-Agent") : NULL;
+                const char *referrer = headers ? json_get_str(headers, "Referer") : NULL;
+                if (vlc_access_SetTemporaryAudioSlave(s, json_get_str(audio, "url"),
+                                                      agent, referrer) != VLC_SUCCESS) {
+                    vlc_stream_Delete(demux);
+                    demux = NULL;
+                }
+            }
 
             if (demux == NULL)
                 msg_Err(s, "cannot open the extracted stream");
@@ -898,7 +1051,7 @@ static int OpenFilter(vlc_object_t *obj)
     if (!var_InheritBool(obj, "ytdl"))
         return VLC_EGENERIC;
 
-    return OpenCommon(obj, s->psz_url);
+    return OpenCommon(obj, s->psz_url, false);
 }
 
 static int OpenAccess(vlc_object_t *obj)
@@ -911,7 +1064,23 @@ static int OpenAccess(vlc_object_t *obj)
     if (vlc_ascii_strncasecmp(url, "ytdl://", 7) == 0)
         url += 7;
 
-    return OpenCommon(obj, url);
+    if (strncmp(url, "page/", 5) == 0) {
+        char *page = vlc_uri_decode_duplicate(url + 5);
+        if (!page)
+            return VLC_EGENERIC;
+        vlc_url_t parsed;
+        int val = vlc_UrlParse(&parsed, page);
+        if (val == 0 && parsed.psz_host && *parsed.psz_host && parsed.psz_protocol
+            && (!vlc_ascii_strcasecmp(parsed.psz_protocol, "http")
+                || !vlc_ascii_strcasecmp(parsed.psz_protocol, "https")))
+            val = OpenCommon(obj, page, true);
+        else
+            val = VLC_EGENERIC;
+        vlc_UrlClean(&parsed);
+        free(page);
+        return val;
+    }
+    return OpenCommon(obj, url, false);
 }
 
 vlc_module_begin()

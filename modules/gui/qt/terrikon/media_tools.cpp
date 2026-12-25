@@ -114,7 +114,7 @@ static bool waitForClipHelper(QProcess &process, int timeout, const std::atomic_
 {
     const QDeadlineTimer deadline(timeout);
     bool done = false;
-    while ((!cancelled || !*cancelled) && !deadline.hasExpired())
+    while ((!cancelled || !*cancelled) && !mediaHelperStopRequested(process) && !deadline.hasExpired())
     {
         done = process.waitForFinished(std::min<qint64>(100, deadline.remainingTime()));
         if (done || process.state() == QProcess::NotRunning)
@@ -122,10 +122,10 @@ static bool waitForClipHelper(QProcess &process, int timeout, const std::atomic_
     }
     if (process.state() != QProcess::NotRunning)
     {
-        process.kill();
+        killMediaHelper(&process);
         process.waitForFinished(1000);
     }
-    return done && (!cancelled || !*cancelled)
+    return done && (!cancelled || !*cancelled) && !mediaHelperStopRequested(process)
         && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
 }
 
@@ -159,7 +159,7 @@ static QStringList probeEncoders(ClipProbeCache &state, const std::atomic_bool *
     }
     QProcess process;
     process.setStandardErrorFile(QProcess::nullDevice());
-    process.start(ffmpeg, { QStringLiteral("-hide_banner"), QStringLiteral("-encoders") });
+    startMediaHelper(process, ffmpeg, { QStringLiteral("-hide_banner"), QStringLiteral("-encoders") });
     if (!waitForClipHelper(process, 5000, cancelled))
         return {};
     QStringList encoders;
@@ -214,13 +214,13 @@ static std::optional<QByteArray> runClipProbe(const QStringList &args,
         {
             overflow = true;
             if (process.state() != QProcess::NotRunning)
-                process.kill();
+                killMediaHelper(&process);
         }
         else
             output.append(chunk);
     };
     QObject::connect(&process, &QProcess::readyReadStandardOutput, &process, collect);
-    process.start(ffprobe, args);
+    startMediaHelper(process, ffprobe, args);
     if (!waitForClipHelper(process, 4000, cancelled))
         return std::nullopt;
     collect();
@@ -782,17 +782,18 @@ static ClipSubtitles prepareClipSubtitles(const QString &input, double start, do
         return result;
     QProcess process;
     process.setStandardOutputFile(QProcess::nullDevice());
-    process.start(findTool(QStringLiteral("ffmpeg")), args);
+    startMediaHelper(process, findTool(QStringLiteral("ffmpeg")), args);
     /* A cancelled export stops the subtitle read without waiting for EOF. */
     QElapsedTimer reading;
     reading.start();
     bool done = false;
     while (!(done = process.waitForFinished(200)) && process.state() != QProcess::NotRunning
-           && reading.elapsed() < 180000 && !isCancelled())
+           && reading.elapsed() < 180000 && !isCancelled()
+           && !mediaHelperStopRequested(process))
         ;
     if (!done || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
     {
-        process.kill();
+        killMediaHelper(&process);
         process.waitForFinished(1000);
         if (!isCancelled())
             result.note = qtr("The subtitles could not be read and were left out.");
@@ -1760,6 +1761,7 @@ void ClipExporter::started(Plan plan)
 void ClipExporter::runSmartClip()
 {
     m_smart = std::make_shared<SmartClipStatus>();
+    m_smart->session = mediaTaskTicket();
     m_overLimitBytes = 0;
     m_elapsed.start();
     m_smartPoll.start();
@@ -1890,7 +1892,7 @@ void ClipExporter::stopMeasuring()
         if (e == QProcess::FailedToStart)
             meter->deleteLater();
     });
-    meter->kill();
+    killMediaHelper(meter);
 }
 
 /* Work that runs alongside playback gets the processor only when playback
@@ -2006,9 +2008,9 @@ void ClipExporter::measure(const QVariantMap &params)
         });
         QTimer::singleShot(30000, meter, [meter] {
             if (meter->state() != QProcess::NotRunning)
-                meter->kill(); // a long/sleeping probe falls back to the rough size
+                killMediaHelper(meter); // a long/sleeping probe falls back to the rough size
         });
-        meter->start();
+        startMediaHelper(*meter);
         emit measuredChanged();
         return;
     }
@@ -2103,9 +2105,9 @@ void ClipExporter::measureNextSample()
         });
         QTimer::singleShot(30000, meter, [meter] {
             if (meter->state() != QProcess::NotRunning)
-                meter->kill();
+                killMediaHelper(meter);
         });
-        meter->start();
+        startMediaHelper(*meter);
     }, MediaTaskLane::Background, [this, request] { return request == m_measureRequest; },
     [this] {
         m_samplePlanning = false;
@@ -2243,7 +2245,7 @@ void ClipExporter::cancel()
         return;
     m_errors = "Cancelled.";
     m_cancelled = true;
-    m_process->kill();
+    killMediaHelper(m_process);
 }
 
 void ClipExporter::runPass()
@@ -2265,7 +2267,7 @@ void ClipExporter::runPass()
         finish(false, qtr("Could not start FFmpeg. Check it in Tools > Components."));
     });
     m_elapsed.start();
-    m_process->start();
+    startMediaHelper(*m_process);
 }
 
 void ClipExporter::onOutput()
@@ -2498,7 +2500,7 @@ void WaveformLoader::stop()
     connect(process, &QProcess::readyReadStandardOutput, process, [process] {
         process->readAllStandardOutput();
     });
-    process->kill();
+    killMediaHelper(process);
 }
 
 void WaveformLoader::clear()
@@ -2694,9 +2696,9 @@ void WaveformLoader::probe()
     auto *probeProcess = m_process;
     QTimer::singleShot(15000, probeProcess, [probeProcess] {
         if (probeProcess->state() != QProcess::NotRunning)
-            probeProcess->kill();
+            killMediaHelper(probeProcess);
     });
-    m_process->start();
+    startMediaHelper(*m_process);
 }
 
 void WaveformLoader::decodeNext()
@@ -2740,10 +2742,10 @@ void WaveformLoader::decodeNext()
         idle->start();
         onDecodeOutput();
     });
-    connect(idle, &QTimer::timeout, process, &QProcess::kill);
+    connect(idle, &QTimer::timeout, process, [process] { killMediaHelper(process); });
     connect(process, &QProcess::finished, this, &WaveformLoader::onDecodeFinished);
     idle->start();
-    process->start();
+    startMediaHelper(*process);
 }
 
 void WaveformLoader::onDecodeOutput()
@@ -2892,7 +2894,7 @@ void ThumbnailStrip::stop()
             process->deleteLater();
     });
     connect(process, &QProcess::readyReadStandardError, process, [process] { process->readAllStandardError(); });
-    process->kill();
+    killMediaHelper(process);
 }
 
 void ThumbnailStrip::clear()
@@ -3079,7 +3081,7 @@ void ThumbnailStrip::startQuickBatch(const QString &ffmpeg, int batch)
     });
     connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
     connect(m_process, &QProcess::finished, this, &ThumbnailStrip::onFinished);
-    m_process->start();
+    startMediaHelper(*m_process);
 }
 
 void ThumbnailStrip::startDensePass()
@@ -3197,7 +3199,7 @@ void ThumbnailStrip::startPass(bool dense)
     });
     connect(m_process, &QProcess::readyReadStandardError, this, &ThumbnailStrip::readProcessLog);
     connect(m_process, &QProcess::finished, this, &ThumbnailStrip::onFinished);
-    m_process->start();
+    startMediaHelper(*m_process);
 }
 
 bool ThumbnailStrip::readIndex(const QString &dir, int cellsPerSheet)
@@ -3261,7 +3263,7 @@ void ThumbnailStrip::onFinished(int exitCode, QProcess::ExitStatus status)
 {
     const quint64 load = m_loads;
     readProcessLog();
-    const QString program = m_process->program();
+    const QString program = mediaHelperProgram(*m_process);
     m_process->deleteLater();
     m_process = nullptr;
     const bool quick = m_quickBatch >= 0;
