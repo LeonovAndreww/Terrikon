@@ -56,6 +56,7 @@ static off_t offset;
 static int opens;
 static int fault; // of every read, 0: only of a bad sector
 static bool gone, returned, reported;
+static int seek_fault, bad_seeks; // of the file opened again: error and how often
 
 static ssize_t ReadOnce(access_sys_t *sys, int fd, void *dst, size_t size, file_read_error_t *error)
 {
@@ -85,7 +86,15 @@ static int vlc_open(const char *path, int flags) { (void)path; (void)flags; ++op
 static int vlc_close(int fd) { (void)fd; return 0; }
 static bool file_identity_Matches(const void *identity, int fd) { (void)identity; (void)fd; return true; }
 static off_t lseek(int fd, off_t pos, int whence)
-{ (void)fd; return whence == SEEK_SET ? offset = pos : offset; }
+{
+    if (fd == 8 && bad_seeks > 0)
+    {
+        --bad_seeks;
+        errno = seek_fault;
+        return -1;
+    }
+    return whence == SEEK_SET ? offset = pos : offset;
+}
 static inline bool vlc_access_ReportFatalRead(stream_t *s) { (void)s; reported = true; return true; }
 static inline void vlc_dialog_display_error(stream_t *s, const char *title, const char *fmt, ...)
 { (void)s; (void)title; (void)fmt; }
@@ -118,6 +127,25 @@ static void check_gone(int error, bool can_open, bool comes_back)
     }
     fault = 0;
     gone = returned = reported = false;
+}
+
+// The file is opened again, but the drive is gone before the seek.
+static void check_seek(int error, int count, bool reads)
+{
+    access_sys_t sys = { .fd = 7, .can_recover = true, .failed_offset = -1 };
+    stream_t stream = { .p_sys = &sys, .psz_filepath = "fixture" };
+    char buffer[4];
+    offset = now = 0;
+    fault = EIO;
+    returned = true;
+    reported = false;
+    seek_fault = error;
+    bad_seeks = count;
+    assert(Read(&stream, buffer, sizeof(buffer)) == (reads ? 4 : 0));
+    assert(reported == !reads && sys.terminal_read_error == !reads);
+    assert(now <= 11000);
+    fault = bad_seeks = 0;
+    returned = reported = false;
 }
 
 int main(void)
@@ -153,6 +181,9 @@ int main(void)
         check_gone(network[i], true, true);
     }
     check_gone(EIO, false, false); // a drive that was pulled out
+    check_seek(ENODEV, 1, true);
+    check_seek(ENODEV, 1000, false);
+    check_seek(EINVAL, 1, false);
 }
 """
 

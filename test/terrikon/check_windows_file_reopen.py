@@ -86,7 +86,8 @@ typedef struct {
     const char *psz_filepath;
 } stream_t;
 
-enum scenario { RECOVER, WRONG_FILE, CANCEL, STOP, TIMEOUT, BAD_SECTOR, UNIDENTIFIED };
+enum scenario { RECOVER, WRONG_FILE, CANCEL, STOP, TIMEOUT, BAD_SECTOR, UNIDENTIFIED,
+                SEEK_AGAIN };
 static enum scenario scenario;
 static vlc_tick_t now, last_open;
 static bool old_closed, replacement_closed, shown, released, reported;
@@ -97,7 +98,7 @@ static ssize_t ReadOnce(access_sys_t *sys, int fd, void *dst, size_t size, file_
 {
     (void)sys; (void)dst; (void)size;
     if (fd == 8) {
-        assert(old_closed && opens == 2);
+        assert(old_closed && opens == (scenario == SEEK_AGAIN ? 3 : 2));
         *error = ERROR_SUCCESS;
         return 4;
     }
@@ -164,7 +165,7 @@ static int vlc_close(int fd)
         assert(!old_closed && opens == 0 && now == 0);
         old_closed = true;
     } else {
-        assert(fd == 8 && !replacement_closed);
+        assert(fd == 8 && (!replacement_closed || scenario == SEEK_AGAIN));
         replacement_closed = true;
     }
     return 0;
@@ -172,7 +173,13 @@ static int vlc_close(int fd)
 static bool file_identity_Matches(const void *identity, int fd)
 { assert(identity && fd == 8); return scenario != WRONG_FILE; }
 static int64_t _lseeki64(int fd, int64_t pos, int whence)
-{ assert(fd == 8 && pos == INT64_C(0x100010000) && !whence); return pos; }
+{
+    assert(fd == 8 && pos == INT64_C(0x100010000) && !whence);
+    if (scenario != SEEK_AGAIN || opens != 2)
+        return pos;
+    last_error = first_error; // the drive went away again
+    return -1;
+}
 static int64_t file_read_AdvanceOffset(int64_t pos, ssize_t n)
 { return pos + n; }
 """
@@ -197,6 +204,11 @@ static void check(enum scenario test, DWORD error, bool remote)
     {
         assert(read == 4 && sys.fd == 8 && !replacement_closed && !reported);
         assert(sys.read_offset == INT64_C(0x100010004));
+        return;
+    }
+    if (test == SEEK_AGAIN)
+    {
+        assert(read == 4 && sys.fd == 8 && replacement_closed && !reported);
         return;
     }
     assert(sys.fd == -1);
@@ -275,6 +287,8 @@ int main(void)
         check(s, ERROR_FILE_NOT_FOUND, false);
         check(s, ERROR_UNEXP_NET_ERR, true);
     }
+    check(SEEK_AGAIN, ERROR_FILE_NOT_FOUND, false);
+    check(SEEK_AGAIN, ERROR_UNEXP_NET_ERR, true);
 }
 """
 
