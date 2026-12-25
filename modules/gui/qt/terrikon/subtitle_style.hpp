@@ -51,6 +51,8 @@ public:
     void setOutline(int thickness);
 
     Q_INVOKABLE void reset();
+    /* Takes over what the preferences stored since the last call */
+    void reload();
 
 signals:
     void changed();
@@ -59,6 +61,8 @@ private:
     void setInteger(const char *name, int value);
 
     qt_intf_t *m_intf;
+    struct Stored { int64_t scale, background, outline; } m_stored;
+    static Stored stored();
 };
 
 }

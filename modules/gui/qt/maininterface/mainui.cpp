@@ -524,8 +524,10 @@ void MainUI::registerQMLTypes()
                              new terrikon::LyricsFinder(m_mainCtx->getIntf(), this));
         registerGuiSingleton(uri, versionMajor, versionMinor, "MediaFolders",
                              new terrikon::MediaFolders(this));
-        registerGuiSingleton(uri, versionMajor, versionMinor, "SubtitleStyle",
-                             new terrikon::SubtitleStyle(m_mainCtx->getIntf(), this));
+        auto *subtitleStyle = new terrikon::SubtitleStyle(m_mainCtx->getIntf(), this);
+        connect(m_mainCtx, &MainCtx::folderQueuePreferencesReloaded,
+                subtitleStyle, &terrikon::SubtitleStyle::reload);
+        registerGuiSingleton(uri, versionMajor, versionMinor, "SubtitleStyle", subtitleStyle);
 
         qmlRegisterModule(uri, versionMajor, versionMinor);
         qmlProtectModule(uri, versionMajor);

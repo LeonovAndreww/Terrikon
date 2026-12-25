@@ -1170,7 +1170,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             configGeneric<StringConfigControl>( "sub-language", ui.subLangLabel,
                             ui.preferredLanguage );
 
-            configGeneric<IntegerListConfigControl>( "freetype-rel-fontsize",
+            configGeneric<IntegerRangeConfigControl>( "sub-text-scale",
                             ui.fontSizeLabel, ui.fontSize );
 
             configGeneric<FontConfigControl>( "freetype-font", ui.fontLabel, ui.font );
