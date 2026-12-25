@@ -15,6 +15,9 @@ the default: everything that "Recommended" selects. The switches also
 preselect the boxes when the setup is run with its pages. The player itself
 starts the setup with `/update`; that switch is not meant for other uses.
 
+FFmpeg and yt-dlp are not offered before Windows 10, because their current
+versions do not run there. `/FFMPEG` and `/YTDLP` have no effect then.
+
 Example: `Terrikon-4.0.0-terrikon.8-win64-normal-setup.exe /S /YTDLP=0`
 
 ## Values read by the player
