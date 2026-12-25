@@ -137,7 +137,7 @@ struct Option
 std::map<std::string, Option> store;
 std::string mainModule = "core", skinsModule = "skins2";
 // Only asked whether they exist.
-const std::set<std::string> otherModules {"normvol", "freetype", "live555", "audioscrobbler", "cdda", "mmdevice", "waveout"};
+const std::set<std::string> otherModules {"normvol", "freetype", "live555", "audioscrobbler", "cdda", "mmdevice", "waveout", "dbus"};
 
 bool isString(const module_config_t &item) { return CONFIG_CLASS(item.i_type) == CONFIG_ITEM_STRING; }
 
@@ -471,6 +471,13 @@ const std::pair<int, SettingsPage> pages[] = {{SPrefsInterface, SettingsPage::In
     {SPrefsVideo, SettingsPage::Video}, {SPrefsSubtitles, SettingsPage::Subtitles},
     {SPrefsInputAndCodecs, SettingsPage::Input}, {SPrefsHotkeys, SettingsPage::Hotkeys}};
 
+// Controls that this system hides and does not fill.
+#ifdef _WIN32
+const QSet<QString> unused {};
+#else
+const QSet<QString> unused {"langCombo", "hwYUVBox", "mmdevicePassthroughBox"};
+#endif
+
 void checkRows(Page &page, SettingsPage kind)
 {
     auto &model = *page.model;
@@ -501,6 +508,8 @@ void checkRows(Page &page, SettingsPage kind)
     {
         const auto &info = model.info(i);
         const QString id = QLatin1String(info.control);
+        if (unused.contains(id))
+            continue;
         const bool pictures = info.picture != SettingPicture::None;
         check(!model.name(i).isEmpty(), id + " has a name");
         check(model.text(i).size() > 20 && model.text(i).endsWith('.'), id + " has a sentence");
@@ -696,7 +705,9 @@ void checkShownValues()
 {
     {
         Page page;
+#ifdef _WIN32
         check(page.control<QComboBox>("langCombo")->itemText(0) == qtr("Auto"), QStringLiteral("the automatic language is translated"));
+#endif
         page.open(SPrefsAudio);
         for (const auto *list : page.panel->findChildren<QComboBox *>())
             check(!list->isVisibleTo(page.panel) || list->count(), "an empty list on the audio page: " + list->objectName());
@@ -781,6 +792,8 @@ void checkPages()
     reportsToLastFm = false;
 }
 
+// The boxes for memory snapshots exist on Windows only.
+#ifdef _WIN32
 void checkDumps()
 {
     auto &diagnostics = *terrikon::Diagnostics::instance();
@@ -815,6 +828,7 @@ void checkDumps()
     check(!page.control("crashDumps")->isEnabled() && !page.control<QLabel>("crashDumpsProblem")->text().isEmpty(),
           QStringLiteral("an unknown choice is explained"));
 }
+#endif
 
 // All pages share the model that draws some of the pictures. Whatever is asked
 // for in between, a panel shows the pictures of its own setting.
@@ -1045,8 +1059,13 @@ void shots(const QString &output, const QString &prefix)
     shot("low", "dark", {960, 480}, "qt-next-video-card");
     shot("narrow", "light", {620, 728}, "queueFolderNeighbors");
     shot("tiny", "light", {512, 344}, "queueFolderNeighbors");
-    static const struct { const char *name; int category; const char *control; } others[] = {
-        {"interface", SPrefsInterface, "crashDumps"}, {"audio", SPrefsAudio, "autoscaleBox"},
+#ifdef _WIN32
+    const char *const diagnostics = "crashDumps";
+#else
+    const char *const diagnostics = "diagnosticsJournal";
+#endif
+    const struct { const char *name; int category; const char *control; } others[] = {
+        {"interface", SPrefsInterface, diagnostics}, {"audio", SPrefsAudio, "autoscaleBox"},
         {"video", SPrefsVideo, "deinterlaceBox"}, {"subtitles", SPrefsSubtitles, "fontSize"},
         {"input", SPrefsInputAndCodecs, "loopFilterBox"}, {"hotkeys", SPrefsHotkeys, "hotkeys-y-wheel-mode"}};
     for (const auto &other : others)
@@ -1070,6 +1089,8 @@ void shots(const QString &output, const QString &prefix)
         painter.setPen(page.panel->palette().color(QPalette::WindowText));
         for (int i = 0; i < page.model->count(); ++i)
         {
+            if (unused.contains(QLatin1String(page.model->info(i).control)))
+                continue;
             const auto c = page.model->comparison(i);
             const QPoint at((i % (columns / 2)) * 2 * (w + 8), i / (columns / 2) * (h + 26));
             page.split->panel()->setCurrent(i);
@@ -1152,7 +1173,9 @@ int main(int argc, char **argv)
     checkSharedPictures();
     checkShownValues();
     checkPages();
+#ifdef _WIN32
     checkDumps();
+#endif
     checkLayout(QStringLiteral("Windows"), false);
     checkLayout(QStringLiteral("elsewhere"), true);
     checkSave();
