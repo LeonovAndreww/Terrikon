@@ -192,8 +192,8 @@ Function NextInstalledFile
     ClearErrors
 FunctionEnd
 
-; Only the registered installation: the folder chosen for a first installation
-; may hold the uninstall.log of another program.
+; The registered installation, or files that its uninstaller could not delete.
+; Without our first line it may be the uninstall.log of another program.
 Function OpenOldLog
   StrCpy $R2 0
   SetErrors
@@ -204,6 +204,19 @@ Function OpenOldLog
     ${If} ${Errors} ; lost: look for the files that Terrikon is known to have
       ClearErrors
       FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
+    ${EndIf}
+  ${Else}
+    ClearErrors
+    FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
+    ${IfNot} ${Errors}
+      FileRead $UninstallLog $R0
+      ${If} $R0 == "${LOG_BEGIN}$\r$\n"
+        StrCpy $R2 1
+        ClearErrors
+      ${Else}
+        FileClose $UninstallLog
+        SetErrors
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 FunctionEnd

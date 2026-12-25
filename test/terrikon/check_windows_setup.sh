@@ -540,4 +540,21 @@ echo old >"$app/libvlc.dll"
 run "$scratch/normal.exe" /S
 test "$status" = 0 || fail "exit code $status"
 
+echo 'A plugin left by an incomplete removal does not stay in the other variant'
+run "$scratch/normal.exe" /S
+echo mine >"$app/plugins/codec/libmine_plugin.dll"
+hold 'C:\Program Files\Terrikon\plugins\video_output\libvk_win32_plugin.dll'
+run "$app/uninstall.exe" /S
+i=0
+while test -e "$app/uninstall.exe" && test $i -lt 40; do sleep 0.5; i=$((i + 1)); done
+sleep 1
+present plugins/video_output/libvk_win32_plugin.dll
+release
+wait
+run "$scratch/legacy.exe" /S
+test "$status" = 0 || fail "exit code $status"
+absent plugins/video_output/libvk_win32_plugin.dll
+present plugins/codec/libmine_plugin.dll
+rm "$app/plugins/codec/libmine_plugin.dll"
+
 echo 'Windows setup passed'
