@@ -9,7 +9,6 @@
 #define TERRIKON_FFMPEG_ERRORS_HPP
 
 #include <QByteArray>
-#include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QString>
@@ -43,13 +42,21 @@ inline QString ffmpegErrorSummary(const QByteArray &errors, const QString &input
     const auto hide = [&text](const QString &name, const QString &placeholder) {
         if (name.isEmpty())
             return;
-        text.replace(QDir::toNativeSeparators(name), placeholder, Qt::CaseInsensitive);
-        text.replace(QDir::fromNativeSeparators(name), placeholder, Qt::CaseInsensitive);
+        // Native separator conversion is platform-dependent. ffmpeg output
+        // and saved paths can use either spelling, including on Linux.
+        QString slash = name;
+        slash.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        QString backslash = slash;
+        backslash.replace(QLatin1Char('/'), QLatin1Char('\\'));
+        text.replace(slash, placeholder, Qt::CaseInsensitive);
+        text.replace(backslash, placeholder, Qt::CaseInsensitive);
     };
     hide(input, QStringLiteral("<input>"));
     if (!outputDirectory.isEmpty())
         hide(outputDirectory + QLatin1Char('/'), QStringLiteral("<output>"));
-    hide(QFileInfo(input).fileName(), QStringLiteral("<input>"));
+    QString inputName = input;
+    inputName.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    hide(QFileInfo(inputName).fileName(), QStringLiteral("<input>"));
 
     static const QRegularExpression lineEnd(QStringLiteral("[\\r\\n]+"));
     static const QRegularExpression quoted(QStringLiteral("(['\"]).*\\1"));
