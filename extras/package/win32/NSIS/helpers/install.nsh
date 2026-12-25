@@ -136,24 +136,26 @@ Function CheckInstallFolder
     ${If} $1 != "${LOG_BEGIN}$\r$\n"
       StrCpy $R0 1
     ${EndIf}
-  ${ElseIf} $INSTDIR == "${DEFAULT_FOLDER}"
-    ; An uninstaller up to terrikon.7 may have left files that were in use.
-    ; With the program of somebody else next to it, libvlc.dll is not ours.
-    ${If} ${FileExists} "$INSTDIR\libvlc.dll"
-      FindFirst $0 $1 "$INSTDIR\*.exe"
-      ${DoWhile} $1 != ""
-        ${If} $1 != "uninstall.exe"
-        ${AndIf} $1 != "vlc-cache-gen.exe"
-        ${AndIf} $1 != "vlc-preparser.exe"
-          StrCpy $R0 1
-        ${EndIf}
-        FindNext $0 $1
-      ${Loop}
-      FindClose $0
+  ${Else}
+    ; A program of somebody else, whatever it is
+    FindFirst $0 $1 "$INSTDIR\*.exe"
+    ${DoWhile} $1 != ""
+      ${If} $1 != "uninstall.exe"
+      ${AndIf} $1 != "vlc-cache-gen.exe"
+      ${AndIf} $1 != "vlc-preparser.exe"
+        StrCpy $R0 1
+      ${EndIf}
+      FindNext $0 $1
+    ${Loop}
+    FindClose $0
+    ; An uninstaller up to terrikon.7 may have left files of the same names as
+    ; those of VLC, but only in the default folder they are likely to be ours.
+    ${If} $INSTDIR != "${DEFAULT_FOLDER}"
+      ${If} ${FileExists} "$INSTDIR\unins*.exe"
+      ${OrIf} ${FileExists} "$INSTDIR\libvlc.dll"
+        StrCpy $R0 1
+      ${EndIf}
     ${EndIf}
-  ${ElseIf} ${FileExists} "$INSTDIR\unins*.exe"
-  ${OrIf} ${FileExists} "$INSTDIR\libvlc.dll"
-    StrCpy $R0 1
   ${EndIf}
   ClearErrors
 FunctionEnd
