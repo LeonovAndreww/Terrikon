@@ -339,7 +339,15 @@ for arguments in /S /update; do
     test ! -e "$WINEPREFIX/drive_c/Third" || fail 'a second copy was installed'
     version 8
 done
-run "$other/uninstall.exe" /S
+# A registered folder that is gone, also with its drive, is no installation.
+for gone in 'C:\Other' 'Q:\Gone'; do
+    rm -rf "$other" "$WINEPREFIX/drive_c/Third"
+    run reg add 'HKLM\Software\Terrikon' /reg:64 /f /v InstallDir /d "$gone"
+    run "$scratch/normal.exe" /S '/D=C:\Third'
+    test "$status" = 0 || fail "exit code $status"
+    test -e "$WINEPREFIX/drive_c/Third/uninstall.exe" && test ! -e "$other" || fail "/D was ignored for $gone"
+done
+run "$WINEPREFIX/drive_c/Third/uninstall.exe" /S
 wineserver -w
 
 echo 'A refused update is shown, also to clients that pass /S'

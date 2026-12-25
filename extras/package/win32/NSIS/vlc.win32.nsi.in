@@ -562,9 +562,10 @@ ${Endif}
 !endif
 ; An existing installation stays in its folder. Otherwise $INSTDIR is already
 ; the folder given with /D, or the default one.
-ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
-${If} $0 != ""
-  StrCpy $INSTDIR $0
+ReadRegStr $PreviousInstallDir HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
+Call CheckPrevInstallDirExists
+${If} $PreviousInstallDir != ""
+  StrCpy $INSTDIR $PreviousInstallDir
 ${EndIf}
 Goto WinOk
 
