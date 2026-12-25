@@ -99,6 +99,11 @@ public:
     LazyPreparser&
     getPreparser();
 
+    /* The file system that the library has last looked for successfully in
+     * this thread, or nullptr */
+    static const SDFileSystemFactory* lastUsed();
+    static void resetLastUsed();
+
 private:
     std::shared_ptr<fs::IDevice>
     deviceByUuid(const std::string& uuid);

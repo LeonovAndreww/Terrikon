@@ -38,6 +38,18 @@ namespace vlc {
 
 using namespace ::medialibrary;
 
+static thread_local const SDFileSystemFactory* last_used = nullptr;
+
+const SDFileSystemFactory* SDFileSystemFactory::lastUsed()
+{
+    return last_used;
+}
+
+void SDFileSystemFactory::resetLastUsed()
+{
+    last_used = nullptr;
+}
+
 SDFileSystemFactory::SDFileSystemFactory(vlc_object_t *parent,
                                          const std::string &scheme)
     : m_parent(parent)
@@ -107,7 +119,10 @@ SDFileSystemFactory::refreshDevices()
 bool
 SDFileSystemFactory::isMrlSupported(const std::string &path) const
 {
-    return !path.compare(0, m_scheme.length(), m_scheme);
+    if ( path.compare(0, m_scheme.length(), m_scheme) != 0 )
+        return false;
+    last_used = this;
+    return true;
 }
 
 bool
