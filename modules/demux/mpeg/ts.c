@@ -1980,8 +1980,10 @@ static int SeekToTime( demux_t *p_demux, const ts_pmt_t *p_pmt, vlc_tick_t i_see
 {
     demux_sys_t *p_sys = p_demux->p_sys;
 
-    /* Deal with common but worst binary search case */
-    if( p_pmt->pcr.i_first == i_seektime && p_sys->b_canseek )
+    /* Deal with common but worst binary search case. The search would also
+     * land after the start of the first key frame. A step back asks for
+     * VLC_TICK_0 at the least, not for 0. */
+    if( i_seektime <= p_pmt->pcr.i_first + VLC_TICK_0 && p_sys->b_canseek )
         return vlc_stream_Seek( p_sys->stream, 0 );
 
     uint64_t i_stream_size;
