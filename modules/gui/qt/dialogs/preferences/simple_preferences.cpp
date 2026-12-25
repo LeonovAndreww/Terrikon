@@ -879,7 +879,9 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
             ui.langBox->hide();
 #else
             for( size_t i = 0; i < ARRAY_SIZE( language_map ); i++)
-                ui.langCombo->addItem( qfu( language_map[i].name ), language_map[i].iso );
+                // Languages have their own names; only the first entry is a word.
+                ui.langCombo->addItem( i ? qfu( language_map[i].name ) : qfut( language_map[i].name ),
+                                       language_map[i].iso );
             WCHAR language[TERRIKON_LANGUAGE_CAPACITY];
             terrikon_load_win_language(language);
             const int selected = ui.langCombo->findData(QString::fromWCharArray(language));
