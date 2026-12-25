@@ -28,18 +28,28 @@ PREFIX = r"""
 #define msg_Err(...) ((void)0)
 namespace medialibrary::fs::errors { struct DeviceRemoved : std::runtime_error
 { DeviceRemoved() : std::runtime_error("removed") {} }; }
+namespace vlc::medialibrary { struct SDFileSystemFactory
+{
+    bool network;
+    static inline const SDFileSystemFactory* last = nullptr;
+    static const SDFileSystemFactory* lastUsed() { return last; }
+    static void resetLastUsed() { last = nullptr; }
+    bool isNetworkFileSystem() const { return network; }
+}; }
+static const vlc::medialibrary::SDFileSystemFactory local{ false }, share{ true };
 struct Folder
 {
     std::string path; // empty: on a device that is absent
     std::optional<bool> network;
     const std::string& mrl() const
     {
+        if (network.has_value())
+            vlc::medialibrary::SDFileSystemFactory::last = *network ? &share : &local;
         if (path.empty())
             throw medialibrary::fs::errors::DeviceRemoved();
         return path;
     }
 };
-static std::optional<bool> isAbsentFolderOnNetwork(const Folder& f) { return f.network; }
 struct Query
 {
     std::vector<std::shared_ptr<Folder>> list;
@@ -101,6 +111,8 @@ int main()
     list.push_back(std::make_shared<Folder>(Folder{ "", false })); // a stick
     check(ml, VLC_SUCCESS, false);
     list.push_back(std::make_shared<Folder>(Folder{ "", true }));
+    check(ml, VLC_SUCCESS, true);
+    list.back() = std::make_shared<Folder>(Folder{ "", {} }); // not known
     check(ml, VLC_SUCCESS, true);
     list.back() = std::make_shared<Folder>(Folder{ "smb://nas/films/", {} });
     check(ml, VLC_SUCCESS, true);

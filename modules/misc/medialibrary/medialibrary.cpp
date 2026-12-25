@@ -53,7 +53,6 @@
 #include <algorithm>
 #include <sstream>
 #include <initializer_list>
-#include <optional>
 
 class Logger : public medialibrary::ILogger
 {
@@ -619,31 +618,6 @@ bool MediaLibrary::Init()
     return true;
 }
 
-/* The library does not tell where a folder is that has no MRL for now, but it
- * does for the files in it. */
-static std::optional<bool> isAbsentFolderOnNetwork( const medialibrary::IFolder& folder )
-{
-    medialibrary::QueryParameters params{};
-    params.includeMissing = true;
-
-    const auto media = folder.media( medialibrary::IMedia::Type::Unknown, &params );
-    if ( media != nullptr )
-        for ( const auto& m : media->items( 1, 0 ) )
-            for ( const auto& file : m->files() )
-                if ( file->isMain() )
-                    return file->isNetwork();
-
-    const auto subfolders = folder.subfolders( &params );
-    if ( subfolders != nullptr )
-        for ( const auto& subfolder : subfolders->all() )
-        {
-            const auto network = isAbsentFolderOnNetwork( *subfolder );
-            if ( network.has_value() )
-                return network;
-        }
-    return std::nullopt;
-}
-
 /* Throws if the database cannot be read */
 bool MediaLibrary::hasNetworkEntryPoints() const
 {
@@ -652,8 +626,10 @@ bool MediaLibrary::hasNetworkEntryPoints() const
     const auto query = m_ml->roots( nullptr );
     if ( query == nullptr )
         throw std::runtime_error( "no list of the entry points" );
+    using vlc::medialibrary::SDFileSystemFactory;
     for ( const auto& folder : query->all() )
     {
+        SDFileSystemFactory::resetLastUsed();
         try
         {
             if ( folder->mrl().compare( 0, 6, "smb://" ) == 0 )
@@ -661,8 +637,10 @@ bool MediaLibrary::hasNetworkEntryPoints() const
         }
         catch ( const medialibrary::fs::errors::DeviceRemoved& )
         {
-            /* Without any file it could be either */
-            if ( isAbsentFolderOnNetwork( *folder ).value_or( true ) )
+            /* The library does not tell on which device the folder is, but
+             * mrl() has looked for the file system of that device */
+            const auto fs = SDFileSystemFactory::lastUsed();
+            if ( fs == nullptr || fs->isNetworkFileSystem() )
                 return true;
         }
     }
