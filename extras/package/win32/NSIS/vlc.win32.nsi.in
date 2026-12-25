@@ -131,6 +131,12 @@ RequestExecutionLevel admin
   ; Finish page for interactive installs.
     !define MUI_FINISHPAGE_RUN
     !define MUI_FINISHPAGE_RUN_FUNCTION AppExecAs
+    ; Windows lets only the user choose the default player, in its settings.
+    !define MUI_FINISHPAGE_SHOWREADME
+    !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+    !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(Finish_DefaultPlayer)"
+    !define MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenDefaultApps
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW PageFinishShow
     !define MUI_FINISHPAGE_LINK "$(Link_VisitWebsite)"
     !define MUI_FINISHPAGE_LINK_LOCATION "${PRODUCT_WEB_SITE}"
     !define MUI_FINISHPAGE_NOREBOOTSUPPORT
@@ -844,6 +850,24 @@ Function PageDirectoryLeave
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(MessageBox_FolderInUse)"
     Abort
   ${EndIf}
+FunctionEnd
+
+; Before Windows 10 there is no such page, and as another user the setup would
+; open the settings of the wrong account.
+Function PageFinishShow
+  ${nsProcess::ShellIsOurs} $0
+  ${IfNot} ${AtLeastWin10}
+  ${OrIf} $0 != 1
+    ShowWindow $mui.FinishPage.ShowReadme ${SW_HIDE}
+  ${EndIf}
+FunctionEnd
+
+Function OpenDefaultApps
+  StrCpy $0 "ms-settings:defaultapps"
+  ${If} ${AtLeastBuild} 22000 ; Windows 11 can show the page of one program
+    StrCpy $0 "$0?registeredAppMachine=Terrikon"
+  ${EndIf}
+  Exec '"$WINDIR\explorer.exe" "$0"'
 FunctionEnd
 
 Function .OnInstSuccess

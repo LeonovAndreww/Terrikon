@@ -34,6 +34,7 @@ ${LangFileString} Uninstall_KeepsData "Terrikon будет удалён из у�
 ${LangFileString} ShellAssociation_Play "Воспроизвести"
 ${LangFileString} ContextMenuEntry_PlayWith "Воспроизвести в Terrikon"
 ${LangFileString} ContextMenuEntry_AddToPlaylist "Добавить в плейлист Terrikon"
+${LangFileString} Finish_DefaultPlayer "Выбрать плеер по умолчанию в Windows"
 ${LangFileString} Link_VisitWebsite "Terrikon на GitHub"
 ${LangFileString} Name_InstTypeRecommended "Рекомендуемая"
 ${LangFileString} Name_InstTypeMinimum "Минимальная"

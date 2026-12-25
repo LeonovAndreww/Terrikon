@@ -50,6 +50,7 @@ ${LangFileString} ShellAssociation_Play "Play"
 ${LangFileString} ContextMenuEntry_PlayWith "Play with Terrikon"
 ${LangFileString} ContextMenuEntry_AddToPlaylist "Add to Terrikon playlist"
 
+${LangFileString} Finish_DefaultPlayer "Choose the default player in Windows settings"
 ${LangFileString} Link_VisitWebsite "Terrikon on GitHub"
 
 ${LangFileString} Name_InstTypeRecommended "Recommended"

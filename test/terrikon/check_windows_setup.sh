@@ -57,7 +57,7 @@ static BOOL CALLBACK choose(HWND window, LPARAM unused)
         SendMessageA(window, CB_SETCURSEL, list_entry, 0);
     text[0] = 0;
     SendMessageA(window, WM_GETTEXT, sizeof(text), (LPARAM)text);
-    if (!strcmp(name, "Button") && !strcmp(text, option))
+    if (!strcmp(name, "Button") && IsWindowVisible(window) && !strcmp(text, option))
         SendMessageA(window, BM_CLICK, 0, 0);
     return TRUE;
 }
@@ -80,6 +80,12 @@ static BOOL CALLBACK go_on(HWND window, LPARAM unused)
 }
 int main(int argc, char **argv)
 {
+    if (strstr(argv[0], "explorer.exe"))
+    {
+        FILE *opened = fopen("C:\\opened.txt", "a");
+        fprintf(opened, "%s\n", argc > 1 ? argv[1] : "");
+        return fclose(opened);
+    }
     if (argc == 5 && !strcmp(argv[1], "pages"))
     {
         option = argv[2];
@@ -468,5 +474,27 @@ run "$app/uninstall.exe" /S
 wineserver -w
 pages '' 0 1 "$scratch/normal.exe"
 test "$(machine UpdateCheck)" = 1 || fail 'the page with the choice was shown'
+
+echo 'The last page offers to choose the default player in Windows'
+cp "$scratch/helper.exe" "$WINEPREFIX/drive_c/windows/explorer.exe"
+opened="$WINEPREFIX/drive_c/opened.txt"
+first_installation() # option
+{
+    run "$app/uninstall.exe" /S
+    wineserver -w
+    rm -f "$opened"
+    pages "$1" 0 1 "$scratch/legacy.exe"
+    test "$status" = 0 || fail "exit code $status"
+    sleep 2
+}
+choice='Choose the default player in Windows settings'
+first_installation ''
+! grep -q ms-settings "$opened" || fail 'it is ticked'
+first_installation "$choice"
+grep -q '^ms-settings:defaultapps' "$opened" || fail 'the settings were not opened'
+run reg add 'HKCU\Software\Wine' /f /v Version /d win7
+wineserver -w
+first_installation "$choice"
+! grep -q ms-settings "$opened" || fail 'offered on Windows 7'
 
 echo 'Windows setup passed'
