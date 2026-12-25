@@ -6,7 +6,12 @@
 #include <QMenu>
 #include <QPainter>
 #include <QRadioButton>
+#include <QCheckBox>
+#include <QTableWidget>
+#include <QHeaderView>
 #include <QStyleOption>
+#include <QStyleFactory>
+#include <memory>
 #include <cassert>
 #include <cstdlib>
 #include <algorithm>
@@ -175,6 +180,173 @@ static void checkMenu(QMenu &menu, const QColor &background, const QColor &text)
     assert(textPixels > 10);
 }
 
+class FixtureCheckbox : public QCheckBox
+{
+public:
+    using QCheckBox::QCheckBox;
+    QRect indicator() const
+    {
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        return style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, this);
+    }
+};
+
+static QImage renderCheck(FixtureCheckbox &box, Qt::CheckState state)
+{
+    box.setFocusPolicy(Qt::NoFocus);
+    box.setCheckState(state);
+    box.ensurePolished();
+    box.resize(box.sizeHint());
+    box.show();
+    QApplication::processEvents();
+    QImage image(box.size(), QImage::Format_RGB32);
+    image.fill(Qt::magenta);
+    box.render(&image);
+    return image;
+}
+
+static void checkDarkWidgets(QApplication &app)
+{
+    const QColor bg("#1e1e1e"), text("#dedede"), dim("#6c5609"), gold("#f8d15b");
+    QPalette palette = app.palette();
+    for (auto role : {QPalette::Window, QPalette::Button, QPalette::Base, QPalette::AlternateBase})
+        palette.setColor(role, bg);
+    for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+        palette.setColor(role, text);
+    palette.setColor(QPalette::Accent, gold);
+    palette.setColor(QPalette::Highlight, gold);
+    // The actual Windows Fusion palette can expose the accent as Base.
+    QPalette checkboxPalette(palette);
+    checkboxPalette.setColor(QPalette::Base, dim);
+    FixtureCheckbox box(QStringLiteral("Choice"));
+    box.setTristate(true);
+    box.setPalette(checkboxPalette);
+    const auto off = renderCheck(box, Qt::Unchecked);
+    const QRect indicator = box.indicator();
+    const QPoint center = indicator.center();
+    assert(off.pixelColor(center) == bg); // old Fusion fills with dark gold
+    int visible = 0;
+    for (int x = indicator.left(); x <= indicator.right(); ++x)
+    {
+        const auto pixel = off.pixelColor(x, center.y());
+        assert(pixel.red() == pixel.green() && pixel.green() == pixel.blue());
+        visible += pixelContrast(pixel, bg) >= 3.;
+    }
+    assert(visible >= 2);
+    const auto checked = renderCheck(box, Qt::Checked);
+    const auto mixed = renderCheck(box, Qt::PartiallyChecked);
+    assert(checked != off && mixed != off && mixed != checked);
+    int accent = 0;
+    for (int y = indicator.top(); y <= indicator.bottom(); ++y)
+        for (int x = indicator.left(); x <= indicator.right(); ++x)
+            accent += checked.pixelColor(x, y) == gold;
+    assert(accent > 10);
+    checkboxPalette.setColor(QPalette::Accent, dim);
+    checkboxPalette.setColor(QPalette::Highlight, dim);
+    box.setPalette(checkboxPalette);
+    const auto dimCheck = renderCheck(box, Qt::Checked);
+    int readable = 0;
+    for (int y = indicator.top(); y <= indicator.bottom(); ++y)
+        for (int x = indicator.left(); x <= indicator.right(); ++x)
+            readable += pixelContrast(dimCheck.pixelColor(x, y), bg) >= 3.;
+    assert(readable > indicator.height());
+    checkboxPalette.setColor(QPalette::Disabled, QPalette::Window, bg);
+    checkboxPalette.setColor(QPalette::Disabled, QPalette::WindowText, QColor("#777777"));
+    checkboxPalette.setColor(QPalette::Disabled, QPalette::Base, dim);
+    box.setPalette(checkboxPalette);
+    box.setEnabled(false);
+    const auto disabled = renderCheck(box, Qt::Unchecked);
+    assert(disabled.pixelColor(center) == bg);
+    for (int y = indicator.top(); y <= indicator.bottom(); ++y)
+        for (int x = indicator.left(); x <= indicator.right(); ++x)
+        {
+            const QColor pixel = disabled.pixelColor(x, y);
+            assert(pixel.red() == pixel.green() && pixel.green() == pixel.blue());
+        }
+    const auto disabledChecked = renderCheck(box, Qt::Checked);
+    assert(disabledChecked != disabled);
+
+    // Actual item-view delegate painting, with neither selection nor focus,
+    // not just checking a manually constructed QPalette.
+    app.setPalette(palette);
+    QTableWidget table(2, 1);
+    table.setAlternatingRowColors(true);
+    table.setSelectionMode(QAbstractItemView::NoSelection);
+    table.setFocusPolicy(Qt::NoFocus);
+    table.horizontalHeader()->hide();
+    table.verticalHeader()->hide();
+    table.setShowGrid(false);
+    table.setColumnWidth(0, 140);
+    table.setRowHeight(0, 28);
+    table.setRowHeight(1, 28);
+    table.setItem(0, 0, new QTableWidgetItem(QStringLiteral("First")));
+    table.setItem(1, 0, new QTableWidgetItem(QStringLiteral("Second")));
+    table.resize(160, 72);
+    table.show();
+    app.processEvents();
+    QImage rows(table.viewport()->size(), QImage::Format_RGB32);
+    table.viewport()->render(&rows);
+    const QColor first = rows.pixelColor(125, 14), second = rows.pixelColor(125, 42);
+    assert(first != second);
+    assert(std::abs(first.red() - second.red()) >= 4
+        && std::abs(first.red() - second.red()) <= 30);
+    assert(first.red() == first.green() && first.green() == first.blue());
+    assert(second.red() == second.green() && second.green() == second.blue());
+}
+
+static void checkBaseWidgets(QApplication &app, const QColor &background,
+                             const QColor &text, const QColor &accent,
+                             const QColor &alternate)
+{
+    QPalette palette = app.palette();
+    for (auto role : {QPalette::Window, QPalette::Button, QPalette::Base})
+        palette.setColor(role, background);
+    palette.setColor(QPalette::AlternateBase, alternate);
+    for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+        palette.setColor(role, text);
+    palette.setColor(QPalette::Accent, accent);
+    palette.setColor(QPalette::Highlight, accent);
+    app.setPalette(palette);
+
+    // The initial platform style in this fixture is Fusion. Light and
+    // high-contrast Unknown must render exactly that style's indicators.
+    std::unique_ptr<QStyle> base(QStyleFactory::create(QStringLiteral("Fusion")));
+    assert(base);
+    FixtureCheckbox reference(QStringLiteral("Choice")), actual(QStringLiteral("Choice"));
+    reference.setStyle(base.get());
+    reference.setPalette(palette);
+    actual.setPalette(palette);
+    reference.setTristate(true);
+    actual.setTristate(true);
+    for (auto state : {Qt::Unchecked, Qt::Checked, Qt::PartiallyChecked})
+    {
+        const auto expected = renderCheck(reference, state).copy(reference.indicator());
+        const auto observed = renderCheck(actual, state).copy(actual.indicator());
+        assert(expected == observed);
+    }
+
+    QTableWidget table(2, 1);
+    table.setAlternatingRowColors(true);
+    table.setSelectionMode(QAbstractItemView::NoSelection);
+    table.setFocusPolicy(Qt::NoFocus);
+    table.horizontalHeader()->hide();
+    table.verticalHeader()->hide();
+    table.setShowGrid(false);
+    table.setColumnWidth(0, 140);
+    table.setRowHeight(0, 28);
+    table.setRowHeight(1, 28);
+    table.setItem(0, 0, new QTableWidgetItem(QStringLiteral("First")));
+    table.setItem(1, 0, new QTableWidgetItem(QStringLiteral("Second")));
+    table.resize(160, 72);
+    table.show();
+    app.processEvents();
+    QImage rows(table.viewport()->size(), QImage::Format_RGB32);
+    table.viewport()->render(&rows);
+    assert(rows.pixelColor(125, 14) == background);
+    assert(rows.pixelColor(125, 42) == alternate);
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
@@ -236,12 +408,15 @@ int main(int argc, char **argv)
     };
     changeScheme(Qt::ColorScheme::Dark);
     assert(styleName() == QStringLiteral("terrikon-dark-fusion"));
+    checkDarkWidgets(app);
     changeScheme(Qt::ColorScheme::Light);
     assert(styleName().compare(QStringLiteral("fusion"), Qt::CaseInsensitive) == 0);
+    checkBaseWidgets(app, QColor("#f2f2f2"), QColor("#202020"), QColor("#c69522"), QColor("#e9e9e9"));
     changeScheme(Qt::ColorScheme::Dark);
     assert(styleName() == QStringLiteral("terrikon-dark-fusion"));
     changeScheme(Qt::ColorScheme::Unknown);
     assert(styleName().compare(QStringLiteral("fusion"), Qt::CaseInsensitive) == 0);
+    checkBaseWidgets(app, Qt::black, Qt::yellow, Qt::cyan, QColor("#102050"));
     assert(terrikon::WindowTheme::applyStyle(app, QStringLiteral("Fusion")));
     changeScheme(Qt::ColorScheme::Dark);
     assert(styleName().compare(QStringLiteral("fusion"), Qt::CaseInsensitive) == 0);

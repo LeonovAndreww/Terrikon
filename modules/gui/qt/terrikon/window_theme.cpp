@@ -31,6 +31,9 @@ namespace terrikon {
 
 namespace
 {
+bool paintDarkCheckbox(QPainter &, const QStyleOptionButton &);
+void ensureAlternateBase(QPalette &);
+
 class DarkFusionStyle final : public QProxyStyle
 {
 public:
@@ -42,12 +45,31 @@ public:
     void drawPrimitive(PrimitiveElement element, const QStyleOption *option,
                        QPainter *painter, const QWidget *widget) const override
     {
-        if (element == PE_IndicatorRadioButton)
+        // The controller only installs this style for the Dark scheme.
+        // The Light/Unknown (including High Contrast) path uses the native
+        // base style and its palette, without these indicator overrides.
+        if (element == PE_IndicatorRadioButton || element == PE_IndicatorCheckBox)
             if (const auto *button = qstyleoption_cast<const QStyleOptionButton *>(option))
-                if (WindowTheme::paintDarkRadio(*painter, *button, qApp->styleHints()->colorScheme()))
+            {
+                const bool handled = element == PE_IndicatorRadioButton
+                    ? WindowTheme::paintDarkRadio(*painter, *button, Qt::ColorScheme::Dark)
+                    : paintDarkCheckbox(*painter, *button);
+                if (handled)
                     return;
+            }
+        if (element == PE_PanelItemViewRow || element == PE_PanelItemViewItem)
+            if (const auto *item = qstyleoption_cast<const QStyleOptionViewItem *>(option))
+                if (item->features.testFlag(QStyleOptionViewItem::Alternate)
+                    && !item->state.testFlag(State_Selected))
+                {
+                    QStyleOptionViewItem copy(*item);
+                    ensureAlternateBase(copy.palette);
+                    QProxyStyle::drawPrimitive(element, &copy, painter, widget);
+                    return;
+                }
         QProxyStyle::drawPrimitive(element, option, painter, widget);
     }
+
 };
 }
 
@@ -75,6 +97,101 @@ QColor opaqueOn(const QColor &fg, const QColor &bg)
     const auto mix = [alpha](int f, int b) { return qRound(f * alpha + b * (1 - alpha)); };
     return QColor(mix(fg.red(), bg.red()), mix(fg.green(), bg.green()), mix(fg.blue(), bg.blue()));
 }
+
+struct IndicatorColors
+{
+    QColor background, outline, accent;
+};
+
+IndicatorColors indicatorColors(const QPalette &palette)
+{
+    const QColor bg = palette.window().color().toRgb();
+    const QColor text = opaqueOn(palette.windowText().color(), bg);
+    const QColor black(Qt::black), white(Qt::white);
+    const QColor fallback = contrast(black, bg) > contrast(white, bg) ? black : white;
+    const int gray = qGray(text.rgb());
+    QColor outline(gray, gray, gray);
+    if (contrast(outline, bg) < 3)
+        outline = fallback;
+    QColor accent = opaqueOn(palette.accent().color(), bg);
+    if (contrast(accent, bg) < 3)
+        accent = contrast(text, bg) >= 3 ? text : fallback;
+    return {bg, outline, accent};
+}
+
+bool paintDarkCheckbox(QPainter &painter, const QStyleOptionButton &button)
+{
+    const bool enabled = button.state.testFlag(QStyle::State_Enabled);
+    const QRectF bounds(button.rect);
+    const qreal side = std::min(bounds.width(), bounds.height()) - 2;
+    if (side < 6)
+        return false;
+
+    auto colors = indicatorColors(button.palette);
+    if (!enabled)
+    {
+        // Use the disabled group's neutral text rather than a live accent.
+        const QColor muted = opaqueOn(button.palette.windowText().color(), colors.background);
+        const int gray = qGray(muted.rgb());
+        colors.outline = colors.accent = QColor(gray, gray, gray);
+    }
+    const QRectF square(bounds.center().x() - side / 2, bounds.center().y() - side / 2,
+                        side, side);
+    qreal width = std::clamp(side * 0.12, 1.65, 2.5);
+    if (button.state.testFlag(QStyle::State_HasFocus)
+        && button.state.testFlag(QStyle::State_KeyboardFocusChange))
+        width += 0.65;
+    else if (button.state.testFlag(QStyle::State_MouseOver)
+             || button.state.testFlag(QStyle::State_Sunken))
+        width += 0.25;
+    const bool mixed = button.state.testFlag(QStyle::State_NoChange);
+    const bool checked = button.state.testFlag(QStyle::State_On) || mixed;
+
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(colors.outline);
+    painter.drawRoundedRect(square, 2, 2);
+    painter.setBrush(checked ? colors.accent : colors.background);
+    const auto inner = square.adjusted(width, width, -width, -width);
+    painter.drawRoundedRect(inner, 1, 1);
+    if (checked)
+    {
+        const QColor black(Qt::black), white(Qt::white);
+        const QColor tick = contrast(black, colors.accent) > contrast(white, colors.accent)
+                          ? black : white;
+        QPen pen(tick, std::clamp(side * 0.15, 1.5, 2.5), Qt::SolidLine,
+                 Qt::RoundCap, Qt::RoundJoin);
+        painter.setPen(pen);
+        const auto point = [&inner](qreal x, qreal y) {
+            return inner.topLeft() + QPointF(x * inner.width(), y * inner.height());
+        };
+        if (mixed)
+            painter.drawLine(point(.22, .5), point(.78, .5));
+        else
+            painter.drawPolyline(QPolygonF{point(.18, .5), point(.42, .76), point(.82, .25)});
+    }
+    painter.restore();
+    return true;
+}
+
+void ensureAlternateBase(QPalette &palette)
+{
+    for (auto group : {QPalette::Active, QPalette::Inactive})
+    {
+        const QColor base = palette.color(group, QPalette::Base).toRgb();
+        const QColor alternate = opaqueOn(palette.color(group, QPalette::AlternateBase), base);
+        // Preserve the platform's existing alternating colour when it is
+        // distinguishable. Otherwise use a subtle neutral shade of Base.
+        if (contrast(base, alternate) >= 1.08)
+            continue;
+        const QColor target = contrast(Qt::black, base) > contrast(Qt::white, base)
+                            ? QColor(Qt::black) : QColor(Qt::white);
+        QColor shade = target;
+        shade.setAlphaF(.07);
+        palette.setColor(group, QPalette::AlternateBase, opaqueOn(shade, base));
+    }
+}
 }
 
 bool WindowTheme::paintDarkRadio(QPainter &painter, const QStyleOptionButton &button,
@@ -89,17 +206,7 @@ bool WindowTheme::paintDarkRadio(QPainter &painter, const QStyleOptionButton &bu
     if (radius < 3)
         return false;
 
-    const QColor bg = button.palette.window().color().toRgb();
-    const QColor text = opaqueOn(button.palette.windowText().color(), bg);
-    const QColor black(Qt::black), white(Qt::white);
-    const QColor fallback = contrast(black, bg) > contrast(white, bg) ? black : white;
-    const int gray = qGray(text.rgb());
-    QColor outline(gray, gray, gray);
-    if (contrast(outline, bg) < 3)
-        outline = fallback;
-    QColor dot = opaqueOn(button.palette.accent().color(), bg);
-    if (contrast(dot, bg) < 3)
-        dot = contrast(text, bg) >= 3 ? text : fallback;
+    const auto colors = indicatorColors(button.palette);
 
     qreal width = std::clamp(radius * 0.27, 1.65, 2.5);
     if (button.state.testFlag(QStyle::State_HasFocus)
@@ -109,13 +216,13 @@ bool WindowTheme::paintDarkRadio(QPainter &painter, const QStyleOptionButton &bu
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(outline);
+    painter.setBrush(colors.outline);
     painter.drawEllipse(bounds.center(), radius, radius);
-    painter.setBrush(bg);
+    painter.setBrush(colors.background);
     painter.drawEllipse(bounds.center(), inner, inner);
     if (button.state.testFlag(QStyle::State_On))
     {
-        painter.setBrush(dot);
+        painter.setBrush(colors.accent);
         painter.drawEllipse(bounds.center(), inner * 0.55, inner * 0.55);
     }
     painter.restore();
