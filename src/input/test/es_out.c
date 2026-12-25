@@ -58,6 +58,7 @@ struct vlc_input_decoder_t {
     bool started;
     atomic_bool paused;
     unsigned flush_count;
+    unsigned stop_frame_count;
 };
 
 static struct vlc_list opened_decoders;
@@ -113,6 +114,7 @@ vlc_input_decoder_New(vlc_object_t *parent,
     dec->started = false;
     atomic_init(&dec->paused, false);
     dec->flush_count = 0;
+    dec->stop_frame_count = 0;
     vlc_list_append(&dec->node, &opened_decoders);
     return dec;
 }
@@ -280,7 +282,7 @@ void vlc_input_decoder_FramePrevious(vlc_input_decoder_t *p_dec)
 
 void vlc_input_decoder_StopFrameNext(vlc_input_decoder_t *p_dec)
 {
-    (void)p_dec;
+    p_dec->stop_frame_count++;
 }
 
 vlc_input_decoder_t *
@@ -875,6 +877,20 @@ static void test_frame_previous_at_end(void)
     es_out_SetFramePrevious(out);
     es_out_PrivControl(out, ES_OUT_PRIV_RESET_PCR_FRAME_PREV,
                        VLC_TICK_FROM_MS(200));
+    dec->drained = false;
+    es_out_Eos(out);
+    assert(dec->drained);
+
+    /* After a seek the PCR can go back (MPEG-TS): the decoder still has to
+     * answer the request, with the data sent before too */
+    es_out_PrivControl(out, ES_OUT_PRIV_RESET_PCR_FRAME_PREV,
+                       VLC_TICK_FROM_MS(200));
+    const unsigned flush_count = dec->flush_count;
+    es_out_SetPCR(&out->out, VLC_TICK_0 + VLC_TICK_FROM_MS(200));
+    es_out_SetPCR(&out->out, VLC_TICK_0 + VLC_TICK_FROM_MS(100));
+    assert(dec->flush_count == flush_count);
+    assert(dec->stop_frame_count == 0);
+    es_out_SetPCR(&out->out, VLC_TICK_0 + VLC_TICK_FROM_MS(150));
     dec->drained = false;
     es_out_Eos(out);
     assert(dec->drained);
