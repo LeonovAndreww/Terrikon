@@ -136,6 +136,7 @@ struct decoder_video
     /* previous-frame */
     struct decoder_prevframe pf;
     vlc_tick_t pf_pts;
+    bool pf_buffered; /* nothing more comes from the last seek */
 };
 
 struct decoder_audio
@@ -315,8 +316,12 @@ static void Decoder_SeekPreviousFrame(vlc_input_decoder_t *owner, int steps,
 
     if (steps > DEC_PF_SEEK_STEPS_MAX)
     {
-        /* Too much failing attempt */
-        decoder_Notify(owner, frame_previous_status, -ERANGE);
+        /* Too much failing attempt: answer all the requests, and let a later
+         * one try again */
+        size_t count = owner->video.pf.req_count;
+        decoder_prevframe_Reset(&owner->video.pf);
+        while (count-- > 0)
+            decoder_Notify(owner, frame_previous_status, -ERANGE);
     }
     else
     {
@@ -406,6 +411,27 @@ static picture_t *Decoder_HandlePreviousFrame(vlc_input_decoder_t *owner,
         return NULL;
     }
     return pic;
+}
+
+/* A seek can land after the key frame that the previous frame needs (MPEG-TS
+ * has no index). The input stops once it has buffered enough, and at the end
+ * of these data nothing would happen any more: go further back. */
+static void Decoder_PreviousFrameStarved(vlc_input_decoder_t *owner)
+{
+    vlc_fifo_Assert(owner->p_fifo);
+    struct decoder_prevframe *pf = &owner->video.pf;
+
+    if (!owner->video.pf_buffered || pf->flushing
+     || !decoder_prevframe_IsActive(pf))
+        return;
+
+    /* Drop the last picture before the wanted one, if any */
+    decoder_prevframe_Flush(pf);
+
+    int seek_steps;
+    decoder_prevframe_AddPic(pf, NULL, &owner->video.pf_pts, &seek_steps);
+    if (seek_steps != DEC_PF_SEEK_STEPS_NONE)
+        Decoder_SeekPreviousFrame(owner, seek_steps, true);
 }
 
 static void Decoder_RequestFramePrevious(vlc_input_decoder_t *owner)
@@ -2084,6 +2110,9 @@ static void *DecoderThread( void *p_data )
                      * more buffering */
                     decoder_Notify( p_owner, frame_next_need_data, true );
                 }
+                else if (p_owner->cat == VIDEO_ES
+                      && p_owner->frames_countdown == -1)
+                    Decoder_PreviousFrameStarved(p_owner);
                 vlc_fifo_Wait( p_owner->p_fifo );
                 p_owner->b_idle = false;
                 continue;
@@ -2279,6 +2308,7 @@ CreateDecoder( vlc_object_t *p_parent, const struct vlc_input_decoder_cfg *cfg )
 
             decoder_prevframe_Init( &p_owner->video.pf );
             p_owner->video.pf_pts = VLC_TICK_INVALID;
+            p_owner->video.pf_buffered = false;
 
             if( cfg->input_type == INPUT_TYPE_THUMBNAILING )
                 p_dec->cbs = &dec_thumbnailer_cbs;
@@ -2859,6 +2889,7 @@ void vlc_input_decoder_Flush( vlc_input_decoder_t *p_owner )
             vout_FlushAll( p_owner->video.vout );
         }
         decoder_prevframe_Flush( &p_owner->video.pf );
+        p_owner->video.pf_buffered = false;
     }
     else if( cat == SPU_ES )
     {
@@ -2997,6 +3028,11 @@ void vlc_input_decoder_StopWait( vlc_input_decoder_t *p_owner )
     vlc_fifo_Lock(p_owner->p_fifo);
     assert( p_owner->b_waiting );
     p_owner->b_waiting = false;
+    if( p_owner->cat == VIDEO_ES && p_owner->frames_countdown == -1 )
+    {
+        p_owner->video.pf_buffered = true;
+        vlc_fifo_Signal( p_owner->p_fifo );
+    }
     vlc_cond_signal( &p_owner->wait_request );
     vlc_fifo_Unlock(p_owner->p_fifo);
 }

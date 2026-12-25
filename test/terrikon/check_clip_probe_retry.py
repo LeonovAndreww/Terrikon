@@ -42,6 +42,7 @@ fixture = r'''
 #include <cassert>
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <utility>
 
 QString findTool(const QString &) { return QCoreApplication::applicationFilePath(); }
@@ -56,6 +57,10 @@ void offThreadLatest(QObject *context, MediaTaskScope, Work work, Done done,
     });
 }
 '''
+if "struct ClipProbeCache" in source:
+    cache_start = source.index("struct ClipProbeCache")
+    cache_end = source.index("\n};", cache_start) + 3
+    fixture += source[cache_start:cache_end] + "\n"
 fixture += function("static bool waitForClipHelper") + "\n" + function("static QStringList probeEncoders")
 fixture += r'''
 class ClipExporter : public QObject {
@@ -73,6 +78,11 @@ public:
     void measuredChanged() {}
     void measure(const QVariantMap &) { m_measureWaiting = false; }
 '''
+if "struct ClipProbeCache" in source:
+    fixture += """
+    std::shared_ptr<ClipProbeCache> m_probeCache = std::make_shared<ClipProbeCache>();
+    std::shared_ptr<std::atomic_bool> m_encoderCancelled;
+"""
 fixture += source_fields + "\n" + encoder_fields[0] + "\n" + refresh
 fixture += r'''
     bool m_measureWaiting = false;
@@ -102,6 +112,9 @@ int main(int argc, char **argv)
             put(marker.fileName(), "first");
             return 1;
         }
+        assert(marker.open(QIODevice::WriteOnly | QIODevice::Append));
+        assert(marker.write("hit") == 3);
+        marker.close();
         QTextStream(stdout) << " V..... libx264\n";
         return 0;
     }
@@ -126,6 +139,19 @@ int main(int argc, char **argv)
     settle(2000);
     if (!c.m_encoders.contains(QStringLiteral("libx264"))) {
         qWarning("failed encoder probe persisted");
+        passed = false;
+    }
+
+    // Cache ownership is local to an exporter, not a process-static
+    // Qt container that can die while a detached probe is using it.
+    const auto probeMarker = dir.filePath("probe");
+    const qint64 before = QFileInfo(probeMarker).size();
+    ClipExporter independent;
+    independent.prepare();
+    settle(150);
+    if (!independent.m_encoders.contains(QStringLiteral("libx264"))
+        || QFileInfo(probeMarker).size() != before + 3) {
+        qWarning("the probe cache survived its exporter");
         passed = false;
     }
 

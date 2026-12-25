@@ -207,6 +207,7 @@ class MainCtx : public QObject, public QMLSingleton<MainCtx>
 #ifdef UPDATE_CHECK
     Q_PROPERTY(UpdateModel* updateModel READ getUpdateModel CONSTANT FINAL)
 #endif
+    Q_PROPERTY(bool automaticUpdateNotice READ automaticUpdateNotice NOTIFY automaticUpdateNoticeChanged FINAL)
 
 protected:
     /* tors */
@@ -421,6 +422,9 @@ public:
     void setCompatibilityActive(terrikon::CompatibilityId id, bool active);
     bool compatibilityActive(terrikon::CompatibilityId id) const;
     Q_INVOKABLE QVariantMap nextCompatibilityNotice();
+    bool automaticUpdateNotice() const { return m_automaticUpdateNotice; }
+    Q_INVOKABLE void waitForAutomaticUpdateNoticeFrame(QQuickItem *notice);
+    Q_INVOKABLE bool dismissAutomaticUpdateNotice(bool disable);
     Q_INVOKABLE void waitForCompatibilityNoticeFrame(QQuickWindow *window, int token);
     Q_INVOKABLE void markCompatibilityNoticeShown(const QStringList &noticeIds, int token, int duration);
     Q_INVOKABLE void logCompatibilityNoticeDismissed(const QStringList &noticeIds, const QString &reason);
@@ -430,6 +434,7 @@ public:
 
 Q_SIGNALS:
     void compatibilityChanged();
+    void automaticUpdateNoticeChanged();
     void compatibilityNoticeFrame(int token);
     void compatibilityNoticeTimeout(int token);
 
@@ -606,6 +611,9 @@ protected:
     terrikon::CompatibilityState m_compatibility;
     int m_nextCompatibilityNoticeToken = 0;
     bool m_compatibilityVoutObserved = false;
+    bool m_automaticUpdateNotice = false;
+    bool m_updateNoticeShown = false;
+    void markAutomaticUpdateNoticeShown();
 
     QSettings           *settings = nullptr;
 

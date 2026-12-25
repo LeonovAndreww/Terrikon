@@ -31846,6 +31846,18 @@ msgstr "Воспроизводить видео в миниатюре. Откл�
 msgid "Playback and library aids"
 msgstr "Дополнения для воспроизведения и медиатеки"
 
+#: modules/gui/qt/playlist/playlist_controller.cpp:391
+msgid "Check yt-dlp in Tools > Components."
+msgstr "Проверьте yt-dlp в меню «Инструменты > Компоненты»."
+
+#: modules/gui/qt/qt.cpp:258
+msgid "Allow April Fools' illustration in About"
+msgstr "Первоапрельская картинка в окне «О программе»"
+
+#: modules/gui/qt/qt.cpp:260
+msgid "Change only the About dialog illustration on April 1. The Terrikon window and taskbar icon never change."
+msgstr "1 апреля меняется только картинка в окне «О программе». Значки окна и панели задач остаются прежними."
+
 #~ msgid "Select \"Advanced Options\" to see all options."
 #~ msgstr "Нажмите «Дополнительные параметры», чтобы увидеть все опции."
 

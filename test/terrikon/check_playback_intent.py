@@ -13,8 +13,8 @@ qt = Path(__file__).resolve().parents[2] / "modules/gui/qt"
 
 def playlist_test(src):
     def fn(name):
-        prefix = 'void\nPlaylistController::' if name in (
-            'append', 'appendForSelection', 'replaceAndPlay', 'submitMedia') else 'void PlaylistController::'
+        prefix = 'bool\nPlaylistController::' if name == 'appendNow' else 'void\nPlaylistController::' if name in (
+            'append', 'appendForSelection', 'replaceAndPlay', 'submitMedia', 'appendNow') else 'void PlaylistController::'
         start = src.index(prefix + name + '(')
         return src[start:src.index('\n}',start)+2]
     print(r'''
@@ -22,6 +22,7 @@ def playlist_test(src):
     #include <QUrl>
     #include <QTimer>
     #include <QVector>
+    #include <QHash>
     #include <QStringList>
     #include <cassert>
     #include <functional>
@@ -29,21 +30,31 @@ def playlist_test(src):
     #include <memory>
     #include "terrikon/queue_selection.hpp"
 
-    struct input_item_t { const char *psz_uri; QStringList options; };
+    struct input_item_t { const char *psz_uri; QStringList options; QString name; };
     void input_item_CopyOptions(input_item_t* child, input_item_t* parent) { child->options += parent->options; }
     class Media {
     public:
-        Media(QString mrl, QString name = {}, QStringList options = {}) : m_link(mrl.toUtf8()), m_name(name) { m_item.options = options; }
+        Media(QString mrl, QString name = {}, QStringList options = {}) : m_link(mrl.toUtf8()), m_name(name) { m_item.options = options; m_item.name = name; }
         input_item_t *raw() const { m_item.psz_uri=m_link.constData(); return &m_item; }
         QString mrl() const { return QString::fromUtf8(m_link); }
         QString name() const { return m_name; }
         QStringList options() const { return m_item.options; }
+        QString resolverFallbackReason() const { return m_fallback; }
+        void setResolverFallbackReason(const QString &reason) { m_fallback = reason; }
     private:
+        QString m_fallback;
         QByteArray m_link;
         QString m_name;
         mutable input_item_t m_item;
     };
-    struct Queue { void *m_playlist = nullptr; };
+    struct Queue {
+        void *m_playlist = nullptr;
+        QHash<QString, QString> fallbacks;
+        void rememberLinkFallback(const Media &item) {
+            if (!item.resolverFallbackReason().isEmpty())
+                fallbacks.insert(item.mrl(), item.resolverFallbackReason());
+        }
+    };
     QString qtr(const char* text) { return QString::fromUtf8(text); }
     struct DialogErrorModel {
         int count = 0;
@@ -51,7 +62,24 @@ def playlist_test(src):
         static DialogErrorModel* getInstance() { static DialogErrorModel model; return &model; }
         void pushError(const QString&, const QString& text) { ++count; last = text; }
     };
-    struct vlc_playlist_locker { explicit vlc_playlist_locker(void *) {} };
+    static bool locked = false;
+    static std::function<void()> afterUnlock;
+    struct vlc_playlist_locker {
+        explicit vlc_playlist_locker(void *) { assert(!locked); locked = true; }
+        ~vlc_playlist_locker() {
+            locked = false;
+            if (afterUnlock) { auto action = std::move(afterUnlock); afterUnlock = {}; action(); }
+        }
+    };
+    #define VLC_SUCCESS 0
+    template<class T> QVector<T> toRaw(const QVector<Media>& media) {
+        QVector<T> out; for (const auto &item : media) out << item.raw(); return out;
+    }
+    size_t vlc_playlist_Count(void *);
+    int vlc_playlist_Append(void *, input_item_t *const *, size_t);
+    int vlc_playlist_GoTo(void *, int);
+    void vlc_playlist_Start(void *);
+    std::uint64_t vlc_playlist_GetExternalPlayGeneration(void *);
     void vlc_playlist_Pause(void *);
     void vlc_playlist_Next(void *);
     void vlc_playlist_Stop(void *);
@@ -64,6 +92,7 @@ def playlist_test(src):
     print(r'''
     using Selection = terrikon::PlaylistPlayIntent::Token;
     struct PlaylistController : QObject {
+        using Selection = terrikon::PlaylistPlayIntent::Token;
         using PrepareSelected = Commit;
         terrikon::PlaylistPlayIntent m_playIntent;
         std::function<bool()> m_linkResolverEnabled;
@@ -71,29 +100,44 @@ def playlist_test(src):
         QString playing;
         Queue privateData{this};
         int starts = 0;
+        int nextIndex = -1;
+        std::uint64_t external = 0;
+        int advanceAfterRead = -1;
         void pause();
         void next();
         void stop();
         void clear();
-        Selection beginPlaybackSelection(bool replace = false) { return m_playIntent.begin(replace); }
-        bool acceptsPlaybackSelection(Selection selection) const { return m_playIntent.accepts(selection); }
+        Selection beginPlaybackSelection(bool replace = false);
+        bool acceptsPlaybackSelection(Selection selection) const;
+        std::uint64_t externalPlayGenerationLocked() const;
         void append(const QVector<Media> &media, bool startPlaying);
         void appendForSelection(const QVector<Media> &media, Selection selection, Commit ready = {});
         void replaceAndPlay(const QVector<Media> &media, int selected, Selection selection, Commit ready = {});
         void submitMedia(const QVector<Media> &media, std::optional<Selection> selection,
                          std::optional<int> replace, Commit ready);
-        void appendNow(const QVector<Media> &media, std::optional<int> index, bool replace)
-        {
-            if (replace) { m_playIntent.queueCleared(); queue.clear(); }
-            queue += media;
-            if (index) { playing = media.at(*index).mrl(); ++starts; }
-        }
+        bool appendNow(QVector<Media>, std::optional<int>, bool, std::optional<Selection>, Commit);
         Queue getPlaylist() { return privateData; }
     };
     void vlc_playlist_Pause(void *p) { static_cast<PlaylistController *>(p)->playing = "paused"; }
     void vlc_playlist_Next(void *p) { static_cast<PlaylistController *>(p)->playing = "next"; }
     void vlc_playlist_Stop(void *p) { static_cast<PlaylistController *>(p)->playing = "stopped"; }
     void vlc_playlist_Clear(void *p) { static_cast<PlaylistController *>(p)->queue.clear(); }
+    size_t vlc_playlist_Count(void *p) { assert(locked); return static_cast<PlaylistController *>(p)->queue.size(); }
+    int vlc_playlist_Append(void *p, input_item_t *const *items, size_t n) {
+        assert(locked); auto &queue = static_cast<PlaylistController *>(p)->queue;
+        for (size_t i=0; i<n; ++i) queue << Media(QString::fromUtf8(items[i]->psz_uri), items[i]->name, items[i]->options);
+        return VLC_SUCCESS;
+    }
+    int vlc_playlist_GoTo(void *p, int index) { assert(locked); static_cast<PlaylistController *>(p)->nextIndex = index; return VLC_SUCCESS; }
+    void vlc_playlist_Start(void *p) { assert(locked); auto &c = *static_cast<PlaylistController *>(p); c.playing = c.queue.at(c.nextIndex).mrl(); ++c.starts; }
+    std::uint64_t vlc_playlist_GetExternalPlayGeneration(void *p) {
+        assert(locked);
+        auto &c = *static_cast<PlaylistController *>(p);
+        auto result = c.external;
+        if (c.advanceAfterRead == 0) afterUnlock = [&c] { ++c.external; c.playing = "external"; };
+        if (c.advanceAfterRead >= 0) --c.advanceAfterRead;
+        return result;
+    }
     ''')
     print(r'''
     namespace terrikon {
@@ -112,7 +156,12 @@ def playlist_test(src):
     { lastValidity = std::move(current); pending.append(std::move(done)); }
     }
     ''')
-    for name in ['append', 'appendForSelection', 'replaceAndPlay', 'submitMedia', 'pause', 'next', 'stop', 'clear']:
+    for signature in ['std::uint64_t PlaylistController::externalPlayGenerationLocked',
+                      'PlaylistController::Selection PlaylistController::beginPlaybackSelection',
+                      'bool PlaylistController::acceptsPlaybackSelection']:
+        start = src.index(signature)
+        print(src[start:src.index('\n}', start)+2])
+    for name in ['appendNow', 'append', 'appendForSelection', 'replaceAndPlay', 'submitMedia', 'pause', 'next', 'stop', 'clear']:
         # The source has additional single-line append overloads. Capture the
         # actual media overload (starts with two separate declaration lines).
         print(fn(name))
@@ -134,6 +183,33 @@ def playlist_test(src):
     ''')
 
     print(r'''
+        // External transport invalidates autoplay but retains ordinary enqueue.
+        PlaylistController external;
+        int externalPrepared = 0;
+        external.appendForSelection({Media("http://local.fixture/external")}, external.beginPlaybackSelection(),
+                                    [&](Media &) { ++externalPrepared; });
+        ++external.external;
+        external.playing = "external";
+        finish();
+        assert(external.playing == "external" && external.queue.size() == 1 && externalPrepared == 0);
+        // A delayed destructive replacement cannot erase the queue.
+        external.replaceAndPlay({Media("http://local.fixture/replace")}, 0, external.beginPlaybackSelection(true));
+        ++external.external;
+        assert(!terrikon::lastValidity());
+        finish();
+        assert(external.queue.size() == 1 && external.playing == "external");
+        // Simulate a newer command at the lock boundary after the early callback check.
+        external.replaceAndPlay({Media("http://local.fixture/replace")}, 0, external.beginPlaybackSelection(true));
+        external.advanceAfterRead = 1;
+        const int beforeCanceledNote = DialogErrorModel::getInstance()->count;
+        auto canceledPartial = terrikon::pending.takeFirst();
+        canceledPartial({{}, {}, {}, {}, false, {{"one.mp4", "Part one", {}}}, false, 2});
+        assert(external.queue.size() == 1 && external.playing == "external");
+        assert(DialogErrorModel::getInstance()->count == beforeCanceledNote);
+
+        external.append({Media("fresh.mp4")}, true);
+        assert(external.queue.size() == 2 && external.playing == "fresh.mp4");
+
         // Each actual transport handler cancels autoplay, not the append.
         const auto transport = [&](void (PlaylistController::*action)(), const QString &state) {
             PlaylistController p;
@@ -259,6 +335,11 @@ def playlist_test(src):
         assert(errors->count == before);
         assert(controller.queue.at(controller.queue.size() - 2).mrl() == failed1.mrl());
         assert(controller.queue.last().mrl() == failed2.mrl());
+        if (!controller.privateData.fallbacks.contains(failed2.mrl()))
+        {
+            qCritical("A failed resolver fallback was not tracked for the actual open failure");
+            return 5;
+        }
         auto *components = terrikon::Components::instance();
         const int priorOffers = components->offers;
         controller.append({failed1, failed2}, false);
@@ -362,6 +443,8 @@ def library_test(source):
         quint64 m_playbackRowsRevision = 0;
         struct { QTimer m_additions; } privateData;
         void requestResetForAddedMedia();
+        void updateItemInCache(const MLItemId &);
+        void resetRequested() { ++m_playbackRowsRevision; }
         std::vector<MLItem> cache;
         explicit MLBaseModel(MediaLib *lib) : m_mediaLib(lib)
         {
@@ -381,12 +464,20 @@ def library_test(source):
             pendingRows = rows;
             pending = std::move(callback);
         }
-        void complete(int missingRow = -1)
+        void loadPlaybackRange(const QVector<int> &indexes, int selected, MLItemId expected,
+                               std::function<void(const QVariantList &, int)> deliver);
+        auto playbackItemsQuery(const QVector<int> &rows)
+        {
+            return [this, rows](ItemCallback callback) {
+                loadPlaybackItems(rows, std::move(callback));
+            };
+        }
+        void complete(int missingRow = -1, int shift = 0)
         {
             if (!pending) return;
             std::vector<std::unique_ptr<MLItem>> fresh;
             for (int row : pendingRows)
-                fresh.push_back(row == missingRow ? nullptr : std::make_unique<MLItem>(MLItem{row + 1}));
+                fresh.push_back(row == missingRow ? nullptr : std::make_unique<MLItem>(MLItem{row + 1 + shift}));
             auto callback = std::move(pending);
             pending = {};
             callback(1, fresh);
@@ -396,6 +487,8 @@ def library_test(source):
     print(source[start:end])
     event_start = source.index("void MLBaseModel::requestResetForAddedMedia()")
     print(source[event_start:source.index("\n}", event_start)+2])
+    update_start = source.index("void MLBaseModel::updateItemInCache(")
+    print(source[update_start:source.index("\n}", update_start)+2])
     print(r'''
     }
     int main(int argc, char **argv)
@@ -431,10 +524,62 @@ def library_test(source):
         model.complete();
         assert(library.selected == 1 && library.played.size() == 100 && library.incomplete == 1);
 
+        model.privateData.m_additions.stop();
+        // Metadata notifications do not prove that this whole-list query changed.
+        model.playFrom(5);
+        model.updateItemInCache({42});
+        model.complete();
+        if (!model.pending)
+        {
+            qCritical("A metadata update discarded the remaining whole-list selection");
+            return 3;
+        }
+        model.updateItemInCache({43}); // another update while retrying
+        model.complete();
+        assert(!model.pending);
+        assert(library.selected == 6 && library.played.size() == 300 && library.incomplete == 1);
+
+        // New Music/Favorites use addAndPlay with a delegate ID and
+        // a contiguous tail, not the playFrom entry point.
+        fixture::QModelIndexList tail;
+        for (int row = 5; row < 300; ++row) tail.push_back({&model, row});
+        model.addAndPlay(tail, {}, QVariant::fromValue(Id{6}));
+        model.updateItemInCache({44});
+        model.complete();
+        if (!model.pending)
+        {
+            qCritical("A metadata update truncated the New Music selection");
+            return 4;
+        }
+        model.updateItemInCache({45});
+        model.complete();
+        assert(!model.pending && library.selected == 6 && library.played.size() == 295);
+        assert(library.incomplete == 1);
+
+        model.addAndPlay(tail, {}, QVariant::fromValue(Id{6}));
+        model.updateItemInCache({46});
+        model.complete(-1, 1);
+        assert(model.pending);
+        model.complete(-1, 1);
+        assert(!model.pending && library.selected == 6 && library.played.size() == 1);
+        assert(library.incomplete == 1);
+
+        // A genuine positional shift must never play the replacement row.
         model.playFrom(5);
         model.requestResetForAddedMedia();
-        model.complete();
-        assert(library.selected == 6 && library.played.size() == 1 && library.incomplete == 2);
+        model.complete(-1, 1);
+        assert(model.pending);
+        model.complete(-1, 1);
+        assert(!model.pending);
+        assert(library.selected == 6 && library.played.size() == 1 && library.incomplete == 1);
+
+        // A source disappears: hand the exact original ID to the real
+        // MediaLib availability check, not another position in this query.
+        model.playFrom(5);
+        model.complete(5);
+        assert(model.pending);
+        model.complete(5);
+        assert(library.selected == 6 && library.played.size() == 1);
         model.playFrom(5);
         model.complete();
         assert(library.selected == 6 && library.played.size() == 300);
