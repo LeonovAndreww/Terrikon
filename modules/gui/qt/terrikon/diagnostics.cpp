@@ -24,8 +24,10 @@
 #include "diagnostics.hpp"
 
 #include "diagnostics_journal.hpp"
+#include "crash_dump_preference.hpp"
 
 #include <vlc_common.h>
+#include <vlc_configuration.h>
 #include <vlc_interface.h>
 
 #include <QCoreApplication>
@@ -280,6 +282,35 @@ void Diagnostics::setHangDumpsEnabled(bool enabled)
         d->settings->setValue(QStringLiteral("Diagnostics/HangDumpsEnabled"), enabled);
         d->settings->sync();
     }
+}
+
+#ifdef _WIN32
+static QString crashDumpProfile()
+{
+    char *dir = config_GetUserDir(VLC_CONFIG_DIR);
+    const QString profile = dir ? QString::fromUtf8(dir) : QString();
+    free(dir);
+    return profile;
+}
+#endif
+
+std::optional<bool> Diagnostics::crashDumpsEnabled() const
+{
+#ifdef _WIN32
+    return crashDumpPreference::enabled(crashDumpProfile());
+#else
+    return std::nullopt;
+#endif
+}
+
+bool Diagnostics::setCrashDumpsEnabled(bool enabled)
+{
+#ifdef _WIN32
+    return crashDumpPreference::setEnabled(crashDumpProfile(), enabled);
+#else
+    Q_UNUSED(enabled);
+    return false;
+#endif
 }
 
 bool Diagnostics::clearJournals()

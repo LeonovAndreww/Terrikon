@@ -24,6 +24,7 @@
 
 #include <QObject>
 #include <QString>
+#include <optional>
 
 class QGuiApplication;
 class QUrl;
@@ -44,6 +45,10 @@ public:
     void setJournalEnabled(bool enabled);
     bool hangDumpsEnabled() const;
     void setHangDumpsEnabled(bool enabled);
+    // Stored launcher preference, not the effective choice for this run.
+    // A command-line override in the Windows launcher takes precedence.
+    std::optional<bool> crashDumpsEnabled() const;
+    bool setCrashDumpsEnabled(bool enabled);
     bool clearJournals();
     QString folder() const;
 

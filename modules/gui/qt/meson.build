@@ -543,6 +543,7 @@ qt_plugin_sources = files(
     'terrikon/update_installer_guard.hpp',
     'terrikon/diagnostics.cpp',
     'terrikon/diagnostics_journal.hpp',
+    'terrikon/crash_dump_preference.hpp',
     'terrikon/automation.hpp',
     'terrikon/window_theme.hpp',
     'terrikon/moment_marks.hpp',
