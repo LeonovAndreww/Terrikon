@@ -718,7 +718,9 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 ui.live555TransportLabel->hide();
             }
             configGeneric<StringListConfigControl>( "dec-dev", ui.hwAccelLabel, ui.hwAccelModule );
-            configBool( "input-fast-seek", ui.fastSeekBox );
+            /* The player no longer reads this option: it chooses precise or
+             * fast seeking by itself. */
+            ui.fastSeekBox->hide();
             configGeneric<IntegerListConfigControl>( "avcodec-skiploopfilter", ui.filterLabel, ui.loopFilterBox );
             configGeneric<StringListConfigControl>( "sout-x264-tune", ui.x264profileLabel, ui.tuneBox );
             configGeneric<StringListConfigControl>( "sout-x264-preset", ui.x264profileLabel, ui.presetBox );
