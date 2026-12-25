@@ -15,15 +15,17 @@ int main()
     const QString output = QStringLiteral("C:/Users/fixtureUser/Videos/.terrikon-clip-AbCdEf");
     const auto summary = [&](const QByteArray &errors) { return ffmpegErrorSummary(errors, input, output); };
 
-    // Both separators, any letter case, and the bare file name
-    assert(summary("[in#0 @ 0001] Error opening input: Invalid data found when processing input\r\n"
-                   "C:\\Users\\fixtureUser\\fixtureFolder\\fixture movie.mkv: Invalid data\r\n")
-           == QLatin1String("[in#0 @ 0001] Error opening input: Invalid data found when processing input; <input>: Invalid data"));
+    // The whole path in any letter case, and the bare file name
     assert(summary("Error opening input file c:/users/fixtureuser/fixturefolder/Fixture Movie.mkv.\n")
            == QLatin1String("Error opening input file <input>."));
     assert(summary("fixture movie.mkv: Input/output error\n") == QLatin1String("<input>: Input/output error"));
+#ifdef _WIN32 // Elsewhere a backslash separates nothing
+    assert(summary("[in#0 @ 0001] Error opening input: Invalid data found when processing input\r\n"
+                   "C:\\Users\\fixtureUser\\fixtureFolder\\fixture movie.mkv: Invalid data\r\n")
+           == QLatin1String("[in#0 @ 0001] Error opening input: Invalid data found when processing input; <input>: Invalid data"));
     assert(summary("Error opening output C:\\Users\\fixtureUser\\Videos\\.terrikon-clip-AbCdEf\\clip.mp4: No space left on device\n")
            == QLatin1String("Error opening output <output>clip.mp4: No space left on device"));
+#endif
 
     // Names nobody told about: other paths, other alphabets, quoted text
     assert(summary("D:\\fixtureOther\\a.mkv: failed\n/home/fixtureUser/a: failed\nhttps://fixture.invalid/a: failed\n").isEmpty());
