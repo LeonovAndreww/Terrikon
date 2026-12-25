@@ -202,34 +202,30 @@ Function NextInstalledFile
     ClearErrors
 FunctionEnd
 
-; The registered installation, or files that its uninstaller could not delete.
-; Without our first line it may be the uninstall.log of another program.
+; The log of the registered installation, or of files that its uninstaller could
+; not delete. Without our first line it may belong to another program. If there
+; is no log, look for the files that Terrikon is known to have: they are in the
+; way of this installation, and an old plugin must not stay beside new ones.
 Function OpenOldLog
   StrCpy $R2 0
-  SetErrors
-  ${If} $PreviousVersion != ""
-  ${AndIf} $PreviousInstallDir == $INSTDIR
-    ClearErrors
-    FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
-    ${If} ${Errors} ; lost: look for the files that Terrikon is known to have
-      StrCpy $R2 2
+  ClearErrors
+  FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
+  ${IfNot} ${Errors}
+    ${If} $PreviousVersion != ""
+    ${AndIf} $PreviousInstallDir == $INSTDIR
+      Return
+    ${EndIf}
+    FileRead $UninstallLog $R0
+    ${If} $R0 == "${LOG_BEGIN}$\r$\n"
+      StrCpy $R2 1
       ClearErrors
-      FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
+      Return
     ${EndIf}
-  ${Else}
-    ClearErrors
-    FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
-    ${IfNot} ${Errors}
-      FileRead $UninstallLog $R0
-      ${If} $R0 == "${LOG_BEGIN}$\r$\n"
-        StrCpy $R2 1
-        ClearErrors
-      ${Else}
-        FileClose $UninstallLog
-        SetErrors
-      ${EndIf}
-    ${EndIf}
+    FileClose $UninstallLog
   ${EndIf}
+  StrCpy $R2 2
+  ClearErrors
+  FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
 FunctionEnd
 
 ; Check that $R0 can be replaced and add its size to $R3, in KB.
@@ -277,12 +273,7 @@ FunctionEnd
 Function CheckBeforeSetup
   StrCpy $R3 0
   Call OpenOldLog
-  ${If} ${Errors} ; not registered, but the files may be there
-    StrCpy $R2 2
-    ClearErrors
-    FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
-    IfErrors space
-  ${EndIf}
+  IfErrors space
   loop:
     StrCpy $R6 $R2
     Call NextInstalledFile

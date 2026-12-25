@@ -633,4 +633,23 @@ test "$complete" -ge 1024 || fail "only $complete KB counted"
 test $((damaged - complete)) -lt 500 || fail "$damaged KB counted instead of $complete"
 mv "$scratch/unchanged.exe" "$scratch/normal.exe"
 
+echo 'Old plugins do not stay in a folder that is not registered'
+# Left by an old uninstaller, or an installation from before Windows was
+# installed again, with the log of terrikon.7
+for left in plugin installation; do
+    run "$app/uninstall.exe" /S
+    wineserver -w
+    rm -rf "$app"
+    old_installation
+    run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
+    if test $left = plugin; then
+        rm "$app/uninstall.log" "$app/terrikon.exe"
+    fi
+    run "$scratch/legacy.exe" /S
+    test "$status" = 0 || fail "exit code $status"
+    absent plugins/codec/librav1e_plugin.dll plugins/video_output/libplacebo_plugin.dll
+    present notes.txt lua/playlist/mine.lua lua/playlist/unlogged.lua
+    ! grep -q 'mine\|notes' "$app/uninstall.log" || fail "the user's files are recorded"
+done
+
 echo 'Windows setup passed'
