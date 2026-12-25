@@ -500,6 +500,8 @@ vlc_sendto
 vlc_sendmsg
 vlc_spawn
 vlc_spawnp
+vlc_spawnp_group
+vlc_spawn_group_stop
 vlc_waitpid
 utf8_vfprintf
 var_AddCallback

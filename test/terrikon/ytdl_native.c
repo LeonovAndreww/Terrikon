@@ -84,7 +84,8 @@ int main(int argc, char **argv)
     assert(item);
     const bool lazyQueue = !strcmp(argv[3], "lazy-queue");
     const bool playlist = !strcmp(argv[3], "playlist") || lazyQueue;
-    const bool cancel = !strcmp(argv[3], "cancel");
+    const bool next = !strcmp(argv[3], "next");
+    const bool cancel = !strcmp(argv[3], "cancel") || next;
     const bool timeout = !strcmp(argv[3], "timeout");
     vlc_playlist_Lock(list);
     vlc_player_t *player = vlc_playlist_GetPlayer(list);
@@ -108,13 +109,24 @@ int main(int argc, char **argv)
         }
     } else
         assert(vlc_playlist_AppendOne(list, item) == VLC_SUCCESS);
+    if (next) {
+        char *uri;
+        assert(asprintf(&uri, "%.*s/page1.wav", (int)(strrchr(argv[1], '/') - argv[1]), argv[1]) >= 0);
+        input_item_t *entry = input_item_New(uri, NULL);
+        free(uri);
+        assert(entry && vlc_playlist_AppendOne(list, entry) == VLC_SUCCESS);
+        input_item_Release(entry);
+    }
     vlc_tick_t start = vlc_tick_now();
     assert(vlc_playlist_PlayAt(list, 0) == VLC_SUCCESS);
     vlc_playlist_Unlock(list);
     if (cancel) {
         assert(vlc_sem_timedwait(&o.changed, start + VLC_TICK_FROM_MS(300)) != 0);
         vlc_playlist_Lock(list);
-        vlc_playlist_Stop(list);
+        if (next)
+            assert(vlc_playlist_Next(list) == VLC_SUCCESS);
+        else
+            vlc_playlist_Stop(list);
         vlc_playlist_Unlock(list);
     }
     if (split) {
@@ -170,7 +182,7 @@ int main(int argc, char **argv)
             }
         }
     }
-    const int expected = playlist || split ? 2 : 1;
+    const int expected = playlist || split || next ? 2 : 1;
     const vlc_tick_t deadline = start + VLC_TICK_FROM_SEC(timeout ? 34 : cancel ? 3 : lazyQueue ? 45 : 15);
     while ((playlist ? atomic_load(&o.eos) : atomic_load(&o.stopped)) < expected
             && vlc_tick_now() < deadline)
@@ -178,6 +190,8 @@ int main(int argc, char **argv)
             break;
     if (split)
         assert(atomic_load(&o.stopped) == 2 && atomic_load(&o.eos) == 2);
+    else if (next)
+        assert(atomic_load(&o.stopped) == 2 && atomic_load(&o.eos) == 1 && atomic_load(&o.played) == 1);
     else if (lazyQueue)
         assert(atomic_load(&o.stopped) == 3 && atomic_load(&o.eos) == 2);
     else if (playlist)

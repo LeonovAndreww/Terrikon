@@ -40,7 +40,7 @@ extern char **environ;
 
 static int vlc_spawn_inner(pid_t *restrict pid, const char *path,
                            const int *fdv, const char *const *argv,
-                           bool search)
+                           bool search, bool grouped)
 {
     posix_spawnattr_t attr;
     posix_spawn_file_actions_t fas;
@@ -84,8 +84,22 @@ static int vlc_spawn_inner(pid_t *restrict pid, const char *path,
         sigaddset(&set, SIGPIPE);
         posix_spawnattr_setsigdefault(&attr, &set);
     }
-    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF
-                                  | POSIX_SPAWN_SETSIGMASK);
+    short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
+    if (grouped) {
+        err = posix_spawnattr_setpgroup(&attr, 0);
+        if (err) {
+            posix_spawnattr_destroy(&attr);
+            posix_spawn_file_actions_destroy(&fas);
+            return err;
+        }
+        flags |= POSIX_SPAWN_SETPGROUP;
+    }
+    err = posix_spawnattr_setflags(&attr, flags);
+    if (err) {
+        posix_spawnattr_destroy(&attr);
+        posix_spawn_file_actions_destroy(&fas);
+        return err;
+    }
 
     /* For hysterical raisins, POSIX uses non-const character pointers.
      * We need to copy manually due to aliasing rules.
@@ -119,7 +133,7 @@ out:
 
 static int vlc_spawn_inner(pid_t *restrict pid, const char *path,
                            const int *fdv, const char *const *argv,
-                           bool search)
+                           bool search, bool grouped)
 {
     size_t argc = 0;
 
@@ -153,10 +167,17 @@ static int vlc_spawn_inner(pid_t *restrict pid, const char *path,
              break;
 
          default:
+             // Close the fork/exec race with the identical child-side
+             // setpgid(). EACCES means the child already exec'd.
+             if (grouped)
+                 setpgid(*pid, *pid);
              free(vargv);
              vlc_close(nulfd);
              return 0;
     }
+
+    if (grouped && setpgid(0, 0))
+        _exit(1);
 
     for (int newfd = 0; newfd < 3 || fdv[newfd] != -1; newfd++) {
         int oldfd = fdv[newfd];
@@ -190,13 +211,41 @@ static int vlc_spawn_inner(pid_t *restrict pid, const char *path,
 int vlc_spawnp(pid_t *restrict pid, const char *path,
                const int *fdv, const char *const *argv)
 {
-    return vlc_spawn_inner(pid, path, fdv, argv, true);
+    return vlc_spawn_inner(pid, path, fdv, argv, true, false);
 }
 
 int vlc_spawn(pid_t *restrict pid, const char *file,
               const int *fdv, const char *const *argv)
 {
-    return vlc_spawn_inner(pid, file, fdv, argv, false);
+    return vlc_spawn_inner(pid, file, fdv, argv, false, false);
+}
+
+struct vlc_spawn_group {
+    pid_t pid;
+};
+
+int vlc_spawnp_group(vlc_spawn_group_t **group, const char *path,
+                     const int *fdv, const char *const *argv)
+{
+    vlc_spawn_group_t *child = malloc(sizeof(*child));
+    if (!child)
+        return ENOMEM;
+    int ret = vlc_spawn_inner(&child->pid, path, fdv, argv, true, true);
+    if (ret) {
+        free(child);
+        return ret;
+    }
+    *group = child;
+    return 0;
+}
+
+void vlc_spawn_group_stop(vlc_spawn_group_t *child)
+{
+    // The unreaped leader reserves this PID, even if already a zombie.
+    kill(-child->pid, SIGKILL);
+    kill(child->pid, SIGKILL);
+    vlc_waitpid(child->pid);
+    free(child);
 }
 
 int vlc_waitpid(pid_t pid)
