@@ -16645,15 +16645,15 @@ msgstr "Использовать кодеки главы, найденные в 
 
 #: modules/demux/mkv/mkv.cpp:70
 msgid "Preload MKV files in the same directory"
-msgstr "Предварительно загрузить файлы MKV в один каталог"
+msgstr "Загружать связанные файлы MKV из той же папки"
 
 #: modules/demux/mkv/mkv.cpp:71
 msgid ""
 "Preload matroska files in the same directory to find linked segments (not "
 "good for broken files)."
 msgstr ""
-"Предварительно загрузить файлы matroska того же семейства из того же "
-"каталога (что плохо, если файлы испорчены)."
+"Заранее открывать файлы Matroska из той же папки, чтобы найти связанные части "
+"(не подходит для повреждённых файлов)."
 
 #: modules/demux/mkv/mkv.cpp:74 modules/demux/mpeg/ts.c:114
 msgid "Seek based on percent not time"
@@ -43335,8 +43335,8 @@ msgid "HTTP proxy URL"
 msgstr "Адрес HTTP-прокси"
 
 #. Qt .ui file string, kept out of vlc.pot by VLC
-msgid "HTTP (default)"
-msgstr "HTTP (по умолчанию)"
+msgid "UDP (default)"
+msgstr "UDP (по умолчанию)"
 
 #. Qt .ui file string, kept out of vlc.pot by VLC
 msgid "RTP over RTSP (TCP)"
