@@ -254,9 +254,9 @@ static void ShowDialog   ( intf_thread_t *, int, int, intf_dialog_args_t * );
 #define QT_PAUSE_MINIMIZED_LONGTEXT N_( \
     "With this option enabled, the playback will be automatically paused when minimizing the window." )
 
-#define ICONCHANGE_TEXT N_( "Allow automatic icon changes")
+#define ICONCHANGE_TEXT N_( "Allow April Fools' illustration in About")
 #define ICONCHANGE_LONGTEXT N_( \
-    "This option allows the interface to change its icon on various occasions.")
+    "Change only the About dialog illustration on April 1. The Terrikon window and taskbar icon never change.")
 
 #define VOLUME_MAX_TEXT N_( "Maximum Volume displayed" )
 
