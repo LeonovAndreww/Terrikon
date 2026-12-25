@@ -241,11 +241,20 @@ void SettingsPreviewPanel::changeEvent(QEvent *event)
         refresh();
 }
 
+void SettingsPreviewPanel::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    // Not asked for while hidden, or another page has asked in between.
+    if (m_waiting)
+        refresh();
+}
+
 void SettingsPreviewPanel::setCurrent(int row)
 {
     if (row < 0 || row == m_current)
         return;
     m_current = row;
+    m_view->setImages({}, {}); // they belong to the other setting
     refresh();
 }
 
@@ -273,6 +282,9 @@ void SettingsPreviewPanel::refresh()
     m_reset->setEnabled(m_model->control(row)->isEnabled() && !m_model->isDefault(row));
 
     const auto picture = m_model->info(row).picture;
+    m_waiting = SettingPictures::usesModel(picture);
+    if (!m_waiting && m_pictures)
+        m_pictures->cancel(m_request);
     // Some settings are only about words, files or addresses.
     m_view->setVisible(picture != SettingPicture::None);
     if (picture == SettingPicture::None)
@@ -281,16 +293,15 @@ void SettingsPreviewPanel::refresh()
     m_view->setAccessibleName(m_model->name(row));
     m_view->setAccessibleDescription(comparison.after.value.isValid()
         ? comparison.before.caption + QStringLiteral(" / ") + comparison.after.caption : comparison.before.caption);
-    if (SettingPictures::usesModel(picture))
+    if (m_waiting)
     {
         m_view->set(comparison, {});
-        if (m_pictures)
-            SettingPictures::request(*m_pictures, picture, comparison.before.picture,
-                                     comparison.after.picture, m_context());
+        // A hidden page must not take the model from the one on screen.
+        if (m_pictures && isVisible())
+            m_request = SettingPictures::request(*m_pictures, picture, comparison.before.picture,
+                                                 comparison.after.picture, m_context());
         return;
     }
-    if (m_pictures && m_pictures->busy())
-        m_pictures->cancel();
     m_view->set(comparison, [this, picture, comparison](bool after, const QSize &pixels) {
         return SettingPictures::paint(picture, (after ? comparison.after : comparison.before).picture,
                                       m_context(), pixels);
@@ -299,9 +310,10 @@ void SettingsPreviewPanel::refresh()
 
 void SettingsPreviewPanel::takeModelPictures()
 {
-    if (m_current < 0 || !SettingPictures::usesModel(m_model->info(m_current).picture) || m_pictures->busy())
-        return;
     const auto result = m_pictures->result();
+    if (!m_waiting || !result.request || result.request != m_request)
+        return;
+    m_waiting = false;
     m_view->setImages(result.before, result.after);
 }
 

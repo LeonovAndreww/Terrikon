@@ -41,6 +41,7 @@ public:
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void changeEvent(QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private:
     void refresh();
@@ -49,6 +50,9 @@ private:
     SettingsPageModel *const m_model;
     terrikon::SettingsPreviewModel *const m_pictures;
     const std::function<PictureContext()> m_context;
+    // The pages share one model. Answers to other requests are not ours.
+    quint64 m_request = 0;
+    bool m_waiting = false; // for the pictures of the current setting
     int m_current = -1;
     int m_pointed = -1;
     QPoint m_pointerAtFocus;

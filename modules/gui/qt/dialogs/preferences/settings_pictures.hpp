@@ -47,8 +47,8 @@ namespace SettingPictures
 {
 // Whether the picture comes from SettingsPreviewModel, through request().
 bool usesModel(SettingPicture picture);
-void request(terrikon::SettingsPreviewModel &model, SettingPicture picture,
-             const QVariant &before, const QVariant &after, const PictureContext &context);
+quint64 request(terrikon::SettingsPreviewModel &model, SettingPicture picture,
+                const QVariant &before, const QVariant &after, const PictureContext &context);
 
 // A still picture of the setting at `value`, for a 16:9 size. No media,
 // player, file or network is read.

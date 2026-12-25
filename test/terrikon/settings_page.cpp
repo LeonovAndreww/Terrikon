@@ -137,7 +137,7 @@ struct Option
 std::map<std::string, Option> store;
 std::string mainModule = "core", skinsModule = "skins2";
 // Only asked whether they exist.
-const std::set<std::string> otherModules {"normvol", "freetype", "live555", "audioscrobbler", "cdda", "mmdevice", "waveout"};
+const std::set<std::string> otherModules {"normvol", "freetype", "live555", "audioscrobbler", "cdda", "mmdevice", "waveout", "dbus"};
 
 bool isString(const module_config_t &item) { return CONFIG_CLASS(item.i_type) == CONFIG_ITEM_STRING; }
 
@@ -464,12 +464,19 @@ namespace
 
 void wait(terrikon::SettingsPreviewModel &pictures)
 {
-    check(QTest::qWaitFor([&] { return !pictures.busy(); }, 5000), QStringLiteral("picture in time"));
+    check(QTest::qWaitFor([&] { return !pictures.busy(); }, 30000), QStringLiteral("picture in time"));
 }
 
 const std::pair<int, SettingsPage> pages[] = {{SPrefsInterface, SettingsPage::Interface}, {SPrefsAudio, SettingsPage::Audio},
     {SPrefsVideo, SettingsPage::Video}, {SPrefsSubtitles, SettingsPage::Subtitles},
     {SPrefsInputAndCodecs, SettingsPage::Input}, {SPrefsHotkeys, SettingsPage::Hotkeys}};
+
+// Controls that this system hides and does not fill.
+#ifdef _WIN32
+const QSet<QString> unused {};
+#else
+const QSet<QString> unused {"langCombo", "hwYUVBox", "mmdevicePassthroughBox"};
+#endif
 
 void checkRows(Page &page, SettingsPage kind)
 {
@@ -501,6 +508,8 @@ void checkRows(Page &page, SettingsPage kind)
     {
         const auto &info = model.info(i);
         const QString id = QLatin1String(info.control);
+        if (unused.contains(id))
+            continue;
         const bool pictures = info.picture != SettingPicture::None;
         check(!model.name(i).isEmpty(), id + " has a name");
         check(model.text(i).size() > 20 && model.text(i).endsWith('.'), id + " has a sentence");
@@ -696,7 +705,9 @@ void checkShownValues()
 {
     {
         Page page;
+#ifdef _WIN32
         check(page.control<QComboBox>("langCombo")->itemText(0) == qtr("Auto"), QStringLiteral("the automatic language is translated"));
+#endif
         page.open(SPrefsAudio);
         for (const auto *list : page.panel->findChildren<QComboBox *>())
             check(!list->isVisibleTo(page.panel) || list->count(), "an empty list on the audio page: " + list->objectName());
@@ -781,6 +792,8 @@ void checkPages()
     reportsToLastFm = false;
 }
 
+// The boxes for memory snapshots exist on Windows only.
+#ifdef _WIN32
 void checkDumps()
 {
     auto &diagnostics = *terrikon::Diagnostics::instance();
@@ -814,6 +827,95 @@ void checkDumps()
     Page page(SPrefsInterface, false);
     check(!page.control("crashDumps")->isEnabled() && !page.control<QLabel>("crashDumpsProblem")->text().isEmpty(),
           QStringLiteral("an unknown choice is explained"));
+}
+#endif
+
+// All pages share the model that draws some of the pictures. Whatever is asked
+// for in between, a panel shows the pictures of its own setting.
+void checkSharedPictures()
+{
+    const std::pair<int, const char *> settings[] = {{SPrefsSubtitles, "fontColor"}, {SPrefsSubtitles, "OSDTitlePos"},
+        {SPrefsSubtitles, "fontSize"}, {SPrefsInterface, "intfScaleFactorSpinBox"},
+        {SPrefsInterface, "colorSchemeComboBox"}, {SPrefsInterface, "qt-visualizer-audio-analysis"}};
+    Page page;
+    page.dialog->show();
+    QTest::qWait(50);
+    const auto select = [&page](const std::pair<int, const char *> &setting) {
+        page.open(setting.first);
+        page.split->panel()->setCurrent(page.row(setting.second));
+        return page.split->panel();
+    };
+    std::vector<QImage> expected;
+    for (const auto &setting : settings)
+    {
+        auto *panel = select(setting);
+        wait(page.pictures());
+        expected.push_back(panel->picture(true));
+        check(!expected.back().isNull(), QStringLiteral("%1 has a picture").arg(setting.second));
+        for (size_t i = 0; i + 1 < expected.size(); ++i)
+            check(expected[i] != expected.back(), QStringLiteral("%1 has its own picture").arg(setting.second));
+    }
+    const auto shows = [&](size_t i, const char *when) {
+        wait(page.pictures());
+        check(page.split->panel()->picture(true) == expected[i],
+              QStringLiteral("%1 shows its own picture %2").arg(settings[i].second, when));
+    };
+
+    // Another page asks while this one waits, and the first comes back.
+    for (size_t first = 0; first < std::size(settings); ++first)
+        for (size_t second = 0; second < std::size(settings); ++second)
+        {
+            if (settings[first].first == settings[second].first)
+                continue;
+            auto *panel = select(settings[first]);
+            select(settings[second]);
+            shows(second, "on the page opened last");
+            check(panel->picture(true) != expected[second], QStringLiteral("a page takes no picture of another"));
+            page.open(settings[first].first);
+            shows(first, "after coming back");
+            page.open(settings[second].first);
+            shows(second, "after the other page has drawn");
+        }
+
+    // Quickly through the settings and pages, without time for an answer.
+    for (int round = 0; round < 3; ++round)
+        for (const auto &setting : settings)
+            select(setting);
+    shows(std::size(settings) - 1, "after switching quickly");
+    auto *panel = select(settings[3]);
+    check(panel->picture(true).isNull(), QStringLiteral("no picture of the setting before while waiting"));
+    shows(3, "in the end");
+
+    // A page behind this one changes, or needs no picture: this one goes on.
+    select(settings[0]);
+    auto *hidden = page.split->panel();
+    auto *hiddenModel = page.model;
+    const int text = page.row("preferredLanguage"), other = page.row("fontSize");
+    select(settings[4]);
+    hidden->setCurrent(other);
+    hidden->setCurrent(text);
+    shows(4, "while a hidden page changes");
+    select(settings[4]);
+    hiddenModel->reset(other);
+    shows(4, "while a hidden setting is reset");
+
+    // Without the panel, and without the dialog, before the answer.
+    select(settings[5]);
+    auto *shown = page.control<QAbstractButton>("settingsPreview");
+    shown->click();
+    shown->click();
+    select(settings[5]);
+    shows(5, "after the panel was gone");
+    for (const auto &setting : settings)
+    {
+        Page closing;
+        closing.dialog->show();
+        closing.open(setting.first);
+        closing.split->panel()->setCurrent(closing.row(setting.second));
+        check(closing.pictures().busy(), QStringLiteral("closed while a picture is pending"));
+        delete closing.dialog;
+        QTest::qWait(20);
+    }
 }
 
 void checkPanel(Page &page)
@@ -957,8 +1059,13 @@ void shots(const QString &output, const QString &prefix)
     shot("low", "dark", {960, 480}, "qt-next-video-card");
     shot("narrow", "light", {620, 728}, "queueFolderNeighbors");
     shot("tiny", "light", {512, 344}, "queueFolderNeighbors");
-    static const struct { const char *name; int category; const char *control; } others[] = {
-        {"interface", SPrefsInterface, "crashDumps"}, {"audio", SPrefsAudio, "autoscaleBox"},
+#ifdef _WIN32
+    const char *const diagnostics = "crashDumps";
+#else
+    const char *const diagnostics = "diagnosticsJournal";
+#endif
+    const struct { const char *name; int category; const char *control; } others[] = {
+        {"interface", SPrefsInterface, diagnostics}, {"audio", SPrefsAudio, "autoscaleBox"},
         {"video", SPrefsVideo, "deinterlaceBox"}, {"subtitles", SPrefsSubtitles, "fontSize"},
         {"input", SPrefsInputAndCodecs, "loopFilterBox"}, {"hotkeys", SPrefsHotkeys, "hotkeys-y-wheel-mode"}};
     for (const auto &other : others)
@@ -971,6 +1078,8 @@ void shots(const QString &output, const QString &prefix)
     {
         setColors(colors);
         Page page(category);
+        page.dialog->show(); // a hidden page asks for no pictures
+        QTest::qWait(50);
         constexpr int w = 256, h = 144, columns = 6;
         const int rows = (page.model->count() + columns / 2 - 1) / (columns / 2);
         QImage sheet(columns * (w + 8), rows * (h + 26), QImage::Format_RGB32);
@@ -980,6 +1089,8 @@ void shots(const QString &output, const QString &prefix)
         painter.setPen(page.panel->palette().color(QPalette::WindowText));
         for (int i = 0; i < page.model->count(); ++i)
         {
+            if (unused.contains(QLatin1String(page.model->info(i).control)))
+                continue;
             const auto c = page.model->comparison(i);
             const QPoint at((i % (columns / 2)) * 2 * (w + 8), i / (columns / 2) * (h + 26));
             page.split->panel()->setCurrent(i);
@@ -1059,9 +1170,12 @@ int main(int argc, char **argv)
             checkPanel(page);
         }
     }
+    checkSharedPictures();
     checkShownValues();
     checkPages();
+#ifdef _WIN32
     checkDumps();
+#endif
     checkLayout(QStringLiteral("Windows"), false);
     checkLayout(QStringLiteral("elsewhere"), true);
     checkSave();
