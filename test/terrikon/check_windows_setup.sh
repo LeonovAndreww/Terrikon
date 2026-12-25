@@ -43,8 +43,51 @@ static BOOL CALLBACK print_text(HWND window, LPARAM unused)
         puts(text);
     return TRUE;
 }
+/* Go through the pages: pick an entry of a list, choose an option, press the
+ * default button (in the uninstaller the one given) until setup has ended. */
+static const char *option;
+static int list_entry, button;
+static BOOL CALLBACK choose(HWND window, LPARAM unused)
+{
+    char text[256] = "", name[32];
+    (void)unused;
+    GetClassNameA(window, name, sizeof(name));
+    GetWindowTextA(GetParent(window), text, sizeof(text));
+    if (!strcmp(name, "ComboBox") && !strcmp(text, "Terrikon"))
+        SendMessageA(window, CB_SETCURSEL, list_entry, 0);
+    text[0] = 0;
+    SendMessageA(window, WM_GETTEXT, sizeof(text), (LPARAM)text);
+    if (!strcmp(name, "Button") && !strcmp(text, option))
+        SendMessageA(window, BM_CLICK, 0, 0);
+    return TRUE;
+}
+static BOOL CALLBACK go_on(HWND window, LPARAM unused)
+{
+    char name[32], title[64] = "";
+    (void)unused;
+    GetClassNameA(window, name, sizeof(name));
+    GetWindowTextA(window, title, sizeof(title));
+    HWND next = GetDlgItem(window, strstr(title, "Uninstall") ? button : 1);
+    if (!strcmp(name, "#32770") && IsWindowVisible(window) && next && IsWindowEnabled(next))
+    {
+        printf("%s\n", title);
+        EnumChildWindows(window, choose, 0);
+        EnumChildWindows(window, print_text, 0);
+        fflush(stdout);
+        PostMessageA(next, BM_CLICK, 0, 0);
+    }
+    return TRUE;
+}
 int main(int argc, char **argv)
 {
+    if (argc == 5 && !strcmp(argv[1], "pages"))
+    {
+        option = argv[2];
+        list_entry = atoi(argv[3]);
+        button = atoi(argv[4]);
+        for (;; Sleep(700))
+            EnumWindows(go_on, 0);
+    }
     if (argc == 4 && !strcmp(argv[1], "hold"))
     {
         HANDLE file = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -231,20 +274,67 @@ test "$status" = 0 || fail "exit code $status"
 version 8
 
 echo 'The folder of another program is refused'
-rm -rf "$app"
-mkdir "$app"
-echo vlc >"$app/libvlc.dll"
-echo vlc >"$app/uninstall.exe"
-run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
-run "$scratch/normal.exe" /S
+other="$WINEPREFIX/drive_c/Other"
+mkdir "$other"
+install_other() # as a first installation, into the folder given with /D
+{
+    run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
+    run "$scratch/normal.exe" /S '/D=C:\Other'
+}
+echo vlc >"$other/libvlc.dll"
+echo vlc >"$other/uninstall.exe"
+install_other
 test "$status" = 2 || fail "exit code $status"
-test "$(cat "$app/libvlc.dll" "$app/uninstall.exe" | uniq)" = vlc || fail 'its files were replaced'
-test "$(ls "$app" | wc -l)" = 2 || fail 'files were added'
-# An installation of Terrikon without its registration can be repaired.
-echo old >"$app/terrikon.exe"
-run "$scratch/normal.exe" /S
+test "$(cat "$other/libvlc.dll" "$other/uninstall.exe" | uniq)" = vlc || fail 'its files were replaced'
+test "$(ls "$other" | wc -l)" = 2 || fail 'files were added'
+# Terrikon itself can be repaired without its registration, also when only
+# the log of an interrupted installation is there.
+for file in terrikon.exe uninstall.log; do
+    rm -rf "$other"
+    mkdir "$other"
+    printf ';Terrikon setup files\r\n' >"$other/$file"
+    echo old >"$other/libvlc.dll"
+    install_other
+    test "$status" = 0 || fail "exit code $status"
+    grep -q '^new' "$other/libvlc.dll" || fail 'the folder was not repaired'
+done
+# Nor is it a strange folder when the uninstaller could not delete a file.
+hold 'C:\Other\libvlc.dll'
+run "$other/uninstall.exe" /S
+i=0
+while test -e "$other/README.txt" -o -e "$other/uninstall.exe" && test $i -lt 40; do sleep 0.5; i=$((i + 1)); done
+test -e "$other/libvlc.dll" && test -e "$other/uninstall.log" || fail 'the log was not kept'
+release
+wait
+install_other
 test "$status" = 0 || fail "exit code $status"
-version 8
+run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
+
+echo 'The folder given with /D is used for a first installation only'
+rm -rf "$other" "$app"
+install_other
+test "$status" = 0 || fail "exit code $status"
+test -e "$other/uninstall.exe" && test ! -e "$app" || fail 'the folder was not used'
+run reg query 'HKLM\Software\Terrikon' /reg:64 /v InstallDir
+grep -q 'C:\\Other' "$scratch/run.log" || fail 'the folder was not registered'
+echo old >"$other/README.txt"
+echo old >"$other/libvlc.dll"
+hold 'C:\Other\libvlc.dll'
+install_other
+test "$status" = 2 || fail "exit code $status"
+grep -q '^old' "$other/README.txt" || fail 'files were replaced'
+release
+wait
+install_other
+for arguments in /S /update; do
+    run reg add 'HKLM\Software\Terrikon' /reg:64 /f /v Version /d 4.0.0-terrikon.7
+    run "$scratch/normal.exe" "$arguments" '/D=C:\Third'
+    test "$status" = 0 || fail "exit code $status"
+    test ! -e "$WINEPREFIX/drive_c/Third" || fail 'a second copy was installed'
+    version 8
+done
+run "$other/uninstall.exe" /S
+wineserver -w
 
 echo 'A refused update is shown, also to clients that pass /S'
 old_installation
@@ -269,5 +359,65 @@ run "$scratch/normal.exe" /S
 test "$status" = 0 || fail "exit code $status"
 absent vlc-help.txt plugins/codec/librav1e_plugin.dll
 present notes.txt lua/playlist/mine.lua
+
+echo 'Nothing but the own files is left after a removal'
+rm -rf "$app"
+run reg delete 'HKLM\Software\Terrikon' /reg:64 /f
+for i in 1 2 3; do
+    mkdir -p "$app"
+    echo old >"$app/libvlc.dll" # could not be deleted by an earlier removal
+    run "$scratch/normal.exe" /S
+    test "$status" = 0 || fail "exit code $status"
+    run "$app/uninstall.exe" /S
+    wineserver -w
+    # Under load Wine can keep the file of an ended process in use.
+    test ! -e "$app" || test "$(ls "$app" | tr '\n' ' ')" = 'uninstall.exe uninstall.log ' \
+        || { ls "$app"; fail 'files are left'; }
+done
+run "$scratch/normal.exe" /S
+test "$status" = 0 || fail "exit code $status"
+
+echo 'The uninstaller waits for the player to be closed'
+hold_player()
+{
+    rm -f "$WINEPREFIX/drive_c/release"
+    wine "$scratch/other/terrikon.exe" hold "C:\\windows\\win.ini" 'C:\release' >/dev/null 2>&1 & player=$!
+    sleep 2
+}
+hold_player
+run "$app/uninstall.exe" /S
+sleep 5
+present terrikon.exe uninstall.exe uninstall.log
+version 8
+release
+wait "$player" || :
+
+pages() # option, list entry, button; the setup to run
+{
+    timeout 100 wine "$scratch/helper.exe" pages "$1" "$2" "$3" >"$scratch/pages" 2>/dev/null & pressing=$!
+    run "$4"
+    kill "$pressing" 2>/dev/null || :
+    wait "$pressing" 2>/dev/null || :
+}
+
+echo 'Uninstall Terrikon, chosen in the setup of the same version'
+pages 'Uninstall Terrikon' 0 2 "$scratch/normal.exe" # Cancel in the uninstaller's window
+present uninstall.exe terrikon.exe
+pages 'Uninstall Terrikon' 0 1 "$scratch/normal.exe"
+grep -q '%LOCALAPPDATA%' "$scratch/pages" || fail 'the uninstaller did not start'
+test ! -e "$app" || { ls -R "$app"; fail 'Terrikon was not removed'; }
+
+saved_language()
+{
+    run reg query 'HKCU\Software\Terrikon' /v Lang
+    sed -n 's/.*Lang *REG_SZ *//p' "$scratch/run.log" | tr -d '\r'
+}
+
+echo 'The language chosen before the first installation is the one of the player'
+test -z "$(saved_language)" || fail 'a language is already saved'
+pages '' 2 1 "$scratch/normal.exe"
+test "$status" = 0 || fail "exit code $status"
+version 8
+test "$(saved_language)" = ru || fail 'the language was not saved'
 
 echo 'Windows setup passed'

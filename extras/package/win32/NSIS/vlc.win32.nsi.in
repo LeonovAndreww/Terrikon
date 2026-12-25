@@ -45,6 +45,7 @@ Var PreviousVersion
 Var PreviousVersionState
 Var PreviousInstallDir
 Var UninstallLog
+Var PlayerLanguage
 
 Var 32bitUninstaller
 Var 32bitPath
@@ -65,7 +66,8 @@ OutFile ..\${TERRIKON_SETUP_BASE}-${PACKAGE_VARIANT}-setup.exe
 @HAVE_WIN64_TRUE@ @HAVE_ARM64_FALSE@ CPU "amd64"
 @HAVE_WIN64_TRUE@ @HAVE_ARM64_TRUE@  CPU "x86"  ; use x86 until arm64 is supported
 
-InstallDir "$@PROGRAMFILES@\${PRODUCT_PUBLISHER}"
+!define DEFAULT_FOLDER "$@PROGRAMFILES@\${PRODUCT_PUBLISHER}"
+InstallDir "${DEFAULT_FOLDER}"
 !ifdef NSIS_LZMA_COMPRESS_WHOLE
 SetCompressor lzma
 !else
@@ -196,7 +198,7 @@ ${MementoSection} "$(Name_Section01)" SEC01
   ${If} $32bitPath != ""
     ; Run uninstaller
     ClearErrors
-    ExecWait '"$32bitUninstaller" /S _?=$32bitPath'
+    ExecWait '$32bitUninstaller /S _?=$32bitPath' ; the value is quoted
 
     ; If uninstall was not successfull, do not continue.
     ; This happens for example if the user cancels the uninstaller.
@@ -204,8 +206,8 @@ ${MementoSection} "$(Name_Section01)" SEC01
       Goto skip_uninstall32_cleanup
     ${EndIf}
 
-    ${If} ${FileExists} "$32bitUninstaller"
-      Delete "$32bitUninstaller"
+    ${If} ${FileExists} "$32bitPath\uninstall.exe"
+      Delete "$32bitPath\uninstall.exe"
       RMDir "$32bitPath"
     ${EndIf}
   ${EndIf}
@@ -499,9 +501,12 @@ ${Endif}
     Quit
   ${EndIf}
 !endif
-ReadRegStr "$INSTDIR" HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
-StrCmp "$INSTDIR" "" 0 WinOk
-StrCpy "$INSTDIR" "$@PROGRAMFILES@\${PRODUCT_PUBLISHER}"
+; An existing installation stays in its folder. Otherwise $INSTDIR is already
+; the folder given with /D, or the default one.
+ReadRegStr $0 HKLM "${PRODUCT_DIR_REGKEY}" "InstallDir"
+${If} $0 != ""
+  StrCpy $INSTDIR $0
+${EndIf}
 Goto WinOk
 
 WinTooOld:
@@ -597,6 +602,44 @@ WinOk:
     StrCpy $ReinstallType 1
   ${EndIf}
 
+  Call AskLanguage
+FunctionEnd
+
+; Before the first installation: the language of the setup and of the player,
+; as in Preferences. A choice made earlier, here or in VLC, is kept.
+Function AskLanguage
+  ${If} ${Silent}
+  ${OrIf} $PreviousVersion != ""
+    Return
+  ${EndIf}
+  ReadRegStr $0 HKCU "${PRODUCT_DIR_REGKEY}" "Lang"
+  ReadRegStr $1 HKCU "Software\VideoLAN\VLC" "Lang"
+  ${If} "$0$1" != ""
+  ${AndIf} "$0$1" != "auto" ; only VLC's, or a default saved by a removed copy
+    Return
+  ${EndIf}
+  ${nsProcess::ShellIsOurs} $0
+  ${If} $0 != 1 ; the setting belongs to the user, not to the administrator
+    Return
+  ${EndIf}
+
+  StrCpy $0 $LANGUAGE
+  StrCpy $LANGUAGE "auto" ; the preselected entry
+  LangDLL::LangDialog "${PRODUCT_NAME}" "$(Language_Question)" A "$(Language_Auto)" auto "English" ${LANG_ENGLISH} "Русский" ${LANG_RUSSIAN} ""
+  Pop $1
+  StrCpy $LANGUAGE $0
+  ${Select} $1
+    ${Case} "cancel"
+      Abort
+    ${Case} "${LANG_ENGLISH}"
+      StrCpy $LANGUAGE $1
+      StrCpy $PlayerLanguage "en"
+    ${Case} "${LANG_RUSSIAN}"
+      StrCpy $LANGUAGE $1
+      StrCpy $PlayerLanguage "ru"
+    ${Default}
+      StrCpy $PlayerLanguage "auto"
+  ${EndSelect}
 FunctionEnd
 
 ;;; Page to upgrade / downgrade or customize the installation
@@ -697,24 +740,16 @@ Function PageLeaveReinstall
 FunctionEnd
 
 Function RunUninstaller
-  ReadRegStr $R1 ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "UninstallString"
-  ${If} $R1 == ""
-    Return
-  ${EndIf}
-
-  ;Run uninstaller
+  ; UninstallString is already quoted; in another pair of quotes it did not run.
   HideWindow
   ClearErrors
+  ExecWait '"$INSTDIR\uninstall.exe" _?=$INSTDIR' $R0
+  IfErrors done
+  StrCmp $R0 0 0 done ; cancelled
 
-  ExecWait '"$R1" _?=$INSTDIR'
-
-  IfErrors no_remove_uninstaller
-
-  IfFileExists "$INSTDIR\uninstall.exe" 0 no_remove_uninstaller
-    Delete "$R1"
-    RMDir "$INSTDIR"
-
-  no_remove_uninstaller:
+  Delete "$INSTDIR\uninstall.exe"
+  Call RemoveInstallFolder
+  done:
 FunctionEnd
 
 Function PageSkipPre
@@ -778,6 +813,9 @@ Section -Post
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "InstallComponents" "$0"
   WriteRegStr HKLM "${PRODUCT_DIR_REGKEY}" "" "$INSTDIR\terrikon.exe"
   !insertmacro RequireUpdateWrite
+  ${If} $PlayerLanguage != ""
+    WriteRegStr HKCU "${PRODUCT_DIR_REGKEY}" "Lang" "$PlayerLanguage"
+  ${EndIf}
 
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" \
     "DisplayName" "$(^Name)"
@@ -807,6 +845,9 @@ Section "un.$(Name_Section91)" SEC91
   SectionIn 1 2 3 RO
   SetShellVarContext all
 
+  ; Its files could not be deleted, and nothing would be left to remove them.
+  Call un.CheckRunningProcesses
+
   !insertmacro MacroAllExtensions DeleteContextMenu
   !insertmacro MacroAllExtensions UnRegisterExtensionSection
   !insertmacro MacroSkinExtensions UnRegisterExtensionSection
@@ -825,6 +866,7 @@ Section "un.$(Name_Section91)" SEC91
   RMDir /r "$SMPROGRAMS\${PRODUCT_PUBLISHER}"
 
   StrCpy $R2 0
+  StrCpy $R5 0
   FileOpen $UninstallLog "$INSTDIR\uninstall.log" r
   UninstallLoop:
     ClearErrors
@@ -842,17 +884,31 @@ Section "un.$(Name_Section91)" SEC91
     Call un.CheckLogEntry
     StrCmp $R1 1 0 UninstallLoop
     Delete "$INSTDIR\$R0"
+    ${If} ${FileExists} "$INSTDIR\$R0"
+      StrCpy $R5 1
+    ${EndIf}
     Call un.RemoveEmptyParents
     Goto UninstallLoop
   UninstallEnd:
   FileClose $UninstallLog
-  Delete "$INSTDIR\uninstall.log"
-  Delete "$INSTDIR\uninstall.exe"
-  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i .r0'
-  IntOp $0 $0 & 0x400
-  ${If} $0 == 0 ; not a junction to a folder on another disk
-    RMDir "$INSTDIR"
+  ; This is a copy, and the process that started it may not have ended yet.
+  ${For} $0 1 20
+    Delete "$INSTDIR\uninstall.exe"
+    ${IfNot} ${FileExists} "$INSTDIR\uninstall.exe"
+    ${OrIf} $EXEPATH == "$INSTDIR\uninstall.exe" ; run in place by the setup
+      ${Break}
+    ${EndIf}
+    Sleep 100
+  ${Next}
+  ; The log shows the next setup whose files are left in the folder.
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+  ${AndIf} $EXEPATH != "$INSTDIR\uninstall.exe"
+    StrCpy $R5 1
   ${EndIf}
+  ${If} $R5 == 0
+    Delete "$INSTDIR\uninstall.log"
+  ${EndIf}
+  Call un.RemoveInstallFolder
 
 
   DeleteRegKey HKCR Applications\terrikon.exe
