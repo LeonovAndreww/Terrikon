@@ -32,6 +32,9 @@ namespace terrikon {
 struct WindowTheme
 {
     static void install(QApplication &app, bool automaticStyle);
+    // Empty style selects the system default and restores automatic updates.
+    // Named styles are explicit, even if they match the system default.
+    static bool applyStyle(QApplication &app, const QString &style);
     static bool paintDarkRadio(QPainter &, const QStyleOptionButton &, Qt::ColorScheme);
     static QIcon categoryIcon(const QIcon &, const QSize &, qreal dpr, const QPalette &);
 };
