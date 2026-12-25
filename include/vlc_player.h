@@ -3423,6 +3423,25 @@ struct vlc_player_cbs
      * -ERANGE if the player could not seek back
      */
     void (*on_prev_frame_status)(vlc_player_t *player, int status, void *data);
+
+    /**
+     * Called when a media could not be opened: it was started, and failed
+     * before it was ever in the playing state
+     *
+     * It is not called when the user stopped the media before, nor for an
+     * error or the end once playback has begun.
+     *
+     * @note It comes once for such a media, right after on_error_changed and
+     * before on_stopping_current_media. on_error_changed does not tell which
+     * media failed, nor whether anything was played.
+     *
+     * @param player locked player instance
+     * @param media the media that failed, not NULL. It can differ from
+     * vlc_player_GetCurrentMedia(). Hold it to use it after the callback.
+     * @param data opaque pointer set by vlc_player_AddListener()
+     */
+    void (*on_media_opening_failed)(vlc_player_t *player, input_item_t *media,
+                                    void *data);
 };
 
 /**
