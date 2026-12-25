@@ -498,14 +498,12 @@ static ssize_t Read (stream_t *p_access, void *p_buffer, size_t i_len)
                     break;
                 }
 #ifdef _WIN32
-                if (_lseeki64(nfd, pos, SEEK_SET) != pos)
+                if (!file_read_SeekWindows(nfd, pos, &read_error))
 #else
                 if (lseek(nfd, pos, SEEK_SET) != pos)
 #endif
                 {
-#ifdef _WIN32
-                    read_error = GetLastError();
-#else
+#ifndef _WIN32
                     read_error = errno;
                     missing = true;
 #endif

@@ -87,6 +87,29 @@ static inline int64_t file_read_AdvanceOffset(int64_t pos, size_t transferred)
 }
 
 
+// Use the native seek on the same synchronous handle as ReadFile. The
+// CRT's _lseeki64 promises errno, not the Win32 last-error value.
+static inline bool file_read_SeekWindows(int fd, int64_t pos,
+                                         file_read_error_t *error)
+{
+    HANDLE handle = (HANDLE)_get_osfhandle(fd);
+    if (handle == INVALID_HANDLE_VALUE)
+    {
+        *error = ERROR_INVALID_HANDLE;
+        return false;
+    }
+
+    LARGE_INTEGER distance, actual;
+    distance.QuadPart = pos;
+    if (!SetFilePointerEx(handle, distance, &actual, FILE_BEGIN))
+    {
+        *error = GetLastError();
+        return false;
+    }
+    *error = actual.QuadPart == pos ? ERROR_SUCCESS : ERROR_SEEK;
+    return *error == ERROR_SUCCESS;
+}
+
 // Only for our own named, regular binary file with a synchronous handle.
 // Unlike CRT errno, the native error distinguishes a disconnected drive
 // from a permanent media fault. The underlying file position is unchanged

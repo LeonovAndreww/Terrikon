@@ -17,7 +17,7 @@ read = source[start:end]
 recovery = (ROOT / "modules/access/file_recovery.h").read_text()
 recovery = recovery[:recovery.index("#else\ntypedef int file_read_error_t;")]
 decisions = "\n".join(re.findall(
-    r"^static inline bool file_error_\w+\(.*?^}\n", recovery, re.S | re.M))
+    r"^static inline bool (?:file_error_\w+|file_read_SeekWindows)\(.*?^}\n", recovery, re.S | re.M))
 
 PREFIX = r"""
 #include <assert.h>
@@ -33,6 +33,9 @@ PREFIX = r"""
 #define __MIN(a, b) ((a) < (b) ? (a) : (b))
 #define __MAX(a, b) ((a) > (b) ? (a) : (b))
 #define ERROR_SUCCESS 0
+#define ERROR_INVALID_HANDLE 6
+#define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
+#define FILE_BEGIN 0
 #define ERROR_FILE_NOT_FOUND 2
 #define ERROR_PATH_NOT_FOUND 3
 #define ERROR_INVALID_DRIVE 15
@@ -74,6 +77,8 @@ typedef bool vlc_dialog_id;
 typedef int64_t vlc_tick_t;
 typedef unsigned long DWORD;
 typedef DWORD file_read_error_t;
+typedef void *HANDLE;
+typedef union { int64_t QuadPart; } LARGE_INTEGER;
 
 typedef struct {
     int fd;
@@ -172,13 +177,29 @@ static int vlc_close(int fd)
 }
 static bool file_identity_Matches(const void *identity, int fd)
 { assert(identity && fd == 8); return scenario != WRONG_FILE; }
-static int64_t _lseeki64(int fd, int64_t pos, int whence)
+static inline int64_t _lseeki64(int fd, int64_t pos, int whence)
 {
     assert(fd == 8 && pos == INT64_C(0x100010000) && !whence);
     if (scenario != SEEK_AGAIN || opens != 2)
         return pos;
-    last_error = first_error; // the drive went away again
+    errno = EIO; // CRT may map the OS error without preserving GetLastError()
+    last_error = ERROR_SUCCESS;
     return -1;
+}
+static inline intptr_t _get_osfhandle(int fd)
+{ assert(fd == 8); return fd; }
+static inline bool SetFilePointerEx(HANDLE handle, LARGE_INTEGER pos,
+                                    LARGE_INTEGER *result, DWORD whence)
+{
+    assert(handle == (HANDLE)(intptr_t)8 && pos.QuadPart == INT64_C(0x100010000));
+    assert(whence == FILE_BEGIN);
+    if (scenario == SEEK_AGAIN && opens == 2)
+    {
+        last_error = first_error;
+        return false;
+    }
+    result->QuadPart = pos.QuadPart;
+    return true;
 }
 static int64_t file_read_AdvanceOffset(int64_t pos, ssize_t n)
 { return pos + n; }
