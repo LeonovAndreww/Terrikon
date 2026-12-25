@@ -686,9 +686,10 @@ vlc_player_CycleAudioTrack(vlc_player_t *player, size_t count, bool next)
         current = next ? 0 : count - 1;
     else if (current != (next ? count - 1 : 0))
         current += next ? 1 : -1;
-    /* Without any track, a media without video runs to its end at once */
+    /* Without any selected track, a media runs to its end at once. The video
+     * can be there and be switched off. */
     else if (selected_count > 1
-          || vlc_player_GetTrackCount(player, VIDEO_ES) == 0)
+          || vlc_player_GetSelectedTrack(player, VIDEO_ES) == NULL)
         current = next ? 0 : count - 1;
     else
         current = count; /* off */

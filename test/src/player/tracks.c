@@ -116,7 +116,9 @@ test_tracks(struct ctx *ctx, bool packetized)
     }
 
     static const enum es_format_category_e cats[] = {
-        SPU_ES, VIDEO_ES, AUDIO_ES /* Test SPU before the vout is disabled */
+        /* Test SPU before the vout is disabled, and audio while the video is
+         * on: it cannot be cycled to off without */
+        SPU_ES, AUDIO_ES, VIDEO_ES
     };
     for (size_t i = 0; i < ARRAY_SIZE(cats); ++i)
     {
@@ -218,21 +220,28 @@ select_all_audio_tracks(struct ctx *ctx, size_t count, size_t primary)
 }
 
 static void
-test_audio_cycle(struct ctx *ctx, size_t count, bool video)
+test_audio_cycle(struct ctx *ctx, size_t count, bool has_video, bool video)
 {
-    test_log("audio cycle (tracks: %zu video: %d)\n", count, video);
+    test_log("audio cycle (tracks: %zu video: %d selected: %d)\n", count,
+             has_video, video);
 
     vlc_player_t *player = ctx->player;
     struct media_params params = DEFAULT_MEDIA_PARAMS(VLC_TICK_FROM_SEC(100));
-    params.track_count[VIDEO_ES] = video;
+    params.track_count[VIDEO_ES] = has_video;
     params.track_count[AUDIO_ES] = count;
     params.track_count[SPU_ES] = 0;
     player_set_next_mock_media(ctx, "media1", &params);
     player_start(ctx);
     while (vlc_player_GetTrackCount(player, AUDIO_ES) != count
-        || vlc_player_GetTrackCount(player, VIDEO_ES) != video)
+        || vlc_player_GetTrackCount(player, VIDEO_ES) != has_video)
         vlc_player_CondWait(player, &ctx->wait);
     wait_audio_tracks(ctx, 1);
+    while ((vlc_player_GetSelectedTrack(player, VIDEO_ES) != NULL) != has_video)
+        vlc_player_CondWait(player, &ctx->wait);
+    if (has_video && !video)
+        vlc_player_UnselectTrackCategory(player, VIDEO_ES);
+    while ((vlc_player_GetSelectedTrack(player, VIDEO_ES) != NULL) != video)
+        vlc_player_CondWait(player, &ctx->wait);
 
     for (int next = 0; next <= 1; ++next)
     {
@@ -296,8 +305,9 @@ main(void)
     ctx_init(&ctx, 0);
     for (size_t count = 1; count <= 3; ++count)
     {
-        test_audio_cycle(&ctx, count, true);
-        test_audio_cycle(&ctx, count, false);
+        test_audio_cycle(&ctx, count, true, true);
+        test_audio_cycle(&ctx, count, true, false);
+        test_audio_cycle(&ctx, count, false, false);
     }
     test_tracks(&ctx, true);
     test_tracks(&ctx, false);
