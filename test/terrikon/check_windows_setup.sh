@@ -455,4 +455,18 @@ for old in 0 1; do
     test "$(machine InstallComponents)" = $old || fail "one box, $old"
 done
 
+echo 'The update check is a default, written only if somebody was asked'
+run "$app/uninstall.exe" /S
+wineserver -w
+silent
+test -z "$(machine UpdateCheck)" || fail 'nobody was asked'
+silent /CHECKUPDATES=0
+test "$(machine UpdateCheck)" = 0 || fail 'the switch was ignored'
+silent
+test "$(machine UpdateCheck)" = 0 || fail 'the choice was not kept'
+run "$app/uninstall.exe" /S
+wineserver -w
+pages '' 0 1 "$scratch/normal.exe"
+test "$(machine UpdateCheck)" = 1 || fail 'the page with the choice was shown'
+
 echo 'Windows setup passed'

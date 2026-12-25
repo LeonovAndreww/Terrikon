@@ -21,6 +21,13 @@ int main(int argc, char **argv)
                          QDir::toNativeSeparators(app.applicationDirPath()));
         machine.sync();
         assert(requestedTools(setupChoice(name)) == QStringList("yt-dlp"));
+        assert(!setupUpdateCheck());
+        for (const bool on : { false, true })
+        {
+            machine.setValue(QStringLiteral("UpdateCheck"), QString::number(on));
+            machine.sync();
+            assert(setupUpdateCheck() == on);
+        }
     }
 #endif
     const QStringList both{ "ffmpeg", "yt-dlp" };
@@ -33,4 +40,11 @@ int main(int argc, char **argv)
     assert(requestedTools(QStringLiteral("ffmpeg")) == QStringList("ffmpeg"));
     assert(requestedTools(QStringLiteral("yt-dlp")) == QStringList("yt-dlp"));
     assert(requestedTools(QStringLiteral("other")).isEmpty());
+
+    // current value, previous default, choice of the setup
+    assert(takesSetupDefault(true, true, false)); // first start after setup
+    assert(!takesSetupDefault(false, true, true)); // turned off in the player
+    assert(!takesSetupDefault(true, false, false)); // turned on in the player
+    assert(takesSetupDefault(false, false, true)); // chosen anew in setup
+    assert(!takesSetupDefault(true, true, true));
 }

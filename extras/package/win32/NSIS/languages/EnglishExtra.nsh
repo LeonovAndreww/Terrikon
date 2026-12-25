@@ -16,6 +16,8 @@ ${LangFileString} Name_Section09 "FFmpeg: clips, waveforms, seek bar thumbnails"
 ${LangFileString} Desc_Section09 "Downloaded on first start. Can be removed later in Tools > Components."
 ${LangFileString} Name_Section10 "yt-dlp: web links"
 ${LangFileString} Desc_Section10 "Needed to play links from video sites. Downloaded on first start. Can be removed later in Tools > Components."
+${LangFileString} Name_Section11 "Check for new versions of Terrikon"
+${LangFileString} Desc_Section11 "Looks on GitHub for a new version when Terrikon starts. Each user can change this in the preferences."
 
 ${LangFileString} Desc_Section01 \
     "Program files"

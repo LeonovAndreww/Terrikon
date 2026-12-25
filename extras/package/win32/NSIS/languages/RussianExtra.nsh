@@ -16,6 +16,8 @@ ${LangFileString} Name_Section09 "FFmpeg: клипы, волны, кадры н�
 ${LangFileString} Desc_Section09 "Нужен для клипов, звуковых волн и кадров на полосе перемотки. Скачивается при первом запуске. Удалить его можно в меню «Инструменты > Компоненты»."
 ${LangFileString} Name_Section10 "yt-dlp: ссылки на видеосайты"
 ${LangFileString} Desc_Section10 "Нужен для ссылок на видеосайты. Скачивается при первом запуске. Удалить его можно в меню «Инструменты > Компоненты»."
+${LangFileString} Name_Section11 "Проверять новые версии Terrikon"
+${LangFileString} Desc_Section11 "При запуске Terrikon проверяет на GitHub, вышла ли новая версия. Каждый пользователь может изменить это в настройках."
 ${LangFileString} Desc_Section01 "Файлы программы"
 ${LangFileString} Desc_Section02a "Добавить ярлык в меню Пуск"
 ${LangFileString} Desc_Section02b "Добавить ярлык на рабочий стол"

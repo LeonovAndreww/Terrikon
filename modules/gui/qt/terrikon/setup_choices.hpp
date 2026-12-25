@@ -26,6 +26,8 @@
 #include <QStringList>
 #include <QVariant>
 
+#include <optional>
+
 /* The values are described in doc/terrikon-setup.md */
 namespace terrikon {
 
@@ -64,6 +66,23 @@ inline QStringList requestedTools(const QVariant &choice)
     if (both.contains(value))
         return { value };
     return value.toInt() != 0 ? both : QStringList();
+}
+
+/* UpdateCheck: whether the user wants automatic update checks. Without a
+ * value the setup has not asked, and the player has to. */
+inline std::optional<bool> setupUpdateCheck()
+{
+    const QVariant choice = setupChoice(QStringLiteral("UpdateCheck"));
+    if (!choice.isValid())
+        return std::nullopt;
+    return choice.toString().toInt() != 0;
+}
+
+/* The choice of the setup is only a default: it replaces the previous
+ * default, never a value that the user has set in the player. */
+constexpr bool takesSetupDefault(bool current, bool previousDefault, bool newDefault)
+{
+    return current == previousDefault && newDefault != previousDefault;
 }
 
 }
