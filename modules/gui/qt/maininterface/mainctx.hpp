@@ -589,6 +589,7 @@ public:
 
 #ifdef UPDATE_CHECK
     UpdateModel* getUpdateModel() const;
+    void stopUpdateWork();
 #endif
 
 protected:

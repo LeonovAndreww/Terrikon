@@ -58,6 +58,11 @@ const MediaTaskLimit &mediaTaskLimit()
 
 }
 
+std::shared_ptr<const std::atomic_bool> mediaTaskTicket()
+{
+    return mediaTaskLimit().ticket();
+}
+
 void openMediaTasks()
 {
     openMediaHelpers();

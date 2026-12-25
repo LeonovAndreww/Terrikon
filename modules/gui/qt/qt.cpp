@@ -1700,6 +1700,13 @@ static void *Thread( void *obj )
     /* Launch */
     app.exec();
 
+    // Start cooperative cancellation before any diagnostic join or GUI
+    // teardown. ThreadCleanup also closes admission for hosted interfaces.
+    terrikon::closeMediaTasks();
+#ifdef UPDATE_CHECK
+    if (p_intf->p_mi)
+        p_intf->p_mi->stopUpdateWork();
+#endif
     delete diagnostics; // stops the watchdog before interface settings are destroyed
     msg_Dbg( p_intf, "QApp exec() finished" );
 
@@ -1720,6 +1727,10 @@ static void *ThreadCleanup( qt_intf_t *p_intf, CleanupReason cleanupReason )
     }
 
     terrikon::closeMediaTasks();
+#ifdef UPDATE_CHECK
+    if (p_intf->p_mi)
+        p_intf->p_mi->stopUpdateWork();
+#endif
     terrikon::VideoPreview::beginShutdown(p_intf);
     terrikon::GuiMediaProcess::shutdownAll([p_intf](int remaining) {
         msg_Warn(p_intf, "media helpers exceeded the 2-second shutdown budget (%d still running); waiting for safe teardown",

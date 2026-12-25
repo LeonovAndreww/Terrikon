@@ -80,13 +80,26 @@ void showMediaTasksBusy();
 template<class Work, class Done, class Busy>
 void offThread(QObject *context, Work work, Done done, MediaTaskLane lane, Busy onBusy)
 {
+    const auto ticket = mediaTaskTicket();
+    if (!*ticket)
+        return;
     auto *receiver = new WorkerReply(context);
     auto inbox = receiver->inbox();
-    if (!launchMediaTask(lane, [inbox, work = std::move(work), done]() mutable {
-            if (inbox->isOpen())
-                inbox->post(work(), done);
+    if (!launchMediaTask(lane, [inbox, ticket, work = std::move(work), done]() mutable {
+            if (*ticket && inbox->isOpen())
+            {
+                auto result = work();
+                if (*ticket)
+                    inbox->post(std::move(result), [ticket, done](const auto &value) {
+                        if (*ticket)
+                            done(value);
+                    });
+            }
         }))
-        inbox->post(false, [onBusy = std::move(onBusy)](bool) { onBusy(); });
+        inbox->post(false, [ticket, onBusy = std::move(onBusy)](bool) {
+            if (*ticket)
+                onBusy();
+        });
 }
 
 template<class Work, class Done>
@@ -107,10 +120,16 @@ void offThreadLatest(QObject *context, MediaTaskScope scope, Work work, Done don
             auto inbox = receiver->inbox();
             const auto started = tryLaunchMediaTask(lane, [inbox, work, done, current, token]() mutable {
                 if (*token && inbox->isOpen())
-                    inbox->post(work(), [done, current, token](const auto &result) {
-                        if (*token && current())
-                            done(result);
-                    });
+                {
+                    auto result = work();
+                    if (*token)
+                        inbox->post(std::move(result), [done, current, token](const auto &result) {
+                            if (*token && current())
+                                done(result);
+                        });
+                    else if (inbox->isOpen())
+                        inbox->post(false, [](bool) {});
+                }
                 else if (inbox->isOpen())
                     inbox->post(false, [](bool) {});
             });

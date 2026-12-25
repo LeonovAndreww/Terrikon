@@ -595,11 +595,16 @@ public:
         }
     };
 
-    ~UpdateModelPrivate()
+    void interruptJobs()
     {
         m_job.stop();
         for (Job &job : m_retired)
             job.stop();
+    }
+
+    ~UpdateModelPrivate()
+    {
+        interruptJobs();
         m_job.join();
         for (Job &job : m_retired)
             job.join();
@@ -650,6 +655,7 @@ public:
     Job m_job;
     std::vector<Job> m_retired;
     unsigned m_generation = 0;
+    bool m_stopping = false;
 
     UpdateModel::Status m_status = UpdateModel::Unchecked;
     UpdateModel::Status m_updateStatusOnAcknowledgment = UpdateModel::Unchecked;
@@ -732,10 +738,20 @@ UpdateModel* UpdateModel::create(QQmlEngine*, QJSEngine*)
     return model;
 }
 
+void UpdateModel::beginShutdown()
+{
+    Q_D(UpdateModel);
+    if (d->m_stopping)
+        return;
+    d->m_stopping = true;
+    ++d->m_generation;
+    d->interruptJobs(); // Join only in the destructor; other work can stop now.
+}
+
 void UpdateModel::checkUpdate(bool explicitCheck)
 {
     Q_D(UpdateModel);
-    if (d->m_status == Downloading || d->m_status == Installing)
+    if (d->m_stopping || d->m_status == Downloading || d->m_status == Installing)
         return;
 
     if (d->m_status == Checking)
@@ -880,7 +896,7 @@ bool UpdateModel::canDownload() const
 bool UpdateModel::download()
 {
     Q_D(UpdateModel);
-    if (d->m_status != NeedUpdate)
+    if (d->m_stopping || d->m_status != NeedUpdate)
         return false;
 
     if (!canInstall())

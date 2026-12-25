@@ -1761,6 +1761,7 @@ void ClipExporter::started(Plan plan)
 void ClipExporter::runSmartClip()
 {
     m_smart = std::make_shared<SmartClipStatus>();
+    m_smart->session = mediaTaskTicket();
     m_overLimitBytes = 0;
     m_elapsed.start();
     m_smartPoll.start();

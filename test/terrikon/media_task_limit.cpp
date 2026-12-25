@@ -13,6 +13,11 @@ using namespace terrikon;
 
 // Run the real admission limit and WorkerReply with deterministic local jobs.
 static MediaTaskLimit limit;
+std::shared_ptr<const std::atomic_bool> terrikon::mediaTaskTicket()
+{
+    return limit.ticket();
+}
+
 static std::atomic<int> admissions{0};
 #if __has_include("terrikon/latest_media_task_queue.hpp")
 #define HAS_LATEST_QUEUE 1
@@ -146,16 +151,17 @@ int main(int argc, char **argv)
     waitUntil([&] { return localStarted.load(); });
     closedView.reset();
 
-    auto old = limit.acquire(MediaTaskLane::Drop);
+    MediaTaskLimit generationLimit;
+    auto old = generationLimit.acquire(MediaTaskLane::Drop);
     assert(old.canStart());
-    limit.close();
-    assert(!limit.acquire(MediaTaskLane::User));
+    generationLimit.close();
+    assert(!generationLimit.acquire(MediaTaskLane::User));
     assert(!old.canStart());
-    limit.open();
+    generationLimit.open();
     assert(!old.canStart());
-    auto second = limit.acquire(MediaTaskLane::Drop);
+    auto second = generationLimit.acquire(MediaTaskLane::Drop);
     assert(second.canStart());
-    assert(!limit.acquire(MediaTaskLane::Drop)); // Old work still counts toward the bound.
+    assert(!generationLimit.acquire(MediaTaskLane::Drop)); // Old work still counts toward the bound.
 
     int wanted = 1, received = 0, independent = 0, refusedLatest = 0;
     std::atomic<int> lookupRuns{0}, destroyedRuns{0}, staleRuns{0};
@@ -244,5 +250,29 @@ int main(int argc, char **argv)
     waitUntil([&] { return result == 4; });
     assert(obsolete == 0);
 #endif
+    // An ordinary worker can finish after interface shutdown while the
+    // owning QObject still exists. Reopen must not revive that result.
+    std::atomic_bool blocked{false}, release{false}, left{false};
+    bool staleReply = false;
+    offThread(&receiver, [&] {
+        blocked = true;
+        while (!release)
+            std::this_thread::sleep_for(1ms);
+        left = true;
+        return 7;
+    }, [&](int) { staleReply = true; }, MediaTaskLane::User);
+    waitUntil([&] { return blocked.load(); });
+    limit.close();
+    limit.open();
+    release = true;
+    waitUntil([&] { return left.load(); });
+    const auto staleDeadline = std::chrono::steady_clock::now() + 200ms;
+    while (std::chrono::steady_clock::now() < staleDeadline)
+    {
+        QCoreApplication::processEvents();
+        std::this_thread::sleep_for(5ms);
+    }
+    assert(!staleReply);
+
     qInfo("24 requests: 3 background workers, 21 busy completions, clip lane unaffected");
 }

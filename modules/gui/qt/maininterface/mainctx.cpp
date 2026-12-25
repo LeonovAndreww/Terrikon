@@ -1692,6 +1692,12 @@ void MainCtx::setArtistAlbumsWidth(double newArtistAlbumsWidth)
 }
 
 #ifdef UPDATE_CHECK
+void MainCtx::stopUpdateWork()
+{
+    if (m_updateModel)
+        m_updateModel->beginShutdown();
+}
+
 UpdateModel* MainCtx::getUpdateModel() const
 {
     if (!m_updateModel)

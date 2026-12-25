@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -23,6 +24,7 @@ class MediaTaskLimit
         std::array<unsigned, capacity.size()> active{};
         std::uint64_t generation = 0;
         bool accepting = true;
+        std::shared_ptr<std::atomic_bool> ticket = std::make_shared<std::atomic_bool>(true);
     };
 
 public:
@@ -69,9 +71,16 @@ public:
         return Permit{m_state, index, m_state->generation};
     }
 
+    std::shared_ptr<const std::atomic_bool> ticket() const
+    {
+        std::lock_guard guard(m_state->lock);
+        return m_state->ticket;
+    }
+
     void close() const
     {
         std::lock_guard guard(m_state->lock);
+        m_state->ticket->store(false);
         m_state->accepting = false;
         ++m_state->generation;
     }
@@ -79,6 +88,8 @@ public:
     void open() const
     {
         std::lock_guard guard(m_state->lock);
+        if (!m_state->accepting)
+            m_state->ticket = std::make_shared<std::atomic_bool>(true);
         m_state->accepting = true;
     }
 
@@ -88,6 +99,7 @@ private:
 
 MediaTaskStart tryLaunchMediaTask(MediaTaskLane lane, std::function<void()> work);
 bool launchMediaTask(MediaTaskLane lane, std::function<void()> work);
+std::shared_ptr<const std::atomic_bool> mediaTaskTicket();
 void openMediaTasks();
 void closeMediaTasks();
 
