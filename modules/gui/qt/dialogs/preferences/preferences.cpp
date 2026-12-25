@@ -37,6 +37,7 @@
 #include "widgets/native/searchlineedit.hpp"
 #include "widgets/native/qvlcframe.hpp"
 #include "maininterface/mainctx.hpp"
+#include "terrikon/window_theme.hpp"
 #include "terrikon/diagnostics.hpp"
 #include "terrikon/settings_preview.hpp"
 
@@ -556,13 +557,12 @@ void PrefsDialog::reset()
 #ifdef _WIN32
         if (!terrikon::saveWindowsLanguage(QStringLiteral("auto")))
             QMessageBox::warning(this, qtr("Language"), qtr("The interface language could not be saved."));
-#else
+#endif
         // As with the normal style control, defer the style change until the
         // dialog has finished handling the click.
         QMetaObject::invokeMethod(qApp, [] {
-            QApplication::setStyle(qApp->property("initialStyle").toString());
+            terrikon::WindowTheme::applyStyle(*qApp, QString());
         }, Qt::QueuedConnection);
-#endif
 
         // Recreate the same visible category from the new baseline, so
         // subsequent edits still have ordinary Cancel semantics.

@@ -1900,13 +1900,15 @@ void SPrefsPanel::lastfm_Changed( int i_state )
 
 void SPrefsPanel::changeStyle()
 {
-    const QString style = m_interfaceUI.stylesCombo->currentData().toString();
+    // Empty for the default, which also follows the dark mode of the system.
+    const auto *combo = m_interfaceUI.stylesCombo;
+    const QString style = combo->currentIndex() > 0 ? combo->currentData().toString() : QString();
 
     QMetaObject::invokeMethod( qApp, [style]() {
         // Queue this call in order to prevent
         // updating the preferences dialog when
         // it is rejected:
-        QApplication::setStyle( style );
+        terrikon::WindowTheme::applyStyle( *qApp, style );
     }, Qt::QueuedConnection );
 }
 
