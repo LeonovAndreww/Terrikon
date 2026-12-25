@@ -91,8 +91,12 @@ public:
         return ptr.get();
     }
 
+    const QString &resolverFallbackReason() const { return m_resolverFallbackReason; }
+    void setResolverFallbackReason(const QString &reason) { m_resolverFallbackReason = reason; }
+
 private:
     SharedInputItem ptr;
+    QString m_resolverFallbackReason;
 };
 
   } // namespace playlist

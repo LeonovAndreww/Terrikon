@@ -569,6 +569,7 @@ qt_plugin_sources = files(
     'player/control_list_model.hpp',
     'player/control_list_filter.cpp',
     'player/control_list_filter.hpp',
+    'playlist/link_fallbacks.hpp',
     'playlist/media.hpp',
     'playlist/playlist_common.hpp',
     'playlist/playlist_controller.cpp',

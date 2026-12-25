@@ -135,6 +135,7 @@ on_playlist_items_reset(vlc_playlist_t *playlist,
                         size_t len, void *userdata)
 {
     PlaylistControllerPrivate *that = static_cast<PlaylistControllerPrivate *>(userdata);
+    that->m_linkFallbacks.prune(playlist);
     auto vec = toVec(items, len);
     size_t totalCount = vlc_playlist_Count(playlist);
 
@@ -202,6 +203,7 @@ on_playlist_items_removed(vlc_playlist_t *playlist, size_t index, size_t count,
                           void *userdata)
 {
     PlaylistControllerPrivate *that = static_cast<PlaylistControllerPrivate *>(userdata);
+    that->m_linkFallbacks.prune(playlist);
     size_t totalCount = vlc_playlist_Count(playlist);
     bool empty = (totalCount == 0);
     that->callAsync([=](){
@@ -228,6 +230,8 @@ on_playlist_items_updated(vlc_playlist_t *playlist, size_t index,
                           void *userdata)
 {
     PlaylistControllerPrivate *that = static_cast<PlaylistControllerPrivate *>(userdata);
+    // Expansion of an input playlist replaces its original item in place.
+    that->m_linkFallbacks.prune(playlist);
     auto vec = toVec(items, len);
     that->callAsync([=](){
         if (that->m_playlist != playlist)
@@ -374,7 +378,27 @@ on_media_stopped_action_changed(vlc_playlist_t *playlist,
     });
 }
 
+static void on_playlist_media_opening_failed(vlc_player_t *, input_item_t *media, void *userdata)
+{
+    auto *that = static_cast<PlaylistControllerPrivate *>(userdata);
+    auto failure = that->m_linkFallbacks.take(media);
+    if (!failure.media)
+        return;
+    that->callAsync([failure = std::move(failure)] {
+        if (auto *errors = DialogErrorModel::getInstance())
+            errors->pushError(qtr("Link resolution failed"),
+                failure.reason + QLatin1Char('\n')
+                    + qtr("Check yt-dlp in Tools > Components."));
+    });
+}
+
 } // extern "C"
+
+static const struct vlc_player_cbs opening_callbacks = [] {
+    struct vlc_player_cbs cbs {};
+    cbs.on_media_opening_failed = on_playlist_media_opening_failed;
+    return cbs;
+}();
 
 static const struct vlc_playlist_callbacks playlist_callbacks = []{
     struct vlc_playlist_callbacks cbs {};
@@ -404,10 +428,13 @@ PlaylistControllerPrivate::PlaylistControllerPrivate(PlaylistController* playlis
 
 PlaylistControllerPrivate::~PlaylistControllerPrivate()
 {
-    if (m_playlist && m_listener)
+    if (m_playlist && (m_listener || m_openingListener))
     {
         vlc_playlist_locker lock(m_playlist);
-        vlc_playlist_RemoveListener(m_playlist, m_listener);
+        if (m_listener)
+            vlc_playlist_RemoveListener(m_playlist, m_listener);
+        if (m_openingListener)
+            vlc_player_RemoveListener(vlc_playlist_GetPlayer(m_playlist), m_openingListener);
     }
 }
 
@@ -437,6 +464,8 @@ PlaylistController::PlaylistController(vlc_playlist_t *playlist, QObject *parent
     {
         vlc_playlist_locker locker(d->m_playlist);
         d->m_listener = vlc_playlist_AddListener(d->m_playlist, &playlist_callbacks, d, true);
+        d->m_openingListener = vlc_player_AddListener(vlc_playlist_GetPlayer(d->m_playlist),
+                                                      &opening_callbacks, d);
     }
     /*
      * Queue a playlistInitialized to be sent after the initial state callbacks
@@ -638,10 +667,14 @@ PlaylistController::submitMedia(const QVector<Media> &media, std::optional<Selec
             // the optional extractor is missing or cannot identify them.
             // Leave native input errors to VLC; never open Components or
             // display a speculative error for an unplayed queue entry.
-            if (!link.error.isEmpty() && !pending->fallbackLogged)
+            if (!link.error.isEmpty())
             {
-                pending->fallbackLogged = true;
-                qDebug("Terrikon: link resolver unavailable; trying original input");
+                pending->runs[run].first().setResolverFallbackReason(link.error);
+                if (!pending->fallbackLogged)
+                {
+                    pending->fallbackLogged = true;
+                    qDebug("Terrikon: link resolver unavailable; trying original input");
+                }
             }
             else if (link.error.isEmpty() && !link.passthrough)
             {
@@ -697,6 +730,8 @@ PlaylistController::appendNow(QVector<Media> media, std::optional<int> start, bo
     const auto rawMedia = toRaw<input_item_t *>(media);
     if (vlc_playlist_Append(d->m_playlist, rawMedia.constData(), rawMedia.size()) != VLC_SUCCESS)
         throw std::bad_alloc();
+    for (const Media &item : media)
+        d->rememberLinkFallback(item);
     if (start && vlc_playlist_GoTo(d->m_playlist, offset + *start) == VLC_SUCCESS)
         vlc_playlist_Start(d->m_playlist);
     return true;

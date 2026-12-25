@@ -22,6 +22,7 @@ def playlist_test(src):
     #include <QUrl>
     #include <QTimer>
     #include <QVector>
+    #include <QHash>
     #include <QStringList>
     #include <cassert>
     #include <functional>
@@ -38,12 +39,22 @@ def playlist_test(src):
         QString mrl() const { return QString::fromUtf8(m_link); }
         QString name() const { return m_name; }
         QStringList options() const { return m_item.options; }
+        QString resolverFallbackReason() const { return m_fallback; }
+        void setResolverFallbackReason(const QString &reason) { m_fallback = reason; }
     private:
+        QString m_fallback;
         QByteArray m_link;
         QString m_name;
         mutable input_item_t m_item;
     };
-    struct Queue { void *m_playlist = nullptr; };
+    struct Queue {
+        void *m_playlist = nullptr;
+        QHash<QString, QString> fallbacks;
+        void rememberLinkFallback(const Media &item) {
+            if (!item.resolverFallbackReason().isEmpty())
+                fallbacks.insert(item.mrl(), item.resolverFallbackReason());
+        }
+    };
     QString qtr(const char* text) { return QString::fromUtf8(text); }
     struct DialogErrorModel {
         int count = 0;
@@ -324,6 +335,11 @@ def playlist_test(src):
         assert(errors->count == before);
         assert(controller.queue.at(controller.queue.size() - 2).mrl() == failed1.mrl());
         assert(controller.queue.last().mrl() == failed2.mrl());
+        if (!controller.privateData.fallbacks.contains(failed2.mrl()))
+        {
+            qCritical("A failed resolver fallback was not tracked for the actual open failure");
+            return 5;
+        }
         auto *components = terrikon::Components::instance();
         const int priorOffers = components->offers;
         controller.append({failed1, failed2}, false);

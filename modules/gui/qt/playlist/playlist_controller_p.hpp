@@ -19,6 +19,8 @@
 #define PLAYLIST_CONTROLLER_P_HPP
 
 #include "playlist_controller.hpp"
+#include "link_fallbacks.hpp"
+#include <vlc_player.h>
 
 #include "qt.hpp" // for qtr()
 
@@ -51,6 +53,13 @@ public:
     //playlist
     vlc_playlist_t* m_playlist = nullptr;
     vlc_playlist_listener_id* m_listener = nullptr;
+    vlc_player_listener_id* m_openingListener = nullptr;
+    LinkFallbacks m_linkFallbacks;
+
+    void rememberLinkFallback(const Media &media)
+    {
+        m_linkFallbacks.remember(media.raw(), media.resolverFallbackReason());
+    }
 
     bool m_initialized = false;
     ssize_t m_currentIndex = -1;
