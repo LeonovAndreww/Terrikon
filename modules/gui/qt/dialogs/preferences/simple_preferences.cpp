@@ -364,7 +364,7 @@ void SPrefsPanel::configGenericNoUi(const char* option, QLabel* label, WidgetTyp
     {
         control->setVisible( false );
         if( label )
-            label->setEnabled( false );
+            label->setVisible( false );
     }
 }
 
@@ -543,7 +543,6 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
 #endif
 
 #ifdef _WIN32
-            audioControl("directx", "directx-audio-device" );
             audioControl("waveout", "waveout-audio-device" );
 
 #elif defined( __OS2__ )
