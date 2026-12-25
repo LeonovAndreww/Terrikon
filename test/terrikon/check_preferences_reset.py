@@ -88,6 +88,7 @@ void config_ResetAll() {
 void config_SaveConfigFile(Intf*) {}
 bool journal = true;
 namespace terrikon {
+namespace WindowTheme { void applyStyle(QApplication &, const QString &) {} }
 bool saveWindowsLanguage(const QString &) { return true; }
 struct Diagnostics {
     static Diagnostics *instance() { static Diagnostics d; return &d; }
