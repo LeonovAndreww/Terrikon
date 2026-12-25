@@ -49,6 +49,8 @@ class QTemporaryDir;
 
 namespace terrikon {
 
+struct ClipProbeCache;
+
 /* Path of the ffmpeg tool "name" ("ffmpeg", "ffprobe"): next to the
  * executable, in its "tools" folder, or in PATH. Empty if not found. */
 QString findTool(const QString &name);
@@ -213,7 +215,8 @@ public:
     /* "cancelled" stops reading the subtitles of a plan no longer wanted */
     static Plan plan(const QVariantMap &params, const QString &passLogPrefix,
                      std::shared_ptr<std::atomic_bool> cancelled = {}, bool requireMatroska = false,
-                     PlanUse use = PlanUse::Export);
+                     PlanUse use = PlanUse::Export,
+                     std::shared_ptr<ClipProbeCache> cache = {});
     QString publish();
 
 signals:
@@ -283,6 +286,8 @@ private:
     std::unique_ptr<QTemporaryDir> m_tmp;
 
     QProcess *m_meter = nullptr;
+    std::shared_ptr<ClipProbeCache> m_probeCache;
+    std::shared_ptr<std::atomic_bool> m_encoderCancelled;
     QStringList m_encoders;
     int m_encoderRevision = 0;
     quint64 m_encoderRequest = 0;

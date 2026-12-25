@@ -89,9 +89,19 @@ static bool directGeneric(const QJsonObject &info, const QUrl &original,
         return false;
     const QString suffix = QFileInfo(original.path()).suffix().toLower();
     const QString protocol = info.value(QStringLiteral("protocol")).toString();
+    const QString manifest = info.value(QStringLiteral("manifest_url")).toString();
+    const QUrl finalPage(info.value(QStringLiteral("webpage_url")).toString(), QUrl::StrictMode);
+    // Generic reports the original requested address separately from
+    // the final webpage after an HTTP redirect. An embedded manifest
+    // has a different containing page. Keep the original URL so VLC
+    // can expand IPTV lists instead of playing just the selected item.
+    const bool redirectedManifest =
+        sameSource(original, info.value(QStringLiteral("original_url")).toString())
+        && (finalPage.scheme() == QLatin1String("http") || finalPage.scheme() == QLatin1String("https"))
+        && sameSource(finalPage, manifest);
     const bool directManifest = (protocol == QLatin1String("m3u8") ||
                                  protocol == QLatin1String("m3u8_native")) &&
-        sameSource(original, info.value(QStringLiteral("manifest_url")).toString());
+        (sameSource(original, manifest) || redirectedManifest);
     return sameSource(original, stream) || suffix == QLatin1String("m3u") ||
         suffix == QLatin1String("m3u8") || directManifest;
 }

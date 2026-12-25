@@ -369,8 +369,7 @@ T.Popup {
         }
     }
 
-    // Looks of the sound waves along the seek bar, each shown on the sound
-    // of what is playing
+    // Illustrate each look on fixed peaks, without reading the current media.
     readonly property var _waveStyles: [
         { id: "curve", name: qsTr("Smooth line"), style: WaveformView.Curve },
         { id: "bars", name: qsTr("Thin columns"), style: WaveformView.Bars },
@@ -386,13 +385,6 @@ T.Popup {
             spacing: 0
 
             PageHeader { text: qsTr("Sound waves"); onClicked: stack.pop() }
-
-            // Cached on disk by the seek bar's loader. On a slow network
-            // file this preview never starts a second decode.
-            WaveformLoader {
-                id: previewLoader
-                Component.onCompleted: loadUrl(Player.url)
-            }
 
             Repeater {
                 model: root._waveStyles
@@ -434,21 +426,15 @@ T.Popup {
                             Layout.fillWidth: true
                             implicitHeight: VLCStyle.dp(choice.modelData.id === "split" ? 40 : 30, VLCStyle.scale)
 
-                            readonly property var _tracks: {
-                                void root._revision // a method, not a property: asked again on a change
-                                return Player.audioTracks.trackStates()
-                                             .filter(t => t.enabled).map(t => t.index)
-                            }
-
                             WaveformView {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
                                 height: VLCStyle.dp(24, VLCStyle.scale)
-                                loader: previewLoader
+                                sample: true
                                 colors: [ VLCStyle.playerPopoverPrimaryText, VLCStyle.playerPopoverSecondaryText ]
                                 style: choice.modelData.style
-                                tracks: choice.modelData.id === "split" ? parent._tracks.slice(0, 1) : parent._tracks
+                                tracks: choice.modelData.id === "split" ? [0] : [0, 1]
                             }
 
                             Rectangle {
@@ -464,10 +450,10 @@ T.Popup {
                                 anchors.right: parent.right
                                 y: VLCStyle.dp(29, VLCStyle.scale)
                                 height: VLCStyle.dp(11, VLCStyle.scale)
-                                loader: previewLoader
+                                sample: true
                                 colors: [ VLCStyle.playerPopoverSecondaryText ]
                                 style: WaveformView.Curve
-                                tracks: parent._tracks.slice(1, 2)
+                                tracks: [1]
                                 transform: Scale { origin.y: VLCStyle.dp(5.5, VLCStyle.scale); yScale: -1 }
                             }
                         }

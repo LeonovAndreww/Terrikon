@@ -27,6 +27,20 @@ int main()
            == QLatin1String("Error opening output <output>clip.mp4: No space left on device"));
 #endif
 
+    // The caller may also supply Windows separators even on Linux.
+    QString nativeInput = input;
+    nativeInput.replace(QLatin1Char('/'), QLatin1Char('\\'));
+    QString nativeOutput = output;
+    nativeOutput.replace(QLatin1Char('/'), QLatin1Char('\\'));
+    assert(ffmpegErrorSummary(
+               "C:/Users/fixtureUser/fixtureFolder/fixture movie.mkv: Invalid data\n"
+               "fixture movie.mkv: Input/output error\n"
+               "C:/Users/fixtureUser/Videos/.terrikon-clip-AbCdEf/clip.mp4: Conversion failed\n"
+               "D:\\fixtureOther\\unknown.mkv: failed\n"
+               "Encoder initialization failed\n", nativeInput, nativeOutput)
+           == QLatin1String("<input>: Invalid data; <input>: Input/output error; "
+                            "<output>clip.mp4: Conversion failed; Encoder initialization failed"));
+
     // Names nobody told about: other paths, other alphabets, quoted text
     assert(summary("D:\\fixtureOther\\a.mkv: failed\n/home/fixtureUser/a: failed\nhttps://fixture.invalid/a: failed\n").isEmpty());
     assert(summary("\xd0\xa4\xd0\xb8\xd0\xbb\xd1\x8c\xd0\xbc: failed\n").isEmpty());

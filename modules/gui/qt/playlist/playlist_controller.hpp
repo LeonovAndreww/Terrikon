@@ -139,8 +139,8 @@ public:
     void append(const QVector<Media> &, bool startPlaying = false);
     using Selection = terrikon::PlaylistPlayIntent::Token;
     using PrepareSelected = std::function<void(Media &)>;
-    Selection beginPlaybackSelection(bool replace = false) { return m_playIntent.begin(replace); }
-    bool acceptsPlaybackSelection(Selection selection) const { return m_playIntent.accepts(selection); }
+    Selection beginPlaybackSelection(bool replace = false);
+    bool acceptsPlaybackSelection(Selection selection) const;
     bool acceptsPlaybackAppend(Selection selection) const { return m_playIntent.acceptsAppend(selection); }
     void appendForSelection(const QVector<Media> &media, Selection selection,
                             PrepareSelected ready = {});
@@ -229,7 +229,9 @@ signals:
 private:
     void submitMedia(const QVector<Media> &media, std::optional<Selection> selection,
                      std::optional<int> replace, PrepareSelected ready);
-    void appendNow(const QVector<Media> &media, std::optional<int> start, bool replace);
+    bool appendNow(QVector<Media> media, std::optional<int> start, bool replace,
+                   std::optional<Selection> selection, PrepareSelected ready);
+    std::uint64_t externalPlayGenerationLocked() const;
     terrikon::PlaylistPlayIntent m_playIntent;
     std::function<bool()> m_linkResolverEnabled;
     void discardSortUndoIfReplaced();

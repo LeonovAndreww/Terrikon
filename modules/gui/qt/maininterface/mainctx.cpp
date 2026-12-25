@@ -345,20 +345,28 @@ MainCtx::MainCtx(qt_intf_t *_p_intf)
         !var_InheritBool( p_intf, "qt-privacy-ask" ) &&
         ( UpdateModel::currentRelease() > 0 || qEnvironmentVariableIsSet( "TERRIKON_UPDATE_URL" ) ) )
     {
-        int interval = var_InheritInteger( p_intf, "qt-updates-days" );
-        const QDate last = getSettings()->value( "updatedate" ).toDate();
-        if( !last.isValid() || QDate::currentDate() >= last.addDays( interval ) )
+        // Do not contact the update service until a prior launch has
+        // actually presented the opt-out. Explicit Help > Check for
+        // Updates is unaffected.
+        if (!getSettings()->value(QStringLiteral("Updates/AutomaticNoticeShown"), false).toBool())
+            m_automaticUpdateNotice = true;
+        else
         {
-            /* check for update at startup; the day counts only once GitHub
-             * answered, so a check lost to a dead network or to a crash of
-             * the player is made again at the next start */
-            UpdateModel *updateModel = getUpdateModel();
-            connect( updateModel, &UpdateModel::updateStatusChanged, this, [this, updateModel]() {
-                const UpdateModel::Status status = updateModel->updateStatus();
-                if( status == UpdateModel::UpToDate || status == UpdateModel::NeedUpdate )
-                    getSettings()->setValue( "updatedate", QDate::currentDate() );
-            } );
-            updateModel->checkUpdate();
+            int interval = var_InheritInteger( p_intf, "qt-updates-days" );
+            const QDate last = getSettings()->value( "updatedate" ).toDate();
+            if( !last.isValid() || QDate::currentDate() >= last.addDays( interval ) )
+            {
+                /* check for update at startup; the day counts only once GitHub
+                 * answered, so a check lost to a dead network or to a crash of
+                 * the player is made again at the next start */
+                UpdateModel *updateModel = getUpdateModel();
+                connect( updateModel, &UpdateModel::updateStatusChanged, this, [this, updateModel]() {
+                    const UpdateModel::Status status = updateModel->updateStatus();
+                    if( status == UpdateModel::UpToDate || status == UpdateModel::NeedUpdate )
+                        getSettings()->setValue( "updatedate", QDate::currentDate() );
+                } );
+                updateModel->checkUpdate();
+            }
         }
     }
 #endif
@@ -602,6 +610,60 @@ QVariantMap MainCtx::nextCompatibilityNotice()
     return {{QStringLiteral("token"), ++m_nextCompatibilityNoticeToken},
             {QStringLiteral("ids"), ids},
             {QStringLiteral("message"), qtr("Compatibility adjustments applied: %1").arg(ids.size())}};
+}
+
+void MainCtx::waitForAutomaticUpdateNoticeFrame(QQuickItem *notice)
+{
+    if (!m_automaticUpdateNotice || m_updateNoticeShown || !notice || !notice->isVisible())
+        return;
+    QQuickWindow *window = notice->window();
+    if (!window || !window->isVisible())
+        return;
+    const auto submitted = QQuickRenderControl::renderWindowFor(window)
+                         ? &QQuickWindow::afterFrameEnd : &QQuickWindow::frameSwapped;
+    const QPointer<MainCtx> ctx(this);
+    const QPointer<QQuickItem> item(notice);
+    window->scheduleRenderJob(QRunnable::create([window, submitted, ctx, item] {
+        // At this synchronization stage the GUI thread is blocked.
+        if (!ctx || !item || !item->isVisible())
+            return;
+        QObject::connect(window, submitted, ctx, [ctx, item] {
+            if (ctx && item && item->isVisible() && item->window()
+                    && item->window()->isVisible())
+                ctx->markAutomaticUpdateNoticeShown();
+        }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+    }), QQuickWindow::AfterSynchronizingStage);
+    window->update();
+}
+
+void MainCtx::markAutomaticUpdateNoticeShown()
+{
+    if (!m_automaticUpdateNotice || m_updateNoticeShown)
+        return;
+    auto *settings = getSettings();
+    settings->setValue(QStringLiteral("Updates/AutomaticNoticeShown"), true);
+    settings->sync();
+    m_updateNoticeShown = settings->status() == QSettings::NoError;
+}
+
+bool MainCtx::dismissAutomaticUpdateNotice(bool disable)
+{
+    if (!m_automaticUpdateNotice)
+        return true;
+    if (disable)
+    {
+        const auto previous = config_GetInt("qt-updates-notif");
+        config_PutInt("qt-updates-notif", 0);
+        if (config_SaveConfigFile(p_intf) != 0)
+        {
+            config_PutInt("qt-updates-notif", previous);
+            return false;
+        }
+    }
+    markAutomaticUpdateNoticeShown();
+    m_automaticUpdateNotice = false;
+    emit automaticUpdateNoticeChanged();
+    return true;
 }
 
 void MainCtx::waitForCompatibilityNoticeFrame(QQuickWindow *window, int token)
