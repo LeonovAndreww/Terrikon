@@ -523,6 +523,25 @@ void StringListConfigControl::finish(module_config_t *p_module_config )
 
     char **values, **texts;
     ssize_t count = config_GetPszChoices( p_item->psz_name, &values, &texts );
+
+    /* The default and the current value can be missing in the list. Without
+     * an entry of their own the first one would look chosen. */
+    for( const char *own : { p_item->orig.psz, p_item->value.psz } )
+    {
+        const QString value = qfu( own );
+        bool listed = combo->findData( value ) >= 0;
+        for( ssize_t i = 0; i < count && texts && !listed; i++ )
+            listed = values[i] && ( value == qfu( values[i] )
+                     /* No module and any module mean the same */
+                     || ( value.isEmpty() && !strcmp( values[i], "any" ) ) );
+        if( listed || count <= 0 )
+            continue;
+        combo->addItem( !value.isEmpty() ? value
+                        : qfu( p_item->orig.psz ).isEmpty() ? qtr( "Default" ) : qtr( "None" ), value );
+        if( value == qfu( p_item->value.psz ) )
+            combo->setCurrentIndex( combo->count() - 1 );
+    }
+
     for( ssize_t i = 0; i < count && texts; i++ )
     {
         if( texts[i] == NULL || values[i] == NULL )
@@ -1039,6 +1058,12 @@ void IntegerListConfigControl::finish( module_config_t *p_module_config )
     }
     free( texts );
     free( values );
+    /* A value set elsewhere, for example with the slider of the player */
+    if( count > 0 && combo->findData( qlonglong(p_module_config->value.i) ) < 0 )
+    {
+        combo->addItem( QString::number( p_module_config->value.i ), qlonglong(p_module_config->value.i) );
+        combo->setCurrentIndex( combo->count() - 1 );
+    }
     if( p_item->psz_longtext )
     {
         QString tipText = qfut(p_item->psz_longtext );
