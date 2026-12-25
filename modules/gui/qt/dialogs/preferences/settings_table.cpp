@@ -10,15 +10,21 @@
 namespace prefs
 {
 
-const std::vector<SettingInfo> &settingsTable()
+namespace
 {
-    using P = SettingPicture;
-    constexpr auto Save = SettingApplies::AfterSave;
-    constexpr auto Next = SettingApplies::NextMedia;
-    constexpr auto Restart = SettingApplies::Restart;
+using P = SettingPicture;
+constexpr auto Save = SettingApplies::AfterSave;
+constexpr auto Next = SettingApplies::NextMedia;
+constexpr auto Restart = SettingApplies::Restart;
+
+// At the top of every page.
+constexpr SettingInfo previewSwitch {"settingsPreview", "qt-settings-preview", P::PreviewPanel, Save,
+     N_("Shows this panel with pictures of the setting you are looking at.")};
+
+const std::vector<SettingInfo> &interfaceTable()
+{
     static const std::vector<SettingInfo> table {
-    {"settingsPreview", "qt-settings-preview", P::PreviewPanel, Save,
-     N_("Shows this panel with pictures of the setting you are looking at.")},
+    previewSwitch,
 
     // Look and feel
     {"langCombo", nullptr, P::Language, Restart,
@@ -178,6 +184,10 @@ const std::vector<SettingInfo> &settingsTable()
     // Diagnostics and compatibility
     {"diagnosticsJournal", nullptr, P::Journal, Save,
      N_("Writes player events to a file on this computer, to help find the cause of a problem. Nothing is sent.")},
+    {"hangDumps", nullptr, P::None, Save,
+     N_("Saves a part of the player's memory to a file when it stops responding, while the journal is on. The file can contain names of files, addresses and other private data. It stays on this computer unless you send it to someone."), nullptr, 1},
+    {"crashDumps", nullptr, P::None, Restart,
+     N_("Saves a part of the player's memory to a file when it crashes. The file can contain names of files, addresses and other private data. It stays on this computer unless you send it to someone."), nullptr, 1},
     {"terrikon-compat-vboxgl-gdi", "terrikon-compat-vboxgl-gdi", P::Workaround, Next,
      N_("Shows video in a simpler way inside VirtualBox, where the usual one can crash."), nullptr, 0, "0"},
     {"terrikon-compat-win7-raster", "terrikon-compat-win7-raster", P::Workaround, Restart,
@@ -192,6 +202,214 @@ const std::vector<SettingInfo> &settingsTable()
      N_("Saves no memory snapshot after a hang under Wine, where saving one can crash the player."), nullptr, 0, "0"},
     };
     return table;
+}
+
+const std::vector<SettingInfo> &audioTable()
+{
+    static const std::vector<SettingInfo> table {
+    previewSwitch,
+    {"enableAudio", "audio", P::None, Restart,
+     N_("Plays the sound. When off, the sound is not even decoded.")},
+    {"resetVolumeCheckbox", nullptr, P::None, Restart,
+     N_("The player always starts with the volume chosen here. When off, it keeps the volume you used last.")},
+    {"volumeValue", nullptr, P::None, Restart,
+     N_("The volume the player starts with, where 100% is the original loudness."), N_("Volume at the start"), 100},
+    {"outputModule", "aout", P::None, Restart,
+     N_("The way the sound gets to the system. Automatic suits almost every computer.")},
+    {"fileName", "audiofile-file", P::None, Next,
+     N_("The sound is written to this file instead of being played.")},
+    {"spdifBox", "spdif", P::None, Next,
+     N_("Sends Dolby Digital and DTS sound to a receiver as it is in the file. The receiver decodes it, so the volume and the effects of the player do not work.")},
+    {"mmdevicePassthroughBox", "mmdevice-passthrough", P::None, Next,
+     N_("Sends Dolby and DTS sound to a receiver as it is in the file. The receiver decodes it, so the volume and the effects of the player do not work.")},
+    {"mmdevice-audio-device", "mmdevice-audio-device", P::None, Restart,
+     N_("The speakers or headphones that play the sound.")},
+    {"waveout-audio-device", "waveout-audio-device", P::None, Restart,
+     N_("The speakers or headphones that play the sound.")},
+    {"alsa-audio-device", "alsa-audio-device", P::None, Restart,
+     N_("The speakers or headphones that play the sound.")},
+    {"oss-audio-device", "oss-audio-device", P::None, Restart,
+     N_("The speakers or headphones that play the sound.")},
+    {"kai-audio-device", "kai-audio-device", P::None, Restart,
+     N_("The speakers or headphones that play the sound.")},
+    {"autoscaleBox", "audio-time-stretch", P::KeepPitch, Next,
+     N_("Voices and music keep their pitch when you change the speed. When off, faster also sounds higher and slower sounds lower.")},
+    {"volNormBox", nullptr, P::Normalize, Restart,
+     N_("Turns the sound down where it is louder than the level set here. Quiet places stay as they are."),
+     N_("Volume normalization")},
+    {"volNormSpin", "norm-max-level", P::NormalizeLevel, Restart,
+     N_("Sound louder than this level is turned down. A smaller number turns down more."),
+     N_("Normalization level"), 0, nullptr, "0.5"},
+    {"replayCombo", "audio-replay-gain-mode", P::ReplayGain, Restart,
+     N_("Evens out the loudness of files that carry ReplayGain marks. Track treats every file on its own, Album keeps the differences within an album. Files without marks become a little quieter."),
+     nullptr, 0, nullptr, "track"},
+    {"visualisation", "audio-visual", P::None, Restart,
+     N_("Shows moving shapes while music plays.")},
+    {"preferredAudioLanguage", "audio-language", P::None, Restart,
+     N_("The language of the sound that is chosen first when a file has several. Write codes separated by commas, for example en, ja.")},
+    {"lastfm", nullptr, P::None, Restart,
+     N_("Sends the artist and title of the music you play to your Last.fm account.")},
+    {"lastfm_user_edit", "lastfm-username", P::None, Restart,
+     N_("The name of your Last.fm account.")},
+    {"lastfm_pass_edit", "lastfm-password", P::None, Restart,
+     N_("The password of your Last.fm account. It is stored in the settings file without protection.")},
+    };
+    return table;
+}
+
+const std::vector<SettingInfo> &videoTable()
+{
+    static const std::vector<SettingInfo> table {
+    previewSwitch,
+    {"enableVideo", "video", P::None, Restart,
+     N_("Shows the picture. When off, only the sound plays.")},
+    {"fullscreen", "fullscreen", P::Fullscreen, Restart,
+     N_("A video fills the whole screen as soon as it opens.")},
+    {"windowDecorations", "video-deco", P::Decorations, Restart,
+     N_("A video in a window of its own gets a title bar and borders. Nothing changes while it plays inside the player window.")},
+    {"outputModule", "vout", P::None, Next,
+     N_("The way the picture gets to the screen. Automatic suits almost every computer. Try another one if the picture is black or torn.")},
+    {"fullscreenScreenBox", "qt-fullscreen-screennumber", P::None, Save,
+     N_("The screen used for full screen. Automatic keeps the one the player is on.")},
+    {"hwYUVBox", "directx-hw-yuv", P::None, Next,
+     N_("The graphics card converts the colors of the picture. This matters only for the Direct3D9 output.")},
+    {"deinterlaceBox", "deinterlace", P::Deinterlace, Restart,
+     N_("Removes the comb pattern that old TV recordings show on moving things. Automatic does this only when the video says that it needs it."),
+     nullptr, 0, "0", "1"},
+    {"deinterlaceModeBox", "deinterlace-mode", P::DeinterlaceMode, Restart,
+     N_("How two half pictures become one. Auto works like X. Yadif keeps more detail but needs more processor time."),
+     N_("Deinterlace mode"), 0, nullptr, "blend"},
+    {"arLine", "aspect-ratio", P::AspectRatio, Restart,
+     N_("Stretches every video to this shape, for example 16:9 or 4:3. Leave it empty to keep the shape of each video."),
+     nullptr, 0, nullptr, "4:3"},
+    {"snapshotsDirectory", "snapshot-path", P::SnapshotFolder, Save,
+     N_("The folder for pictures saved from a video. It must exist. When empty, the folder of the system for screenshots or pictures is used."),
+     nullptr, 0, nullptr, "D:\\Snapshots"},
+    {"snapshotsPrefix", "snapshot-prefix", P::SnapshotPrefix, Save,
+     N_("The beginning of the file name of a saved picture."), nullptr, 0, nullptr, "film-"},
+    {"snapshotsSequentialNumbering", "snapshot-sequential", P::SnapshotNumbers, Save,
+     N_("Numbers the saved pictures. When off, their names have the date and time.")},
+    {"snapshotsFormat", "snapshot-format", P::SnapshotFormat, Save,
+     N_("PNG and TIFF keep every detail. JPG makes smaller files but loses a little.")},
+    };
+    return table;
+}
+
+const std::vector<SettingInfo> &subtitlesTable()
+{
+    static const std::vector<SettingInfo> table {
+    previewSwitch,
+    {"OSDBox", "osd", P::OsdMessages, Save,
+     N_("Writes the title and messages of the video engine over the picture. The player also has hints of its own, see Interface.")},
+    {"OSDTitleBox", "video-title-show", P::OsdTitle, Restart,
+     N_("Shows the title over the picture for a few seconds when a video starts. This needs the on-screen display above.")},
+    {"OSDTitlePos", "video-title-position", P::OsdPosition, Restart,
+     N_("Where the title appears."), N_("Title position"), 0, nullptr, "5"},
+    {"spuActiveBox", "spu", P::SubtitlesOn, Restart,
+     N_("Shows the subtitles of a video. When off, there are none, even if the file has them.")},
+    {"preferredLanguage", "sub-language", P::None, Restart,
+     N_("The language of the subtitles that are chosen first when there are several. Write codes separated by commas, for example en, ru.")},
+    {"encoding", "subsdec-encoding", P::None, Next,
+     N_("How old subtitle files store their letters. Change it when you see wrong letters. Files in UTF-8 are recognized without it.")},
+    {"font", "freetype-font", P::SubtitleFont, Restart,
+     N_("The font of subtitles that do not bring one of their own."), nullptr, 0, nullptr, "Courier New"},
+    {"fontSize", "sub-text-scale", P::SubtitleSize, Save,
+     N_("The size of the text, where 100% is the usual size."), nullptr, 0, nullptr, "160"},
+    {"fontColor", "freetype-color", P::SubtitleColor, Save,
+     N_("The color of the text, unless the subtitles have their own."), N_("Font color"), 0, nullptr, "16776960"},
+    {"effect", "freetype-outline-thickness", P::SubtitleOutline, Save,
+     N_("The width of the line around the letters. It keeps them readable on a bright picture."), nullptr, 0, "0"},
+    {"outlineColor", "freetype-outline-color", P::SubtitleOutlineColor, Restart,
+     N_("The color of the line around the letters."), N_("Outline color"), 0, nullptr, "12582912"},
+    {"shadowCheck", nullptr, P::SubtitleShadow, Restart,
+     N_("Puts a soft shadow behind the letters."), nullptr, 1},
+    {"backgroundCheck", nullptr, P::SubtitleBackground, Save,
+     N_("Puts a dark box behind the text. The box covers a part of the picture.")},
+    {"subsPosition", "sub-margin", P::SubtitlePosition, Restart,
+     N_("Moves the subtitles up by this many pixels. A number below zero moves them down."), nullptr, 0, nullptr, "300"},
+    {"secondarySubsAlignment", "secondary-sub-alignment", P::SecondSubtitlesPlace, Restart,
+     N_("Where the second subtitles appear when you show two at once. Unset keeps their usual place."),
+     N_("Position of the second subtitles"), 0, nullptr, "4"},
+    {"secondarySubsPosition", "secondary-sub-margin", P::SecondSubtitlesOffset, Restart,
+     N_("Moves the second subtitles up by this many pixels, so that they do not cover the first."),
+     N_("Offset of the second subtitles"), 0, nullptr, "400"},
+    };
+    return table;
+}
+
+const std::vector<SettingInfo> &inputTable()
+{
+    static const std::vector<SettingInfo> table {
+    previewSwitch,
+    {"hwAccelModule", "dec-dev", P::None, Restart,
+     N_("The graphics card decodes the video, which saves processor time and energy. Turn it off if the picture is broken.")},
+    {"PostProcLevel", "postproc-q", P::PostProcessing, Next,
+     N_("How much the Postproc filter smooths the blocks in old, strongly compressed videos. It works only while this filter is turned on in the list of all settings."),
+     nullptr, 0, "0"},
+    {"loopFilterBox", "avcodec-skiploopfilter", P::LoopFilter, Next,
+     N_("Leaves out the step that smooths the edges of blocks. This helps a slow computer, but the picture gets rougher."),
+     nullptr, 0, nullptr, "4"},
+    {"presetBox", "sout-x264-preset", P::None, Save,
+     N_("Used when you convert to H.264. Faster presets finish sooner, but the file gets larger or looks worse."),
+     N_("x264 preset")},
+    {"tuneBox", "sout-x264-tune", P::None, Save,
+     N_("Used when you convert to H.264. Fits the encoder to a kind of video, such as film or animation."),
+     N_("x264 tuning")},
+    {"profileBox", "sout-x264-profile", P::None, Save,
+     N_("Used when you convert to H.264. Old devices may play only the simpler profiles, such as baseline."),
+     N_("x264 profile")},
+    {"levelBox", "sout-x264-level", P::None, Save,
+     N_("Used when you convert to H.264. The level tells which devices can play the file. With 0 the encoder chooses it."),
+     N_("x264 level")},
+    {"DVDDevice", "dvd", P::None, Save,
+     N_("The drive that is offered when you open a disc.")},
+    {"recordPath", "input-record-path", P::None, Next,
+     N_("The folder for recordings. When empty, they go to your video or music folder.")},
+    {"mkvPreloadBox", "mkv-preload-local-dir", P::None, Next,
+     N_("Some MKV videos continue in other files. The player looks for these parts in the same folder.")},
+    {"AviRepair", "avi-index", P::None, Next,
+     N_("What to do with an AVI file that you cannot jump in. Fixing builds the missing index in memory and does not change the file.")},
+    {"cachingCombo", nullptr, P::None, Next,
+     N_("How much is read before playback starts. More helps with a slow network or disc, less makes the player react faster."),
+     nullptr, 3},
+    {"proxy", "http-proxy", P::None, Next,
+     N_("The proxy server for web addresses. Leave it empty to connect without one.")},
+    {"live555TransportRTSP_TCPRadio", "rtsp-tcp", P::None, Next,
+     N_("How cameras and other RTSP addresses send their video. TCP loses nothing on the way, UDP has less delay."),
+     N_("Live555 stream transport")},
+    };
+    return table;
+}
+
+const std::vector<SettingInfo> &hotkeysTable()
+{
+    static const std::vector<SettingInfo> table {
+    previewSwitch,
+    {"hotkeyTable", nullptr, P::None, Restart,
+     N_("Double-click a key to change it. Global keys work while you are in another program too."), N_("Hotkeys")},
+    {"hotkeys-y-wheel-mode", "hotkeys-y-wheel-mode", P::WheelVertical, Restart,
+     N_("What turning the mouse wheel over a video does."), nullptr, 0, nullptr, "2"},
+    {"hotkeys-x-wheel-mode", "hotkeys-x-wheel-mode", P::WheelHorizontal, Restart,
+     N_("What tilting the mouse wheel or swiping sideways on a touchpad does over a video."), nullptr, 0, nullptr, "0"},
+    {"qt-disable-volume-keys", "qt-disable-volume-keys", P::None, Save,
+     N_("The volume keys of the keyboard always change the volume of the system. When off, they change the volume of the player while you are in its window.")},
+    };
+    return table;
+}
+
+}
+
+const std::vector<SettingInfo> &settingsTable(SettingsPage page)
+{
+    switch (page)
+    {
+    case SettingsPage::Audio:     return audioTable();
+    case SettingsPage::Video:     return videoTable();
+    case SettingsPage::Subtitles: return subtitlesTable();
+    case SettingsPage::Input:     return inputTable();
+    case SettingsPage::Hotkeys:   return hotkeysTable();
+    default:                      return interfaceTable();
+    }
 }
 
 }

@@ -31,6 +31,7 @@
 #endif
 
 #include "dialogs/preferences/preferences_widgets.hpp"
+#include "dialogs/preferences/draft_settings.hpp"
 #include "widgets/native/searchlineedit.hpp"
 #include "util/vlchotkeyconverter.hpp"
 #include "util/qt_dirs.hpp"
@@ -1005,6 +1006,7 @@ IntegerListConfigControl::IntegerListConfigControl( module_config_t *_p_item,
 {
     label = new QLabel( qfut(p_item->psz_text), p );
     combo = new QComboBox( p );
+    combo->setObjectName( p_item->psz_name );
     combo->setMinimumWidth( MINWIDTH_BOX );
 
     /* needed to see update from getting choice list where callback used */
@@ -1091,6 +1093,7 @@ BoolConfigControl::BoolConfigControl( module_config_t *_p_item, QWidget *p ) :
     VIntConfigControl( _p_item )
 {
     checkbox = new QCheckBox( qfut(p_item->psz_text), p );
+    checkbox->setObjectName( p_item->psz_name );
     finish();
 }
 
@@ -1165,12 +1168,11 @@ void ColorConfigControl::insertInto( QBoxLayout *l, int index )
 
 void ColorConfigControl::finish()
 {
-    i_color = p_item->value.i;
-
     color_px = new QPixmap( 34, 20 );
-    color_px->fill( QColor( i_color ) );
-    color_but->setIcon( QIcon( *color_px ) );
     color_but->setMinimumWidth( 40 );
+    /* The button holds the value, which may also be set from outside */
+    color_but->installEventFilter( this );
+    color_but->setProperty( prefs::colorProperty, int(p_item->value.i) );
 
     label->setText( qfut(p_item->psz_text) );
     if( p_item->psz_longtext )
@@ -1190,19 +1192,26 @@ void ColorConfigControl::changeVisibility( bool visible )
 
 int ColorConfigControl::getValue() const
 {
-    return i_color;
+    return color_but->property( prefs::colorProperty ).toInt();
+}
+
+bool ColorConfigControl::eventFilter( QObject *obj, QEvent *e )
+{
+    if( obj == color_but && e->type() == QEvent::DynamicPropertyChange
+        && static_cast<QDynamicPropertyChangeEvent *>(e)->propertyName() == prefs::colorProperty )
+    {
+        color_px->fill( QColor( getValue() ) );
+        color_but->setIcon( QIcon( *color_px ) );
+    }
+    return VIntConfigControl::eventFilter( obj, e );
 }
 
 void ColorConfigControl::selectColor()
 {
-    QColor color = QColorDialog::getColor( QColor( i_color ) );
+    QColor color = QColorDialog::getColor( QColor( getValue() ) );
     if( color.isValid() )
-    {
-        i_color = (color.red() << 16) + (color.green() << 8) + color.blue();
-
-        color_px->fill( QColor( i_color ) );
-        color_but->setIcon( QIcon( *color_px ) );
-    }
+        color_but->setProperty( prefs::colorProperty,
+                                (color.red() << 16) + (color.green() << 8) + color.blue() );
 }
 
 
@@ -1317,16 +1326,19 @@ KeySelectorControl::KeySelectorControl( QWidget *p ) : ConfigControl( nullptr )
 
     label->setWordWrap( true );
     actionSearch = new SearchLineEdit();
+    actionSearch->setProperty( "settingControl", QStringLiteral("hotkeyTable") );
     actionSearch->setAccessibleName( qtr( "Search" ) );
 
     searchOptionLabel = new QLabel( qtr("in") );
     searchOption = new QComboBox();
+    searchOption->setProperty( "settingControl", QStringLiteral("hotkeyTable") );
     searchOption->addItem( qtr("Any field"), ANY_COL );
     searchOption->addItem( qtr("Actions"), ACTION_COL );
     searchOption->addItem( qtr("Hotkeys"), HOTKEY_COL );
     searchOption->addItem( qtr("Global Hotkeys"), GLOBAL_HOTKEY_COL );
 
     table = new QTreeWidget( p );
+    table->setObjectName( QStringLiteral("hotkeyTable") );
     table->setColumnCount( ANY_COL );
     table->headerItem()->setText( ACTION_COL, qtr( "Action" ) );
     table->headerItem()->setText( HOTKEY_COL, qtr( "Hotkey" ) );

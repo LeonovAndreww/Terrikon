@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Every setting of Preferences > Interface has a picture, a sentence and a
-# working reset; the panel follows focus and pointer; Save keeps the edits of
+# Every setting on the pages of Preferences has a sentence, a working reset and,
+# where it helps, two different pictures; the panel follows focus and pointer; Save keeps the edits of
 # all views and Cancel keeps none. Runs the real dialog without a player.
 # Needs a VLC build directory (for libvlccore), Python and Qt development tools.
 # Other arguments go to the program, for example --shots FOLDER.
@@ -27,6 +27,7 @@ classes=("$prefs/preferences" "$prefs/simple_preferences" "$prefs/complete_prefe
     "$prefs/surface_style_editor" "$qt/style/surface_style_registry" "$qt/terrikon/settings_preview"
     "$qt/util/color_scheme_model" "$qt/util/vlchotkeyconverter" "$stubs/maininterface/mainctx" "$stubs/terrikon/components")
 sources=("$repo/test/terrikon/settings_page.cpp" "$prefs/settings_table.cpp" "$prefs/settings_pictures.cpp"
+    "$prefs/settings_media_pictures.cpp"
     "$qt/style/surface_style.cpp" "$qt/terrikon/window_theme.cpp" "$qt/util/qt_dirs.cpp")
 for class in "${classes[@]}"; do
     "${MOC:-$tools/moc}" "$class.hpp" -o "$scratch/$(basename "$class").moc.cpp"

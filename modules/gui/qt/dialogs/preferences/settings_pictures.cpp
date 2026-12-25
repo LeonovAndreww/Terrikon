@@ -5,6 +5,7 @@
 
 #include "settings_pictures.hpp"
 
+#include "qt.hpp"
 #include "settings_scene.hpp"
 #include "style/surface_style.hpp"
 #include "surface_style_editor.hpp"
@@ -883,7 +884,8 @@ QImage surface(P picture, const QVariant &value, const PictureContext &context, 
 bool SettingPictures::usesModel(SettingPicture picture)
 {
     return picture == P::ColorScheme || picture == P::InterfaceScale
-        || picture == P::AudioAnalysis;
+        || picture == P::AudioAnalysis
+        || (picture >= P::SubtitlesOn && picture <= P::OsdPosition);
 }
 
 void SettingPictures::request(terrikon::SettingsPreviewModel &model, SettingPicture picture,
@@ -895,6 +897,44 @@ void SettingPictures::request(terrikon::SettingsPreviewModel &model, SettingPict
         off.enabled = before.toBool();
         on.enabled = after.toBool();
         model.request(off, on);
+        return;
+    }
+    if (picture >= P::OsdMessages && picture <= P::OsdPosition)
+    {
+        const auto draft = [&](const QVariant &value) {
+            terrikon::OsdSettingsPreview preview;
+            preview.title = qtr("Title");
+            if (picture == P::OsdMessages)
+                preview.enabled = value.toBool();
+            else if (picture == P::OsdTitle)
+                preview.showTitle = value.toBool();
+            else
+                preview.alignment = preview.alignmentFromVlc(value.toInt());
+            return preview;
+        };
+        model.request(draft(before), draft(after));
+        return;
+    }
+    if (picture >= P::SubtitlesOn && picture <= P::SubtitlePosition)
+    {
+        const auto draft = [&](const QVariant &value) {
+            terrikon::SubtitleSettingsPreview preview = context.subtitles;
+            const int number = value.toInt();
+            switch (picture)
+            {
+            case P::SubtitlesOn:          preview.enabled = value.toBool(); break;
+            case P::SubtitleFont:         preview.font.setFamily(value.toString()); break;
+            case P::SubtitleSize:         preview.textScale = number; break;
+            case P::SubtitleColor:        preview.foreground = QRgb(number); break;
+            case P::SubtitleOutline:      preview.outlineThickness = number; break;
+            case P::SubtitleOutlineColor: preview.outline = QRgb(number); break;
+            case P::SubtitleShadow:       preview.shadow.setAlpha(value.toBool() ? 128 : 0); break;
+            case P::SubtitleBackground:   preview.background.setAlpha(value.toBool() ? 128 : 0); break;
+            default:                      preview.bottomMargin = subtitleMargin(number); break;
+            }
+            return preview;
+        };
+        model.request(draft(before), draft(after));
         return;
     }
     const auto draft = [&](const QVariant &value) {
@@ -916,7 +956,7 @@ void SettingPictures::request(terrikon::SettingsPreviewModel &model, SettingPict
 QImage SettingPictures::paint(SettingPicture picture, const QVariant &value, const PictureContext &context,
                               const QSize &pixels)
 {
-    if (pixels.isEmpty() || usesModel(picture))
+    if (pixels.isEmpty() || usesModel(picture) || picture == P::None)
         return {};
     if (picture >= P::PlayerStyle && picture <= P::ReduceTransparency)
         return surface(picture, value, context, pixels);
@@ -951,7 +991,10 @@ QImage SettingPictures::paint(SettingPicture picture, const QVariant &value, con
         drawLibrary(scene, picture, value);
         break;
     default:
-        drawWindow(scene, picture, value, pixels.width() / Scene::W);
+        if (picture >= P::KeepPitch && picture <= P::WheelHorizontal)
+            drawMedia(scene, picture, value, context);
+        else
+            drawWindow(scene, picture, value, pixels.width() / Scene::W);
         break;
     }
     return image;

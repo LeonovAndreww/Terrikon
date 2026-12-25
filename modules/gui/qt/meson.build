@@ -338,6 +338,7 @@ qt_plugin_sources = files(
     'dialogs/preferences/interface_additions.hpp',
     'dialogs/preferences/settings_page_model.cpp',
     'dialogs/preferences/settings_page_model.hpp',
+    'dialogs/preferences/settings_media_pictures.cpp',
     'dialogs/preferences/settings_pictures.cpp',
     'dialogs/preferences/settings_pictures.hpp',
     'dialogs/preferences/settings_preview_panel.cpp',

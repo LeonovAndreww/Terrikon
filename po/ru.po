@@ -16645,15 +16645,15 @@ msgstr "Использовать кодеки главы, найденные в 
 
 #: modules/demux/mkv/mkv.cpp:70
 msgid "Preload MKV files in the same directory"
-msgstr "Предварительно загрузить файлы MKV в один каталог"
+msgstr "Загружать связанные файлы MKV из той же папки"
 
 #: modules/demux/mkv/mkv.cpp:71
 msgid ""
 "Preload matroska files in the same directory to find linked segments (not "
 "good for broken files)."
 msgstr ""
-"Предварительно загрузить файлы matroska того же семейства из того же "
-"каталога (что плохо, если файлы испорчены)."
+"Заранее открывать файлы Matroska из той же папки, чтобы найти связанные части "
+"(не подходит для повреждённых файлов)."
 
 #: modules/demux/mkv/mkv.cpp:74 modules/demux/mpeg/ts.c:114
 msgid "Seek based on percent not time"
@@ -31858,6 +31858,526 @@ msgstr "Первоапрельская картинка в окне «О про�
 msgid "Change only the About dialog illustration on April 1. The Terrikon window and taskbar icon never change."
 msgstr "1 апреля меняется только картинка в окне «О программе». Значки окна и панели задач остаются прежними."
 
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:212
+msgid "Plays the sound. When off, the sound is not even decoded."
+msgstr "Включает звук. Если выключить, звук не будет даже декодироваться."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:214
+msgid ""
+"The player always starts with the volume chosen here. When off, it keeps "
+"the volume you used last."
+msgstr ""
+"Плеер всегда запускается с выбранной здесь громкостью. Если выключить, "
+"сохраняется последняя громкость."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:216
+msgid ""
+"The volume the player starts with, where 100% is the original loudness."
+msgstr "Громкость при запуске плеера. 100% — исходная громкость."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:216
+msgid "Volume at the start"
+msgstr "Громкость при запуске"
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:218
+msgid ""
+"The way the sound gets to the system. Automatic suits almost every computer."
+msgstr ""
+"Как звук передаётся системе. Почти всегда подходит автоматический выбор."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:220
+msgid "The sound is written to this file instead of being played."
+msgstr "Звук записывается в этот файл, а не воспроизводится."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:222
+msgid ""
+"Sends Dolby Digital and DTS sound to a receiver as it is in the file. The "
+"receiver decodes it, so the volume and the effects of the player do not "
+"work."
+msgstr ""
+"Передаёт звук Dolby Digital и DTS на ресивер без изменений. Его декодирует "
+"ресивер, поэтому громкость и эффекты плеера не действуют."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:224
+msgid ""
+"Sends Dolby and DTS sound to a receiver as it is in the file. The receiver "
+"decodes it, so the volume and the effects of the player do not work."
+msgstr ""
+"Передаёт звук Dolby и DTS на ресивер без изменений. Его декодирует ресивер, "
+"поэтому громкость и эффекты плеера не действуют."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:226
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:228
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:230
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:232
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:234
+msgid "The speakers or headphones that play the sound."
+msgstr "Колонки или наушники, через которые идёт звук."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:236
+msgid ""
+"Voices and music keep their pitch when you change the speed. When off, "
+"faster also sounds higher and slower sounds lower."
+msgstr ""
+"При смене скорости голоса и музыка не меняют высоту. Если выключить, при "
+"ускорении звук станет выше, а при замедлении — ниже."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:238
+msgid ""
+"Turns the sound down where it is louder than the level set here. Quiet "
+"places stay as they are."
+msgstr ""
+"Убавляет звук там, где он громче заданного здесь уровня. Тихие места не "
+"меняются."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:241
+msgid ""
+"Sound louder than this level is turned down. A smaller number turns down "
+"more."
+msgstr "Звук громче этого уровня убавляется. Чем меньше число, тем сильнее."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:242
+msgid "Normalization level"
+msgstr "Уровень нормализации"
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:244
+msgid ""
+"Evens out the loudness of files that carry ReplayGain marks. Track treats "
+"every file on its own, Album keeps the differences within an album. Files "
+"without marks become a little quieter."
+msgstr ""
+"Выравнивает громкость файлов с метками ReplayGain. «Дорожка» — каждый файл "
+"отдельно, «Альбом» — с сохранением разницы внутри альбома. Файлы без меток "
+"станут немного тише."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:247
+msgid "Shows moving shapes while music plays."
+msgstr "Показывает движущиеся фигуры, пока играет музыка."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:249
+msgid ""
+"The language of the sound that is chosen first when a file has several. "
+"Write codes separated by commas, for example en, ja."
+msgstr ""
+"Язык звука, который выбирается первым, если в файле их несколько. Укажите "
+"коды через запятую, например ru, en."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:251
+msgid ""
+"Sends the artist and title of the music you play to your Last.fm account."
+msgstr ""
+"Отправляет исполнителя и название прослушанной музыки в вашу учётную запись "
+"Last.fm."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:253
+msgid "The name of your Last.fm account."
+msgstr "Имя вашей учётной записи Last.fm."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:255
+msgid ""
+"The password of your Last.fm account. It is stored in the settings file "
+"without protection."
+msgstr ""
+"Пароль вашей учётной записи Last.fm. Он хранится в файле настроек без "
+"защиты."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:265
+msgid "Shows the picture. When off, only the sound plays."
+msgstr "Показывает изображение. Если выключить, будет только звук."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:267
+msgid "A video fills the whole screen as soon as it opens."
+msgstr "Видео сразу открывается на весь экран."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:269
+msgid ""
+"A video in a window of its own gets a title bar and borders. Nothing "
+"changes while it plays inside the player window."
+msgstr ""
+"У видео в отдельном окне есть заголовок и рамка. Если видео идёт внутри "
+"окна плеера, ничего не меняется."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:271
+msgid ""
+"The way the picture gets to the screen. Automatic suits almost every "
+"computer. Try another one if the picture is black or torn."
+msgstr ""
+"Как изображение выводится на экран. Почти всегда подходит автоматический "
+"выбор. Попробуйте другой, если экран чёрный или картинка рвётся."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:273
+msgid ""
+"The screen used for full screen. Automatic keeps the one the player is on."
+msgstr ""
+"Экран для полноэкранного режима. При автоматическом выборе — тот, на "
+"котором находится плеер."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:275
+msgid ""
+"The graphics card converts the colors of the picture. This matters only for "
+"the Direct3D9 output."
+msgstr ""
+"Цвета изображения преобразует видеокарта. Действует только при выводе через "
+"Direct3D9."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:277
+msgid ""
+"Removes the comb pattern that old TV recordings show on moving things. "
+"Automatic does this only when the video says that it needs it."
+msgstr ""
+"Убирает «гребёнку» на движущихся предметах в старых телезаписях. "
+"Автоматически — только если это указано в самом видео."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:280
+msgid ""
+"How two half pictures become one. Auto works like X. Yadif keeps more "
+"detail but needs more processor time."
+msgstr ""
+"Как из двух полукадров получается один кадр. «Авто» работает как X. Yadif "
+"сохраняет больше деталей, но сильнее нагружает процессор."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:283
+msgid ""
+"Stretches every video to this shape, for example 16:9 or 4:3. Leave it "
+"empty to keep the shape of each video."
+msgstr ""
+"Растягивает любое видео до этих пропорций, например 16:9 или 4:3. Оставьте "
+"поле пустым, чтобы пропорции не менялись."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:286
+msgid ""
+"The folder for pictures saved from a video. It must exist. When empty, the "
+"folder of the system for screenshots or pictures is used."
+msgstr ""
+"Папка для снимков из видео. Она должна существовать. Если поле пустое, "
+"снимки попадают в системную папку для снимков экрана или изображений."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:289
+msgid "The beginning of the file name of a saved picture."
+msgstr "Начало имени файла снимка."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:291
+msgid ""
+"Numbers the saved pictures. When off, their names have the date and time."
+msgstr "Нумерует снимки. Если выключить, в имени будут дата и время."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:293
+msgid ""
+"PNG and TIFF keep every detail. JPG makes smaller files but loses a little."
+msgstr ""
+"PNG и TIFF сохраняют все детали. Файлы JPG меньше, но качество немного хуже."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:303
+msgid ""
+"Writes the title and messages of the video engine over the picture. The "
+"player also has hints of its own, see Interface."
+msgstr ""
+"Показывает поверх видео название и сообщения видеодвижка. У плеера есть и "
+"свои подсказки, они настраиваются в разделе «Интерфейс»."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:305
+msgid ""
+"Shows the title over the picture for a few seconds when a video starts. "
+"This needs the on-screen display above."
+msgstr ""
+"В начале видео на несколько секунд показывает его название. Для этого нужны "
+"сообщения поверх видео, они включаются выше."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:307
+msgid "Where the title appears."
+msgstr "Где появляется название."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:307
+msgid "Title position"
+msgstr "Положение названия"
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:309
+msgid ""
+"Shows the subtitles of a video. When off, there are none, even if the file "
+"has them."
+msgstr ""
+"Показывает субтитры. Если выключить, их не будет, даже если они есть в "
+"файле."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:311
+msgid ""
+"The language of the subtitles that are chosen first when there are several. "
+"Write codes separated by commas, for example en, ru."
+msgstr ""
+"Язык субтитров, которые выбираются первыми, если их несколько. Укажите коды "
+"через запятую, например ru, en."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:313
+msgid ""
+"How old subtitle files store their letters. Change it when you see wrong "
+"letters. Files in UTF-8 are recognized without it."
+msgstr ""
+"Кодировка букв в старых файлах субтитров. Измените её, если вместо текста "
+"видны неверные символы. Файлы в UTF-8 распознаются сами."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:315
+msgid "The font of subtitles that do not bring one of their own."
+msgstr "Шрифт субтитров, у которых нет собственного."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:317
+msgid "The size of the text, where 100% is the usual size."
+msgstr "Размер текста. 100% — обычный размер."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:319
+msgid "The color of the text, unless the subtitles have their own."
+msgstr "Цвет текста, если он не задан в самих субтитрах."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:321
+msgid ""
+"The width of the line around the letters. It keeps them readable on a "
+"bright picture."
+msgstr "Толщина обводки букв. С ней текст читается и на светлом фоне."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:323
+msgid "The color of the line around the letters."
+msgstr "Цвет обводки вокруг букв."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:325
+msgid "Puts a soft shadow behind the letters."
+msgstr "Добавляет за буквами мягкую тень."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:327
+msgid ""
+"Puts a dark box behind the text. The box covers a part of the picture."
+msgstr ""
+"Добавляет за текстом тёмную подложку. Она закрывает часть изображения."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:329
+msgid ""
+"Moves the subtitles up by this many pixels. A number below zero moves them "
+"down."
+msgstr ""
+"Поднимает субтитры на столько пикселей. Отрицательное число опускает их."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:331
+msgid ""
+"Where the second subtitles appear when you show two at once. Unset keeps "
+"their usual place."
+msgstr ""
+"Где показываются вторые субтитры, если включены сразу двое. При значении "
+"«Нет» они остаются на обычном месте."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:332
+msgid "Position of the second subtitles"
+msgstr "Положение вторых субтитров"
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:334
+msgid ""
+"Moves the second subtitles up by this many pixels, so that they do not "
+"cover the first."
+msgstr ""
+"Поднимает вторые субтитры на столько пикселей, чтобы они не закрывали "
+"первые."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:335
+msgid "Offset of the second subtitles"
+msgstr "Отступ вторых субтитров"
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:345
+msgid ""
+"The graphics card decodes the video, which saves processor time and energy. "
+"Turn it off if the picture is broken."
+msgstr ""
+"Видео декодирует видеокарта: это экономит ресурсы процессора и энергию. "
+"Отключите, если изображение искажено."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:347
+msgid ""
+"How much the Postproc filter smooths the blocks in old, strongly compressed "
+"videos. It works only while this filter is turned on in the list of all "
+"settings."
+msgstr ""
+"Насколько фильтр Postproc сглаживает квадраты в старых, сильно сжатых "
+"видео. Действует, только если этот фильтр включён в списке всех настроек."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:350
+msgid ""
+"Leaves out the step that smooths the edges of blocks. This helps a slow "
+"computer, but the picture gets rougher."
+msgstr ""
+"Пропускает сглаживание границ между блоками. Это помогает слабому "
+"компьютеру, но изображение становится грубее."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:353
+msgid ""
+"Used when you convert to H.264. Faster presets finish sooner, but the file "
+"gets larger or looks worse."
+msgstr ""
+"Действует при преобразовании в H.264. Быстрые наборы работают скорее, но "
+"файл получается больше или хуже по качеству."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:354
+msgid "x264 preset"
+msgstr "Набор настроек x264"
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:356
+msgid ""
+"Used when you convert to H.264. Fits the encoder to a kind of video, such "
+"as film or animation."
+msgstr ""
+"Действует при преобразовании в H.264. Подстраивает кодировщик под вид "
+"видео, например фильм или анимацию."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:357
+msgid "x264 tuning"
+msgstr "Подстройка x264"
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:359
+msgid ""
+"Used when you convert to H.264. Old devices may play only the simpler "
+"profiles, such as baseline."
+msgstr ""
+"Действует при преобразовании в H.264. Старые устройства могут "
+"воспроизводить только простые профили, например baseline."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:360
+msgid "x264 profile"
+msgstr "Профиль x264"
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:362
+msgid ""
+"Used when you convert to H.264. The level tells which devices can play the "
+"file. With 0 the encoder chooses it."
+msgstr ""
+"Действует при преобразовании в H.264. Уровень показывает, какие устройства "
+"смогут воспроизвести файл. При 0 его выбирает кодировщик."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:363
+msgid "x264 level"
+msgstr "Уровень x264"
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:365
+msgid "The drive that is offered when you open a disc."
+msgstr "Привод, который предлагается при открытии диска."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:367
+msgid ""
+"The folder for recordings. When empty, they go to your video or music "
+"folder."
+msgstr ""
+"Папка для записей. Если поле пустое, они сохраняются в папку видео или "
+"музыки."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:369
+msgid ""
+"Some MKV videos continue in other files. The player looks for these parts "
+"in the same folder."
+msgstr ""
+"Некоторые видео MKV продолжаются в других файлах. Плеер ищет эти части в "
+"той же папке."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:371
+msgid ""
+"What to do with an AVI file that you cannot jump in. Fixing builds the "
+"missing index in memory and does not change the file."
+msgstr ""
+"Что делать с файлом AVI, в котором не работает перемотка. При исправлении "
+"недостающий индекс создаётся в памяти, сам файл не меняется."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:373
+msgid ""
+"How much is read before playback starts. More helps with a slow network or "
+"disc, less makes the player react faster."
+msgstr ""
+"Сколько данных загружается до начала воспроизведения. Больше — лучше для "
+"медленной сети или диска, меньше — плеер быстрее откликается."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:376
+msgid ""
+"The proxy server for web addresses. Leave it empty to connect without one."
+msgstr ""
+"Прокси-сервер для адресов в интернете. Оставьте поле пустым, чтобы "
+"подключаться напрямую."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:378
+msgid ""
+"How cameras and other RTSP addresses send their video. TCP loses nothing on "
+"the way, UDP has less delay."
+msgstr ""
+"Как передаётся видео с камер и других адресов RTSP. TCP доставляет данные "
+"без потерь, у UDP меньше задержка."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:389
+msgid ""
+"Double-click a key to change it. Global keys work while you are in another "
+"program too."
+msgstr ""
+"Чтобы изменить клавишу, дважды нажмите на неё. Глобальные клавиши работают "
+"и в других программах."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:391
+msgid "What turning the mouse wheel over a video does."
+msgstr "Что делает вращение колеса мыши над видео."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:393
+msgid ""
+"What tilting the mouse wheel or swiping sideways on a touchpad does over a "
+"video."
+msgstr ""
+"Что делает над видео наклон колеса мыши или движение пальцев вбок по "
+"сенсорной панели."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:395
+msgid ""
+"The volume keys of the keyboard always change the volume of the system. "
+"When off, they change the volume of the player while you are in its window."
+msgstr ""
+"Клавиши громкости на клавиатуре всегда меняют громкость системы. Если "
+"выключить, в окне плеера они меняют его громкость."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:188
+msgid ""
+"Saves a part of the player's memory to a file when it stops responding, "
+"while the journal is on. The file can contain names of files, addresses and "
+"other private data. It stays on this computer unless you send it to someone."
+msgstr ""
+"Если плеер завис при включённом журнале, часть его памяти сохраняется в "
+"файл. В нём могут быть имена файлов, адреса и другие личные данные. Файл "
+"остаётся на этом компьютере, пока вы сами его не отправите."
+
+#: modules/gui/qt/dialogs/preferences/settings_table.cpp:190
+msgid ""
+"Saves a part of the player's memory to a file when it crashes. The file can "
+"contain names of files, addresses and other private data. It stays on this "
+"computer unless you send it to someone."
+msgstr ""
+"При сбое плеера часть его памяти сохраняется в файл. В нём могут быть имена "
+"файлов, адреса и другие личные данные. Файл остаётся на этом компьютере, "
+"пока вы сами его не отправите."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:792
+msgid "Save a memory snapshot when the player hangs"
+msgstr "Сохранять дамп памяти при зависании плеера"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:800
+msgid "Save a memory snapshot when the player crashes"
+msgstr "Сохранять дамп памяти при сбое плеера"
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:808
+msgid ""
+"The choice about memory snapshots after a crash could not be saved. The "
+"settings folder may be read-only."
+msgstr ""
+"Не удалось сохранить настройку дампов памяти при сбое. Возможно, папка "
+"настроек доступна только для чтения."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:821
+msgid ""
+"The choice about crashes cannot be changed: the settings folder cannot be "
+"read."
+msgstr ""
+"Настройку дампов при сбое изменить нельзя: не удаётся прочитать папку "
+"настроек."
+
+#: modules/gui/qt/dialogs/preferences/simple_preferences.cpp:1420
+msgid "This is a subtitle."
+msgstr "Так выглядит субтитр."
+
 #~ msgid "Select \"Advanced Options\" to see all options."
 #~ msgstr "Нажмите «Дополнительные параметры», чтобы увидеть все опции."
 
@@ -43335,8 +43855,8 @@ msgid "HTTP proxy URL"
 msgstr "Адрес HTTP-прокси"
 
 #. Qt .ui file string, kept out of vlc.pot by VLC
-msgid "HTTP (default)"
-msgstr "HTTP (по умолчанию)"
+msgid "UDP (default)"
+msgstr "UDP (по умолчанию)"
 
 #. Qt .ui file string, kept out of vlc.pot by VLC
 msgid "RTP over RTSP (TCP)"

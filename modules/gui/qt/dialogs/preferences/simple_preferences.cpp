@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include "interface_additions.hpp"
 #include "preferences.hpp"
 #include "settings_page_model.hpp"
@@ -527,6 +528,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
 
                 QComboBox* device = new QComboBox;
                 label->setBuddy( device );
+                device->setObjectName( property );
                 device->setSizePolicy( QSizePolicy::Ignored, QSizePolicy::Preferred  );
                 outputAudioLayout->addWidget( device, outputAudioLayout->rowCount() - 1, 1, 1, -1 );
 
@@ -543,7 +545,8 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
 
                 QHBoxLayout* hboxLayout = new QHBoxLayout;
                 QLineEdit* device = new QLineEdit;
-                label->setBuddy( device ); \
+                label->setBuddy( device );
+                device->setObjectName( property );
                 hboxLayout->addWidget( device ); \
                 QPushButton * browse = new QPushButton( qtr( "Browse..." ) );
                 hboxLayout->addWidget( browse );
@@ -585,6 +588,8 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
 
             connect( ui.defaultVolume, &QSlider::valueChanged,
                      this, &SPrefsPanel::updateAudioVolume );
+            connect( ui.volumeValue, QOverload<int>::of(&QSpinBox::valueChanged),
+                     ui.defaultVolume, &QSlider::setValue );
 
             ui.defaultVolume_zone->setEnabled( ui.resetVolumeCheckbox->isChecked() );
             connect( ui.resetVolumeCheckbox, &QCheckBox::toggled,
@@ -783,11 +788,42 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 m_drafts.add(enabled, [diagnostics](const QVariant &on) { diagnostics->setJournalEnabled(on.toBool()); });
                 auto *help = new QLabel(qtr("The journal records player events and warning types, not typed text or media addresses. Windows hang dumps may contain parts of process memory, including private data. Windows crash dumps may also contain such data and are created independently of this setting. Nothing is sent automatically."), group);
                 help->setWordWrap(true);
+#ifdef _WIN32
+                auto *hangs = new PrefsWrapCheckBox(qtr("Save a memory snapshot when the player hangs"), group);
+                hangs->setObjectName(QStringLiteral("hangDumps"));
+                hangs->setChecked(diagnostics->hangDumpsEnabled());
+                m_drafts.add(hangs, [diagnostics](const QVariant &on) { diagnostics->setHangDumpsEnabled(on.toBool()); });
+                // The watchdog runs with the journal.
+                hangs->setEnabled(enabled->isChecked());
+                connect(enabled, &QCheckBox::toggled, hangs, &QWidget::setEnabled);
+
+                auto *crashes = new PrefsWrapCheckBox(qtr("Save a memory snapshot when the player crashes"), group);
+                crashes->setObjectName(QStringLiteral("crashDumps"));
+                const std::optional<bool> crashDumps = diagnostics->crashDumpsEnabled();
+                crashes->setChecked(crashDumps.value_or(false));
+                crashes->setEnabled(crashDumps.has_value());
+                m_drafts.add(crashes, [this, diagnostics](const QVariant &on) {
+                    if (!diagnostics->setCrashDumpsEnabled(on.toBool()))
+                        QMessageBox::warning(this, qtr("Diagnostics"),
+                            qtr("The choice about memory snapshots after a crash could not be saved. The settings folder may be read-only."));
+                });
+#endif
                 auto *clear = new QPushButton(qtr("Delete journals and hang dumps"), group);
                 auto *status = new QLabel(group);
                 status->setWordWrap(true);
                 layout->addWidget(enabled);
                 layout->addWidget(help);
+#ifdef _WIN32
+                layout->addWidget(hangs);
+                layout->addWidget(crashes);
+                if (!crashDumps)
+                {
+                    auto *why = new QLabel(qtr("The choice about crashes cannot be changed: the settings folder cannot be read."), group);
+                    why->setObjectName(QStringLiteral("crashDumpsProblem"));
+                    why->setWordWrap(true);
+                    layout->addWidget(why);
+                }
+#endif
                 layout->addWidget(clear, 0, Qt::AlignLeft);
                 layout->addWidget(status);
                 connect(clear, &QPushButton::clicked, status, [diagnostics, status] {
@@ -1296,7 +1332,7 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
     m_scroller->setWidgetResizable(true);
     m_scroller->setFrameStyle(QFrame::NoFrame);
     setLayout(panel_layout);
-    if (number == SPrefsInterface)
+    if (number != SPrefsMediaLibrary)
         setupSettingsPreview(*panel_layout);
     else
         panel_layout->addWidget(m_scroller);
@@ -1305,6 +1341,16 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
         item->remember();
     for (const auto *widget : findChildren<QWidget *>())
         m_opened.insert(widget, prefs::controlValue(widget));
+
+    // All pages have the same switch. A page made later takes over a change
+    // that is not saved yet.
+    if (auto *own = findChild<QCheckBox *>(QStringLiteral("settingsPreview")))
+        for (const auto *other : window()->findChildren<QCheckBox *>(own->objectName()))
+            if (other != own)
+            {
+                own->setChecked(other->isChecked());
+                break;
+            }
 }
 
 bool SPrefsPanel::edited(const QWidget *control) const
@@ -1312,9 +1358,86 @@ bool SPrefsPanel::edited(const QWidget *control) const
     return prefs::controlValue(control) != m_opened.value(control);
 }
 
+void SPrefsPanel::markSettingParts()
+{
+    using prefs::partOf;
+    switch (number)
+    {
+    case SPrefsInterface:
+        prefs::markParts(m_interfaceUI);
+        break;
+    case SPrefsAudio:
+        partOf(m_audioUI.defaultVolume, m_audioUI.volumeValue);
+        partOf(m_audioUI.fileBrowseButton, m_audioUI.fileName);
+        for (const auto &group : std::as_const(audioControlGroups))
+            if (group.button)
+                partOf(group.button, group.widget);
+        break;
+    case SPrefsVideo:
+        partOf(m_videoUI.snapshotsDirectoryBrowse, m_videoUI.snapshotsDirectory);
+        break;
+    case SPrefsInputAndCodecs:
+        m_inputCodecUI.DVDDeviceComboBox->lineEdit()->setObjectName(QStringLiteral("DVDDevice"));
+        partOf(m_inputCodecUI.DVDDeviceComboBox, m_inputCodecUI.DVDDeviceComboBox->lineEdit());
+        partOf(m_inputCodecUI.recordBrowse, m_inputCodecUI.recordPath);
+        partOf(m_inputCodecUI.live555TransportHTTPRadio, m_inputCodecUI.live555TransportRTSP_TCPRadio);
+        break;
+    default:
+        break;
+    }
+}
+
+// The settings on the page that a picture of another one also shows.
+prefs::PictureContext SPrefsPanel::pictureContext() const
+{
+    prefs::PictureContext context;
+    context.palette = palette();
+    switch (number)
+    {
+    case SPrefsInterface:
+    {
+        const auto &ui = m_interfaceUI;
+        context.style = [this](const QString &id) { return p_intf->p_mi->surfaceStyles()->catalog().find(id); };
+        context.playerStyle = selectedPlayerStyle();
+        context.playerTransparency = ui.playerReduceTransparencyCheck->isChecked() ? 0 : ui.playerTransparencySpin->value();
+        context.playerBlur = ui.playerBlurCheck->isChecked();
+        context.customAccent = m_customAccent;
+        break;
+    }
+    case SPrefsAudio:
+        context.normalizationLevel = m_audioUI.volNormSpin->value();
+        break;
+    case SPrefsVideo:
+        context.snapshot = {m_videoUI.snapshotsDirectory->text(), m_videoUI.snapshotsPrefix->text(),
+                            m_videoUI.snapshotsFormat->currentData().toString(),
+                            m_videoUI.snapshotsSequentialNumbering->isChecked()};
+        break;
+    case SPrefsSubtitles:
+    {
+        const auto &ui = m_subtitlesUI;
+        const auto color = [](const QWidget *button) { return QColor(QRgb(prefs::controlValue(button).toInt())); };
+        auto &look = context.subtitles;
+        look.text = qtr("This is a subtitle.");
+        look.font = ui.font->currentFont();
+        look.textScale = ui.fontSize->value();
+        look.bottomMargin = prefs::subtitleMargin(ui.subsPosition->value());
+        look.outlineThickness = ui.effect->currentData().toInt();
+        look.foreground = color(ui.fontColor);
+        look.outline = color(ui.outlineColor);
+        look.shadow.setAlpha(ui.shadowCheck->isChecked() ? 128 : 0);
+        look.background.setAlpha(ui.backgroundCheck->isChecked() ? 128 : 0);
+        context.secondPlace = ui.secondarySubsAlignment->currentData().toInt();
+        context.secondOffset = ui.secondarySubsPosition->value();
+        break;
+    }
+    default:
+        break;
+    }
+    return context;
+}
+
 void SPrefsPanel::setupSettingsPreview(QVBoxLayout &layout)
 {
-    auto &ui = m_interfaceUI;
     auto *shown = new PrefsWrapCheckBox(qtr("Show a preview of each setting"), this);
     shown->setObjectName(QStringLiteral("settingsPreview"));
     configBool("qt-settings-preview", shown);
@@ -1322,8 +1445,12 @@ void SPrefsPanel::setupSettingsPreview(QVBoxLayout &layout)
     layout.addWidget(shown);
     layout.addWidget(split, 1);
 
-    prefs::markParts(ui);
-    auto *model = m_pageModel = new prefs::SettingsPageModel(this, [](const char *option) -> QVariant {
+    markSettingParts();
+    using Kind = prefs::SettingsPage;
+    const Kind kind = number == SPrefsAudio ? Kind::Audio : number == SPrefsVideo ? Kind::Video
+                    : number == SPrefsSubtitles ? Kind::Subtitles : number == SPrefsInputAndCodecs ? Kind::Input
+                    : number == SPrefsHotkeys ? Kind::Hotkeys : Kind::Interface;
+    auto *model = m_pageModel = new prefs::SettingsPageModel(kind, this, [](const char *option) -> QVariant {
         const module_config_t *config = config_FindConfig(option);
         if (!config)
             return {};
@@ -1334,17 +1461,7 @@ void SPrefsPanel::setupSettingsPreview(QVBoxLayout &layout)
         default:                 return qlonglong(config->orig.i);
         }
     }, this);
-    const auto context = [this] {
-        const auto &ui = m_interfaceUI;
-        prefs::PictureContext context;
-        context.palette = palette();
-        context.style = [this](const QString &id) { return p_intf->p_mi->surfaceStyles()->catalog().find(id); };
-        context.playerStyle = selectedPlayerStyle();
-        context.playerTransparency = ui.playerReduceTransparencyCheck->isChecked() ? 0 : ui.playerTransparencySpin->value();
-        context.playerBlur = ui.playerBlurCheck->isChecked();
-        context.customAccent = m_customAccent;
-        return context;
-    };
+    const auto context = [this] { return pictureContext(); };
     const auto show = [this, split, model, context](bool on) {
         auto *dialog = qobject_cast<PrefsDialog *>(window());
         auto *pictures = dialog && on ? dialog->settingsPreviewModel() : nullptr;
@@ -1354,6 +1471,10 @@ void SPrefsPanel::setupSettingsPreview(QVBoxLayout &layout)
     };
     show(var_InheritBool(p_intf, "qt-settings-preview"));
     connect(shown, &QCheckBox::toggled, this, show);
+    connect(shown, &QCheckBox::toggled, this, [this, shown](bool on) {
+        for (auto *other : window()->findChildren<QCheckBox *>(shown->objectName()))
+            other->setChecked(on);
+    });
 }
 
 void SPrefsPanel::revealCompatibility()

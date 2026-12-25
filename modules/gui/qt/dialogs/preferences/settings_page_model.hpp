@@ -39,7 +39,7 @@ public:
         Side before, after;
     };
 
-    SettingsPageModel(QWidget *page, const Defaults &defaults, QObject *parent = nullptr);
+    SettingsPageModel(SettingsPage kind, QWidget *page, const Defaults &defaults, QObject *parent = nullptr);
 
     int count() const { return m_rows.size(); }
     const SettingInfo &info(int row) const { return *m_rows.at(row).info; }
@@ -55,6 +55,7 @@ public:
     QString valueText(int row, const QVariant &value) const;
 
     QVariant value(int row) const;
+    // Invalid for a table: each of its lines has a default.
     QVariant defaultValue(int row) const { return m_rows.at(row).defaultValue; }
     bool isDefault(int row) const;
     void reset(int row);
@@ -63,6 +64,8 @@ public:
 
     // For a change that the signals of the control do not tell.
     void notifyChanged(const QObject *control) { if (const int row = indexOf(control); row >= 0) emit valueChanged(row); }
+
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 signals:
     void valueChanged(int row);

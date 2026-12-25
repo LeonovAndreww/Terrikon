@@ -3,6 +3,7 @@
 #define VLC_QT_SETTINGS_PICTURES_HPP
 
 #include "settings_table.hpp"
+#include "terrikon/settings_preview.hpp"
 
 #include <QColor>
 #include <QImage>
@@ -12,7 +13,6 @@
 #include <functional>
 
 struct SurfaceStyle;
-namespace terrikon { class SettingsPreviewModel; }
 
 namespace prefs
 {
@@ -26,7 +26,22 @@ struct PictureContext
     int playerTransparency = 100;
     bool playerBlur = true;
     QColor customAccent = Qt::blue;
+    terrikon::SubtitleSettingsPreview subtitles;
+    int secondPlace = -1, secondOffset = 100; // of the second subtitles
+    double normalizationLevel = 2;
+    struct Snapshot
+    {
+        QString folder, prefix, format;
+        bool numbers = false;
+    } snapshot;
 };
+
+class Scene;
+// The settings of sound, video, input and hotkeys.
+void drawMedia(Scene &scene, SettingPicture picture, const QVariant &value, const PictureContext &context);
+
+// The samples are 216 lines high; the setting counts pixels of a full screen.
+inline int subtitleMargin(int pixels) { return pixels / 5; }
 
 namespace SettingPictures
 {

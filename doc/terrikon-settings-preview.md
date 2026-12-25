@@ -1,19 +1,24 @@
 # Settings preview
 
-## The panel in Preferences > Interface
+## The panel in Preferences
 
 `SettingsPreviewPanel` explains the setting under the pointer or the keyboard
-focus: two pictures (without and with it), its name, one sentence, whether a
+focus: two pictures (without and with it), its name, a short text, whether a
 restart is needed, and a button that puts back the default of this setting
 only. `SettingsSplit` places it on the right, below the settings in a narrow
 window, or folds it behind a button in a very small one. The checkbox above
-the settings (`qt-settings-preview`) removes it.
+the settings (`qt-settings-preview`) removes it on all pages.
 
 One row in `dialogs/preferences/settings_table.cpp` describes one setting: the
-object name of its control, its VLC option, the picture, the sentence. The
-drawings are in `settings_pictures.cpp`; the player panel uses
-`SurfaceStylePreview` with the real style, and the colour scheme, the scale and
-the audio bars use the model described below. Pictures are still, so there is
+object name of its control, its VLC option, the picture, the text. There is one
+table for each page. `SettingPicture::None` is for settings about words, files
+or addresses, where a picture would explain nothing. The drawings are in
+`settings_pictures.cpp` and, for sound, video, snapshots and the mouse wheel,
+in `settings_media_pictures.cpp`; the player panel uses `SurfaceStylePreview`
+with the real style, and the colour scheme, the scale, the audio bars, the
+subtitles and the title over the video use the model described below. What
+other settings on the page add to a picture comes from
+`SPrefsPanel::pictureContext()`. Pictures are still, so there is
 no motion to reduce.
 
 What the controls hold is a draft, also after a reset to the default. Values
@@ -28,8 +33,8 @@ panel; call `SettingsPageModel::notifyChanged()` after it.
 
 `test/terrikon/check_settings_page.sh /path/to/build` runs the real dialog on
 stand-ins for the player and the configuration store. It checks that each
-control has a row, two different pictures, a text and a working reset, and
-what Save and Cancel leave behind. With `--shots FOLDER` it saves pictures of the page.
+control has a row, a text, a working reset and two different pictures or none,
+and what Save and Cancel leave behind on every page. With `--shots FOLDER` it saves pictures of the page.
 
 ## The model
 
