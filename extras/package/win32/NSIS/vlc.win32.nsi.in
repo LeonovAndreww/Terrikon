@@ -971,12 +971,20 @@ Section "un.$(Name_Section91)" SEC91
     Push $R0
     Call un.TrimNewLines
     Pop $R0
-    ${If} $R0 == "${LOG_BEGIN}"
+    ${If} $R2 == 3 ; a line of files.ini, NAME=1
+      StrCmp $R0 "[files]" UninstallLoop
+      StrCpy $R1 $R0 1
+      StrCmp $R1 "[" UninstallEnd
+      StrCpy $R0 $R0 -2
+    ${ElseIf} $R0 == "${LOG_BEGIN}"
       StrCpy $R2 1
     ${ElseIf} $R0 == "${LOG_END}"
-      StrCpy $R2 0
+      StrCpy $R2 2
     ${EndIf}
-    StrCmp $R2 1 0 UninstallLoop
+    ${If} $R2 != 1
+    ${AndIf} $R2 != 3
+      Goto UninstallLoop
+    ${EndIf}
     Call un.CheckLogEntry
     StrCmp $R1 1 0 UninstallLoop
     Delete "$INSTDIR\$R0"
@@ -987,6 +995,20 @@ Section "un.$(Name_Section91)" SEC91
     Goto UninstallLoop
   UninstallEnd:
   FileClose $UninstallLog
+  ${If} $R2 < 2
+    ; The log is lost, or a read error looked like its end. The rest of the
+    ; program must not stay without an uninstaller: use the packaged list.
+    StrCpy $R2 3
+    InitPluginsDir
+    ClearErrors
+    File "/oname=$PLUGINSDIR\files.ini" "NSIS\files.ini"
+    FileOpen $UninstallLog "$PLUGINSDIR\files.ini" r
+    ${If} ${Errors}
+      SetErrorLevel 2
+      Abort ; still registered, and can be started again
+    ${EndIf}
+    Goto UninstallLoop
+  ${EndIf}
   ; This is a copy, and the process that started it may not have ended yet.
   ${For} $0 1 20
     Delete "$INSTDIR\uninstall.exe"
