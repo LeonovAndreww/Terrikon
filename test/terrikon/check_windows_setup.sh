@@ -73,6 +73,7 @@ static BOOL CALLBACK go_on(HWND window, LPARAM unused)
     if (!strcmp(name, "#32770") && IsWindowVisible(window) && next && IsWindowEnabled(next))
     {
         printf("%s\n", title);
+        Sleep(300); /* the page may still be in the making */
         EnumChildWindows(window, choose, 0);
         EnumChildWindows(window, print_text, 0);
         fflush(stdout);
@@ -507,17 +508,19 @@ first_installation() # option
     rm -f "$opened"
     pages "$1" 0 1 "$scratch/legacy.exe"
     test "$status" = 0 || fail "exit code $status"
-    sleep 2
+    sleep 5
 }
 choice='Choose the default player in Windows settings'
 first_installation ''
 ! grep -q ms-settings "$opened" || fail 'it is ticked'
 first_installation "$choice"
-grep -q '^ms-settings:defaultapps' "$opened" || fail 'the settings were not opened'
+grep -q '^ms-settings:defaultapps' "$opened" || { cat "$scratch/pages" "$opened"; fail 'the settings were not opened'; }
 run reg add 'HKCU\Software\Wine' /f /v Version /d win7
 wineserver -w
 first_installation "$choice"
 ! grep -q ms-settings "$opened" || fail 'offered on Windows 7'
+run reg delete 'HKCU\Software\Wine' /f /v Version
+wineserver -w
 
 echo 'The uninstaller says that nothing is removed while the player is open'
 hold_player
