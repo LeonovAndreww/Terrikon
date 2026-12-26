@@ -75,6 +75,22 @@ QString read(const QString &path)
     return QString::fromUtf8(file.readAll());
 }
 
+// The font in the table that the default is compared with.
+const QString exampleFont = QStringLiteral("Courier New");
+
+// Stands for the default of the subtitles, which depends on the system. The
+// list of fonts can only show one that is there.
+QString installedFont()
+{
+    if (QFontDatabase::hasFamily(QStringLiteral("Arial")))
+        return QStringLiteral("Arial");
+    for (const QString &family : QFontDatabase::families())
+        if (family != exampleFont && !QFontDatabase::isPrivateFamily(family) && QFontDatabase::isSmoothlyScalable(family))
+            return family;
+    check(false, QStringLiteral("a font is installed"));
+    return {};
+}
+
 // The options and their defaults, as declared in the sources.
 QHash<QString, QVariant> declaredDefaults(const QString &repo)
 {
@@ -89,7 +105,8 @@ QHash<QString, QVariant> declaredDefaults(const QString &repo)
         code += read(repo + "/modules/" + module);
     code += read(repo + "/modules/codec/x264.c").replace("SOUT_CFG_PREFIX \"", "\"sout-x264-");
     code += read(repo + "/modules/video_filter/postproc.c").replace("FILTER_PREFIX \"", "\"postproc-");
-    static const QHash<QString, QString> constants {{"ppsz_replay_gain_mode[0]", "none"}, {"DEFAULT_FAMILY", "Arial"}, {"DEFAULT_FONT_FILE", "Arial"},
+    const QString font = installedFont();
+    const QHash<QString, QString> constants {{"ppsz_replay_gain_mode[0]", "none"}, {"DEFAULT_FAMILY", font}, {"DEFAULT_FONT_FILE", font},
         {"SUBPICTURE_ALIGN_BOTTOM", "8"}, {"MS_FROM_VLC_TICK(DEFAULT_PTS_DELAY)", "300"}, {"PP_QUALITY_MAX", "6"},
         {"DVD_DEVICE", ""}, {"VCD_DEVICE", ""}, {"CD_DEVICE", ""}};
     static const QRegularExpression define(QStringLiteral("#define (TERRIKON_COMPAT_\\w+_OPT) (\"[^\"]+\")"));
@@ -530,7 +547,9 @@ void checkRows(Page &page, SettingsPage kind)
             check(!before.isNull() && !c.before.caption.isEmpty(), id + " has a picture");
             check(!after.isNull() && !c.after.caption.isEmpty(), id + " has a second picture");
             check(c.before.chosen || c.after.chosen, id + " marks the chosen side");
-            check(before != after, id + ": the pictures differ");
+            // Without the font of the example both sides fall back to the same.
+            if (info.picture != SettingPicture::SubtitleFont || QFontDatabase::hasFamily(exampleFont))
+                check(before != after, id + ": the pictures differ");
         };
         drawn();
 
