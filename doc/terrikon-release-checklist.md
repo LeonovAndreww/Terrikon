@@ -62,8 +62,10 @@ between test and release if the source or bundled dependencies changed.
   builds require a working target `vlc-cache-gen.exe` via Wine or a
   compatible `VLC_EXE_WRAPPER`. Set `TERRIKON_PORTABLE_CACHE=auto` only
   if a package without a prebuilt cache is acceptable. Extract the ZIP with
-  Explorer in another time zone than the build's: only the first start may
-  report "stale plugins cache" or be slow.
+  Explorer in another time zone than the build's: the first start gives the
+  plugins their packaged times again, so it must be as fast as the later
+  ones and must not report "stale plugins cache". Only if the times cannot
+  be restored may the first start be slow, to rebuild the cache once.
 - Publish x64 setup assets as `Terrikon-<version>-win64-normal-setup.exe`
   and `Terrikon-<version>-win64-legacy-setup.exe`. List exact names in
   `SHA256SUMS.txt` and sign the installers as usual. Name the portable
