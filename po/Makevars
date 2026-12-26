@@ -45,6 +45,8 @@ EXTRA_LOCALE_CATEGORIES =
 # Compile the translations as they are. The default rule first merges them with
 # vlc.pot, and drops without a word every text missing there: those of the .ui
 # files, and all texts added after the template was last regenerated.
+# Nor may the .po files be rewritten because the template is newer.
+PO_DEPENDS_ON_POT = no
 .DEFAULT_GOAL := all
 $(GMOFILES): %.gmo: %.po
 	$(GMSGFMT) -c -o $@.tmp $< && mv $@.tmp $@
