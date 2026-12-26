@@ -899,6 +899,43 @@ void checkSharedPictures()
     hiddenModel->reset(other);
     shows(4, "while a hidden setting is reset");
 
+    // The setting changes while its page or the dialog is hidden, before and
+    // after the answer to what was asked for last.
+    for (const bool answered : {true, false})
+        for (const bool wholeDialog : {true, false})
+        {
+            select(settings[1]);
+            select(settings[0]);
+            auto *color = page.control("fontColor");
+            auto *colorPanel = page.split->panel();
+            const auto fresh = [&](int value) {
+                setControlValue(color, value);
+                wait(page.pictures());
+                return colorPanel->picture(true);
+            };
+            const QImage green = fresh(0x00FF00), red = fresh(0xFF0000);
+            check(green != red, QStringLiteral("two colors differ"));
+            setControlValue(color, 0x0000FF);
+            if (answered)
+                wait(page.pictures());
+            const auto hide = [&](bool on) {
+                if (wholeDialog)
+                    page.dialog->setVisible(!on);
+                else
+                    page.open(on ? SPrefsAudio : SPrefsSubtitles);
+            };
+            hide(true);
+            setControlValue(color, 0x00FF00);
+            wait(page.pictures());
+            QTest::qWait(50); // for an answer that is still on its way
+            hide(false);
+            const QImage first = colorPanel->picture(true);
+            check(first.isNull() || first == green, QStringLiteral("no old picture when the page is back"));
+            wait(page.pictures());
+            check(colorPanel->picture(true) == green, QStringLiteral("the picture of the color chosen while hidden"));
+            page.model->reset(page.row("fontColor"));
+        }
+
     // Without the panel, and without the dialog, before the answer.
     select(settings[5]);
     auto *shown = page.control<QAbstractButton>("settingsPreview");
