@@ -130,6 +130,21 @@ extern "C" char **environ;
 #include <QQuickWindow>
 #include <QOpenGLContext> // Available in Qt GUI, no need for Qt OpenGL module
 
+#if defined(__MINGW32__) && defined(__GLIBCXX__)
+# include <cxxabi.h>
+
+/* The MinGW runtime frees the memory of the thread_local objects and calls their
+ * destructors from two pthread keys, served in the order of their creation. With
+ * the wrong order, the per-thread objects of Qt are destroyed after their memory
+ * was freed, and the interface thread sometimes crashes when it ends.
+ * Create the key of the destructors before the first thread_local object. */
+__attribute__((constructor(101))) static void createThreadExitKey()
+{
+    static char unused;
+    abi::__cxa_thread_atexit([](void *) {}, &unused, nullptr);
+}
+#endif
+
 #ifndef X_DISPLAY_MISSING
 # include <vlc_xlib.h>
 #endif
