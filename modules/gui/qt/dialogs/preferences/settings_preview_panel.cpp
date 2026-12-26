@@ -11,7 +11,7 @@
 
 #include <QBoxLayout>
 #include <QCursor>
-#include <QEvent>
+#include <QHideEvent>
 #include <QLabel>
 #include <QPainter>
 #include <QPolygonF>
@@ -244,9 +244,22 @@ void SettingsPreviewPanel::changeEvent(QEvent *event)
 void SettingsPreviewPanel::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    // Not asked for while hidden, or another page has asked in between.
     if (m_waiting)
         refresh();
+}
+
+void SettingsPreviewPanel::hideEvent(QHideEvent *event)
+{
+    QWidget::hideEvent(event);
+    // The setting can change before the panel is back, and nothing asks for
+    // new pictures until then: neither the ones shown nor a late answer count.
+    if (event->spontaneous() || m_current < 0 || !SettingPictures::usesModel(m_model->info(m_current).picture))
+        return;
+    if (m_pictures)
+        m_pictures->cancel(m_request);
+    m_request = 0;
+    m_waiting = true;
+    m_view->setImages({}, {});
 }
 
 void SettingsPreviewPanel::setCurrent(int row)
