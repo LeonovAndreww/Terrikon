@@ -157,7 +157,13 @@ int main(int argc, char **argv)
         vlc_player_Lock(player);
     }
     else
+    {
         CHECK(WAIT(vlc_player_IsPausedAtEof(player)), "initial EOF");
+        /* The last picture can still be on its way to the display */
+        vlc_player_Unlock(player);
+        vlc_tick_wait(vlc_tick_now() + VLC_TICK_FROM_MS(500));
+        vlc_player_Lock(player);
+    }
 
     const int start = atomic_load(&displayed);
     const unsigned serial = middle ? 30 : 2;
