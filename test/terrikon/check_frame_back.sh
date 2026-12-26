@@ -40,7 +40,7 @@ for name in video.mp4 video.mkv video.ts sound.mp4 sound.mkv sound.ts "video.mkv
     if result=$(${RUNNER:-} "$player/frame_back.exe" ${name%% *} $length ${name#"${name%% *}"} \
         2>"$scratch/errors"); then
         echo "$name: $result"
-        printf '%s\n' "$result" | grep -qx 'ok' || failed=1
+        printf '%s\n' "$result" | tr -d '\r' | grep -qx 'ok' || failed=1
     else
         status=$?
         printf '%s: %s (exit %s)\n' "$name" "$result" "$status"
