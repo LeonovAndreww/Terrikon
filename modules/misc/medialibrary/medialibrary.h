@@ -183,11 +183,14 @@ private:
     static medialibrary::SortingCriteria sortingCriteria( int sort );
 
 private:
-    MediaLibrary( vlc_medialibrary_module_t* vlc_ml, medialibrary::IMediaLibrary* ml,
-                  std::shared_ptr<vlc::medialibrary::DeviceLister> deviceLister );
+    MediaLibrary( vlc_medialibrary_module_t* vlc_ml,
+                  std::unique_ptr<medialibrary::IMediaLibrary> ml,
+                  std::shared_ptr<vlc::medialibrary::DeviceLister> deviceLister,
+                  std::shared_ptr<Logger> logger );
 
     vlc_medialibrary_module_t* m_vlc_ml;
     std::shared_ptr<vlc::medialibrary::DeviceLister> m_deviceLister;
+    std::shared_ptr<Logger> m_logger;
     std::unique_ptr<medialibrary::IMediaLibrary> m_ml;
 
     vlc::threads::mutex m_mutex;
