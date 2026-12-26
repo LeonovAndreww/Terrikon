@@ -3,8 +3,10 @@
 #define TERRIKON_PORTABLE_CACHE_H
 
 #include <terrikon_portable_win32.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 
@@ -57,12 +59,23 @@ static inline bool terrikon_CacheShiftFile(const wchar_t *path, long long from,
     if (st.st_mtime != from)
         return true;
     HANDLE file = CreateFileW(path, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              NULL, OPEN_EXISTING, 0, NULL);
+                              FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (file == INVALID_HANDLE_VALUE)
         return false;
+    /* Do not change another file through a link, and check the time again
+     * with replacement of the opened file disallowed. */
+    BY_HANDLE_FILE_INFORMATION info;
+    bool done = GetFileInformationByHandle(file, &info)
+             && !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+             && info.nNumberOfLinks == 1 && _wstati64(path, &st) == 0;
+    if (done && st.st_mtime != from)
+    {
+        CloseHandle(file);
+        return true;
+    }
     FILETIME time;
-    bool done = GetFileTime(file, NULL, NULL, &time);
+    done = done && GetFileTime(file, NULL, NULL, &time);
     if (done)
     {
         ULARGE_INTEGER ticks = { .LowPart = time.dwLowDateTime,
@@ -104,8 +117,37 @@ static inline bool terrikon_CacheShiftFolder(wchar_t *path, long long from,
                        : terrikon_CacheShiftFile(path, from, to));
         path[length] = L'\0';
     } while (done && FindNextFileW(find, &entry));
+    if (done && GetLastError() != ERROR_NO_MORE_FILES)
+        done = false;
     FindClose(find);
     return done;
+}
+
+/* The stamp is also a short-lived interprocess lock. Open only the file
+ * itself, without following a reparse point or truncating a linked file. */
+static inline HANDLE terrikon_CacheOpenStamp(const wchar_t *path)
+{
+    HANDLE stamp = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                               OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (stamp != INVALID_HANDLE_VALUE)
+    {
+        BY_HANDLE_FILE_INFORMATION info;
+        if (!GetFileInformationByHandle(stamp, &info)
+         || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+         || info.nNumberOfLinks != 1)
+        {
+            CloseHandle(stamp);
+            return INVALID_HANDLE_VALUE;
+        }
+    }
+    return stamp;
+}
+
+static inline bool terrikon_CachePlainDirectory(const wchar_t *path)
+{
+    const DWORD attrs = GetFileAttributesW(path);
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)
+        && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT);
 }
 
 /* profile: "...\\portable\\terrikon". Returns true to rebuild the cache; call
@@ -113,6 +155,7 @@ static inline bool terrikon_CacheShiftFolder(wchar_t *path, long long from,
 static inline bool terrikon_CacheIsStale(struct terrikon_portable_cache *cache,
                                          const wchar_t *profile)
 {
+    HANDLE stamp = INVALID_HANDLE_VALUE;
     const size_t tail = wcslen(L"\\portable\\terrikon");
     cache->length = wcslen(profile);
     cache->path = malloc(TERRIKON_PORTABLE_PATH_CAPACITY * sizeof(*cache->path));
@@ -127,20 +170,35 @@ static inline bool terrikon_CacheIsStale(struct terrikon_portable_cache *cache,
 
     /* Also skips a read-only folder, where a rebuilt cache could not be kept */
     char text[32] = "";
-    FILE *stamp = _wfopen(terrikon_CachePath(cache, L"\\plugins.stamp"), L"r+");
-    if (stamp == NULL)
+    if (!terrikon_CachePlainDirectory(terrikon_CachePath(cache, L""))
+     || !terrikon_CachePlainDirectory(terrikon_CachePath(cache, L"\\gui")))
         goto valid;
-    const bool read = fgets(text, sizeof(text), stamp) != NULL;
-    fclose(stamp);
+    /* Keep the exclusive share mode until the entire shift is finished.
+     * Two launches must never apply the same relative time shift twice. */
+    stamp = terrikon_CacheOpenStamp(terrikon_CachePath(cache, L"\\plugins.stamp"));
+    if (stamp == INVALID_HANDLE_VALUE)
+        goto valid;
+    DWORD count = 0;
+    const bool read = ReadFile(stamp, text, sizeof(text) - 1, &count, NULL) && count > 0;
+    text[count] = '\0';
 
     /* The function that the plugin loader uses: it can report another time
      * for the same file after a daylight saving change. */
     struct _stati64 st;
-    const long long packaged = strtoll(text, NULL, 10);
+    char *end;
+    errno = 0;
+    const long long packaged = strtoll(text, &end, 10);
+    const bool stamp_valid = errno == 0 && end != text
+                          && (!strcmp(end, "") || !strcmp(end, "\n") || !strcmp(end, "\r\n"))
+                          && count < sizeof(text) - 1 && packaged > 0;
     if (!read || _wstati64(terrikon_CachePath(cache, L"\\gui\\libqt_plugin.dll"), &st)
      || packaged == (long long)st.st_mtime)
         goto valid;
-    if (packaged > 0
+    /* All real time-zone shifts (including DST) fit within two days.
+     * Never interpret an ordinary distant modification or malformed stamp
+     * as a shift, nor multiply an unbounded time difference. */
+    const long long from = st.st_mtime;
+    if (stamp_valid && from > 0 && llabs(packaged - from) <= 2 * 24 * 3600
      && GetFileAttributesW(terrikon_CachePath(cache, L"\\plugins.dat")) != INVALID_FILE_ATTRIBUTES
      && *terrikon_CachePath(cache, L"") != L'\0'
      && terrikon_CacheShiftFolder(cache->path, st.st_mtime, packaged, 4)
@@ -149,9 +207,12 @@ static inline bool terrikon_CacheIsStale(struct terrikon_portable_cache *cache,
         goto valid;
     cache->time = st.st_mtime;
     cache->written = terrikon_CacheWritten(cache);
+    CloseHandle(stamp);
     return true;
 
 valid:
+    if (stamp != INVALID_HANDLE_VALUE)
+        CloseHandle(stamp);
     terrikon_CacheClose(cache);
     return false;
 }
@@ -159,15 +220,19 @@ valid:
 static inline void terrikon_CacheRebuilt(struct terrikon_portable_cache *cache)
 {
     const FILETIME written = terrikon_CacheWritten(cache);
-    if (CompareFileTime(&written, &cache->written) != 0)
+    if (CompareFileTime(&written, &cache->written) != 0
+     && terrikon_CachePlainDirectory(terrikon_CachePath(cache, L"")))
     {
-        FILE *stamp = _wfopen(terrikon_CachePath(cache, L"\\plugins.stamp"), L"w");
-        if (stamp != NULL)
+        HANDLE stamp = terrikon_CacheOpenStamp(terrikon_CachePath(cache, L"\\plugins.stamp"));
+        if (stamp != INVALID_HANDLE_VALUE)
         {
             char text[32];
-            _i64toa(cache->time, text, 10);
-            fprintf(stamp, "%s\n", text);
-            fclose(stamp);
+            int length = snprintf(text, sizeof(text), "%lld\n", cache->time);
+            DWORD count;
+            if (length > 0 && (size_t)length < sizeof(text)
+             && WriteFile(stamp, text, length, &count, NULL) && count == (DWORD)length)
+                SetEndOfFile(stamp);
+            CloseHandle(stamp);
         }
     }
     terrikon_CacheClose(cache);
