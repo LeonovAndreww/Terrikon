@@ -367,8 +367,10 @@ static void Decoder_DisplayPreviousFrame(vlc_input_decoder_t *owner, picture_t *
         return;
     }
 
-    vout_PutPicture(owner->video.vout, pic);
+    /* Ask before giving the picture: the vout may take it at once, and would
+     * otherwise drop it as late, like in normal playback. */
     vout_NextPicture(owner->video.vout, 1);
+    vout_PutPicture(owner->video.vout, pic);
 
     decoder_Notify(owner, frame_previous_status, 0);
 }
@@ -1544,7 +1546,9 @@ static int ModuleThread_PlayVideo( vlc_input_decoder_t *p_owner, picture_t *p_pi
     {
         msg_Dbg( p_dec, "end of video preroll" );
 
-        if( p_vout )
+        /* prev-frame: the last previous frame may not be displayed yet, see
+         * vlc_input_decoder_Flush() */
+        if( p_vout && p_owner->frames_countdown != -1 )
             vout_FlushAll( p_vout );
     }
 
