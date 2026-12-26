@@ -513,8 +513,12 @@ static stime_t MP4_MapTrackTimeIntoTimeline( const mp4_track_t *p_track,
     const MP4_Box_data_elst_entry_t *edit =
             &p_track->BOXDATA(p_elst)->entries[p_track->i_elst];
 
-    /* convert to offset in our current edit */
-    if( edit->i_media_time > 0 && p_track->i_start_dts >= edit->i_media_time )
+    /* convert to offset in our current edit. With B frames the edit starts at
+     * the presentation time of the first frame, after its DTS. */
+    stime_t i_start = p_track->i_start_dts;
+    if( p_track->i_start_delta != UNKNOWN_DELTA )
+        i_start += p_track->i_start_delta;
+    if( edit->i_media_time > 0 && i_start >= edit->i_media_time )
         i_time -= edit->i_media_time;
 
     /* convert media timeline to track timescale */
