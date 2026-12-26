@@ -18,6 +18,13 @@ static void set_time(const wchar_t *path, long long time)
     CloseHandle(file);
 }
 
+static long long get_time(const wchar_t *path)
+{
+    struct _stati64 st;
+    assert(_wstati64(path, &st) == 0);
+    return st.st_mtime;
+}
+
 int main(void)
 {
     const wchar_t *profile = L".\\portable\\terrikon";
@@ -43,8 +50,35 @@ int main(void)
     assert(!terrikon_CacheIsStale(&cache, profile));
     assert(SetFileAttributesW(stamp, FILE_ATTRIBUTE_NORMAL));
 
-    /* The cache could not be written: try again on the next start */
-    set_time(data, 1700000000);
+    /* Extracted in another time zone: the times are restored, no rebuild */
+    const wchar_t *codec = L"plugins\\codec\\libcodec_plugin.dll";
+    const wchar_t *changed = L"plugins\\codec\\libchanged_plugin.dll";
+    const long long packaged = strtoll(text, NULL, 10);
+    assert(CreateDirectoryW(L"plugins\\codec", NULL));
+    put(codec, "codec");
+    put(changed, "changed");
+    for (int hours = -11; hours <= 14; hours += 5)
+    {
+        set_time(plugin, 1700000000 + hours * 3600);
+        set_time(codec, 1700000000 + hours * 3600);
+        set_time(changed, 1600000000);
+        const long long other = get_time(changed);
+        assert(SetFileAttributesW(codec, FILE_ATTRIBUTE_READONLY));
+        assert(!terrikon_CacheIsStale(&cache, profile));
+        assert(cache.path == NULL);
+        assert(get_time(plugin) == packaged && get_time(codec) == packaged);
+        assert(get_time(changed) == other); /* the loader has to notice it */
+        assert(SetFileAttributesW(codec, FILE_ATTRIBUTE_NORMAL));
+    }
+
+    /* Interrupted halfway: some files are done, the Qt plugin is not */
+    set_time(plugin, 1700000000 + 3600);
+    assert(!terrikon_CacheIsStale(&cache, profile));
+    assert(get_time(plugin) == packaged && get_time(codec) == packaged);
+
+    /* No cache to keep, and it could not be written: try again next time */
+    set_time(plugin, 1700000000 + 3 * 3600);
+    assert(DeleteFileW(data));
     assert(terrikon_CacheIsStale(&cache, profile));
     terrikon_CacheRebuilt(&cache);
     assert(cache.path == NULL);
