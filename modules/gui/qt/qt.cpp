@@ -1665,6 +1665,11 @@ static void *Thread( void *obj )
     /* Explain how to show a dialog :D */
     p_intf->pf_show_dialog = ShowDialog;
 
+    /* Start diagnostics before a window-provider thread can request a
+     * snapshot of a stalled first frame. The GUI heartbeat still starts
+     * only when the event loop runs. */
+    auto *diagnostics = terrikon::Diagnostics::install(p_intf, app);
+
     /* Tell the main LibVLC thread we are ready */
     {
         vlc::threads::mutex_locker locker (lock);
@@ -1719,8 +1724,6 @@ static void *Thread( void *obj )
     }
     terrikon::Automation::install( p_intf, app );
     terrikon::installQtStrings( app );
-    /* Terrikon: a journal of the run and a watchdog of the interface */
-    auto *diagnostics = terrikon::Diagnostics::install( p_intf, app );
     if (PlayerController *player = p_intf->p_mainPlayerController)
     {
         QObject::connect(player, &PlayerController::playingStateChanged, diagnostics,

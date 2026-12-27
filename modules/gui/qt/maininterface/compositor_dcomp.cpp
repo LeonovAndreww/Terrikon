@@ -50,6 +50,7 @@
 
 #include "compositor_dcomp_acrylicsurface.hpp"
 #include "maininterface/interface_window_handler.hpp"
+#include "terrikon/diagnostics.hpp"
 
 #include <memory>
 #include <type_traits>
@@ -182,84 +183,123 @@ bool CompositorDirectComposition::init()
 
 bool CompositorDirectComposition::setup()
 {
-    // WARNING: This lock is released explicitly as soon as we are ready to signal readiness:
-    QMutexLocker lock(&m_setupStateLock);
-
-    switch (m_setupState)
+    // This runs on the GUI thread. Do not hold the readiness mutex
+    // while asking the graphics driver to create the visual tree.
+    switch (m_setupState.state())
     {
-    /* [[unlikely]] */ case SetupState::Fail:
+    case DcompStartupGate::State::Failed:
         return false;
-    /* [[unlikely]] */ case SetupState::Success:
+    case DcompStartupGate::State::Ready:
         return true; // Already called
-    /* [[likely]] */ default:
+    case DcompStartupGate::State::Pending:
         break;
     }
 
-    //Setup shouldn't be called once we are shutting down
-    assert(m_mainCtx);
-    assert(m_quickView);
-    const auto rhi = m_quickView->rhi();
-    assert(rhi);
-
-    QRhiImplementation* const rhiImplementation = rhi->implementation();
-    assert(rhiImplementation);
-    QRhiSwapChain* const rhiSwapChain = m_quickView->swapChain();
-    assert(rhiSwapChain);
-
-    assert(m_quickView->rhi()->backend() == QRhi::D3D11 || m_quickView->rhi()->backend() == QRhi::D3D12);
-
-    IDCompositionTarget* dcompTarget;
-    if (rhi->backend() == QRhi::D3D11)
+    msg_Dbg(m_intf, "DComp: first frame received, setting up visuals");
+    Microsoft::WRL::ComPtr<IDCompositionDevice> device;
+    Microsoft::WRL::ComPtr<IDCompositionTarget> target;
+    Microsoft::WRL::ComPtr<IDCompositionVisual> uiVisual;
     {
+        // The direct sceneGraphError callback may run on the render thread.
+        // Serialize taking references with that callback, but never hold
+        // this lock across a driver operation or the readiness wait.
+        std::lock_guard<std::mutex> lock(m_setupResourceLock);
+        if (m_setupState.state() != DcompStartupGate::State::Pending)
+            return false;
+
+        if (!m_mainCtx || !m_quickView)
+        {
+            m_setupState.fail();
+            return false;
+        }
+        const auto rhi = m_quickView->rhi();
+        const auto rhiImplementation = rhi ? rhi->implementation() : nullptr;
+        const auto rhiSwapChain = m_quickView->swapChain();
+        if (rhiImplementation && rhiSwapChain)
+        {
+            if (rhi->backend() == QRhi::D3D11)
+            {
 #ifdef QRhiD3D11_ACTIVE
-        m_dcompDevice = static_cast<QRhiD3D11*>(rhiImplementation)->dcompDevice;
-        auto qswapchain = static_cast<QD3D11SwapChain*>(rhiSwapChain);
-        dcompTarget = qswapchain->dcompTarget;
-        m_uiVisual = qswapchain->dcompVisual;
+                device = static_cast<QRhiD3D11*>(rhiImplementation)->dcompDevice;
+                auto qswapchain = static_cast<QD3D11SwapChain*>(rhiSwapChain);
+                target = qswapchain->dcompTarget;
+                uiVisual = qswapchain->dcompVisual;
 #endif
-    }
-    else if (rhi->backend() == QRhi::D3D12)
-    {
+            }
+            else if (rhi->backend() == QRhi::D3D12)
+            {
 #ifdef QRhiD3D12_ACTIVE
-        m_dcompDevice = static_cast<QRhiD3D12*>(rhiImplementation)->dcompDevice;
-        auto qswapchain = static_cast<QD3D12SwapChain*>(rhiSwapChain);
-        dcompTarget = qswapchain->dcompTarget;
-        m_uiVisual = qswapchain->dcompVisual;
+                device = static_cast<QRhiD3D12*>(rhiImplementation)->dcompDevice;
+                auto qswapchain = static_cast<QD3D12SwapChain*>(rhiSwapChain);
+                target = qswapchain->dcompTarget;
+                uiVisual = qswapchain->dcompVisual;
 #endif
+            }
+        }
     }
-    else
-        Q_UNREACHABLE();
 
-    assert(m_dcompDevice);
-    assert(dcompTarget);
-    assert(m_uiVisual);
+    if (!device || !target || !uiVisual)
+    {
+        msg_Err(m_intf, "DComp: missing graphics resources");
+        m_setupState.fail();
+        return false;
+    }
 
-    HRESULT res;
-    res = m_dcompDevice->CreateVisual(&m_rootVisual);
-    assert(res == S_OK);
+    const auto pending = [this] {
+        return m_setupState.state() == DcompStartupGate::State::Pending;
+    };
+    if (!pending())
+        return false;
 
-    res = dcompTarget->SetRoot(m_rootVisual.Get());
-    assert(res == S_OK);
+    Microsoft::WRL::ComPtr<IDCompositionVisual> rootVisual;
+    bool uiAdded = false;
+    msg_Dbg(m_intf, "DComp: CreateVisual");
+    HRESULT res = device->CreateVisual(&rootVisual);
+    if (SUCCEEDED(res) && pending())
+    {
+        msg_Dbg(m_intf, "DComp: SetRoot");
+        res = target->SetRoot(rootVisual.Get());
+    }
+    if (SUCCEEDED(res) && pending())
+    {
+        msg_Dbg(m_intf, "DComp: AddVisual");
+        res = rootVisual->AddVisual(uiVisual.Get(), FALSE, NULL);
+        uiAdded = SUCCEEDED(res);
+    }
+    if (SUCCEEDED(res) && pending())
+    {
+        msg_Dbg(m_intf, "DComp: committing initial visuals");
+        res = device->Commit();
+    }
+    if (FAILED(res) || !pending())
+    {
+        if (FAILED(res))
+            msg_Err(m_intf, "DComp: setup failed, code: 0x%lX", res);
+        m_setupState.fail();
+        if (uiAdded)
+            rootVisual->RemoveVisual(uiVisual.Get());
+        return false;
+    }
 
-    res = m_rootVisual->AddVisual(m_uiVisual, FALSE, NULL);
-    assert(res == S_OK);
-
-    m_setupState = SetupState::Success;
-    m_setupStateCond.notify_all();
-    lock.unlock();
-
-    m_dcompDevice->Commit();
+    // Publish the completed tree before releasing the readiness gate.
+    // During normal operation these raw pointers are still owned by Qt.
+    m_dcompDevice = device.Get();
+    m_uiVisual = uiVisual.Get();
+    m_rootVisual = std::move(rootVisual);
+    if (!m_setupState.ready())
+    {
+        cleanup();
+        return false; // A scene graph error raced publication.
+    }
+    msg_Dbg(m_intf, "DComp: initial visuals ready");
 
     if (!m_mainCtx->hasAcrylicSurface())
     {
         if (var_InheritBool(m_intf, "qt-backdrop-blur"))
         {
             QMetaObject::invokeMethod(this, [this]() {
-                {
-                    QMutexLocker lock(&m_setupStateLock);
-                    if (m_setupState != SetupState::Success)
-                        return;
-                }
+                if (m_setupState.state() != DcompStartupGate::State::Ready)
+                    return;
                 if (!m_mainCtx || !m_dcompDevice || !interfaceMainWindow() || m_acrylicSurface)
                     return;
 
@@ -343,10 +383,13 @@ bool CompositorDirectComposition::makeMainInterface(MainCtx* mainCtx, std::funct
             &QQuickWindow::sceneGraphError,
             this,
             [this](QQuickWindow::SceneGraphError error, const QString &message) {
+                m_setupState.fail();
+                {
+                    // Do not let Qt release its borrowed resources while
+                    // setup is taking COM references. No graphics calls here.
+                    std::lock_guard<std::mutex> lock(m_setupResourceLock);
+                }
                 qWarning() << "CompositorDComp: Scene Graph Error: " << error << ", Message: " << message;
-                QMutexLocker lock(&m_setupStateLock);
-                m_setupState = SetupState::Fail;
-                m_setupStateCond.notify_all();
             }, static_cast<Qt::ConnectionType>(Qt::SingleShotConnection | Qt::DirectConnection));
 
     // Qt "terminates the application" by default if there is no connection made to the signal
@@ -387,6 +430,7 @@ void CompositorDirectComposition::onSurfaceSizeChanged(const QSizeF&)
 
 void CompositorDirectComposition::destroyMainInterface()
 {
+    m_setupState.fail();
     if (m_videoVisual)
         msg_Err(m_intf, "video surface still active while destroying main interface");
 
@@ -407,15 +451,10 @@ void CompositorDirectComposition::destroyMainInterface()
 
 void CompositorDirectComposition::unloadGUI()
 {
-    {
-        QMutexLocker lock(&m_setupStateLock);
-        if (m_quickView) {
-            disconnect(m_quickView.get(), &QQuickWindow::frameSwapped,
-                       this, nullptr);
-        }
-        m_setupState = SetupState::Fail;
-        m_setupStateCond.notify_all();
-    }
+    m_setupState.fail();
+    if (m_quickView)
+        disconnect(m_quickView.get(), &QQuickWindow::frameSwapped,
+                   this, nullptr);
 
     m_acrylicSurface.reset();
     stopNativeWindowHandlers();
@@ -435,18 +474,29 @@ bool CompositorDirectComposition::setupVoutWindow(vlc_window_t *p_wnd, VoutDestr
     if (m_wnd)
         return false;
 
+    using Diagnostics = terrikon::Diagnostics;
+    const bool waiting = m_setupState.state() == DcompStartupGate::State::Pending;
+    if (waiting)
     {
-        QMutexLocker lock(&m_setupStateLock);
-        while (m_setupState == SetupState::Uninitialized)
+        msg_Dbg(p_wnd, "DComp: waiting for the first frame and visual setup");
+        Diagnostics::dcompStartupWait(Diagnostics::DcompStartupEvent::Waiting);
+    }
+
+    // WindowOpen holds the interface lifetime lock. Do not leave it
+    // waiting for a frame indefinitely, and do not poison a late success.
+    const auto result = m_setupState.waitFor(std::chrono::seconds(5));
+    if (waiting)
+        Diagnostics::dcompStartupWait(result == DcompStartupGate::Result::Timeout
+            ? Diagnostics::DcompStartupEvent::TimedOut
+            : Diagnostics::DcompStartupEvent::Finished);
+    if (result != DcompStartupGate::Result::Ready)
+    {
+        if (result == DcompStartupGate::Result::Timeout)
         {
-            const bool ret = m_setupStateCond.wait(&m_setupStateLock);
-            if (!ret)
-                return false;
+            msg_Err(p_wnd, "DComp: timed out waiting for interface visuals; "
+                           "allowing another video window provider");
         }
-        if (m_setupState != SetupState::Success)
-        {
-            return false;
-        }
+        return false;
     }
 
     assert(m_dcompDevice);

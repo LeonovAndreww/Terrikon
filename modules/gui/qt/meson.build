@@ -242,6 +242,7 @@ if host_system == 'windows'
         'maininterface/mainctx_win32.hpp',
         'maininterface/compositor_win7.hpp',
         'maininterface/compositor_dcomp.hpp',
+        'maininterface/dcomp_startup_gate.hpp',
         'maininterface/compositor_dcomp_acrylicsurface.hpp',
     )
 endif

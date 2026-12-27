@@ -25,10 +25,10 @@
 #include "video_window_handler.hpp"
 
 #include <QPointer>
-#include <QWaitCondition>
-#include <QMutex>
+#include "dcomp_startup_gate.hpp"
 
 #include <memory>
+#include <mutex>
 
 #include <wrl.h>
 
@@ -92,14 +92,10 @@ protected:
     void windowDestroy() override;
 
 private:
-    enum class SetupState {
-        Uninitialized,
-        Success,
-        Fail
-    };
-    SetupState m_setupState = SetupState::Uninitialized;
-    QWaitCondition m_setupStateCond;
-    QMutex m_setupStateLock;
+    DcompStartupGate m_setupState;
+    // Protect the initial borrowed QRhi pointers against a concurrent
+    // sceneGraphError callback until their COM references have been taken.
+    std::mutex m_setupResourceLock;
 
     std::unique_ptr<QQuickView> m_quickView;
 
