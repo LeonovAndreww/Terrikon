@@ -9,6 +9,10 @@
 #include <cstdio>
 #include <thread>
 
+#ifdef PROBE_TERRIKON_TLS_ORDER
+# include "../../../modules/gui/qt/terrikon/mingw_tls_order.hpp"
+#endif
+
 namespace {
 
 struct Token

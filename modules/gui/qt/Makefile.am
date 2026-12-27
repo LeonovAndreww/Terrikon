@@ -356,6 +356,7 @@ libqt_plugin_la_SOURCES = \
 	terrikon/autoscroll.cpp terrikon/autoscroll.hpp terrikon/player_aids.hpp \
 	terrikon/automation.cpp terrikon/automation.hpp \
 	terrikon/qt_strings.cpp terrikon/qt_strings.hpp \
+	terrikon/mingw_tls_order.hpp \
 	terrikon/release.h \
 	terrikon/update_assets.hpp terrikon/update_installer_guard.hpp \
 	terrikon/diagnostics.cpp terrikon/diagnostics.hpp terrikon/diagnostics_journal.hpp \
