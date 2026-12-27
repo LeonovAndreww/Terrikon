@@ -53,35 +53,34 @@
 #include <algorithm>
 #include <sstream>
 #include <initializer_list>
+#include <mutex>
 
 class Logger : public medialibrary::ILogger
 {
 public:
     Logger( vlc_object_t* obj ) : m_obj( obj ) {}
 
-private:
-    void Error( const std::string& msg ) override
+    void detach()
     {
-        msg_Err( m_obj, "%s", msg.c_str() );
-    }
-    void Warning( const std::string& msg ) override
-    {
-        msg_Warn( m_obj, "%s", msg.c_str() );
-    }
-    void Info( const std::string& msg ) override
-    {
-        msg_Dbg( m_obj, "%s", msg.c_str() );
-    }
-    void Debug( const std::string& msg ) override
-    {
-        msg_Dbg( m_obj, "%s", msg.c_str() );
-    }
-    void Verbose( const std::string& msg ) override
-    {
-        msg_Dbg( m_obj, "%s", msg.c_str() );
+        std::lock_guard<std::recursive_mutex> lock( m_mutex );
+        m_obj = nullptr;
     }
 
 private:
+    void log( int priority, const std::string& msg )
+    {
+        std::lock_guard<std::recursive_mutex> lock( m_mutex );
+        if ( m_obj != nullptr )
+            msg_Generic( m_obj, priority, "%s", msg.c_str() );
+    }
+
+    void Error( const std::string& msg ) override { log( VLC_MSG_ERR, msg ); }
+    void Warning( const std::string& msg ) override { log( VLC_MSG_WARN, msg ); }
+    void Info( const std::string& msg ) override { log( VLC_MSG_DBG, msg ); }
+    void Debug( const std::string& msg ) override { log( VLC_MSG_DBG, msg ); }
+    void Verbose( const std::string& msg ) override { log( VLC_MSG_DBG, msg ); }
+
+    std::recursive_mutex m_mutex;
     vlc_object_t* m_obj;
 };
 
@@ -391,6 +390,9 @@ MediaLibrary::~MediaLibrary()
     /* Its workers call back until they are stopped, "idle" included: end them
      * while the members declared after it are still there. */
     m_ml.reset();
+    // The library keeps a global shared_ptr to its last logger, even after
+    // destroying the instance. No subsequent log may use this VLC object.
+    m_logger->detach();
 }
 
 void MediaLibrary::onDiscoveryFailed( const std::string& entryPoint )
@@ -530,23 +532,40 @@ MediaLibrary* MediaLibrary::create( vlc_medialibrary_module_t* vlc_ml )
     };
     cfg.logLevel = var_InheritBool( VLC_OBJECT( vlc_ml ), "ml-verbose" ) ?
                         medialibrary::LogLevel::Debug : medialibrary::LogLevel::Warning;
-    cfg.logger = std::make_shared<Logger>( VLC_OBJECT( vlc_ml ) );
+    auto logger = std::make_shared<Logger>( VLC_OBJECT( vlc_ml ) );
+    cfg.logger = logger;
 
     msg_Dbg(VLC_OBJECT(vlc_ml), "Opening medialibrary from %s, db at %s",
             dbPath.c_str(), mlFolderPath.c_str());
-    auto ml = NewMediaLibrary( dbPath.c_str(), mlFolderPath.c_str(), true, &cfg );
-    if ( !ml )
-        return nullptr;
-
-    return new MediaLibrary( vlc_ml, ml, std::move( deviceLister ) );
+    try
+    {
+        std::unique_ptr<medialibrary::IMediaLibrary> ml{
+            NewMediaLibrary( dbPath.c_str(), mlFolderPath.c_str(), true, &cfg ) };
+        if ( !ml )
+        {
+            logger->detach();
+            return nullptr;
+        }
+        return new MediaLibrary( vlc_ml, std::move( ml ),
+                                  std::move( deviceLister ), logger );
+    }
+    catch ( ... )
+    {
+        // The global logger is installed before NewMediaLibrary attempts to
+        // lock or create the database, including on failure.
+        logger->detach();
+        throw;
+    }
 }
 
 MediaLibrary::MediaLibrary( vlc_medialibrary_module_t* vlc_ml,
-                            medialibrary::IMediaLibrary* ml,
-                            std::shared_ptr<vlc::medialibrary::DeviceLister> deviceLister )
+                            std::unique_ptr<medialibrary::IMediaLibrary> ml,
+                            std::shared_ptr<vlc::medialibrary::DeviceLister> deviceLister,
+                            std::shared_ptr<Logger> logger )
     : m_vlc_ml( vlc_ml )
     , m_deviceLister( std::move( deviceLister ) )
-    , m_ml( ml )
+    , m_logger( std::move( logger ) )
+    , m_ml( std::move( ml ) )
 {
 }
 
@@ -2887,6 +2906,13 @@ vlc_module_begin()
     set_subcategory(SUBCAT_ADVANCED_MISC)
     set_capability("medialibrary", 100)
     set_callbacks(Open, Close)
+#if defined(__linux__) && defined(VLC_DYNAMIC_PLUGIN)
+    // Medialibrary 0.15 retains the last application logger in a library
+    // global; there is no public API for resetting it. With an ELF shared
+    // library that stays mapped (e.g. GNU unique symbols), its eventual
+    // shared_ptr destruction must still be able to call our logger's code.
+    cannot_unload_broken_library()
+#endif
     add_bool( "ml-verbose", false, ML_VERBOSE, nullptr )
     add_bool( "ml-network-discovery", true, ML_NETWORK_DISCOVERY, nullptr )
     add_bool( "ml-forget-deleted", true, ML_FORGET_DELETED, ML_FORGET_DELETED_LONGTEXT )
