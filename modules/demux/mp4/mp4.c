@@ -126,6 +126,7 @@ typedef struct
     bool         b_error;        /* unrecoverable */
 
     bool            b_index_probed;     /* mFra sync points index */
+    bool            b_edit_ranges;
     bool            b_fragments_probed; /* moof segments index created */
 
     MP4_Box_t *p_moov;
@@ -194,6 +195,7 @@ static uint32_t MP4_TrackGetReadSize( mp4_track_t *, uint32_t * );
 static int      MP4_TrackNextSample( demux_t *, mp4_track_t *, uint32_t );
 static void     MP4_TrackSetELST( demux_t *, mp4_track_t *, vlc_tick_t );
 static void TrackUpdateSampleAndTimes( mp4_track_t *p_track );
+static void SetupEditRanges( demux_t *p_demux );
 
 static void     MP4_UpdateSeekpoint( demux_t *, vlc_tick_t );
 
@@ -519,7 +521,8 @@ static stime_t MP4_MapTrackTimeIntoTimeline( const mp4_track_t *p_track,
     stime_t i_start = p_track->i_start_dts;
     if( p_track->i_start_delta != UNKNOWN_DELTA && p_track->i_cts_shift == 0 )
         i_start += p_track->i_start_delta;
-    if( edit->i_media_time > 0 && i_start >= edit->i_media_time )
+    if( edit->i_media_time > 0 &&
+        (p_track->p_edit_ranges || i_start >= edit->i_media_time) )
         i_time -= edit->i_media_time;
 
     /* convert media timeline to track timescale */
@@ -1448,6 +1451,9 @@ static int Open( vlc_object_t * p_this )
         msg_Dbg( p_demux, "Set Fragmented demux mode" );
     }
 
+    if( !p_sys->b_fragmented && p_sys->b_seekable )
+        SetupEditRanges( p_demux );
+
     if( !p_sys->b_seekable && p_demux->pf_demux == Demux )
     {
         msg_Warn( p_demux, "MP4 plugin discarded (not seekable)" );
@@ -1873,6 +1879,11 @@ static int DemuxMoov( demux_t *p_demux )
                 i_status = VLC_DEMUXER_SUCCESS;
         }
 
+        /* No selected sample within this demux interval can mean an
+         * empty edit. Advance the clock through the gap, not straight to
+         * the next media sample (which would look like a discontinuity). */
+        if( p_sys->b_edit_ranges && !tk && i_minnzdts != VLC_TICK_MAX )
+            i_minnzdts = __MIN( i_minnzdts, i_nztime + DEMUX_INCREMENT );
         if( i_minnzdts != VLC_TICK_MAX && VLC_TICK_0 + i_minnzdts > p_sys->i_pcr )
         {
             p_sys->i_pcr = VLC_TICK_0 + i_minnzdts;
@@ -1946,7 +1957,8 @@ static int Seek( demux_t *p_demux, vlc_tick_t i_date, bool b_accurate )
            considering only video for now */
         if( tk->fmt.i_cat != VIDEO_ES || MP4_isMetadata( tk ) || !tk->b_ok )
             continue;
-        if( MP4_TrackSeek( p_demux, tk, i_date ) == VLC_SUCCESS )
+        if( MP4_TrackSeek( p_demux, tk, i_date ) == VLC_SUCCESS &&
+            tk->i_sample < tk->i_sample_count )
         {
             vlc_tick_t i_seeked = MP4_TrackGetDTSPTS( p_demux, tk, NULL );
             if( i_seeked < i_start )
@@ -3569,6 +3581,204 @@ static int STTSToSampleChunk(const mp4_track_t *p_track, uint64_t i_dts,
     return VLC_SUCCESS;
 }
 
+static uint32_t TrackChunkForSample( const mp4_track_t *tk, uint32_t sample )
+{
+    uint32_t lo = 0, hi = tk->i_chunk_count - 1;
+    while( lo < hi )
+    {
+        uint32_t mid = lo + (hi - lo + 1) / 2;
+        if( tk->chunk[mid].i_sample_first <= sample )
+            lo = mid;
+        else
+            hi = mid - 1;
+    }
+    return lo;
+}
+
+static stime_t TrackSampleDTS( const mp4_track_t *tk, uint32_t sample )
+{
+    const mp4_chunk_t *chunk = &tk->chunk[TrackChunkForSample(tk, sample)];
+    return MP4_ChunkGetSampleDTS( chunk, sample - chunk->i_sample_first );
+}
+
+static stime_t TrackSamplePTS( const mp4_track_t *tk, uint32_t sample )
+{
+    const mp4_chunk_t *chunk = &tk->chunk[TrackChunkForSample(tk, sample)];
+    uint32_t offset = sample - chunk->i_sample_first;
+    stime_t delta = 0;
+    MP4_ChunkGetSampleCTSDelta( chunk, offset, &delta );
+    stime_t pts;
+    if( ckd_add( &pts, MP4_ChunkGetSampleDTS( chunk, offset ), delta ) ||
+        ckd_sub( &pts, pts, tk->i_cts_shift ) )
+        return INT64_MIN;
+    return pts;
+}
+
+/* Open GOPs and arbitrary B-frame cuts may have presentation samples on
+ * both sides of the decode boundary. Only accept a boundary if its two
+ * sides do not overlap in presentation order. The composition offset
+ * bounds let us inspect just the reorder window, not the whole track. */
+static bool TrackEditBoundaryIsOrdered( const mp4_track_t *tk, stime_t time,
+                                        uint32_t sample, stime_t min_delta,
+                                        stime_t max_delta )
+{
+    stime_t before, after;
+    if( ckd_sub( &before, time, max_delta ) ||
+        ckd_sub( &after, time, min_delta ) )
+        return false;
+    /* Container metadata can claim arbitrarily long reorder windows.
+     * Bound the validation at open; do not guess when it cannot finish. */
+    unsigned remaining = 4096;
+    for( uint32_t i = sample; i > 0; )
+    {
+        --i;
+        if( TrackSampleDTS(tk, i) < before )
+            break;
+        const stime_t pts = TrackSamplePTS(tk, i);
+        if( !remaining-- || pts == INT64_MIN || pts >= time )
+            return false;
+    }
+    for( uint32_t i = sample; i < tk->i_sample_count; ++i )
+    {
+        if( TrackSampleDTS(tk, i) >= after )
+            break;
+        if( !remaining-- || TrackSamplePTS(tk, i) < time )
+            return false;
+    }
+    return true;
+}
+
+/* A video edit must start at a sync sample. For its end, a non-sync
+ * boundary is fine if every displayed sample is in decode order across
+ * the boundary. Cuts needing hidden reference pictures are left to the
+ * existing path until the decoder has a per-picture display window. */
+static bool TrackEditBoundary( demux_t *demux, mp4_track_t *tk,
+                               stime_t time, bool end, uint32_t *sample,
+                               stime_t min_delta, stime_t max_delta )
+{
+    if( time < 0 || !tk->i_chunk_count || !tk->i_sample_count )
+        return false;
+
+    uint32_t chunk;
+    if( STTSToSampleChunk( tk, time, &chunk, sample ) != VLC_SUCCESS )
+    {
+        if( !end )
+            return false;
+        const mp4_chunk_t *last = &tk->chunk[tk->i_chunk_count - 1];
+        if( time < MP4_ChunkGetSampleDTS( last, last->i_sample_count ) )
+            return false;
+        *sample = tk->i_sample_count;
+    }
+    else if( tk->fmt.i_cat == VIDEO_ES )
+    {
+        if( !end || TrackSamplePTS(tk, *sample) != time )
+        {
+            uint32_t sync;
+            if( TrackGetNearestSeekPoint( demux, tk, *sample, &sync ) == VLC_SUCCESS )
+                *sample = sync;
+            else if( !end && MP4_BoxGet( tk->p_stbl, "stss" ) )
+                return false;
+        }
+        if( *sample >= tk->i_sample_count || TrackSamplePTS(tk, *sample) != time )
+            return false;
+    }
+    else if( !end && TrackSamplePTS( tk, *sample ) < time )
+    {
+        /* Compressed samples cannot be cut in the demuxer. Start at
+         * the first complete packet and stop before one crossing end. */
+        ++*sample;
+    }
+
+    return tk->fmt.i_cat != VIDEO_ES ||
+           TrackEditBoundaryIsOrdered( tk, time, *sample, min_delta, max_delta );
+}
+
+static void SetupEditRanges( demux_t *p_demux )
+{
+    demux_sys_t *sys = p_demux->p_sys;
+    bool valid = true;
+    for( unsigned i = 0; i < sys->i_tracks && valid; ++i )
+    {
+        mp4_track_t *tk = &sys->track[i];
+        if( !tk->b_ok || !tk->p_elst || MP4_isMetadata(tk) ||
+            (tk->i_use_flags & USEAS_CHAPTERS) )
+            continue;
+        const MP4_Box_data_elst_t *elst = tk->BOXDATA(p_elst);
+        unsigned media_edits = 0;
+        for( unsigned e = 0; e < elst->i_entry_count; ++e )
+            media_edits += elst->entries[e].i_media_time >= 0;
+        if( media_edits < 2 )
+            continue;
+
+        /* The existing audio reader can group raw samples. Do not split
+         * those groups at an edit boundary without codec-specific handling. */
+        if( (tk->fmt.i_cat != AUDIO_ES && tk->fmt.i_cat != VIDEO_ES) ||
+            (tk->fmt.i_cat == AUDIO_ES && tk->i_sample_size) )
+        {
+            valid = false;
+            break;
+        }
+        tk->p_edit_ranges = calloc( elst->i_entry_count, sizeof(*tk->p_edit_ranges) );
+        if( !tk->p_edit_ranges )
+        {
+            valid = false;
+            break;
+        }
+
+        stime_t min_delta = 0, max_delta = 0;
+        const MP4_Box_t *p_ctts = MP4_BoxGet( tk->p_stbl, "ctts" );
+        if( p_ctts && BOXDATA(p_ctts) )
+        {
+            const MP4_Box_data_ctts_t *ctts = BOXDATA(p_ctts);
+            for( unsigned j = 0; j < ctts->i_entry_count; ++j )
+            {
+                min_delta = __MIN( min_delta, ctts->pi_sample_offset[j] );
+                max_delta = __MAX( max_delta, ctts->pi_sample_offset[j] );
+            }
+        }
+
+        stime_t movie_start = 0;
+        for( unsigned e = 0; e < elst->i_entry_count; ++e )
+        {
+            const MP4_Box_data_elst_entry_t *edit = &elst->entries[e];
+            struct mp4_edit_range *range = &tk->p_edit_ranges[e];
+            const uint64_t quotient = edit->i_segment_duration / sys->i_timescale;
+            const uint64_t remainder = edit->i_segment_duration % sys->i_timescale;
+            uint64_t duration;
+            if( ckd_mul( &duration, quotient, tk->i_timescale ) ||
+                ckd_add( &duration, duration, remainder * tk->i_timescale / sys->i_timescale ) ||
+                duration > INT64_MAX ||
+                edit->i_segment_duration > (uint64_t)(INT64_MAX - movie_start) ||
+                edit->i_media_rate_integer != 1 || edit->i_media_rate_fraction ||
+                edit->i_media_time < -1 || (edit->i_media_time >= 0 &&
+                (duration == 0 || edit->i_media_time > INT64_MAX - (stime_t)duration ||
+                 !TrackEditBoundary( p_demux, tk, edit->i_media_time, false,
+                                     &range->first, min_delta, max_delta ) ||
+                 !TrackEditBoundary( p_demux, tk, edit->i_media_time + (stime_t)duration,
+                                     true, &range->end, min_delta, max_delta ) ||
+                 range->first >= range->end)) )
+            {
+                valid = false;
+                break;
+            }
+            movie_start += edit->i_segment_duration;
+        }
+        sys->b_edit_ranges = true;
+    }
+
+    if( !valid )
+    {
+        /* Do not mix two interpretations of the edits across tracks. */
+        for( unsigned i = 0; i < sys->i_tracks; ++i )
+        {
+            free( sys->track[i].p_edit_ranges );
+            sys->track[i].p_edit_ranges = NULL;
+        }
+        sys->b_edit_ranges = false;
+        msg_Warn( p_demux, "complex edit boundaries, keeping legacy edit handling" );
+    }
+}
+
 /* given a time it return sample/chunk
  * it also update elst field of the track
  */
@@ -3587,13 +3797,29 @@ static int TrackTimeToSampleChunk( demux_t *p_demux, mp4_track_t *p_track,
     MP4_TrackSetELST( p_demux, p_track, start );
     if( p_track->p_elst && p_track->BOXDATA(p_elst)->i_entry_count > 0 )
     {
+        if( p_track->p_edit_ranges &&
+            p_track->BOXDATA(p_elst)->entries[p_track->i_elst].i_media_time < 0 )
+        {
+            *pi_sample = p_track->i_sample_count;
+            *pi_chunk = p_track->i_chunk_count - 1;
+            return VLC_SUCCESS;
+        }
         /* now calculate i_start for this elst */
         /* offset */
-        if( start < MP4_rescale_mtime( p_track->i_elst_time, p_sys->i_timescale ) )
+        if( start < MP4_rescale_mtime( p_track->i_elst_time, p_sys->i_timescale ) ||
+            (p_track->p_edit_ranges &&
+             start == MP4_rescale_mtime( p_track->i_elst_time, p_sys->i_timescale )) )
         {
-            *pi_chunk = 0;
-            *pi_sample= 0;
-
+            if( p_track->p_edit_ranges )
+            {
+                *pi_sample = p_track->p_edit_ranges[p_track->i_elst].first;
+                *pi_chunk = TrackChunkForSample( p_track, *pi_sample );
+            }
+            else
+            {
+                *pi_chunk = 0;
+                *pi_sample = 0;
+            }
             return VLC_SUCCESS;
         }
         /* to track time scale */
@@ -3616,10 +3842,19 @@ static int TrackTimeToSampleChunk( demux_t *p_demux, mp4_track_t *p_track,
     uint32_t i_sample, i_chunk;
     if( STTSToSampleChunk( p_track, i_start, &i_chunk, &i_sample ) != VLC_SUCCESS )
     {
-        msg_Warn( p_demux, "track[Id 0x%x] will be disabled "
-                  "(seeking too far) chunk=%"PRIu32" sample=%"PRIu32,
-                  p_track->i_track_ID, i_chunk, i_sample );
-        return( VLC_EGENERIC );
+        if( p_track->p_edit_ranges )
+        {
+            const struct mp4_edit_range *range = &p_track->p_edit_ranges[p_track->i_elst];
+            i_sample = range->end - 1;
+            i_chunk = TrackChunkForSample( p_track, i_sample );
+        }
+        else
+        {
+            msg_Warn( p_demux, "track[Id 0x%x] will be disabled "
+                      "(seeking too far) chunk=%"PRIu32" sample=%"PRIu32,
+                      p_track->i_track_ID, i_chunk, i_sample );
+            return VLC_EGENERIC;
+        }
     }
 
 
@@ -3666,6 +3901,12 @@ static int TrackTimeToSampleChunk( demux_t *p_demux, mp4_track_t *p_track,
                 return VLC_SUCCESS;
             }
         }
+    }
+
+    if( p_track->p_edit_ranges )
+    {
+        const struct mp4_edit_range *range = &p_track->p_edit_ranges[p_track->i_elst];
+        i_sync_sample = VLC_CLIP( i_sync_sample, range->first, range->end - 1 );
     }
 
     /* Go to sync point chunk */
@@ -4156,6 +4397,7 @@ static void MP4_TrackClean( es_out_t *out, mp4_track_t *p_track )
             MP4_ChunkDestroy( &p_track->chunk[i_chunk] );
     }
     free( p_track->chunk );
+    free( p_track->p_edit_ranges );
 
     if( !p_track->i_sample_size )
         free( p_track->p_sample_size );
@@ -4217,8 +4459,11 @@ static int MP4_TrackSeek( demux_t *p_demux, mp4_track_t *p_track,
     if( !TrackGotoChunkSample( p_demux, p_track, i_chunk, i_sample ) )
     {
         p_track->b_selected = true;
-        TrackUpdateSampleAndTimes( p_track );
-        TrackUpdateStarttimes( p_track );
+        if( p_track->i_sample < p_track->i_sample_count )
+        {
+            TrackUpdateSampleAndTimes( p_track );
+            TrackUpdateStarttimes( p_track );
+        }
     }
 
     return p_track->b_selected ? VLC_SUCCESS : VLC_EGENERIC;
@@ -4595,7 +4840,27 @@ static int MP4_TrackNextSample( demux_t *p_demux, mp4_track_t *p_track, uint32_t
         }
     }
 
-    if( p_track->p_elst ) /* Update */
+    if( p_track->p_edit_ranges )
+    {
+        const struct mp4_edit_range *range = &p_track->p_edit_ranges[p_track->i_elst];
+        if( p_track->i_sample >= range->end )
+        {
+            const MP4_Box_data_elst_t *elst = p_track->BOXDATA(p_elst);
+            do
+            {
+                if( MP4_TrackSetNextELST( p_track ) != VLC_SUCCESS )
+                {
+                    p_track->i_sample = p_track->i_sample_count;
+                    return VLC_EGENERIC;
+                }
+            } while( elst->entries[p_track->i_elst].i_media_time < 0 );
+            p_track->i_sample = p_track->p_edit_ranges[p_track->i_elst].first;
+            p_track->i_chunk = TrackChunkForSample( p_track, p_track->i_sample );
+            if( p_track->fmt.i_cat != VIDEO_ES )
+                p_track->i_next_block_flags |= BLOCK_FLAG_DISCONTINUITY;
+        }
+    }
+    else if( p_track->p_elst ) /* Update */
     {
         uint32_t i_prev_elst = p_track->i_elst;
         TrackUpdateSampleAndTimes( p_track );
@@ -4653,7 +4918,7 @@ static void MP4_TrackSetELST( demux_t *p_demux, mp4_track_t *tk,
             uint64_t i_dur = elst->entries[tk->i_elst].i_segment_duration;
 
             if( elst->entries[tk->i_elst].i_media_time >=0 &&
-                tk->i_elst_time <= i_mvt &&
+                (tk->p_edit_ranges || tk->i_elst_time <= i_mvt) &&
                 i_mvt < (int64_t)(tk->i_elst_time + i_dur) )
             {
                 break;
