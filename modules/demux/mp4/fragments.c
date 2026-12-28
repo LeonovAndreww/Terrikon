@@ -30,6 +30,7 @@ void MP4_Fragments_Index_Delete( mp4_fragments_index_t *p_index )
     {
         free( p_index->pi_pos );
         free( p_index->p_times );
+        free( p_index->p_sync_times );
         free( p_index );
     }
 }
@@ -42,8 +43,9 @@ mp4_fragments_index_t * MP4_Fragments_Index_New( unsigned i_tracks, unsigned i_n
     if( p_index )
     {
         p_index->p_times = calloc( (size_t)i_num * i_tracks, sizeof(*p_index->p_times) );
+        p_index->p_sync_times = calloc( (size_t)i_num * i_tracks, sizeof(*p_index->p_sync_times) );
         p_index->pi_pos = calloc( i_num, sizeof(*p_index->pi_pos) );
-        if( !p_index->p_times || !p_index->pi_pos )
+        if( !p_index->p_times || !p_index->pi_pos || !p_index->p_sync_times )
         {
             MP4_Fragments_Index_Delete( p_index );
             return NULL;
@@ -72,24 +74,31 @@ stime_t MP4_Fragment_Index_GetTracksDuration( const mp4_fragments_index_t *p_ind
 }
 
 bool MP4_Fragments_Index_Lookup( mp4_fragments_index_t *p_index, stime_t *pi_time,
-                                 uint64_t *pi_pos, unsigned i_track_index )
+                                 uint64_t *pi_pos, unsigned i_track_index, bool b_sync )
 {
     if( *pi_time >= p_index->i_last_time || p_index->i_entries < 1 ||
         i_track_index >= p_index->i_tracks )
         return false;
 
-    for( size_t i=1; i<p_index->i_entries; i++ )
+    size_t i = 0;
+    while( i + 1 < p_index->i_entries &&
+           p_index->p_times[(i + 1) * p_index->i_tracks + i_track_index] <= *pi_time )
+        ++i;
+
+    if( b_sync )
     {
-        if( p_index->p_times[i * p_index->i_tracks + i_track_index] > *pi_time )
-        {
-            *pi_time = p_index->p_times[(i - 1) * p_index->i_tracks + i_track_index];
-            *pi_pos = p_index->pi_pos[i - 1];
-            return true;
-        }
+        /* A duration-based fragment may begin between random access
+         * samples. Start at the last fragment containing a usable RAP. */
+        size_t sync = i;
+        while( sync > 0 &&
+               p_index->p_sync_times[sync * p_index->i_tracks + i_track_index] > *pi_time )
+            --sync;
+        if( p_index->p_sync_times[sync * p_index->i_tracks + i_track_index] <= *pi_time )
+            i = sync;
     }
 
-    *pi_time = p_index->p_times[(size_t)(p_index->i_entries - 1) * p_index->i_tracks];
-    *pi_pos = p_index->pi_pos[p_index->i_entries - 1];
+    *pi_time = p_index->p_times[i * p_index->i_tracks + i_track_index];
+    *pi_pos = p_index->pi_pos[i];
     return true;
 }
 

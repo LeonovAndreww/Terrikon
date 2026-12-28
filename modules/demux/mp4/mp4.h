@@ -68,6 +68,7 @@ typedef struct
     uint64_t i_offset;
     stime_t  i_first_dts;
     const MP4_Box_t *p_trun;
+    uint32_t i_default_sample_flags;
 } mp4_run_t;
 
 typedef enum RTP_timstamp_synchronization_s
