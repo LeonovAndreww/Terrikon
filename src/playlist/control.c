@@ -349,7 +349,12 @@ vlc_playlist_SetCurrentIndex(vlc_playlist_t *playlist, ssize_t index)
     playlist->has_prev = vlc_playlist_ComputeHasPrev(playlist);
     playlist->has_next = vlc_playlist_ComputeHasNext(playlist);
 
-    vlc_playlist_UpdateNextMedia(playlist);
+    /* Peeking at the shuffled successor can advance the randomizer and
+     * discard an item from its history. Wait for playback when browsing
+     * the selected item while stopped. */
+    if (playlist->order != VLC_PLAYLIST_PLAYBACK_ORDER_RANDOM
+     || vlc_player_IsStarted(playlist->player))
+        vlc_playlist_UpdateNextMedia(playlist);
     vlc_playlist_state_NotifyChanges(playlist, &state);
 }
 

@@ -89,6 +89,10 @@ on_player_state_changed(vlc_player_t *player,
 {
     vlc_playlist_t *playlist = userdata;
 
+    if (new_state == VLC_PLAYER_STATE_STARTED
+     && playlist->order == VLC_PLAYLIST_PLAYBACK_ORDER_RANDOM)
+        vlc_playlist_UpdateNextMedia(playlist);
+
     if (new_state == VLC_PLAYER_STATE_STOPPED
      && playlist->stopped_action == VLC_PLAYLIST_MEDIA_STOPPED_EXIT)
         libvlc_Quit(vlc_object_instance(player));
