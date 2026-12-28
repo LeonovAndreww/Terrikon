@@ -1663,6 +1663,27 @@ static QVariantMap measurementKey(QVariantMap params)
     return params;
 }
 
+static QVariantMap clipOrigin(const QVariantMap &params)
+{
+    const QString input = params.value(QStringLiteral("input")).toString();
+    const QUrl url(input);
+    const QString name = url.isLocalFile() ? QFileInfo(url.toLocalFile()).fileName()
+                       : url.host().isEmpty() ? QFileInfo(input).fileName()
+                       : url.fileName();
+    const double start = params.value(QStringLiteral("start")).toDouble();
+    const double end = params.value(QStringLiteral("end")).toDouble();
+    if (!validClipRange(start, end))
+        return {{QStringLiteral("name"), name}};
+    return {{QStringLiteral("name"), name},
+            {QStringLiteral("start"), start},
+            {QStringLiteral("end"), end}};
+}
+
+QVariantMap ClipExporter::jobOrigin() const
+{
+    return clipOrigin(m_params);
+}
+
 bool ClipExporter::start(const QVariantMap &params)
 {
     if (running() || saveAsPending())
@@ -1670,7 +1691,8 @@ bool ClipExporter::start(const QVariantMap &params)
 
     if (findTool(QStringLiteral("ffmpeg")).isEmpty())
     {
-        emit finished(false, {}, qtr("FFmpeg was not found. Get it in Tools > Components."));
+        emit finished(false, {}, qtr("FFmpeg was not found. Get it in Tools > Components."),
+                      clipOrigin(params));
         if (Components *components = Components::instance())
             QTimer::singleShot(0, components, [components] {
                 components->offer(QStringLiteral("ffmpeg"), qtr("Making a clip"));
@@ -2139,7 +2161,7 @@ bool ClipExporter::requestSaveAs(const QVariantMap &params)
             m_saveAsCancelled.reset();
             emit saveAsPendingChanged();
             if (self && !saveAsPending() && !running())
-                emit saveAsFailed(suggestion.error);
+                emit saveAsFailed(suggestion.error, clipOrigin(params));
             return;
         }
 
@@ -2426,6 +2448,7 @@ QString ClipExporter::publish()
 void ClipExporter::finish(bool ok, QString error)
 {
     const QString output = ok ? m_plan.output : QString();
+    const QVariantMap origin = jobOrigin();
     const bool copy = ok && m_copyToClipboard;
     if (copy && m_plan.clipboardDirectory)
         stampClipboardClip(*m_plan.clipboardDirectory, output);
@@ -2452,7 +2475,7 @@ void ClipExporter::finish(bool ok, QString error)
     if (progressDone)
         emit progressChanged();
     emit runningChanged();
-    emit finished(ok, output, error);
+    emit finished(ok, output, error, origin);
 }
 
 void ClipExporter::setProgress(double progress)

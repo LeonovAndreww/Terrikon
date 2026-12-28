@@ -135,6 +135,9 @@ build, or by reading when the path is taken.
 | Input clock | A seek while paused, then play: the time stood still for a while, the sound out of sync (the new clock reference, dated during the pause, shifted on resuming by the whole pause: a clock gap) | the reference of a paused input dated at the pause, as while rebuffering |
 | Qt, player | Escape in the player did nothing out of full screen: the player's cancel handler (`_onNavigationCancel`) was never connected, and the key went on as the leave-fullscreen hotkey | Escape leaves the player as its back button does; in full screen it still only leaves full screen (state read when the key is pressed), and the picture-in-picture window and the clip panel keep their own Escape |
 | Qt, picture in picture | Escape in the small picture-in-picture window also left the video's full screen, and the core then asked for the window to take the video's size: the small window was resized to it (a debug build stopped on an assertion, the scene being bigger than the window) | no resizing to the video while in picture in picture, and no negative size compensation when the scene is not laid out yet |
+| Video output | Seeking while paused could leave the previous frame visible | show the new picture immediately and keep the playback clock paused |
+| Audio output and speed controls | A change of speed could make queued audio drift against video and make the speed selector revert briefly | map played samples to their submitted rate and update the speed selector from the rate accepted by the input |
+| Playlist | Removing several entries could skip the next remaining track, and turning off Shuffle could leave the old successor queued | preserve the requested replacement and refresh the automatic successor when the playback order changes |
 
 ## 2. VLC 4's bugs brought out by Terrikon
 
@@ -263,6 +266,7 @@ build, or by reading when the path is taken.
 | The music mini window could stay under the Windows task bar | a saved place was only checked to be partly on a screen |
 | The visualization stopped short of the edges of the player (bars, mirror) | a margin of 6% of the width on each side |
 | A visualization turned on for music stayed on for videos | music and video now keep their own choice |
+| A clip result could look like it belonged to the next video | the export status shows the source file and range captured when the export was requested |
 
 ## Known upstream issues, not fixed yet
 
