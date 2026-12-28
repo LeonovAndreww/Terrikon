@@ -1069,6 +1069,13 @@ static inline vlc_tick_t GetRenderDelay(vout_thread_sys_t *sys)
     return vout_chrono_GetHigh(&sys->chrono.render) + VOUT_MWAIT_TOLERANCE;
 }
 
+static vlc_tick_t MaxPictureAhead(const vout_thread_sys_t *sys)
+{
+    return sys->rate > 0.f && sys->rate < 1.f
+        ? (vlc_tick_t)(VLC_TICK_FROM_SEC(10) / sys->rate)
+        : VLC_TICK_FROM_SEC(10);
+}
+
 static bool IsPictureLateToStaticFilter(vout_thread_sys_t *vout,
                                         vlc_tick_t time_until_display)
 {
@@ -1083,7 +1090,7 @@ static bool IsPictureLateToStaticFilter(vout_thread_sys_t *vout,
 /* */
 VLC_USED
 static picture_t *PreparePicture(vout_thread_sys_t *vout, bool reuse_decoded,
-                                 bool frame_by_frame)
+                                 bool frame_by_frame, vlc_tick_t *defer_until)
 {
     vout_thread_sys_t *sys = vout;
     bool is_late_dropped = sys->is_late_dropped && !frame_by_frame;
@@ -1100,21 +1107,57 @@ static picture_t *PreparePicture(vout_thread_sys_t *vout, bool reuse_decoded,
             if (decoded == NULL)
                 break;
         } else {
+            /* Static filters may need this input to emit an earlier
+             * picture (e.g. deinterlacing). They need scheduling of the
+             * filtered output, not deferral of their input. */
+            const bool can_defer = defer_until != NULL
+                && sys->displayed.current != NULL
+                && filter_chain_IsEmpty(sys->filter.chain_static);
+            /* Only the vout thread consumes pictures. Flush and teardown
+             * hold the vout control, so a peeked head remains valid. */
             picture_fifo_Lock(sys->decoder_fifo);
-            decoded = picture_fifo_Pop(sys->decoder_fifo);
+            decoded = can_defer ? picture_fifo_Peek(sys->decoder_fifo)
+                                : picture_fifo_Pop(sys->decoder_fifo);
             picture_fifo_Unlock(sys->decoder_fifo);
             if (decoded == NULL)
                 break;
 
+            vlc_tick_t system_now = VLC_TICK_INVALID;
+            vlc_tick_t system_pts = VLC_TICK_INVALID;
+            uint32_t clock_id = sys->clock_id;
             if (!decoded->b_force)
             {
-                const vlc_tick_t system_now = vlc_tick_now();
-                uint32_t clock_id;
+                system_now = vlc_tick_now();
                 vlc_clock_Lock(sys->clock);
-                const vlc_tick_t system_pts =
-                    vlc_clock_ConvertToSystem(sys->clock, system_now,
-                                              decoded->date, sys->rate, &clock_id);
+                system_pts = vlc_clock_ConvertToSystem(sys->clock, system_now,
+                    decoded->date, sys->rate, &clock_id);
                 vlc_clock_Unlock(sys->clock);
+
+                /* RenderPicture bounds its clock wait to one refresh interval
+                 * to yield to the UI. Do not replace the displayed picture
+                 * until the next one is close enough to that interval. Leave
+                 * it in the FIFO for pause, seek, frame stepping and EOF. */
+                if (can_defer
+                 && system_pts > system_now
+                 && system_pts - system_now > VOUT_REDISPLAY_DELAY
+                 && system_pts - system_now < MaxPictureAhead(sys))
+                {
+                    *defer_until = system_pts - VOUT_REDISPLAY_DELAY;
+                    break;
+                }
+            }
+
+            if (can_defer)
+            {
+                picture_fifo_Lock(sys->decoder_fifo);
+                picture_t *popped = picture_fifo_Pop(sys->decoder_fifo);
+                picture_fifo_Unlock(sys->decoder_fifo);
+                assert(popped == decoded);
+                decoded = popped;
+            }
+
+            if (!decoded->b_force)
+            {
                 if (clock_id != sys->clock_id)
                 {
                     sys->clock_id = clock_id;
@@ -1520,6 +1563,7 @@ enum render_picture_type
 {
     RENDER_PICTURE_NORMAL,
     RENDER_PICTURE_FORCED,
+    RENDER_PICTURE_REDISPLAY,
     RENDER_PICTURE_NEXT,
 };
 
@@ -1642,10 +1686,14 @@ static int RenderPicture(vout_thread_sys_t *sys,
     /* Display the direct buffer returned by vout_RenderPicture */
     vout_display_Display(vd, todisplay);
     vlc_clock_Lock(sys->clock);
-    vlc_tick_t drift = vlc_clock_UpdateVideo(sys->clock,
-                                             system_now,
-                                             pts, sys->rate,
-                                             frame_rate, frame_rate_base);
+    /* A refresh of the same picture (e.g. during a VFR gap) is not a
+     * new clock point. Updating a video master with the old PTS would
+     * postpone the next frame every time we refresh. */
+    vlc_tick_t drift = render_type == RENDER_PICTURE_REDISPLAY
+                     ? VLC_TICK_INVALID
+                     : vlc_clock_UpdateVideo(sys->clock, system_now, pts,
+                                             sys->rate, frame_rate,
+                                             frame_rate_base);
     vlc_clock_Unlock(sys->clock);
 
     vlc_queuedmutex_unlock(&sys->display_lock);
@@ -1683,7 +1731,7 @@ static int DisplayNextFrame(vout_thread_sys_t *sys)
 {
     UpdateDeinterlaceFilter(sys);
 
-    picture_t *next = PreparePicture(sys, !sys->displayed.current, true);
+    picture_t *next = PreparePicture(sys, !sys->displayed.current, true, NULL);
 
     if (next)
     {
@@ -1698,7 +1746,8 @@ static int DisplayNextFrame(vout_thread_sys_t *sys)
     return RenderPicture(sys, RENDER_PICTURE_NEXT);
 }
 
-static bool UpdateCurrentPicture(vout_thread_sys_t *sys)
+static bool UpdateCurrentPicture(vout_thread_sys_t *sys,
+                                 vlc_tick_t *defer_until)
 {
     assert(sys->clock);
 
@@ -1711,7 +1760,7 @@ static bool UpdateCurrentPicture(vout_thread_sys_t *sys)
 
     if (sys->displayed.current == NULL)
     {
-        sys->displayed.current = PreparePicture(sys, true, false);
+        sys->displayed.current = PreparePicture(sys, true, false, NULL);
         return sys->displayed.current != NULL;
     }
 
@@ -1745,9 +1794,7 @@ static bool UpdateCurrentPicture(vout_thread_sys_t *sys)
      * wait for the decoder fifos to drain forever. Pictures further ahead than
      * any sane buffering delay (scaled by the playback rate) are not waited
      * for; the next picture of the fifo is looked up instead. */
-    const vlc_tick_t max_ahead = sys->rate > 0.f && sys->rate < 1.f
-        ? (vlc_tick_t)(VLC_TICK_FROM_SEC(10) / sys->rate)
-        : VLC_TICK_FROM_SEC(10);
+    const vlc_tick_t max_ahead = MaxPictureAhead(sys);
     vlc_tick_t system_prepare_current = system_swap_current - GetRenderDelay(sys);
     if (unlikely(system_prepare_current > system_now)
      && system_swap_current - system_now < max_ahead)
@@ -1756,7 +1803,7 @@ static bool UpdateCurrentPicture(vout_thread_sys_t *sys)
         return true;
 
     // the current frame will be late, look for the next not late one
-    picture_t *next = PreparePicture(sys, false, false);
+    picture_t *next = PreparePicture(sys, false, false, defer_until);
     if (next == NULL)
         return false;
     /* We might have reset the current picture when preparing the next one,
@@ -1799,7 +1846,8 @@ static vlc_tick_t DisplayPicture(vout_thread_sys_t *vout)
     if (finish_fade)
         sys->fade_out_end = VLC_TICK_INVALID;
 
-    bool current_changed = UpdateCurrentPicture(sys);
+    vlc_tick_t defer_until = VLC_TICK_MAX;
+    bool current_changed = UpdateCurrentPicture(sys, &defer_until);
     if (sys->fade_out_pending && !current_changed && !sys->wait_interrupted
      && !sys->pause.is_on && vout_IsEmpty(&sys->obj))
     {
@@ -1851,13 +1899,14 @@ static vlc_tick_t DisplayPicture(vout_thread_sys_t *vout)
         if (!finish_fade && date_refresh > system_now) {
             // nothing changed, wait until the next deadline or a control
             vlc_tick_t max_deadline = system_now + RedisplayDelay(sys);
-            return __MIN(date_refresh, max_deadline);
+            return __MIN(defer_until, __MIN(date_refresh, max_deadline));
         }
-        RenderPicture(vout, RENDER_PICTURE_FORCED);
+        RenderPicture(vout, defer_until != VLC_TICK_MAX
+                          ? RENDER_PICTURE_REDISPLAY : RENDER_PICTURE_FORCED);
     }
 
     // wait until the next deadline or a control
-    return vlc_tick_now() + RedisplayDelay(sys);
+    return __MIN(defer_until, vlc_tick_now() + RedisplayDelay(sys));
 }
 
 void vout_ChangePause(vout_thread_t *vout, bool is_paused, vlc_tick_t date)

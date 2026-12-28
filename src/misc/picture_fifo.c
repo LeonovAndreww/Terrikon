@@ -79,6 +79,12 @@ picture_t *picture_fifo_Pop(picture_fifo_t *fifo)
         fifo->count--;
     return pic;
 }
+picture_t *picture_fifo_Peek(picture_fifo_t *fifo)
+{
+    vlc_mutex_assert(&fifo->lock);
+    return vlc_picture_chain_PeekFront(&fifo->pics);
+}
+
 bool picture_fifo_IsEmpty(picture_fifo_t *fifo)
 {
     vlc_mutex_assert(&fifo->lock);
