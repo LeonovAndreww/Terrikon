@@ -1873,7 +1873,12 @@ static int DemuxMoov( demux_t *p_demux )
                 i_status = VLC_DEMUXER_SUCCESS;
         }
 
-        if( i_minnzdts != VLC_TICK_MAX && VLC_TICK_0 + i_minnzdts > p_sys->i_pcr )
+        /* The next sample may be far past this demux interval (e.g. a
+         * sparse VFR track). Advance the PCR through the empty interval
+         * below instead of announcing a discontinuity to the input clock. */
+        if( i_minnzdts != VLC_TICK_MAX &&
+            (!p_sys->b_seekable || i_minnzdts <= i_nztime + DEMUX_INCREMENT) &&
+            VLC_TICK_0 + i_minnzdts > p_sys->i_pcr )
         {
             p_sys->i_pcr = VLC_TICK_0 + i_minnzdts;
             es_out_SetPCR( p_demux->out, p_sys->i_pcr );
@@ -5219,7 +5224,11 @@ static int DemuxMoof( demux_t *p_demux )
                 i_status = VLC_DEMUXER_EOF;
         }
 
-        if( i_minnzdts != VLC_TICK_MAX && VLC_TICK_0 + i_minnzdts > p_sys->i_pcr )
+        /* As in DemuxMoov, do not jump ahead across an empty interval
+         * in a seekable file. Live/non-seekable input retains its pacing. */
+        if( i_minnzdts != VLC_TICK_MAX &&
+            (!p_sys->b_seekable || i_minnzdts <= i_nztime + DEMUX_INCREMENT) &&
+            VLC_TICK_0 + i_minnzdts > p_sys->i_pcr )
         {
             p_sys->i_pcr = VLC_TICK_0 + i_minnzdts;
             es_out_SetPCR( p_demux->out, p_sys->i_pcr );
