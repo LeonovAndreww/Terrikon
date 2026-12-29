@@ -30,6 +30,7 @@
 #endif
 #include <assert.h>
 #include <stdatomic.h>
+#include <stdckdint.h>
 #include <limits.h>
 
 #include <vlc_common.h>
@@ -137,6 +138,8 @@ struct decoder_video
     struct decoder_prevframe pf;
     vlc_tick_t pf_pts;
     bool pf_buffered; /* nothing more comes from the last seek */
+    struct vlc_video_window window; /* absolute dates, fifo lock */
+    bool window_drained;
 };
 
 struct decoder_audio
@@ -1151,13 +1154,20 @@ static int InputThread_GetInputAttachments( decoder_t *p_dec,
     return VLC_SUCCESS;
 }
 
+static bool DecoderVideoDateInWindow(const vlc_input_decoder_t *owner, vlc_tick_t date)
+{
+    return owner->video.window.end == VLC_TICK_INVALID ||
+           (date >= owner->video.window.start && date < owner->video.window.end);
+}
+
 static vlc_tick_t ModuleThread_GetDisplayDate( decoder_t *p_dec,
                                        vlc_tick_t system_now, vlc_tick_t i_ts )
 {
     vlc_input_decoder_t *p_owner = dec_get_owner( p_dec );
 
     vlc_fifo_Lock(p_owner->p_fifo);
-    if( p_owner->b_waiting || p_owner->paused )
+    if( p_owner->b_waiting || p_owner->paused ||
+        (p_owner->cat == VIDEO_ES && !DecoderVideoDateInWindow(p_owner, i_ts)) )
         i_ts = VLC_TICK_INVALID;
     float rate = p_owner->output_rate;
     vlc_fifo_Unlock(p_owner->p_fifo);
@@ -1487,7 +1497,10 @@ static void PacketizerGetCc( vlc_input_decoder_t *p_owner, decoder_t *p_dec_cc )
     if( !p_cc )
         return;
 
-    DecoderPlayCcLocked( p_owner, p_cc, &desc );
+    if (DecoderVideoDateInWindow(p_owner, p_cc->i_pts))
+        DecoderPlayCcLocked(p_owner, p_cc, &desc);
+    else
+        block_Release(p_cc);
 }
 
 static void ModuleThread_QueueCc( decoder_t *p_videodec, vlc_frame_t *p_cc,
@@ -1506,7 +1519,10 @@ static void ModuleThread_QueueCc( decoder_t *p_videodec, vlc_frame_t *p_cc,
     }
 
     vlc_fifo_Lock(p_owner->p_fifo);
-    DecoderPlayCcLocked(p_owner, p_cc, p_desc);
+    if (DecoderVideoDateInWindow(p_owner, p_cc->i_pts))
+        DecoderPlayCcLocked(p_owner, p_cc, p_desc);
+    else
+        block_Release(p_cc);
     vlc_fifo_Unlock(p_owner->p_fifo);
 }
 
@@ -1523,7 +1539,8 @@ static int ModuleThread_PlayVideo( vlc_input_decoder_t *p_owner, picture_t *p_pi
         return VLC_EGENERIC;
     }
 
-    if (p_owner->flushing || p_owner->aborting)
+    if (!DecoderVideoDateInWindow(p_owner, p_picture->date) ||
+        p_owner->flushing || p_owner->aborting)
     {
         picture_Release(p_picture);
         return VLC_SUCCESS;
@@ -1666,9 +1683,12 @@ static void ModuleThread_QueueThumbnail( decoder_t *p_dec, picture_t *p_pic )
     vlc_input_decoder_t *p_owner = dec_get_owner( p_dec );
 
     vlc_fifo_Lock(p_owner->p_fifo);
-    if( p_owner->b_first )
-        decoder_Notify(p_owner, on_thumbnail_ready, p_pic);
-    p_owner->b_first = false;
+    if (DecoderVideoDateInWindow(p_owner, p_pic->date))
+    {
+        if( p_owner->b_first )
+            decoder_Notify(p_owner, on_thumbnail_ready, p_pic);
+        p_owner->b_first = false;
+    }
     vlc_fifo_Unlock(p_owner->p_fifo);
 
     picture_Release( p_pic );
@@ -1825,6 +1845,23 @@ static void ModuleThread_QueueSpu( decoder_t *p_dec, subpicture_t *p_spu )
 }
 
 static void DecoderThread_ProcessInput( vlc_input_decoder_t *p_owner, vlc_frame_t *frame );
+static void DecoderThread_Flush( vlc_input_decoder_t *p_owner );
+static bool DecoderThread_DrainVideoWindow(vlc_input_decoder_t *owner)
+{
+    if (owner->video.window_drained)
+        return true;
+    DecoderThread_ProcessInput(owner, NULL);
+    if (owner->error || owner->flushing || owner->aborting)
+        return false;
+    vlc_fifo_Unlock(owner->p_fifo);
+    DecoderThread_Flush(owner);
+    vlc_fifo_Lock(owner->p_fifo);
+    if (owner->flushing || owner->aborting)
+        return false;
+    owner->video.window_drained = true;
+    return true;
+}
+
 static void DecoderThread_DecodeBlock( vlc_input_decoder_t *p_owner, vlc_frame_t *frame )
 {
     decoder_t *p_dec = &p_owner->dec;
@@ -1890,6 +1927,49 @@ static void DecoderThread_ProcessInput( vlc_input_decoder_t *p_owner, vlc_frame_
 
         if( DecoderThread_Reload( p_owner, p_dec->fmt_in, reload ) != VLC_SUCCESS )
             goto error;
+    }
+
+    struct vlc_ancillary *window_anc = frame && frame->ancillaries.size
+        ? vlc_frame_GetAncillary(frame, VLC_ANCILLARY_ID_VIDEO_WINDOW) : NULL;
+    if (window_anc != NULL && p_owner->p_sout != NULL)
+    {
+        p_owner->error = true;
+        vlc_fifo_Unlock(p_owner->p_fifo);
+        vlc_dialog_display_error(p_dec, _("Streaming unavailable"),
+            _("This file uses video edit windows that require local decoding."));
+        vlc_fifo_Lock(p_owner->p_fifo);
+        goto error;
+    }
+
+    bool end_window = false;
+    if (frame != NULL && p_owner->cat == VIDEO_ES && p_owner->p_sout == NULL &&
+        (window_anc != NULL || p_owner->video.window.end != VLC_TICK_INVALID) &&
+        !(frame->i_flags & BLOCK_FLAG_CORE_PRIVATE_RELOADED))
+    {
+        struct vlc_video_window window = { 0 };
+        if (window_anc != NULL)
+        {
+            window = *(const struct vlc_video_window *)vlc_ancillary_GetData(window_anc);
+            if (frame->i_pts == VLC_TICK_INVALID ||
+                ckd_add(&window.start, window.start, frame->i_pts) ||
+                ckd_add(&window.end, window.end, frame->i_pts) ||
+                window.end <= window.start || window.end == VLC_TICK_INVALID)
+            {
+                msg_Err(p_dec, "invalid video presentation window");
+                p_owner->error = true;
+                goto error;
+            }
+            end_window = window.last;
+        }
+        if (window.start != p_owner->video.window.start ||
+            window.end != p_owner->video.window.end)
+        {
+            if (p_owner->video.window.end != VLC_TICK_INVALID &&
+                !DecoderThread_DrainVideoWindow(p_owner))
+                goto error;
+            p_owner->video.window = window;
+            p_owner->video.window_drained = false;
+        }
     }
 
     bool packetize = p_owner->p_packetizer != NULL;
@@ -1965,6 +2045,8 @@ static void DecoderThread_ProcessInput( vlc_input_decoder_t *p_owner, vlc_frame_
     }
     else
         DecoderThread_DecodeBlock( p_owner, frame );
+    if (end_window && !p_owner->error && !p_owner->flushing && !p_owner->aborting)
+        DecoderThread_DrainVideoWindow(p_owner);
     return;
 
 error:
@@ -2056,6 +2138,8 @@ static void *DecoderThread( void *p_data )
             p_owner->out_started = false;
             p_owner->out_first_ts = VLC_TICK_INVALID;
             p_owner->i_preroll_end = PREROLL_NONE;
+            if (p_owner->cat == VIDEO_ES)
+                p_owner->video.window = (struct vlc_video_window){ 0 };
             continue;
         }
 
@@ -2313,6 +2397,8 @@ CreateDecoder( vlc_object_t *p_parent, const struct vlc_input_decoder_cfg *cfg )
             decoder_prevframe_Init( &p_owner->video.pf );
             p_owner->video.pf_pts = VLC_TICK_INVALID;
             p_owner->video.pf_buffered = false;
+            p_owner->video.window = (struct vlc_video_window){ 0 };
+            p_owner->video.window_drained = false;
 
             if( cfg->input_type == INPUT_TYPE_THUMBNAILING )
                 p_dec->cbs = &dec_thumbnailer_cbs;
@@ -2932,6 +3018,8 @@ void vlc_input_decoder_Flush( vlc_input_decoder_t *p_owner )
         vlc_fifo_Lock(p_owner->p_fifo);
         p_owner->flushing = false;
         p_owner->i_preroll_end = PREROLL_NONE;
+        if (p_owner->cat == VIDEO_ES)
+            p_owner->video.window = (struct vlc_video_window){ 0 };
         vlc_fifo_Unlock(p_owner->p_fifo);
     }
 }

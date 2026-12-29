@@ -61,3 +61,8 @@ if __name__ == "__main__":
     make(source, prefix + "-skip.mp4", [(2000, 0), (2000, 4)])
     make(source, prefix + "-repeat.mp4", [(2000, 4), (2000, 0)])
     make(source, prefix + "-leading.mp4", [(1000, -1), (2000, 4), (2000, 0)])
+    make(source, prefix + "-cut.mp4", [(1500, 0), (1500, 4.5)])
+    make(source, prefix + "-repeatcut.mp4", [(1500, 4.5), (1500, 0)])
+    make(source, prefix + "-firstcut.mp4", [(1500, .5), (1500, 4.5)])
+    make(source, prefix + "-leadingcut.mp4", [(1500, 1.9), (1500, 3.9)])
+    make(source, prefix + "-gapcut.mp4", [(1500, 0), (1000, -1), (1500, 4.5)])

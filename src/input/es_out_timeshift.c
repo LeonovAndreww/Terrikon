@@ -730,6 +730,7 @@ static int ControlLocked( es_out_t *p_out, input_source_t *in, int i_query,
         return ControlLockedIsEmpty(p_sys, in, pb_empty);
     }
 
+    case ES_OUT_SET_VIDEO_WINDOW_MODE:
     case ES_OUT_POST_SUBNODE:
         return es_out_in_vaControl( p_sys->p_out, in, i_query, args );
 

@@ -82,6 +82,9 @@ vlc_module_begin ()
     set_section("Hacks", NULL)
     add_bool( CFG_PREFIX"m4a-audioonly", false, MP4_M4A_TEXT, MP4_M4A_LONGTEXT )
     add_bool( CFG_PREFIX"editlist", true, MP4_ELST_TEXT, MP4_ELST_TEXT )
+    add_bool( CFG_PREFIX"decode-edit-windows", false,
+              N_("Decode complex video edits"), N_("Experimental local playback of edit ranges inside a GOP. "
+                 "Compressed recording and streaming are not supported.") )
 
     add_submodule()
         set_subcategory( SUBCAT_INPUT_DEMUX )
@@ -196,6 +199,8 @@ static int      MP4_TrackNextSample( demux_t *, mp4_track_t *, uint32_t );
 static void     MP4_TrackSetELST( demux_t *, mp4_track_t *, vlc_tick_t );
 static void TrackUpdateSampleAndTimes( mp4_track_t *p_track );
 static void SetupEditRanges( demux_t *p_demux );
+static vlc_tick_t MP4_TrackDemuxDate(demux_t *, const mp4_track_t *);
+static stime_t TrackSamplePTS( const mp4_track_t *, uint32_t );
 
 static void     MP4_UpdateSeekpoint( demux_t *, vlc_tick_t );
 
@@ -946,6 +951,54 @@ static block_t * MP4_Block_Convert( demux_t *p_demux, const mp4_track_t *p_track
     }
 
     return p_block;
+}
+
+/* Convert times without overflowing on malformed edit metadata. */
+static bool EditRescale(stime_t value, uint32_t from, uint32_t to, stime_t *result)
+{
+    if (!from || !to)
+        return false;
+    stime_t a, b;
+    if (ckd_mul(&a, value / from, to) ||
+        ckd_mul(&b, value % from, to))
+        return false;
+    return !ckd_add(result, a, b / from);
+}
+
+static bool MP4_AttachVideoWindow(demux_t *demux, mp4_track_t *tk, block_t *block,
+                                  uint32_t samples)
+{
+    demux_sys_t *sys = demux->p_sys;
+    const struct mp4_edit_range *range = &tk->p_edit_ranges[tk->i_elst];
+    const stime_t media_start = tk->BOXDATA(p_elst)->entries[tk->i_elst].i_media_time;
+    const stime_t raw_pts = TrackSamplePTS(tk, tk->i_sample);
+    stime_t timeline_start, timeline_end, mapped, start, end, pts, offset;
+    if (raw_pts == INT64_MIN || samples != 1 ||
+        !EditRescale(tk->i_elst_time, sys->i_timescale, tk->i_timescale, &timeline_start) ||
+        ckd_add(&timeline_end, timeline_start, range->duration) ||
+        ckd_sub(&mapped, raw_pts, media_start) ||
+        ckd_add(&mapped, mapped, timeline_start) ||
+        !EditRescale(timeline_start, tk->i_timescale, CLOCK_FREQ, &start) ||
+        !EditRescale(timeline_end, tk->i_timescale, CLOCK_FREQ, &end) ||
+        !EditRescale(mapped, tk->i_timescale, CLOCK_FREQ, &pts) ||
+        ckd_add(&offset, VLC_TICK_0, sys->i_max_pts_offset) ||
+        ckd_add(&block->i_pts, offset, pts) ||
+        ckd_sub(&start, start, pts) || ckd_sub(&end, end, pts))
+        return false;
+
+    struct vlc_video_window *window = malloc(sizeof(*window));
+    if (!window)
+        return false;
+    *window = (struct vlc_video_window){start, end, tk->i_sample == range->end - 1};
+    struct vlc_ancillary *anc = vlc_ancillary_Create(window, VLC_ANCILLARY_ID_VIDEO_WINDOW);
+    if (!anc)
+    {
+        free(window);
+        return false;
+    }
+    int ret = vlc_frame_AttachAncillary(block, anc);
+    vlc_ancillary_Release(anc);
+    return ret == VLC_SUCCESS;
 }
 
 static void MP4_Block_Send( demux_t *p_demux, mp4_track_t *p_track, block_t *p_block )
@@ -1736,8 +1789,8 @@ static int DemuxTrack( demux_t *p_demux, mp4_track_t *tk, uint64_t i_readpos,
             /* !important! Ensure clock is set before sending data */
             if( p_sys->i_pcr == VLC_TICK_INVALID )
             {
-                es_out_SetPCR( p_demux->out, VLC_TICK_0 + i_current_nzdts );
-                p_sys->i_pcr = VLC_TICK_0 + i_current_nzdts;
+                p_sys->i_pcr = VLC_TICK_0 + MP4_TrackDemuxDate(p_demux, tk);
+                es_out_SetPCR(p_demux->out, p_sys->i_pcr);
             }
 
             /* dts */
@@ -1749,6 +1802,12 @@ static int DemuxTrack( demux_t *p_demux, mp4_track_t *tk, uint64_t i_readpos,
 
             p_block->i_length = MP4_GetSamplesDuration( tk, i_nb_samples );
 
+            if (tk->p_edit_ranges && tk->p_edit_ranges[tk->i_elst].window &&
+                !MP4_AttachVideoWindow(p_demux, tk, p_block, i_nb_samples))
+            {
+                block_Release(p_block);
+                return VLC_DEMUXER_FATAL;
+            }
             MP4_Block_Send( p_demux, tk, p_block );
         }
 
@@ -1769,6 +1828,27 @@ static int DemuxTrack( demux_t *p_demux, mp4_track_t *tk, uint64_t i_readpos,
 
 end:
     return VLC_DEMUXER_EGENERIC;
+}
+
+static vlc_tick_t MP4_TrackDemuxDate(demux_t *demux, const mp4_track_t *tk)
+{
+    vlc_tick_t dts = MP4_TrackGetDTSPTS(demux, tk, NULL);
+    if (tk->p_edit_ranges && tk->p_edit_ranges[tk->i_elst].window)
+    {
+        const demux_sys_t *sys = demux->p_sys;
+        stime_t movie_end;
+        vlc_tick_t start, end;
+        if (!ckd_add(&movie_end, tk->i_elst_time,
+                     tk->BOXDATA(p_elst)->entries[tk->i_elst].i_segment_duration) &&
+            EditRescale(tk->i_elst_time, sys->i_timescale, CLOCK_FREQ, &start) &&
+            EditRescale(movie_end, sys->i_timescale, CLOCK_FREQ, &end))
+        {
+            /* Hidden packets are available by the edit boundaries; their
+             * decode dates must not advance the PCR outside the window. */
+            dts = VLC_CLIP(dts, start, end);
+        }
+    }
+    return dts;
 }
 
 static int DemuxMoov( demux_t *p_demux )
@@ -1839,7 +1919,7 @@ static int DemuxMoov( demux_t *p_demux )
             /* At least still have data to demux on this or next turns */
             i_status = VLC_DEMUXER_SUCCESS;
 
-            vlc_tick_t i_nzdts = MP4_TrackGetDTSPTS( p_demux, tk_tmp, NULL );
+            vlc_tick_t i_nzdts = MP4_TrackDemuxDate(p_demux, tk_tmp);
             if ( i_nzdts <= i_nztime + DEMUX_INCREMENT )
             {
                 if( tk == NULL || MP4_TrackGetPos( tk_tmp ) < MP4_TrackGetPos( tk ) )
@@ -1862,7 +1942,7 @@ static int DemuxMoov( demux_t *p_demux )
                     tk_tmp->i_sample >= tk_tmp->i_sample_count )
                     continue;
 
-                vlc_tick_t i_nzdts = MP4_TrackGetDTSPTS( p_demux, tk_tmp, NULL );
+                vlc_tick_t i_nzdts = MP4_TrackDemuxDate(p_demux, tk_tmp);
                 if ( i_nzdts <= i_nztime + DEMUX_TRACK_MAX_PRELOAD )
                 {
                     /* Found a better candidate to avoid seeking */
@@ -1877,6 +1957,8 @@ static int DemuxMoov( demux_t *p_demux )
 
             if( i_ret == VLC_DEMUXER_SUCCESS )
                 i_status = VLC_DEMUXER_SUCCESS;
+            else if( i_ret == VLC_DEMUXER_FATAL )
+                return VLC_DEMUXER_EGENERIC;
         }
 
         /* No selected sample within this demux interval can mean an
@@ -1960,7 +2042,7 @@ static int Seek( demux_t *p_demux, vlc_tick_t i_date, bool b_accurate )
         if( MP4_TrackSeek( p_demux, tk, i_date ) == VLC_SUCCESS &&
             tk->i_sample < tk->i_sample_count )
         {
-            vlc_tick_t i_seeked = MP4_TrackGetDTSPTS( p_demux, tk, NULL );
+            vlc_tick_t i_seeked = MP4_TrackDemuxDate(p_demux, tk);
             if( i_seeked < i_start )
                 i_start = i_seeked;
         }
@@ -3650,8 +3732,7 @@ static bool TrackEditBoundaryIsOrdered( const mp4_track_t *tk, stime_t time,
 
 /* A video edit must start at a sync sample. For its end, a non-sync
  * boundary is fine if every displayed sample is in decode order across
- * the boundary. Cuts needing hidden reference pictures are left to the
- * existing path until the decoder has a per-picture display window. */
+ * the boundary. Other boundaries need a decoded presentation window. */
 static bool TrackEditBoundary( demux_t *demux, mp4_track_t *tk,
                                stime_t time, bool end, uint32_t *sample,
                                stime_t min_delta, stime_t max_delta )
@@ -3693,10 +3774,91 @@ static bool TrackEditBoundary( demux_t *demux, mp4_track_t *tk,
            TrackEditBoundaryIsOrdered( tk, time, *sample, min_delta, max_delta );
 }
 
+static uint32_t TrackLowerBoundDTS(const mp4_track_t *tk, stime_t time)
+{
+    uint32_t lo = 0, hi = tk->i_sample_count;
+    while (lo < hi)
+    {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (TrackSampleDTS(tk, mid) < time)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+static bool TrackEditDecodeRange(demux_t *demux, mp4_track_t *tk,
+    stime_t time, stime_t duration, stime_t min_delta, stime_t max_delta,
+    struct mp4_edit_range *range)
+{
+    const vlc_fourcc_t codec = vlc_fourcc_GetCodec(VIDEO_ES, tk->fmt.i_codec);
+    const MP4_Box_t *p_stsd = tk->p_stsd;
+    if (!tk->i_sample_count || !tk->i_chunk_count || tk->b_ignore_implicit_pts ||
+        !p_stsd || !p_stsd->p_first || p_stsd->p_first->p_next != NULL ||
+        (codec != VLC_CODEC_H264 && codec != VLC_CODEC_HEVC))
+        return false;
+    stime_t earliest, latest;
+    if (ckd_sub(&earliest, time, max_delta) ||
+        ckd_sub(&latest, time + duration, min_delta))
+        return false;
+    range->first = TrackLowerBoundDTS(tk, earliest);
+    range->end = TrackLowerBoundDTS(tk, latest);
+    if (range->first >= range->end)
+        return false;
+    /* There must be a visible sample. Inspect only the reorder window;
+     * an unreasonable table must not make opening a file unbounded. */
+    unsigned remaining = 4096;
+    while (range->first < range->end)
+    {
+        const stime_t pts = TrackSamplePTS(tk, range->first);
+        if (pts >= time && pts < time + duration)
+            break;
+        if (!remaining--)
+            return false;
+        ++range->first;
+    }
+    while (range->end > range->first)
+    {
+        const stime_t pts = TrackSamplePTS(tk, range->end - 1);
+        if (pts >= time && pts < time + duration)
+            break;
+        if (!remaining--)
+            return false;
+        --range->end;
+    }
+    if (range->first >= range->end)
+        return false;
+
+    uint32_t sync;
+    if (TrackGetNearestSeekPoint(demux, tk, range->first, &sync) == VLC_SUCCESS)
+    {
+        if (sync > range->first)
+            return false;
+        /* A leading picture in an open GOP may predate its sync sample. */
+        if (TrackSamplePTS(tk, sync) > time && sync > 0)
+        {
+            uint32_t earlier;
+            if (TrackGetNearestSeekPoint(demux, tk, sync - 1, &earlier) != VLC_SUCCESS ||
+                earlier >= sync)
+                return false;
+            sync = earlier;
+        }
+        range->first = sync;
+    }
+    else if (MP4_BoxGet(tk->p_stbl, "stss"))
+        return false;
+    range->window = true;
+    range->duration = duration;
+    return true;
+}
+
 static void SetupEditRanges( demux_t *p_demux )
 {
     demux_sys_t *sys = p_demux->p_sys;
     bool valid = true;
+    bool has_windows = false;
+    const bool decode_windows = var_InheritBool(p_demux, CFG_PREFIX"decode-edit-windows");
     for( unsigned i = 0; i < sys->i_tracks && valid; ++i )
     {
         mp4_track_t *tk = &sys->track[i];
@@ -3751,20 +3913,46 @@ static void SetupEditRanges( demux_t *p_demux )
                 edit->i_segment_duration > (uint64_t)(INT64_MAX - movie_start) ||
                 edit->i_media_rate_integer != 1 || edit->i_media_rate_fraction ||
                 edit->i_media_time < -1 || (edit->i_media_time >= 0 &&
-                (duration == 0 || edit->i_media_time > INT64_MAX - (stime_t)duration ||
-                 !TrackEditBoundary( p_demux, tk, edit->i_media_time, false,
-                                     &range->first, min_delta, max_delta ) ||
-                 !TrackEditBoundary( p_demux, tk, edit->i_media_time + (stime_t)duration,
-                                     true, &range->end, min_delta, max_delta ) ||
-                 range->first >= range->end)) )
+                (duration == 0 || edit->i_media_time > INT64_MAX - (stime_t)duration)) )
             {
                 valid = false;
                 break;
             }
+            if (edit->i_media_time >= 0)
+            {
+                bool ordered = TrackEditBoundary(p_demux, tk, edit->i_media_time, false,
+                                                 &range->first, min_delta, max_delta) &&
+                    TrackEditBoundary(p_demux, tk, edit->i_media_time + (stime_t)duration, true,
+                                      &range->end, min_delta, max_delta) &&
+                    range->first < range->end;
+                if (!ordered && (!decode_windows || tk->fmt.i_cat != VIDEO_ES ||
+                    !TrackEditDecodeRange(p_demux, tk, edit->i_media_time, duration,
+                                          min_delta, max_delta, range)))
+                {
+                    valid = false;
+                    break;
+                }
+                range->duration = duration;
+            }
             movie_start += edit->i_segment_duration;
+        }
+        if (valid && tk->fmt.i_cat == VIDEO_ES)
+        {
+            bool has_window = false;
+            for (unsigned e = 0; e < elst->i_entry_count; ++e)
+                has_window |= tk->p_edit_ranges[e].window;
+            has_windows |= has_window;
+            if (has_window)
+                for (unsigned e = 0; e < elst->i_entry_count; ++e)
+                    if (elst->entries[e].i_media_time >= 0)
+                        tk->p_edit_ranges[e].window = true;
         }
         sys->b_edit_ranges = true;
     }
+
+    if (valid && has_windows &&
+        es_out_Control(p_demux->out, ES_OUT_SET_VIDEO_WINDOW_MODE) != VLC_SUCCESS)
+        valid = false;
 
     if( !valid )
     {

@@ -112,6 +112,18 @@ typedef struct vlc_frame_t vlc_frame_t;
 #define VLC_FRAME_FLAG_PRIVATE_MASK  0xff000000
 #define VLC_FRAME_FLAG_PRIVATE_SHIFT 24
 
+/* Presentation bounds for an independently decodable video segment.
+ * The input decoder drains the preceding segment before accepting a new
+ * window, then decodes all packets but presents only dates in [start,end).
+ * Bounds carried in the ancillary are relative to the block PTS, so a
+ * uniform timestamp shift by es_out does not change the window. */
+#define VLC_ANCILLARY_ID_VIDEO_WINDOW VLC_ANCILLARY_ID('V','W','I','N')
+struct vlc_video_window
+{
+    vlc_tick_t start, end;
+    bool last; /* last packet in this decode segment */
+};
+
 struct vlc_frame_callbacks
 {
     void (*free)(vlc_frame_t *);

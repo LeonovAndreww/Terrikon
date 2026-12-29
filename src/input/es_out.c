@@ -44,6 +44,7 @@
 #include <vlc_memstream.h>
 #include <vlc_tracer.h>
 #include <vlc_replay_gain.h>
+#include <vlc_dialog.h>
 
 #include "./source.h"
 #include "../clock/input_clock.h"
@@ -249,6 +250,7 @@ typedef struct
 
     /* Record */
     sout_stream_t *p_sout_record;
+    bool b_video_windows;
 
     /* Used only to limit debugging output */
     int         i_prev_stream_level;
@@ -1022,6 +1024,13 @@ static int EsOutSetRecord(es_out_sys_t *p_sys, bool b_record, const char *dir_pa
         sout_StreamChainDelete(p_sys->p_sout_record, NULL);
         p_sys->p_sout_record = NULL;
         return VLC_SUCCESS;
+    }
+
+    if (p_sys->b_video_windows)
+    {
+        vlc_dialog_display_error(p_input, _("Recording unavailable"),
+            _("This file uses video edit windows that cannot be saved by compressed recording."));
+        return VLC_EGENERIC;
     }
 
     char *psz_path = NULL;
@@ -3776,6 +3785,13 @@ static int EsOutVaControlLocked(es_out_sys_t *p_sys, input_source_t *source,
         return VLC_SUCCESS;
     }
 
+    case ES_OUT_SET_VIDEO_WINDOW_MODE:
+        if (source != p_sys->main_source || input_priv(p_sys->p_input)->p_sout ||
+            p_sys->p_sout_record)
+            return VLC_EGENERIC;
+        p_sys->b_video_windows = true;
+        return VLC_SUCCESS;
+
     case ES_OUT_GET_ES_STATE:
     {
         es_out_id_t *es = va_arg( args, es_out_id_t * );
@@ -4773,6 +4789,7 @@ input_EsOutNew(input_thread_t *p_input, input_source_t *main_source, float rate,
                                      = VLC_TICK_INVALID;
     p_sys->b_draining = false;
     p_sys->p_sout_record = NULL;
+    p_sys->b_video_windows = false;
     p_sys->i_preroll_end = -1;
     p_sys->i_prev_stream_level = -1;
 
