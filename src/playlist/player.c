@@ -43,6 +43,11 @@ player_on_current_media_changed(vlc_player_t *player, input_item_t *new_media,
     /* the playlist and the player share the lock */
     vlc_playlist_AssertLocked(playlist);
 
+    /* The playlist commits synchronous selections after this call returns.
+     * A null callback still reports a clear or a failed input opening. */
+    if (new_media && new_media == playlist->requested_media)
+        return;
+
     input_item_t *media = playlist->current != -1
                         ? playlist->items.data[playlist->current]->media
                         : NULL;
@@ -83,6 +88,10 @@ on_player_state_changed(vlc_player_t *player,
                         enum vlc_player_state new_state, void *userdata)
 {
     vlc_playlist_t *playlist = userdata;
+
+    if (new_state == VLC_PLAYER_STATE_STARTED
+     && playlist->order == VLC_PLAYLIST_PLAYBACK_ORDER_RANDOM)
+        vlc_playlist_UpdateNextMedia(playlist);
 
     if (new_state == VLC_PLAYER_STATE_STOPPED
      && playlist->stopped_action == VLC_PLAYLIST_MEDIA_STOPPED_EXIT)

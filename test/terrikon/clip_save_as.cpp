@@ -174,9 +174,17 @@ os.execv(real, [real, *sys.argv[1:]])
     copy[QStringLiteral("copyToClipboard")] = true;
     QSignalSpy copied(copier.get(), &terrikon::ClipExporter::finished);
     assert(copier->start(copy));
+    copy[QStringLiteral("input")] = tools.filePath(QStringLiteral("next.mkv"));
+    copy[QStringLiteral("end")] = 4.;
+    const auto activeOrigin = copier->jobOrigin();
+    assert(activeOrigin.value(QStringLiteral("name")).toString() ==
+           QFileInfo(QString::fromLocal8Bit(argv[1])).fileName());
+    assert(activeOrigin.value(QStringLiteral("start")).toDouble() == 0.);
+    assert(activeOrigin.value(QStringLiteral("end")).toDouble() == 2.);
     if (copied.isEmpty())
         assert(copied.wait(15000));
     assert(copied.size() == 1 && copied.at(0).at(0).toBool());
+    assert(copied.at(0).at(3).toMap() == activeOrigin);
     const QString copiedPath = copied.at(0).at(1).toString();
     const QFileInfo copiedFile(copiedPath);
     assert(copiedFile.isFile() && copiedFile.size() > 0);
@@ -190,6 +198,9 @@ os.execv(real, [real, *sys.argv[1:]])
     params[QStringLiteral("input")] = tools.filePath(QStringLiteral("missing.mkv"));
     assert(exporter.requestSaveAs(params));
     assert(failed.wait(2000) && failed.size() == 1);
+    const auto failedOrigin = failed.at(0).at(1).toMap();
+    assert(failedOrigin.value(QStringLiteral("name")).toString() == QStringLiteral("missing.mkv"));
+    assert(failedOrigin.value(QStringLiteral("start")).toDouble() == 2.5);
     assert(!exporter.saveAsPending() && chooser() == nullptr && accepted.size() == 1);
     return 0;
 }

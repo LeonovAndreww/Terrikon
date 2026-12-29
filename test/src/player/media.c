@@ -188,6 +188,34 @@ test_set_current_media(struct ctx *ctx)
     test_end(ctx);
 }
 
+static void
+test_next_media_during_stop(struct ctx *ctx)
+{
+    test_log("next_media_during_stop\n");
+    struct media_params params = DEFAULT_MEDIA_PARAMS(VLC_TICK_FROM_MS(250));
+    vlc_player_t *player = ctx->player;
+    player_set_current_mock_media(ctx, "first", &params, false);
+    player_start(ctx);
+    wait_state(ctx, VLC_PLAYER_STATE_PLAYING);
+
+    /* Keep the player lock across these calls so the old input cannot
+     * finish closing before Start makes its choice. */
+    assert(vlc_player_Stop(player) == VLC_SUCCESS);
+    input_item_t *next = player_create_mock_media(ctx, "requested", &params);
+    assert(vlc_vector_push(&ctx->added_medias, next));
+    assert(vlc_vector_push(&ctx->played_medias, next));
+    vlc_player_SetNextMedia(player, next);
+    assert(vlc_player_Start(player) == VLC_SUCCESS);
+    assert(vlc_player_GetNextMedia(player) == next);
+
+    vec_on_current_media_changed *opened = &ctx->report.on_current_media_changed;
+    while (opened->size < 2)
+        vlc_player_CondWait(player, &ctx->wait);
+    assert(opened->data[1] == next);
+    wait_state(ctx, VLC_PLAYER_STATE_STOPPED);
+    test_end(ctx);
+}
+
 int
 main(void)
 {
@@ -197,6 +225,7 @@ main(void)
     test_media_stopped(&ctx);
     test_set_current_media(&ctx);
     test_next_media(&ctx);
+    test_next_media_during_stop(&ctx);
     ctx_destroy(&ctx);
     return 0;
 }

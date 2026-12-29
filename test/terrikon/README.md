@@ -114,3 +114,12 @@ and mini visualizer controls with synthetic player state. It checks Tab and
 Backtab, visible focus, keyboard and pointer activation, accessible names,
 roles and checked state. Check the actual screen reader and video window
 separately on Windows.
+
+## Playback-rate control (Linux)
+
+Play a local clip of at least 30 seconds at 1x in an automation-enabled,
+disposable profile with a clocked audio output, such as PulseAudio. Run
+`python3 test/terrikon/check_rate_control.py --port PORT` with the same
+automation token. The check compares the input rate with the Qt rate during
+rapid reversals and verifies that the last of two queued requests wins.
+A dummy output does not exercise the original audio-clock interaction.

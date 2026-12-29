@@ -82,6 +82,21 @@ static void aout_TimingNotify(audio_output_t *aout, vlc_tick_t system_ts,
     vlc_aout_stream_NotifyTiming(owner->main_stream, system_ts, audio_ts);
 }
 
+static void aout_PositionNotify(audio_output_t *aout, vlc_tick_t system,
+                                vlc_tick_t position)
+{
+    aout_owner_t *owner = aout_owner(aout);
+    assert(owner->main_stream);
+    vlc_aout_stream_NotifyPosition(owner->main_stream, system, position);
+}
+
+static bool aout_RatePending(audio_output_t *aout)
+{
+    aout_owner_t *owner = aout_owner(aout);
+    assert(owner->main_stream);
+    return vlc_aout_stream_RatePending(owner->main_stream);
+}
+
 static void aout_DrainedNotify(audio_output_t *aout)
 {
     aout_owner_t *owner = aout_owner (aout);
@@ -203,6 +218,8 @@ static const struct vlc_audio_output_events aout_events = {
     aout_HotplugNotify,
     aout_RestartNotify,
     aout_GainNotify,
+    aout_PositionNotify,
+    aout_RatePending,
 };
 
 static int FilterCallback (vlc_object_t *obj, const char *var,

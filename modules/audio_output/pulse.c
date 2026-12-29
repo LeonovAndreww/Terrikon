@@ -86,6 +86,17 @@ typedef struct
     } fifo;
 
     pa_usec_t flush_rt;
+
+    /* Relative Pulse writes and the core both count submitted PCM. The
+     * native origin is renewed only after a successful flush, never inferred
+     * from a possibly stale read position. */
+    struct {
+        bool pcm, flushing;
+        enum { POSITION_WAIT, POSITION_READY, POSITION_LOST } state;
+        int64_t origin, committed;
+        vlc_tick_t floor, next_query;
+        pa_operation *origin_request, *timing_request;
+    } position;
     vlc_tick_t first_pts;
 
     pa_volume_t volume_force; /**< Forced volume (stream must be NULL) */
@@ -256,6 +267,57 @@ static void stream_stop(pa_stream *s, audio_output_t *aout)
     }
 }
 
+static void cancel_operation(pa_operation **op)
+{
+    if (*op != NULL)
+    {
+        pa_operation_cancel(*op);
+        pa_operation_unref(*op);
+        *op = NULL;
+    }
+}
+
+static void position_committed(aout_sys_t *sys, size_t bytes)
+{
+    if (!sys->position.pcm)
+        return;
+    if (bytes > (uint64_t)(INT64_MAX - sys->position.committed))
+        sys->position.state = POSITION_LOST;
+    else
+        sys->position.committed += bytes;
+}
+
+static void position_report(pa_stream *s, audio_output_t *aout,
+                            const pa_timing_info *t)
+{
+    aout_sys_t *sys = aout->sys;
+    if (sys->position.state != POSITION_READY ||
+        sys->position.flushing || !t->synchronized_clocks ||
+        t->read_index_corrupt || t->write_index_corrupt ||
+        t->read_index < 0 || t->since_underrun < 0 ||
+        t->write_index < sys->position.origin ||
+        t->write_index - sys->position.origin != sys->position.committed ||
+        t->read_index > t->write_index ||
+        sys->timing_system_ts < sys->position.floor ||
+        sys->total_silence_bytes >
+            (uint64_t)(INT64_MAX - sys->position.origin))
+        return;
+
+    const pa_sample_spec *ss = pa_stream_get_sample_spec(s);
+    const int64_t origin = sys->position.origin + sys->total_silence_bytes;
+    if (t->read_index < origin)
+        return;
+
+    /* This report describes the past device snapshot, not the response
+     * arrival or PulseAudio's extrapolation through an underrun. */
+    const pa_usec_t read = pa_bytes_to_usec(t->read_index - origin, ss);
+    if (read < t->sink_usec || read - t->sink_usec > INT64_MAX ||
+        pa_bytes_to_usec(t->since_underrun, ss) < t->sink_usec)
+        return;
+    aout_TimingReportPosition(aout, sys->timing_system_ts,
+                              VLC_TICK_FROM_US(read - t->sink_usec));
+}
+
 static void stream_latency_cb(pa_stream *s, void *userdata)
 {
     audio_output_t *aout = userdata;
@@ -277,14 +339,23 @@ static void stream_latency_cb(pa_stream *s, void *userdata)
     if (pa_stream_is_corked(s) != 0)
         return;
 
+    /* Subtract the timestamp of the timing_info from the monotonic time */
+    pa_usec_t ti_age_us = pa_timeval_age(&ti->timestamp);
+    const vlc_tick_t now = vlc_tick_now();
+    if (now < 0 || ti_age_us > (uint64_t)now)
+        return;
+    sys->timing_system_ts = now - VLC_TICK_FROM_US((vlc_tick_t)ti_age_us);
+
+    if (sys->position.pcm)
+    {
+        if (sys->start_date_reached)
+            position_report(s, aout, ti);
+        return;
+    }
+
     pa_usec_t rt;
     if (pa_stream_get_time(s, &rt) != 0 || rt == 0)
         return;
-
-    /* Subtract the timestamp of the timing_info from the monotonic time */
-    pa_usec_t ti_age_us = pa_timeval_age(&ti->timestamp);
-    sys->timing_system_ts = vlc_tick_now()
-                          - VLC_TICK_FROM_US(ti_age_us);
 
     const pa_sample_spec *ss = pa_stream_get_sample_spec(s);
     pa_usec_t silence_us =
@@ -362,6 +433,8 @@ static void stream_moved_cb(pa_stream *s, void *userdata)
     audio_output_t *aout = userdata;
     const char *name = pa_stream_get_device_name(s);
 
+    aout_sys_t *sys = aout->sys;
+    sys->position.floor = vlc_tick_now();
     msg_Dbg(aout, "connected to sink %s", name);
     aout_DeviceReport(aout, name);
 }
@@ -370,6 +443,8 @@ static void stream_overflow_cb(pa_stream *s, void *userdata)
 {
     audio_output_t *aout = userdata;
 
+    aout_sys_t *sys = aout->sys;
+    sys->position.state = POSITION_LOST;
     msg_Err(aout, "overflow");
     (void) s;
 }
@@ -447,8 +522,11 @@ static size_t stream_write(pa_stream *s, audio_output_t *aout, size_t nbytes)
         if (pa_stream_write_ext_free(s, data, tocopy,
                                      free_cb, first, 0, PA_SEEK_RELATIVE) < 0) {
             vlc_pa_error(aout, "cannot write", sys->context);
+            sys->position.state = POSITION_LOST;
             free_cb(first);
         }
+        else
+            position_committed(sys, tocopy);
 
         nbytes -= tocopy;
         written += tocopy;
@@ -477,7 +555,28 @@ static size_t stream_silence(pa_stream *s, audio_output_t *aout, size_t len)
         return 0;
     }
 
+    position_committed(sys, len);
     return len;
+}
+
+static void position_query_transition(pa_stream *s, audio_output_t *aout)
+{
+    aout_sys_t *sys = aout->sys;
+    if (!sys->position.pcm || sys->position.state != POSITION_READY)
+        return;
+    const vlc_tick_t now = vlc_tick_now();
+    if (now < sys->position.next_query || !aout_TimingRatePending(aout))
+        return;
+
+    pa_operation **op = &sys->position.timing_request;
+    if (*op != NULL && pa_operation_get_state(*op) != PA_OPERATION_RUNNING)
+    {
+        pa_operation_unref(*op);
+        *op = NULL;
+    }
+    if (*op == NULL)
+        *op = pa_stream_update_timing_info(s, NULL, NULL);
+    sys->position.next_query = now + VLC_TICK_FROM_MS(125);
 }
 
 static void stream_write_cb(pa_stream *s, size_t nbytes, void *userdata)
@@ -487,7 +586,7 @@ static void stream_write_cb(pa_stream *s, size_t nbytes, void *userdata)
 
     /* Strangely, the write callback can be called while corked, and it messes
      * up the timings if we write silence in that state. */
-    if (unlikely(pa_stream_is_corked(s) != 0))
+    if (unlikely(pa_stream_is_corked(s) != 0 || sys->position.flushing))
         return;
 
     if (!sys->start_date_reached)
@@ -527,7 +626,8 @@ static void stream_write_cb(pa_stream *s, size_t nbytes, void *userdata)
         sys->start_date_reached = true;
     }
 
-    stream_write(s, aout, nbytes);
+    if (stream_write(s, aout, nbytes) > 0 && !sys->draining)
+        position_query_transition(s, aout);
 
     if (sys->fifo.first == NULL && sys->draining)
         stream_drain(s, aout);
@@ -698,7 +798,9 @@ static void Pause(audio_output_t *aout, bool paused, vlc_tick_t date)
 
     pa_threaded_mainloop_lock(sys->mainloop);
 
+    sys->position.floor = vlc_tick_now();
     if (paused) {
+        cancel_operation(&sys->position.timing_request);
         pa_stream_set_latency_update_callback(s, NULL, NULL);
         stream_stop(s, aout);
     } else {
@@ -708,6 +810,49 @@ static void Pause(audio_output_t *aout, bool paused, vlc_tick_t date)
 
     pa_threaded_mainloop_unlock(sys->mainloop);
     (void) date;
+}
+
+static void position_origin(pa_stream *s, int success, void *userdata)
+{
+    audio_output_t *aout = userdata;
+    aout_sys_t *sys = aout->sys;
+    assert(sys->position.origin_request != NULL);
+    pa_operation_unref(sys->position.origin_request);
+    sys->position.origin_request = NULL;
+
+    const pa_timing_info *t = success ? pa_stream_get_timing_info(s) : NULL;
+    const unsigned frame = pa_frame_size(pa_stream_get_sample_spec(s));
+    if (sys->position.state != POSITION_WAIT)
+        return;
+    if (t == NULL || t->write_index_corrupt || frame == 0 ||
+        t->write_index < sys->position.committed ||
+        (t->write_index - sys->position.committed) % frame)
+    {
+        sys->position.state = POSITION_LOST;
+        return;
+    }
+
+    /* libpulse corrects the reported index for relative writes committed
+     * since submitting the query, so this remains the flush boundary. */
+    sys->position.origin = t->write_index - sys->position.committed;
+    sys->position.state = POSITION_READY;
+}
+
+static void position_flushed(pa_stream *s, int success, void *userdata)
+{
+    audio_output_t *aout = userdata;
+    aout_sys_t *sys = aout->sys;
+    assert(sys->position.origin_request != NULL);
+    pa_operation_unref(sys->position.origin_request);
+    sys->position.origin_request = NULL;
+    if (success)
+    {
+        sys->position.floor = vlc_tick_now();
+        sys->position.origin_request = pa_stream_update_timing_info(s,
+                                                   position_origin, aout);
+    }
+    if (sys->position.origin_request == NULL)
+        sys->position.state = POSITION_LOST;
 }
 
 /**
@@ -727,11 +872,25 @@ static void Flush(audio_output_t *aout)
     }
     sys->draining = false;
 
-    pa_operation *op = pa_stream_flush(s, NULL, NULL);
-    if (op != NULL)
+    cancel_operation(&sys->position.origin_request);
+    cancel_operation(&sys->position.timing_request);
+    sys->position.flushing = true;
+    sys->position.state = POSITION_WAIT;
+    sys->position.committed = 0;
+    sys->position.next_query = 0;
+    pa_operation *op = pa_stream_flush(s,
+        sys->position.pcm ? position_flushed : NULL, aout);
+    if (sys->position.pcm)
+    {
+        sys->position.origin_request = op;
+        if (op == NULL)
+            sys->position.state = POSITION_LOST;
+    }
+    else if (op != NULL)
         pa_operation_unref(op);
 
     stream_stop(s, aout);
+    sys->position.flushing = false;
 
     block_ChainRelease(sys->fifo.first);
     sys->fifo.size = 0;
@@ -993,6 +1152,10 @@ static int Start(audio_output_t *aout, audio_sample_format_t *restrict fmt)
     pa_cvolume_init(&sys->cvolume);
     sys->flush_rt = 0;
     sys->first_pts = VLC_TICK_INVALID;
+    memset(&sys->position, 0, sizeof(sys->position));
+    sys->position.pcm = encoding == PA_ENCODING_PCM;
+    sys->position.state = POSITION_READY;
+    sys->position.floor = vlc_tick_now();
 
     sys->start_date_reached = false;
     sys->start_date = VLC_TICK_INVALID;
@@ -1190,6 +1353,8 @@ static void Stop(audio_output_t *aout)
     pa_threaded_mainloop_lock(sys->mainloop);
     if (sys->drain_trigger != NULL)
         vlc_pa_rttime_free(sys->mainloop, sys->drain_trigger);
+    cancel_operation(&sys->position.origin_request);
+    cancel_operation(&sys->position.timing_request);
     pa_stream_disconnect(s);
 
     /* Clear all callbacks */

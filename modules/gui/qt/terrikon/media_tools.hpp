@@ -187,6 +187,7 @@ public:
      *   copyToClipboard: put the resulting file on the clipboard */
     Q_INVOKABLE bool start(const QVariantMap &params);
     Q_INVOKABLE void cancel();
+    Q_INVOKABLE QVariantMap jobOrigin() const;
     /* Rough size of the clip "params" would give, in bytes; 0 if unknown.
      * mediaLength (seconds) is the length of the whole input. */
     Q_INVOKABLE double estimateBytes(const QVariantMap &params) const;
@@ -242,11 +243,11 @@ signals:
     void runningChanged();
     void saveAsPendingChanged();
     void saveAsAccepted(const QVariantMap &params);
-    void saveAsFailed(const QString &error);
+    void saveAsFailed(const QString &error, const QVariantMap &origin);
     void progressChanged();
     void measuredChanged();
     void secondsLeftChanged();
-    void finished(bool ok, const QString &output, const QString &error);
+    void finished(bool ok, const QString &output, const QString &error, const QVariantMap &origin);
     void sourceChanged();
     void encodersChanged();
 

@@ -237,6 +237,14 @@ vlc_tests += {
 }
 
 vlc_tests += {
+    'name' : 'test_src_playlist_transition',
+    'sources' : files('playlist/transition.c'),
+    'suite' : ['src', 'test_src'],
+    'link_with' : [libvlc, libvlccore],
+    'module_depends' : ['demux_mock', 'adummy', 'araw']
+}
+
+vlc_tests += {
     'name' : 'test_src_player_next_prev',
     'sources' : files(
         'player/common.h',
@@ -368,6 +376,14 @@ vlc_tests += {
 }
 
 vlc_tests += {
+    'name' : 'test_src_playlist_shuffle_transition',
+    'sources' : files('playlist/shuffle-transition.c'),
+    'suite' : ['src', 'test_src'],
+    'link_with' : [libvlc, libvlccore],
+    'module_depends' : ['demux_mock', 'adummy', 'araw'],
+}
+
+vlc_tests += {
     'name' : 'test_src_video_output_opengl',
     'sources' : files('video_output/opengl.c'),
     'suite' : ['src', 'test_src'],
@@ -436,4 +452,10 @@ vlc_tests += {
     'sources' : files('video_output/spu.c'),
     'suite' : ['src', 'test_src'],
     'link_with' : [libvlc, libvlccore],
+}
+
+vlc_tests += {
+    'name' : 'test_src_audio_output_timeline',
+    'sources' : files('audio_output/timeline.c'),
+    'suite' : ['src', 'test_src'],
 }

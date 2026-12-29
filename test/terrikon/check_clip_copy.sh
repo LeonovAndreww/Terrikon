@@ -20,6 +20,8 @@ if [[ -f "$build/meson-info/meson-info.json" ]]; then
           "$objects/meson-generated_moc_media_tools.cpp.o"
           "$objects/gui_qt_terrikon_components.cpp.o"
           "$objects/meson-generated_moc_components.cpp.o"
+          "$objects/gui_qt_dialogs_dialogs_dialogmodel.cpp.o"
+          "$objects/meson-generated_moc_dialogmodel.cpp.o"
           "$build/modules/gui/qt/libqt_smart_clip.a")
     libcore="$build/src"
 else
@@ -29,6 +31,8 @@ else
           "$objects/libqt_plugin_la-media_tools.moc.o"
           "$objects/libqt_plugin_la-components.o"
           "$objects/libqt_plugin_la-components.moc.o"
+          "$build/modules/gui/qt/dialogs/dialogs/.libs/libqt_plugin_la-dialogmodel.o"
+          "$build/modules/gui/qt/dialogs/dialogs/.libs/libqt_plugin_la-dialogmodel.moc.o"
           "$build/modules/gui/qt/.libs/libqt_smart_clip.a")
     libcore="$build/src/.libs"
 fi

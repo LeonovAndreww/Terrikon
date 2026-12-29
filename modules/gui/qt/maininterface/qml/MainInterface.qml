@@ -411,6 +411,7 @@ Item {
             property string error: ""
             property bool copied: false
             property string note: ""
+            property var origin: null
             property real overLimit: 0
             readonly property int successDuration: 8000
             property double successUntil: 0
@@ -430,6 +431,7 @@ Item {
                 resultPath = ""
                 error = ""
                 note = ""
+                origin = null
                 overLimit = 0
                 copied = false
             }
@@ -493,19 +495,23 @@ Item {
             Connections {
                 target: ClipExporter
                 function onRunningChanged() {
-                    if (ClipExporter.running)
+                    if (ClipExporter.running) {
                         clipExportStatus.clear()
+                        clipExportStatus.origin = ClipExporter.jobOrigin()
+                    }
                 }
-                function onSaveAsFailed(error) {
+                function onSaveAsFailed(error, origin) {
                     clipExportStatus.clear()
                     clipExportStatus.error = error
+                    clipExportStatus.origin = origin
                 }
-                function onFinished(ok, output, error) {
+                function onFinished(ok, output, error, origin) {
                     // A completion slot can start the next export. Do not
                     // replace its active progress with an obsolete result.
                     if (ClipExporter.running)
                         return
                     clipExportStatus.clear()
+                    clipExportStatus.origin = origin
                     clipExportStatus.resultPath = ok ? output : ""
                     clipExportStatus.error = ok ? "" : error
                     clipExportStatus.copied = ok && ClipExporter.copied
@@ -528,6 +534,25 @@ Item {
                 anchors.top: parent.top
                 anchors.margins: VLCStyle.margin_small
                 spacing: VLCStyle.margin_xxsmall
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: text !== ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideMiddle
+                    text: {
+                        const origin = clipExportStatus.origin
+                        if (!origin || !origin.name)
+                            return ""
+                        if (origin.start === undefined)
+                            return origin.name
+                        // Insert the filename after the range placeholders.
+                        return qsTr("%3 (%1–%2)").arg(ClipSelection.formatTime(origin.start))
+                            .arg(ClipSelection.formatTime(origin.end)).arg(origin.name)
+                    }
+                    color: theme.fg.secondary
+                    font.pixelSize: VLCStyle.fontSize_small
+                }
 
                 RowLayout {
                     Layout.fillWidth: true
