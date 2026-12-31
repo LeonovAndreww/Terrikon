@@ -34,7 +34,21 @@ if [ "$#" -eq 0 ]; then set -- reopen busy overlap; fi
 for phase do
     case "$phase" in reopen|busy|overlap) ;; *) exit 2 ;; esac
     mkdir "$scratch/$phase"
-    timeout 45 "$scratch/test" "$phase" "$scratch/$phase" "file://$scratch/sample.mp4"
+    if [ "$phase" = busy ]; then
+        # A missing dependency can also leave the media library unavailable,
+        # particularly when a cached plugin still advertises its options.
+        status=0
+        timeout 45 "$scratch/test" "$phase" "$scratch/$phase" "file://$scratch/sample.mp4" \
+            >"$scratch/busy.log" 2>&1 || status=$?
+        cat "$scratch/busy.log" >&2
+        if [ "$status" -ne 0 ]; then exit "$status"; fi
+        if ! grep -Fq 'Could not lock medialibrary (' "$scratch/busy.log"; then
+            printf '%s\n' 'FAIL busy: medialibrary did not report refusing the lock' >&2
+            exit 1
+        fi
+    else
+        timeout 45 "$scratch/test" "$phase" "$scratch/$phase" "file://$scratch/sample.mp4"
+    fi
     # Destructors in the loaded libraries can still fail after main returns.
     printf 'PASS %s\n' "$phase"
 done

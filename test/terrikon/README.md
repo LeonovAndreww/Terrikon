@@ -70,9 +70,11 @@ search path, put its directory on `LD_LIBRARY_PATH`.
 The test opens the same database five times and checks playback progress,
 tries a locked database, and closes overlapping core instances. Each case
 runs in a separate process and reports success after shared library
-finalization. To compare plugins against the same core, set `VLC_PLUGIN_PATH`
-to a complete plugin directory for each run. Pass `reopen`, `busy` or
-`overlap` after the build path to run a single case.
+finalization. The busy case also requires the lock refusal in the
+medialibrary log, so an unloadable plugin cannot pass that case.
+To compare plugins against the same core, set `VLC_PLUGIN_PATH` to a
+complete plugin directory for each run. Pass `reopen`, `busy` or `overlap`
+after the build path to run a single case.
 
 ## Mini progress (Linux)
 
