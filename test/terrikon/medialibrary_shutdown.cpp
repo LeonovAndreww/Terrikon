@@ -3,7 +3,6 @@
 #include <vlc_media_library.h>
 #include <cassert>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -23,7 +22,7 @@ void libvlc_InternalDestroy(libvlc_int_t *);
 static libvlc_int_t *openCore(const char *profile)
 {
     assert(setenv("VLC_USERDATA_PATH", profile, 1) == 0);
-    const char *opts[] = {"ml-shutdown", "--ignore-config", "--media-library",
+    const char *opts[] = {"ml-shutdown", "--ignore-config", "--media-library", "--aout=dummy",
                           "--no-ml-network-discovery", "--no-auto-preparse", "--ml-verbose", "--verbose=2"};
     auto *core = libvlc_InternalCreate();
     assert(core && libvlc_InternalInit(core, std::size(opts), opts) == VLC_SUCCESS);
@@ -97,6 +96,4 @@ int main(int argc, char **argv)
             closeCore(core);
         }
     }
-    // The original bug occurs after returning from main, at DSO finalization.
-    std::fprintf(stderr, "PASS %s: operations and cleanup complete\n", argv[1]);
 }

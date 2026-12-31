@@ -60,6 +60,20 @@ available. The smoke test uses a disposable profile with a synthetic video.
 It checks Cancel, Save, persistence across fresh processes, both list and
 grid layouts, and preservation of the saved playback position.
 
+## Media library shutdown (Linux)
+
+Build Terrikon with the medialibrary plugin linked to shared medialibrary
+0.15. Run `sh test/terrikon/check_medialibrary_shutdown.sh /path/to/build`
+against the Meson or Autotools build tree. For a library outside the system
+search path, put its directory on `LD_LIBRARY_PATH`.
+
+The test opens the same database five times and checks playback progress,
+tries a locked database, and closes overlapping core instances. Each case
+runs in a separate process and reports success after shared library
+finalization. To compare plugins against the same core, set `VLC_PLUGIN_PATH`
+to a complete plugin directory for each run. Pass `reopen`, `busy` or
+`overlap` after the build path to run a single case.
+
 ## Mini progress (Linux)
 
 With a disposable automation-enabled player running, play a local audio track
