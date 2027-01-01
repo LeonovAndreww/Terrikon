@@ -54,6 +54,7 @@
 
 #include <memory>
 #include <type_traits>
+#include <utility>
 
 namespace vlc {
 
@@ -66,7 +67,7 @@ int CompositorDirectComposition::windowEnable(const vlc_window_cfg_t *)
 
     commonWindowEnable();
 
-    const auto ret = m_rootVisual->AddVisual(m_videoVisual.Get(), FALSE, m_uiVisual);
+    const auto ret = m_rootVisual->AddVisual(m_videoVisual.Get(), FALSE, m_uiVisual.Get());
     m_dcompDevice->Commit();
 
     if (ret == S_OK)
@@ -181,63 +182,61 @@ bool CompositorDirectComposition::init()
     return true;
 }
 
-bool CompositorDirectComposition::setup()
+void CompositorDirectComposition::setupOnFirstFrame(QQuickWindow *window)
 {
-    // This runs on the GUI thread. Do not hold the readiness mutex
-    // while asking the graphics driver to create the visual tree.
-    switch (m_setupState.state())
-    {
-    case DcompStartupGate::State::Failed:
-        return false;
-    case DcompStartupGate::State::Ready:
-        return true; // Already called
-    case DcompStartupGate::State::Pending:
-        break;
-    }
+    if (m_setupState.state() != DcompStartupGate::State::Pending)
+        return;
 
-    msg_Dbg(m_intf, "DComp: first frame received, setting up visuals");
+    // Qt can release its RHI on the render thread without a sceneGraphError.
+    // Read its private pointers on that thread and pass only owned references
+    // to the GUI thread. Abort admission if Qt invalidates this scene graph.
+    connect(window, &QQuickWindow::sceneGraphInvalidated, this,
+            [this] { m_setupState.fail(); }, Qt::DirectConnection);
     Microsoft::WRL::ComPtr<IDCompositionDevice> device;
     Microsoft::WRL::ComPtr<IDCompositionTarget> target;
     Microsoft::WRL::ComPtr<IDCompositionVisual> uiVisual;
+    const auto rhi = window->rhi();
+    const auto implementation = rhi ? rhi->implementation() : nullptr;
+    const auto swapChain = window->swapChain();
+    if (implementation && swapChain)
     {
-        // The direct sceneGraphError callback may run on the render thread.
-        // Serialize taking references with that callback, but never hold
-        // this lock across a driver operation or the readiness wait.
-        std::lock_guard<std::mutex> lock(m_setupResourceLock);
-        if (m_setupState.state() != DcompStartupGate::State::Pending)
-            return false;
-
-        if (!m_mainCtx || !m_quickView)
+        if (rhi->backend() == QRhi::D3D11)
         {
-            m_setupState.fail();
-            return false;
-        }
-        const auto rhi = m_quickView->rhi();
-        const auto rhiImplementation = rhi ? rhi->implementation() : nullptr;
-        const auto rhiSwapChain = m_quickView->swapChain();
-        if (rhiImplementation && rhiSwapChain)
-        {
-            if (rhi->backend() == QRhi::D3D11)
-            {
 #ifdef QRhiD3D11_ACTIVE
-                device = static_cast<QRhiD3D11*>(rhiImplementation)->dcompDevice;
-                auto qswapchain = static_cast<QD3D11SwapChain*>(rhiSwapChain);
-                target = qswapchain->dcompTarget;
-                uiVisual = qswapchain->dcompVisual;
+            device = static_cast<QRhiD3D11 *>(implementation)->dcompDevice;
+            const auto d3dSwapChain = static_cast<QD3D11SwapChain *>(swapChain);
+            target = d3dSwapChain->dcompTarget;
+            uiVisual = d3dSwapChain->dcompVisual;
 #endif
-            }
-            else if (rhi->backend() == QRhi::D3D12)
-            {
+        }
+        else if (rhi->backend() == QRhi::D3D12)
+        {
 #ifdef QRhiD3D12_ACTIVE
-                device = static_cast<QRhiD3D12*>(rhiImplementation)->dcompDevice;
-                auto qswapchain = static_cast<QD3D12SwapChain*>(rhiSwapChain);
-                target = qswapchain->dcompTarget;
-                uiVisual = qswapchain->dcompVisual;
+            device = static_cast<QRhiD3D12 *>(implementation)->dcompDevice;
+            const auto d3dSwapChain = static_cast<QD3D12SwapChain *>(swapChain);
+            target = d3dSwapChain->dcompTarget;
+            uiVisual = d3dSwapChain->dcompVisual;
 #endif
-            }
         }
     }
 
+    QMetaObject::invokeMethod(this,
+        [this, device = std::move(device), target = std::move(target),
+         uiVisual = std::move(uiVisual)]() mutable {
+            if (m_setupState.state() != DcompStartupGate::State::Pending)
+                return;
+            if (!setup(std::move(device), std::move(target), std::move(uiVisual))
+                && m_mainCtx)
+                m_mainCtx->askToQuit();
+        }, Qt::AutoConnection);
+}
+
+bool CompositorDirectComposition::setup(Microsoft::WRL::ComPtr<IDCompositionDevice> device,
+                                        Microsoft::WRL::ComPtr<IDCompositionTarget> target,
+                                        Microsoft::WRL::ComPtr<IDCompositionVisual> uiVisual)
+{
+    // The GUI thread builds the tree without holding the readiness mutex.
+    msg_Dbg(m_intf, "DComp: first frame received, setting up visuals");
     if (!device || !target || !uiVisual)
     {
         msg_Err(m_intf, "DComp: missing graphics resources");
@@ -281,10 +280,9 @@ bool CompositorDirectComposition::setup()
         return false;
     }
 
-    // Publish the completed tree before releasing the readiness gate.
-    // During normal operation these raw pointers are still owned by Qt.
-    m_dcompDevice = device.Get();
-    m_uiVisual = uiVisual.Get();
+    // Keep references until teardown, even if Qt releases its own copies.
+    m_dcompDevice = std::move(device);
+    m_uiVisual = std::move(uiVisual);
     m_rootVisual = std::move(rootVisual);
     if (!m_setupState.ready())
     {
@@ -305,7 +303,8 @@ bool CompositorDirectComposition::setup()
 
                 try
                 {
-                    m_acrylicSurface = std::make_unique<CompositorDCompositionAcrylicSurface>(m_intf, this, m_mainCtx, m_dcompDevice);
+                    m_acrylicSurface = std::make_unique<CompositorDCompositionAcrylicSurface>(
+                        m_intf, this, m_mainCtx, m_dcompDevice.Get());
                 }
                 catch (const std::exception& exception)
                 {
@@ -325,23 +324,12 @@ void CompositorDirectComposition::cleanup()
     m_acrylicSurface.reset();
 
     if (m_rootVisual && m_uiVisual)
-    {
-        // Just in case root visual deletes its children
-        // when it is deleted: (Qt's UI visual should be
-        // deleted by Qt itself)
-        m_rootVisual->RemoveVisual(m_uiVisual);
-    }
+        m_rootVisual->RemoveVisual(m_uiVisual.Get());
 
     m_rootVisual.Reset();
 
-    // When the window receives the event `SurfaceAboutToBeDestroyed`,
-    // the RHI and the RHI swap chain are going to be destroyed.
-    // It should be noted that event filters receive events
-    // before the watched object receives them.
-    // Since these objects belong to Qt, we should clear them
-    // in order to prevent potential dangling pointer dereference:
-    m_dcompDevice = nullptr;
-    m_uiVisual = nullptr;
+    m_uiVisual.Reset();
+    m_dcompDevice.Reset();
 }
 
 bool CompositorDirectComposition::makeMainInterface(MainCtx* mainCtx, std::function<void(QQuickWindow*)> aboutToShowQuickWindowCallback)
@@ -358,17 +346,10 @@ bool CompositorDirectComposition::makeMainInterface(MainCtx* mainCtx, std::funct
     m_quickView->installEventFilter(this);
 
     connect(quickViewPtr,
-            &QQuickWindow::frameSwapped, // At this stage, we can be sure that QRhi and QRhiSwapChain are valid.
+            &QQuickWindow::frameSwapped,
             this,
-            [this]() {
-                if (!setup())
-                {
-                    // Similar to `QQuickWindow::sceneGraphError()` handling:
-                    if (m_mainCtx)
-                        m_mainCtx->askToQuit();
-                }
-            },
-            Qt::SingleShotConnection);
+            [this, quickViewPtr] { setupOnFirstFrame(quickViewPtr); },
+            static_cast<Qt::ConnectionType>(Qt::SingleShotConnection | Qt::DirectConnection));
 
     const bool noRedirectionSurface = MainCtxWin32::createWindowWithoutRedirectionSurfaceImpl(m_quickView.get());
     if (!noRedirectionSurface)
@@ -384,11 +365,6 @@ bool CompositorDirectComposition::makeMainInterface(MainCtx* mainCtx, std::funct
             this,
             [this](QQuickWindow::SceneGraphError error, const QString &message) {
                 m_setupState.fail();
-                {
-                    // Do not let Qt release its borrowed resources while
-                    // setup is taking COM references. No graphics calls here.
-                    std::lock_guard<std::mutex> lock(m_setupResourceLock);
-                }
                 qWarning() << "CompositorDComp: Scene Graph Error: " << error << ", Message: " << message;
             }, static_cast<Qt::ConnectionType>(Qt::SingleShotConnection | Qt::DirectConnection));
 
@@ -443,8 +419,6 @@ void CompositorDirectComposition::destroyMainInterface()
 
     m_quickView.reset();
 
-    // These can no longer be assumed to be valid anymore, since they are
-    // managed by Qt and the window is already gone:
     assert(!m_dcompDevice);
     assert(!m_uiVisual);
 }
@@ -512,7 +486,7 @@ bool CompositorDirectComposition::setupVoutWindow(vlc_window_t *p_wnd, VoutDestr
     commonSetupVoutWindow(p_wnd, destroyCb);
     p_wnd->type = VLC_WINDOW_TYPE_DCOMP;
 
-    p_wnd->display.dcomp_device = m_dcompDevice;
+    p_wnd->display.dcomp_device = m_dcompDevice.Get();
     p_wnd->handle.dcomp_visual = m_videoVisual.Get();
 
     return true;
@@ -567,7 +541,10 @@ bool CompositorDirectComposition::eventFilter(QObject *watched, QEvent *event)
         if (watched == m_quickView.get() &&
             static_cast<QPlatformSurfaceEvent *>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed)
         {
+        {
+            m_setupState.fail();
             cleanup();
+        }
         }
         break;
     default:

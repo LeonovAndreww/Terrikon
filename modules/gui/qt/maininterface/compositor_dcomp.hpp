@@ -24,11 +24,10 @@
 #include "interface_window_handler.hpp"
 #include "video_window_handler.hpp"
 
-#include <QPointer>
 #include "dcomp_startup_gate.hpp"
 
+#include <QPointer>
 #include <memory>
-#include <mutex>
 
 #include <wrl.h>
 
@@ -79,7 +78,10 @@ protected:
     void commitSurface() override;
 
 private:
-    [[nodiscard]] bool setup();
+    void setupOnFirstFrame(QQuickWindow *window);
+    [[nodiscard]] bool setup(Microsoft::WRL::ComPtr<IDCompositionDevice> device,
+                             Microsoft::WRL::ComPtr<IDCompositionTarget> target,
+                             Microsoft::WRL::ComPtr<IDCompositionVisual> uiVisual);
     void cleanup();
 
 private slots:
@@ -93,16 +95,13 @@ protected:
 
 private:
     DcompStartupGate m_setupState;
-    // Protect the initial borrowed QRhi pointers against a concurrent
-    // sceneGraphError callback until their COM references have been taken.
-    std::mutex m_setupResourceLock;
 
     std::unique_ptr<QQuickView> m_quickView;
 
-    IDCompositionDevice *m_dcompDevice = nullptr;
+    Microsoft::WRL::ComPtr<IDCompositionDevice> m_dcompDevice;
     Microsoft::WRL::ComPtr<IDCompositionVisual> m_rootVisual;
     Microsoft::WRL::ComPtr<IDCompositionVisual> m_videoVisual;
-    IDCompositionVisual *m_uiVisual = nullptr;
+    Microsoft::WRL::ComPtr<IDCompositionVisual> m_uiVisual;
 
     std::unique_ptr<CompositorDCompositionAcrylicSurface> m_acrylicSurface;
 };
