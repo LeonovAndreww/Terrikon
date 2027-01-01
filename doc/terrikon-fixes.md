@@ -121,6 +121,7 @@ build, or by reading when the path is taken.
 | MP4 | tfra v1: a seek skipped every other entry (stepped by two over 64-bit arrays); it gave the offset of a fragment with the time of the next | one by one; the time that goes with the offset |
 | MP4 | sidx: a seek counted the subsegments from 0, not from the earliest presentation time | from that time |
 | MP4 | A seek in a chunk after the first landed on the chunk's first sample: the sample's absolute index was compared with the chunk's length | compared with the chunk's end |
+| MP4 | Seeking in a fragmented recording could show gray or corrupted frames until the next keyframe | start decoding at a random access sample, even when it is in an earlier fragment |
 | MP4 | A chapter number out of the list was read past the end of the array | refused |
 | MP4 | Size of a stream unknown (network): read uninitialized; cmov: an uncompressed box that is no moov was added as NULL, the root's last child left pointing at the freed moov | size 0 = unknown; refused; the last child found again |
 | Matroska | GotoAndPlay: a command without its ) threw out of the parser (std::out_of_range); a well formed one with a short uid was ignored (offset compared with a length); the depth guard was not given back on early returns | bounds checked first, the whole uid read, the depth given back on every way out |

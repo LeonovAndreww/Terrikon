@@ -2072,16 +2072,40 @@ static int FragSeekLoadFragment( demux_t *p_demux, uint32_t i_moox )
 static unsigned GetSeekTrackIndex( demux_sys_t *p_sys )
 {
     unsigned cand = 0;
-    for( unsigned i=0; i<p_sys->i_tracks; i++ )
+    for( unsigned i = 0; i < p_sys->i_tracks; ++i )
     {
-        if( p_sys->track[i].fmt.i_cat == VIDEO_ES ||
-            p_sys->track[i].fmt.i_cat == AUDIO_ES )
-        {
-            if( cand != i && !p_sys->track[cand].b_selected )
-                cand = i;
-        }
+        const mp4_track_t *tk = &p_sys->track[i];
+        if( !tk->b_ok || MP4_isMetadata(tk) )
+            continue;
+        if( tk->fmt.i_cat == VIDEO_ES && tk->b_selected )
+            return i;
+        if( (tk->fmt.i_cat == AUDIO_ES || tk->fmt.i_cat == VIDEO_ES) &&
+            !p_sys->track[cand].b_selected )
+            cand = i;
     }
     return cand;
+}
+
+static uint32_t FragDefaultSampleFlags( MP4_Box_t *p_moov,
+                                         const MP4_Box_data_tfhd_t *p_tfhd )
+{
+    if( p_tfhd->i_flags & MP4_TFHD_DFLT_SAMPLE_FLAGS )
+        return p_tfhd->i_default_sample_flags;
+    const MP4_Box_t *p_trex = MP4_GetTrexByTrackID( p_moov, p_tfhd->i_track_ID );
+    return p_trex ? BOXDATA(p_trex)->i_default_sample_flags : 0;
+}
+
+/* Sample flags are inherited from trex/tfhd unless overridden by trun. */
+static bool FragIsSyncSample( const MP4_Box_data_trun_t *p_data,
+                              uint32_t flags, unsigned i )
+{
+    if( p_data->i_flags & MP4_TRUN_SAMPLE_FLAGS )
+        flags = p_data->p_samples[i].i_flags;
+    else if( i == 0 && (p_data->i_flags & MP4_TRUN_FIRST_FLAGS) )
+        flags = p_data->i_first_sample_flags;
+
+    /* sample_is_non_sync_sample and sample_depends_on == 1. */
+    return !(flags & 0x00010000) && ((flags >> 24) & 3) != 1;
 }
 
 static void FragTrunSeekToTime( mp4_track_t *p_track, stime_t i_target_time )
@@ -2093,6 +2117,11 @@ static void FragTrunSeekToTime( mp4_track_t *p_track, stime_t i_target_time )
     unsigned i_sample = 0;
     uint64_t i_pos = p_track->context.runs.p_array[0].i_offset;
     stime_t  i_time = p_track->context.runs.p_array[0].i_first_dts;
+
+    unsigned i_sync_run = 0, i_sync_sample = 0;
+    uint64_t i_sync_pos = i_pos;
+    stime_t i_sync_dts = i_time;
+    const bool b_video = p_track->fmt.i_cat == VIDEO_ES;
 
     for( unsigned r = 0; r < p_track->context.runs.i_count; r++ )
     {
@@ -2114,6 +2143,18 @@ static void FragTrunSeekToTime( mp4_track_t *p_track, stime_t i_target_time )
             if( p_data->i_flags & MP4_TRUN_SAMPLE_DURATION )
                 dur = p_data->p_samples[i].i_duration;
 
+            /* A fragment index locates a moof, not necessarily a sync
+             * sample at the requested DTS. tfra indexes PTS, which can
+             * also be after the sync sample's DTS with B frames. */
+            if( b_video && i_time <= i_target_time &&
+                FragIsSyncSample( p_data, p_run->i_default_sample_flags, i ) )
+            {
+                i_sync_run = r;
+                i_sync_sample = i;
+                i_sync_pos = i_pos;
+                i_sync_dts = i_time;
+            }
+
             /* check condition */
             if( i_time + dur > i_target_time )
                 break;
@@ -2125,6 +2166,15 @@ static void FragTrunSeekToTime( mp4_track_t *p_track, stime_t i_target_time )
             i_pos += len;
             i_sample++;
         }
+    }
+    /* For video keep the last sync sample, or the fragment's first sample
+     * when none was signalled. Do not skip into dependent pictures. */
+    if( b_video )
+    {
+        i_run = i_sync_run;
+        i_sample = i_sync_sample;
+        i_pos = i_sync_pos;
+        i_time = i_sync_dts;
     }
     p_track->context.i_trun_sample = i_sample;
     p_track->context.i_trun_sample_pos = i_pos;
@@ -2142,11 +2192,24 @@ static int FragSeekToTime( demux_t *p_demux, vlc_tick_t i_nztime, bool b_accurat
     stime_t  i_segment_time = INVALID_SEGMENT_TIME;
     vlc_tick_t i_sync_time = i_nztime;
 
-    const uint64_t i_duration = __MAX(p_sys->i_duration, p_sys->i_cumulated_duration);
-    if ( !p_sys->i_timescale || !i_duration || !p_sys->b_seekable )
-         return VLC_EGENERIC;
+    if( !p_sys->i_timescale || !p_sys->b_seekable )
+        return VLC_EGENERIC;
 
     uint64_t i_backup_pos = vlc_stream_Tell( p_demux->s );
+    /* An empty moov with global sidx can defer fragment probing and have
+     * no duration yet. For fast-seekable files build the index as for a
+     * position seek; it also records which fragments contain video RAPs. */
+    if( !p_sys->i_duration && !p_sys->i_cumulated_duration &&
+        p_sys->b_fastseekable && !p_sys->b_fragments_probed )
+    {
+        if( ProbeFragmentsChecked( p_demux ) != VLC_SUCCESS )
+            return VLC_EGENERIC;
+    }
+    if( !p_sys->i_duration && !p_sys->i_cumulated_duration )
+    {
+        p_sys->b_error = (vlc_stream_Seek( p_demux->s, i_backup_pos ) != VLC_SUCCESS);
+        return VLC_EGENERIC;
+    }
 
     if ( !p_sys->b_fragments_probed && !p_sys->b_index_probed && p_sys->b_seekable )
     {
@@ -2156,6 +2219,8 @@ static int FragSeekToTime( demux_t *p_demux, vlc_tick_t i_nztime, bool b_accurat
 
     const unsigned i_seek_track_index = GetSeekTrackIndex( p_sys );
     const unsigned i_seek_track_ID = p_sys->track[i_seek_track_index].i_track_ID;
+    const bool b_sync = p_sys->track[i_seek_track_index].fmt.i_cat == VIDEO_ES;
+    const bool b_sync_index = b_sync && p_sys->p_fragsindex != NULL;
 
     if( MP4_rescale_qtime( i_nztime, p_sys->i_timescale )
                      < GetMoovTrackDuration( p_sys, i_seek_track_ID ) )
@@ -2163,7 +2228,8 @@ static int FragSeekToTime( demux_t *p_demux, vlc_tick_t i_nztime, bool b_accurat
         i64 = p_sys->p_moov->i_pos;
         i_segment_type = ATOM_moov;
     }
-    else if( FragGetMoofBySidxIndex( p_demux, i_nztime, &i64, &i_sync_time ) == VLC_SUCCESS )
+    else if( !b_sync_index &&
+             FragGetMoofBySidxIndex( p_demux, i_nztime, &i64, &i_sync_time ) == VLC_SUCCESS )
     {
         /* provides base offset */
         i_segment_time = MP4_rescale_qtime( i_sync_time, p_sys->i_timescale );
@@ -2171,7 +2237,8 @@ static int FragSeekToTime( demux_t *p_demux, vlc_tick_t i_nztime, bool b_accurat
     }
     else
     {
-        if( FragGetMoofByTfraIndex( p_demux, i_nztime, i_seek_track_ID, &i64, &i_sync_time ) == VLC_SUCCESS )
+        if( !b_sync_index &&
+            FragGetMoofByTfraIndex( p_demux, i_nztime, i_seek_track_ID, &i64, &i_sync_time ) == VLC_SUCCESS )
         {
             /* Does only provide segment position and a sync sample time */
             msg_Dbg( p_demux, "seeking to sync point %" PRId64, i_sync_time );
@@ -2186,7 +2253,8 @@ static int FragSeekToTime( demux_t *p_demux, vlc_tick_t i_nztime, bool b_accurat
         if( p_sys->b_fragments_probed && p_sys->p_fragsindex )
         {
             stime_t i_basetime = MP4_rescale_qtime( i_sync_time, p_sys->i_timescale );
-            if( !MP4_Fragments_Index_Lookup( p_sys->p_fragsindex, &i_basetime, &i64, i_seek_track_index ) )
+            if( !MP4_Fragments_Index_Lookup( p_sys->p_fragsindex, &i_basetime, &i64, i_seek_track_index,
+                                              b_sync ) )
             {
                 p_sys->b_error = (vlc_stream_Seek( p_demux->s, i_backup_pos ) != VLC_SUCCESS);
                 return VLC_EGENERIC;
@@ -2230,21 +2298,34 @@ static int FragSeekToTime( demux_t *p_demux, vlc_tick_t i_nztime, bool b_accurat
         p_sys->i_nztime = i_sync_time;
     }
 
-    p_sys->i_pcr  = VLC_TICK_INVALID;
+    p_sys->i_pcr = VLC_TICK_INVALID;
 
-    for( unsigned i=0; i<p_sys->i_tracks; i++ )
+    if( i_segment_type == ATOM_moov )
     {
-        if( i_segment_type == ATOM_moov )
-        {
+        for( unsigned i = 0; i < p_sys->i_tracks; ++i )
             MP4_TrackSeek( p_demux, &p_sys->track[i], i_sync_time );
-            p_sys->i_pcr  = VLC_TICK_INVALID;
-        }
-        else
+    }
+    else
+    {
+        vlc_tick_t i_start = i_sync_time;
+        for( unsigned i = 0; i < p_sys->i_tracks; ++i )
         {
-            stime_t i_tst = MP4_rescale_qtime( i_sync_time, p_sys->track[i].i_timescale );
-            FragTrunSeekToTime( &p_sys->track[i], i_tst );
-            p_sys->track[i].i_next_block_flags |= BLOCK_FLAG_DISCONTINUITY;
+            mp4_track_t *tk = &p_sys->track[i];
+            if( !tk->b_ok || tk->fmt.i_cat != VIDEO_ES || MP4_isMetadata(tk)
+             || tk->context.runs.i_count == 0 )
+                continue;
+            FragTrunSeekToTime( tk, MP4_rescale_qtime( i_sync_time, tk->i_timescale ) );
+            if( tk->b_selected )
+                i_start = __MIN( i_start, MP4_rescale_mtime( tk->i_time, tk->i_timescale ) );
         }
+        for( unsigned i = 0; i < p_sys->i_tracks; ++i )
+        {
+            mp4_track_t *tk = &p_sys->track[i];
+            if( tk->fmt.i_cat != VIDEO_ES )
+                FragTrunSeekToTime( tk, MP4_rescale_qtime( i_start, tk->i_timescale ) );
+            tk->i_next_block_flags |= BLOCK_FLAG_DISCONTINUITY;
+        }
+        p_sys->i_nztime = FragGetDemuxTimeFromTracksTime( p_sys );
     }
 
     MP4ASF_ResetFrames( p_sys );
@@ -4872,6 +4953,50 @@ static bool GetMoofTrackDuration( MP4_Box_t *p_moov, MP4_Box_t *p_moof,
     return false;
 }
 
+static stime_t FragFirstSyncTime( MP4_Box_t *p_moov, MP4_Box_t *p_traf,
+                                  stime_t i_dts )
+{
+    const MP4_Box_t *p_tfhd = MP4_BoxGet( p_traf, "tfhd" );
+    if( !p_tfhd )
+        return VLC_TICK_MAX;
+
+    uint32_t duration = 0, size = 0;
+    MP4_GetDefaultSizeAndDuration( p_moov, BOXDATA(p_tfhd), &size, &duration );
+    const uint32_t flags = FragDefaultSampleFlags( p_moov, BOXDATA(p_tfhd) );
+    for( const MP4_Box_t *p_trun = MP4_BoxGet( p_traf, "trun" );
+         p_trun; p_trun = p_trun->p_next )
+    {
+        if( p_trun->i_type != ATOM_trun )
+            continue;
+        const MP4_Box_data_trun_t *data = BOXDATA(p_trun);
+        /* A run with neither per-sample flags nor durations may describe
+         * many samples using only defaults. Do not scan each such sample. */
+        if( !(data->i_flags & (MP4_TRUN_SAMPLE_FLAGS | MP4_TRUN_SAMPLE_DURATION)) )
+        {
+            if( data->i_sample_count && FragIsSyncSample( data, flags, 0 ) )
+                return i_dts;
+            if( data->i_sample_count > 1 && FragIsSyncSample( data, flags, 1 ) )
+                return i_dts <= INT64_MAX - duration ? i_dts + duration : VLC_TICK_MAX;
+            uint64_t total = (uint64_t)duration * data->i_sample_count;
+            if( i_dts < 0 || total > (uint64_t)(INT64_MAX - i_dts) )
+                return VLC_TICK_MAX;
+            i_dts += total;
+            continue;
+        }
+        for( unsigned i = 0; i < data->i_sample_count; ++i )
+        {
+            if( FragIsSyncSample( data, flags, i ) )
+                return i_dts;
+            const uint32_t dur = (data->i_flags & MP4_TRUN_SAMPLE_DURATION) ?
+                                 data->p_samples[i].i_duration : duration;
+            if( i_dts > INT64_MAX - dur )
+                return VLC_TICK_MAX;
+            i_dts += dur;
+        }
+    }
+    return VLC_TICK_MAX;
+}
+
 static int ProbeFragments( demux_t *p_demux, bool b_force, bool *pb_fragmented )
 {
     demux_sys_t *p_sys = p_demux->p_sys;
@@ -4935,6 +5060,13 @@ static int ProbeFragments( demux_t *p_demux, bool b_force, bool *pb_fragmented )
 
                     stime_t i_movietime = MP4_rescale( pi_track_times[i], p_sys->track[i].i_timescale, p_sys->i_timescale );
                     p_sys->p_fragsindex->p_times[index * p_sys->i_tracks + i] = i_movietime;
+                    stime_t i_sync = VLC_TICK_MAX;
+                    if( p_traf && p_sys->track[i].fmt.i_cat == VIDEO_ES )
+                        i_sync = FragFirstSyncTime( p_sys->p_moov, p_traf,
+                                                   pi_track_times[i] );
+                    p_sys->p_fragsindex->p_sync_times[index * p_sys->i_tracks + i] =
+                        i_sync == VLC_TICK_MAX ? i_sync :
+                        MP4_rescale( i_sync, p_sys->track[i].i_timescale, p_sys->i_timescale );
 
                     stime_t i_duration = 0;
                     if( GetMoofTrackDuration( p_sys->p_moov, p_moof, p_sys->track[i].i_track_ID, &i_duration ) )
@@ -5316,6 +5448,9 @@ static int FragCreateTrunIndex( demux_t *p_demux, MP4_Box_t *p_moof,
         p_track->context.i_default_sample_size = i_track_defaultsamplesize;
         p_track->context.i_default_sample_duration = i_track_defaultsampleduration;
 
+        const uint32_t i_default_flags = FragDefaultSampleFlags( p_sys->p_moov,
+                                                                 BOXDATA(p_tfhd) );
+
         stime_t  i_traf_start_time = p_track->i_time;
         bool     b_has_base_media_decode_time = false;
 
@@ -5468,6 +5603,7 @@ static int FragCreateTrunIndex( demux_t *p_demux, MP4_Box_t *p_moof,
             p_run->i_first_dts = i_trun_dts;
             p_run->i_offset = i_trun_data_offset;
             p_run->p_trun = p_trun;
+            p_run->i_default_sample_flags = i_default_flags;
 
             //************
             /* Sum total time */

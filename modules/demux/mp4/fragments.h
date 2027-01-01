@@ -27,6 +27,7 @@ typedef struct mp4_fragments_index_t
 {
     uint64_t *pi_pos;
     stime_t  *p_times; // movie scaled
+    stime_t  *p_sync_times; // first RAP per track, movie scaled
     unsigned i_entries;
     stime_t i_last_time; // movie scaled
     unsigned i_tracks;
@@ -40,7 +41,7 @@ stime_t MP4_Fragment_Index_GetTrackStartTime( mp4_fragments_index_t *p_index,
 stime_t MP4_Fragment_Index_GetTracksDuration( const mp4_fragments_index_t *p_index );
 
 bool MP4_Fragments_Index_Lookup( mp4_fragments_index_t *p_index,
-                                 stime_t *pi_time, uint64_t *pi_pos, unsigned i_track_index );
+                                 stime_t *pi_time, uint64_t *pi_pos, unsigned i_track_index, bool b_sync );
 
 #ifdef MP4_VERBOSE
 void MP4_Fragments_Index_Dump( vlc_object_t *p_obj, const mp4_fragments_index_t *p_index,
