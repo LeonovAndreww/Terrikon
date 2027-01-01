@@ -80,7 +80,9 @@ T.ToolTip {
 
         Component.onCompleted: {
             Window.windowChanged.connect(this, () => {
-                if (Window.window && (Window.window !== MainCtx.intfMainWindow)) { // Only relevant when `popupType` is `Popup.Window`
+                if (control.popupType === T.Popup.Window && Window.window
+                        && Window.window !== control.parent?.Window.window
+                        && Window.window !== MainCtx.intfMainWindow) {
 
                     // Although Qt uses `Qt.ToolTip` window type, the platform plugins (or the platforms themselves) do not treat it
                     // implicitly as transparent for input. For that reason, we manually set it here. This fixes flickering when the

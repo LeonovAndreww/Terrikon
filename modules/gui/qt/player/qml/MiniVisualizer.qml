@@ -281,6 +281,7 @@ Window {
         // Back to the player and close, as in the picture in picture of a
         // video
         Row {
+            id: windowButtons
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.margins: 6
@@ -345,10 +346,42 @@ Window {
             }
         }
 
-        Widgets.ToolTipExt {
+        Text {
+            // The hint can overlap its button in the short strip. Keep it
+            // out of the popup overlay so the button still gets the click.
+            parent: content
+            z: 3
+            enabled: false
+            Accessible.ignored: true
             visible: button.hovered && button.tip !== ""
             text: button.tip
-            colorContext.palette: VLCStyle.palette
+            padding: VLCStyle.margin_xsmall
+            font.pixelSize: VLCStyle.fontSize_normal
+            width: Math.min(implicitWidth, content.width)
+            wrapMode: Text.WordWrap
+            x: Math.max(0, Math.min(button.mapToItem(content, 0, 0).x, content.width - width))
+            y: {
+                const top = button.mapToItem(content, 0, 0).y
+                const gap = VLCStyle.margin_xxxsmall
+                const above = top - height - gap
+                const below = top + button.height + gap
+                return Math.max(0, Math.min(above >= 0 ? above : below, content.height - height))
+            }
+            color: hintTheme.fg.primary
+
+            ColorContext {
+                id: hintTheme
+                palette: VLCStyle.palette
+                colorSet: ColorContext.Tooltip
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                z: -1
+                radius: VLCStyle.dp(4, VLCStyle.scale)
+                color: hintTheme.bg.primary
+                border.color: hintTheme.border
+            }
         }
 
         HoverHandler { cursorShape: VLCStyle.pointerCursor }
@@ -651,7 +684,7 @@ Window {
                 id: stripRing
                 visible: root.chosenStyle === 1
                 anchors.centerIn: stripCover
-                width: parent.height
+                width: stripCover.extent
                 height: width
                 style: 1
                 cover: stripCover
@@ -663,10 +696,14 @@ Window {
             Widgets.ImageExt {
                 id: stripCover
                 readonly property bool round: root.chosenStyle === 1
+                readonly property real minimumExtent: 32
+                readonly property real titleSpacing: round ? 20 : 12
+                readonly property real extent: Math.min(parent.height,
+                    Math.max(minimumExtent, stripControls.x - titleSpacing - stripTitle.minimumWidth))
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: round ? parent.height * 0.25 + 4 : 8
-                width: round ? Math.round(parent.height * 0.5) : parent.height - 16
+                anchors.leftMargin: round ? extent * 0.25 + 4 : 8
+                width: round ? Math.round(extent * 0.5) : extent - 16
                 height: width
                 radius: round ? width / 2 : 6
                 fillMode: Image.PreserveAspectCrop
@@ -677,20 +714,33 @@ Window {
             }
             Controls {
                 id: stripControls
+                // Use separate columns when the two rows cannot fit above the seek bar.
+                readonly property real windowButtonsBottom: windowButtons.y + windowButtons.height + 4
+                readonly property real preferredSize: Math.max(20, Math.min(36, root.height * 0.45))
+                readonly property bool sideBySide: stripProgress.y - windowButtonsBottom < preferredSize
+                readonly property real leadingSpace: stripCover.minimumExtent
+                    + stripCover.titleSpacing + stripTitle.minimumWidth
                 anchors.right: parent.right
-                anchors.rightMargin: 10
+                anchors.rightMargin: sideBySide ? parent.width - windowButtons.x + 4 : 10
                 anchors.verticalCenter: parent.verticalCenter
-                size: Math.max(20, Math.min(36, root.height * 0.45))
+                anchors.verticalCenterOffset: sideBySide ? 0
+                    : Math.max(0, windowButtonsBottom + height / 2 - parent.height / 2)
+                // Two 0.85-size buttons, one full-size button and two 0.25-size gaps.
+                size: Math.max(20, Math.min(preferredSize,
+                    (parent.width - anchors.rightMargin - leadingSpace) / 3.2))
             }
             Titles {
+                id: stripTitle
+                readonly property real minimumWidth: 24
                 anchors.left: stripCover.right
                 anchors.right: stripControls.left
-                anchors.leftMargin: stripCover.round ? parent.height * 0.25 + 6 : 10
+                anchors.leftMargin: stripCover.round ? stripCover.extent * 0.25 + 6 : 10
                 anchors.rightMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
                 size: Math.max(10, Math.min(15, root.height / 5.5))
             }
             Progress {
+                id: stripProgress
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom

@@ -263,6 +263,9 @@ build, or by reading when the path is taken.
 | The music mini window could stay under the Windows task bar | a saved place was only checked to be partly on a screen |
 | The visualization stopped short of the edges of the player (bars, mirror) | a margin of 6% of the width on each side |
 | A visualization turned on for music stayed on for videos | music and video now keep their own choice |
+| The music mini window stopped receiving mouse clicks after a tooltip appeared | keep its tooltips passive and apply the input-transparent flag only to independent tooltip windows |
+| The shortest music strip put the window buttons over playback controls | place the groups side by side when they cannot fit above the seek bar |
+| A narrow music strip could hide the track title and put playback buttons over the cover | reserve space for the cover and title before sizing the playback buttons |
 
 ## Known upstream issues, not fixed yet
 

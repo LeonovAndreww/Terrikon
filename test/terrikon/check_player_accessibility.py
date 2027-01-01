@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["QT_QUICK_BACKEND"] = "software"
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QUrl
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QUrl
 from PySide6.QtGui import QAccessible, QGuiApplication, QWheelEvent
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem, QQuickView, QSGRendererInterface
@@ -209,6 +209,17 @@ def set_up(folder, source):
     """)
     (widgets / "ImageExt.qml").write_text("import QtQuick\nImage { property real radius }")
     (widgets / "IconLabel.qml").write_text("import QtQuick\nText {}")
+    (folder / "ColorContext.qml").write_text("""
+        import QtQuick
+        QtObject {
+            enum ColorSet { Tooltip }
+            property QtObject palette
+            property int colorSet
+            readonly property var fg: ({ primary: "white" })
+            readonly property var bg: ({ primary: "black" })
+            readonly property color border: "white"
+        }
+    """)
     (widgets / "TestColorContext.qml").write_text("import QtQuick\nQtObject { property QtObject palette }")
     (widgets / "ToolTipExt.qml").write_text("""
         import QtQuick
@@ -228,6 +239,8 @@ def set_up(folder, source):
         import QtQuick
         MiniVisualizer {
             property QtObject testPlayer: Player
+            property QtObject testVisualizer: Visualizer
+            readonly property int toggles: MainPlaylistController.toggles
         }
     """)
 
@@ -448,6 +461,56 @@ def test_mini(folder):
     QTest.keyClick(mini, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
     assert mini.property("controlsShown"), "Backtab must reopen the controls after deactivation"
     assert mini.activeFocusItem().property("visualFocus")
+
+    # A strip may be short and narrow, not just the minimum-height fixture.
+    # Reserve space for all controls and the cover/title at each resize.
+    visualizer = mini.property("testVisualizer")
+    visualizer.setProperty("miniShape", 2)
+    def bounds(item):
+        return QRectF(item.mapToScene(QPointF(0, 0)), item.size())
+    def button(tip):
+        return next(item for item in mini.findChildren(QQuickItem)
+                    if item.property("tip") == tip)
+    for style in (0, 1):
+        visualizer.setProperty("style", style)
+        for width in (200, 220, 240, 280, 390):
+            for height in (44, 50, 56, 60, 65, 70, 75, 79, 80, 90, 100, 120, 160, 250):
+                mini.resize(width, height)
+                QTest.qWait(15)
+                playback = bounds(button("Pause").parentItem())
+                window_buttons = bounds(button("Close").parentItem())
+                title = next(item for item in mini.findChildren(QQuickItem)
+                             if item.property("text") == "A film")
+                cover = next(item for item in mini.findChildren(QQuickItem)
+                             if item.property("source") is not None
+                             and item.property("radius") is not None and item.width() > 0)
+                context = (style, width, height)
+                assert not playback.intersects(window_buttons), context
+                assert not playback.intersects(bounds(cover)), context
+                assert title.width() >= 20, (context, title.width())
+    visualizer.setProperty("style", 0)
+
+    # At the strip's minimum height, the hint shares space with the controls.
+    QTest.mouseMove(mini, QPoint(0, 0))
+    mini.property("testVisualizer").setProperty("miniShape", 2)
+    mini.resize(240, mini.minimumHeight())
+    QTest.qWait(50)
+    play = next(item for item in mini.findChildren(QQuickItem) if item.property("tip") == "Pause")
+    point = centre(play)
+    QTest.mouseMove(mini, point)
+    QTest.qWait(50)
+    assert play.property("hovered")
+    hint = next((item for item in mini.findChildren(QQuickItem)
+                 if item.isVisible() and item.property("text") == "Pause" and item != play), None)
+    assert hint, "Pause hint did not show on hover"
+    assert hint.contains(hint.mapFromScene(QPointF(point))), "The test click must be under the hint"
+    before = mini.property("toggles")
+    QTest.mouseClick(mini, Qt.MouseButton.LeftButton, pos=point)
+    assert mini.property("toggles") == before + 1, "The visible hint swallowed the playback click"
+    close = next(item for item in mini.findChildren(QQuickItem) if item.property("tip") == "Close")
+    QTest.mouseMove(mini, centre(close))
+    QTest.mouseClick(mini, Qt.MouseButton.LeftButton, pos=centre(close))
+    assert not mini.property("testVisualizer").property("miniWindow"), "Close is covered by the playback controls"
     mini.close()
     other.close()
 
