@@ -281,6 +281,7 @@ Window {
         // Back to the player and close, as in the picture in picture of a
         // video
         Row {
+            id: windowButtons
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.margins: 6
@@ -709,9 +710,14 @@ Window {
             }
             Controls {
                 id: stripControls
+                // Use separate columns when the two rows cannot fit above the seek bar.
+                readonly property real windowButtonsBottom: windowButtons.y + windowButtons.height + 4
+                readonly property bool sideBySide: stripProgress.y - windowButtonsBottom < height
                 anchors.right: parent.right
-                anchors.rightMargin: 10
+                anchors.rightMargin: sideBySide ? parent.width - windowButtons.x + 4 : 10
                 anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenterOffset: sideBySide ? 0
+                    : Math.max(0, windowButtonsBottom + height / 2 - parent.height / 2)
                 size: Math.max(20, Math.min(36, root.height * 0.45))
             }
             Titles {
@@ -723,6 +729,7 @@ Window {
                 size: Math.max(10, Math.min(15, root.height / 5.5))
             }
             Progress {
+                id: stripProgress
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom

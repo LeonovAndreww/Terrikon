@@ -209,6 +209,17 @@ def set_up(folder, source):
     """)
     (widgets / "ImageExt.qml").write_text("import QtQuick\nImage { property real radius }")
     (widgets / "IconLabel.qml").write_text("import QtQuick\nText {}")
+    (folder / "ColorContext.qml").write_text("""
+        import QtQuick
+        QtObject {
+            enum ColorSet { Tooltip }
+            property QtObject palette
+            property int colorSet
+            readonly property var fg: ({ primary: "white" })
+            readonly property var bg: ({ primary: "black" })
+            readonly property color border: "white"
+        }
+    """)
     (widgets / "TestColorContext.qml").write_text("import QtQuick\nQtObject { property QtObject palette }")
     (widgets / "ToolTipExt.qml").write_text("""
         import QtQuick
@@ -228,6 +239,8 @@ def set_up(folder, source):
         import QtQuick
         MiniVisualizer {
             property QtObject testPlayer: Player
+            property QtObject testVisualizer: Visualizer
+            readonly property int toggles: MainPlaylistController.toggles
         }
     """)
 
@@ -448,6 +461,28 @@ def test_mini(folder):
     QTest.keyClick(mini, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
     assert mini.property("controlsShown"), "Backtab must reopen the controls after deactivation"
     assert mini.activeFocusItem().property("visualFocus")
+
+    # At the strip's minimum height, the hint shares space with the controls.
+    QTest.mouseMove(mini, QPoint(0, 0))
+    mini.property("testVisualizer").setProperty("miniShape", 2)
+    mini.resize(240, mini.minimumHeight())
+    QTest.qWait(50)
+    play = next(item for item in mini.findChildren(QQuickItem) if item.property("tip") == "Pause")
+    point = centre(play)
+    QTest.mouseMove(mini, point)
+    QTest.qWait(50)
+    assert play.property("hovered")
+    hint = next((item for item in mini.findChildren(QQuickItem)
+                 if item.isVisible() and item.property("text") == "Pause" and item != play), None)
+    assert hint, "Pause hint did not show on hover"
+    assert hint.contains(hint.mapFromScene(QPointF(point))), "The test click must be under the hint"
+    before = mini.property("toggles")
+    QTest.mouseClick(mini, Qt.MouseButton.LeftButton, pos=point)
+    assert mini.property("toggles") == before + 1, "The visible hint swallowed the playback click"
+    close = next(item for item in mini.findChildren(QQuickItem) if item.property("tip") == "Close")
+    QTest.mouseMove(mini, centre(close))
+    QTest.mouseClick(mini, Qt.MouseButton.LeftButton, pos=centre(close))
+    assert not mini.property("testVisualizer").property("miniWindow"), "Close is covered by the playback controls"
     mini.close()
     other.close()
 
