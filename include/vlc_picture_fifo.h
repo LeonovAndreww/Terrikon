@@ -70,6 +70,13 @@ VLC_API void picture_fifo_Unlock( picture_fifo_t * );
 VLC_API picture_t * picture_fifo_Pop( picture_fifo_t * ) VLC_USED;
 
 /**
+ * Borrow the first picture without removing it. The fifo lock must be held
+ * when peeking. The caller must ensure it is not removed while using it and
+ * must not release the borrowed picture.
+ */
+VLC_API picture_t * picture_fifo_Peek( picture_fifo_t * ) VLC_USED;
+
+/**
  * It returns whether the fifo is empty or not.
  */
 VLC_API bool picture_fifo_IsEmpty( picture_fifo_t * );

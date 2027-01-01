@@ -2977,6 +2977,14 @@ void vlc_input_decoder_ChangePause( vlc_input_decoder_t *p_owner,
     p_owner->paused = b_paused;
     p_owner->pause_date = i_date;
     p_owner->frames_countdown = 0;
+
+    /* A decoder waiting for a free picture cannot apply a pause request.
+     * Change the running vout here so it can hold the displayed picture,
+     * step to a queued one, or resume and make buffers available again. */
+    if (p_owner->cat == VIDEO_ES && p_owner->video.started
+     && p_owner->output_paused != b_paused)
+        Decoder_ChangeOutputPause(p_owner, b_paused, i_date);
+
     vlc_fifo_Signal( p_owner->p_fifo );
     vlc_fifo_Unlock( p_owner->p_fifo );
 }
