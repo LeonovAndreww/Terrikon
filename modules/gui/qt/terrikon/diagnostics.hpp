@@ -39,6 +39,9 @@ class Diagnostics : public QObject
 public:
     static Diagnostics *install(qt_intf_t *intf, QGuiApplication &app);
     static Diagnostics *instance();
+    // Called from a window-provider thread; only notifies the watchdog.
+    enum class DcompStartupEvent { Waiting, Finished, TimedOut };
+    static void dcompStartupWait(DcompStartupEvent event);
     ~Diagnostics() override;
 
     bool journalEnabled() const;

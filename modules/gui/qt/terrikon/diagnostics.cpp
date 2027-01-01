@@ -84,6 +84,8 @@ struct Diagnostics::Private
     std::atomic<qint64> heartbeat{0};
     std::atomic<bool> stopping{false};
     std::atomic_bool hangDumpsEnabled{true};
+    std::atomic_bool dcompStartupTimeout{false};
+    std::atomic<qint64> dcompWaitStarted{0};
     std::mutex wakeLock;
     std::mutex dumpLock;
     std::condition_variable wake;
@@ -240,6 +242,21 @@ Diagnostics::~Diagnostics()
 Diagnostics *Diagnostics::instance()
 {
     return s_instance;
+}
+
+void Diagnostics::dcompStartupWait(DcompStartupEvent event)
+{
+    // The video window provider holds the interface lifetime lock. Never
+    // perform file I/O, wait for the watchdog or invoke the GUI here.
+    ++s_handlersRunning;
+    if (auto *self = s_instance.load())
+    {
+        self->d->dcompWaitStarted = event == DcompStartupEvent::Waiting ? nowMs() : 0;
+        if (event == DcompStartupEvent::TimedOut)
+            self->d->dcompStartupTimeout = true;
+        self->d->wake.notify_all();
+    }
+    --s_handlersRunning;
 }
 
 QString Diagnostics::folder() const
@@ -452,33 +469,45 @@ Diagnostics *Diagnostics::install(qt_intf_t *intf, QGuiApplication &app)
             if (d->stopping)
                 return;
             const qint64 heartbeat = d->heartbeat;
-            const auto state = watchdog.observe(nowMs(), heartbeat, d->enabled);
-            if (state.event == journal::Watchdog::Event::Frozen)
-            {
-                d->write(QStringLiteral("NOT RESPONDING for %1 s").arg(state.duration / 1000));
-#ifdef _WIN32
-                // Keep sampling while DbgHelp writes. A long callback must
-                // not look like a suspend gap to the observer.
-                if (!dumpTask.attempted() && !skipHangDump && d->enabled
-                    && d->hangDumpsEnabled && !d->stopping)
-                {
-                    if (!dumpTask.start([d] {
-                        QString dump;
-                        {
-                            std::lock_guard<std::mutex> lock(d->dumpLock);
-                            if (!d->enabled || !d->hangDumpsEnabled || d->stopping)
-                                return;
-                            dump = writeDump(d->base);
-                        }
-                        d->write(dump.isEmpty() ? QStringLiteral("hang dump failed")
-                                                : QStringLiteral("hang dump saved"));
-                    }))
-                        d->write(QStringLiteral("hang dump could not be started"));
-                }
-#endif
-            }
+            const qint64 now = nowMs();
+            const auto state = watchdog.observe(now, heartbeat, d->enabled);
+            const bool dcompTimeout = d->dcompStartupTimeout.exchange(false);
+            if (dcompTimeout)
+                d->write(QStringLiteral("DComp startup: timed out waiting for interface visuals"), true);
+            const bool frozen = state.event == journal::Watchdog::Event::Frozen;
+            if (frozen)
+                d->write(QStringLiteral("NOT RESPONDING for %1 s").arg(state.duration / 1000), true);
             else if (state.event == journal::Watchdog::Event::Recovered)
-                d->write(QStringLiteral("responding again after %1 s").arg(state.duration / 1000));
+                d->write(QStringLiteral("responding again after %1 s").arg(state.duration / 1000), true);
+
+#ifdef _WIN32
+            // A stalled scene graph may leave the GUI heartbeat running (or
+            // prevent its first tick). Capture the same opt-in dump just
+            // before the provider's five-second deadline, or on timeout if
+            // the observer missed that interval. Ignore suspend/scheduling gaps.
+            const qint64 waitingSince = d->dcompWaitStarted;
+            const bool dcompWaiting = waitingSince > 0 && now - waitingSince >= 4000;
+            const bool dcompHang = (dcompWaiting || dcompTimeout) &&
+                                   watchdog.observedFor(3000);
+            if ((frozen || dcompHang) && !dumpTask.attempted() &&
+                !skipHangDump && d->enabled && d->hangDumpsEnabled && !d->stopping)
+            {
+                if (dcompHang && !dcompTimeout)
+                    d->write(QStringLiteral("DComp startup: interface visuals still not ready"), true);
+                if (!dumpTask.start([d] {
+                    QString dump;
+                    {
+                        std::lock_guard<std::mutex> lock(d->dumpLock);
+                        if (!d->enabled || !d->hangDumpsEnabled || d->stopping)
+                            return;
+                        dump = writeDump(d->base);
+                    }
+                    d->write(dump.isEmpty() ? QStringLiteral("hang dump failed")
+                                            : QStringLiteral("hang dump saved"));
+                }))
+                    d->write(QStringLiteral("hang dump could not be started"));
+            }
+#endif
         }
     });
     return self;

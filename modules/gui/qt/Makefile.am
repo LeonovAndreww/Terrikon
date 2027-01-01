@@ -717,7 +717,7 @@ nodist_libqt_plugin_la_SOURCES += maininterface/mainctx_win32.moc.cpp \
 
 libqt_plugin_la_SOURCES += \
 	maininterface/compositor_dcomp.cpp \
-	maininterface/compositor_dcomp.hpp \
+	maininterface/compositor_dcomp.hpp maininterface/dcomp_startup_gate.hpp \
 	maininterface/compositor_dcomp_error.hpp \
 	maininterface/compositor_dcomp_acrylicsurface.hpp \
 	maininterface/compositor_dcomp_acrylicsurface.cpp

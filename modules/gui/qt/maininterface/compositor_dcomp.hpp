@@ -24,10 +24,9 @@
 #include "interface_window_handler.hpp"
 #include "video_window_handler.hpp"
 
-#include <QPointer>
-#include <QWaitCondition>
-#include <QMutex>
+#include "dcomp_startup_gate.hpp"
 
+#include <QPointer>
 #include <memory>
 
 #include <wrl.h>
@@ -79,7 +78,10 @@ protected:
     void commitSurface() override;
 
 private:
-    [[nodiscard]] bool setup();
+    void setupOnFirstFrame(QQuickWindow *window);
+    [[nodiscard]] bool setup(Microsoft::WRL::ComPtr<IDCompositionDevice> device,
+                             Microsoft::WRL::ComPtr<IDCompositionTarget> target,
+                             Microsoft::WRL::ComPtr<IDCompositionVisual> uiVisual);
     void cleanup();
 
 private slots:
@@ -92,21 +94,14 @@ protected:
     void windowDestroy() override;
 
 private:
-    enum class SetupState {
-        Uninitialized,
-        Success,
-        Fail
-    };
-    SetupState m_setupState = SetupState::Uninitialized;
-    QWaitCondition m_setupStateCond;
-    QMutex m_setupStateLock;
+    DcompStartupGate m_setupState;
 
     std::unique_ptr<QQuickView> m_quickView;
 
-    IDCompositionDevice *m_dcompDevice = nullptr;
+    Microsoft::WRL::ComPtr<IDCompositionDevice> m_dcompDevice;
     Microsoft::WRL::ComPtr<IDCompositionVisual> m_rootVisual;
     Microsoft::WRL::ComPtr<IDCompositionVisual> m_videoVisual;
-    IDCompositionVisual *m_uiVisual = nullptr;
+    Microsoft::WRL::ComPtr<IDCompositionVisual> m_uiVisual;
 
     std::unique_ptr<CompositorDCompositionAcrylicSurface> m_acrylicSurface;
 };

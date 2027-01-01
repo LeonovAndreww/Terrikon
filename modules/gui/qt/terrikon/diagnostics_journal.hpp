@@ -191,7 +191,10 @@ public:
     struct Observation { Event event = Event::None; qint64 duration = 0; };
     Observation observe(qint64 now, qint64 heartbeat, bool enabled)
     {
-        if (m_last == 0 || now < m_last || now - m_last > 3000 || !enabled || heartbeat == 0)
+        const bool observerGap = m_last == 0 || now < m_last || now - m_last > 3000;
+        if (observerGap)
+            m_observedSince = now;
+        if (observerGap || !enabled || heartbeat == 0)
         {
             m_frozen = false;
             m_epoch = now;
@@ -214,8 +217,16 @@ public:
         }
         return {};
     }
+    // Independent of the GUI beat: the observer may have been running
+    // normally while the first frame (and the first heartbeat) were absent.
+    bool observedFor(qint64 duration) const
+    {
+        return m_last != 0 && m_last - m_observedSince >= duration;
+    }
+
 private:
     qint64 m_last = 0;
+    qint64 m_observedSince = 0;
     qint64 m_epoch = 0;
     qint64 m_since = 0;
     bool m_frozen = false;
