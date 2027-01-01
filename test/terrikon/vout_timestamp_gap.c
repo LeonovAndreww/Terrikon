@@ -89,6 +89,7 @@ int main(int argc, char **argv)
         return 2;
     const char *args[] = {
         "--ignore-config", "--no-media-library", "--no-plugins-cache",
+        "--aout=dummy",
         "--dec-dev=none", "--no-drop-late-frames", "--file-caching=1000",
         "--verbose=1", argc == 4 ? argv[3] : "--clock-master=auto",
         !strcmp(argv[2], "slow") ? "--rate=0.5" : "--rate=1.0",
@@ -204,7 +205,8 @@ int main(int argc, char **argv)
         {
             libvlc_media_player_set_pause(mp, 1);
             CHECK(WaitState(mp, libvlc_Paused, 500 * MS), "pause responsiveness");
-            usleep(500 * MS);
+            /* Wait beyond the original deadline of the first post-gap frame. */
+            usleep(1100 * MS);
             CHECK(atomic_load(&current) == 59, "frame changed while paused");
             if (!strcmp(argv[2], "step"))
             {

@@ -1,16 +1,24 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Headless Linux Meson build: MP4, avcodec, vmem, wdummy, amem.
+# Headless Linux build: MP4, avcodec, vmem, wdummy, amem.
 set -eu
 repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
-build=$(CDPATH= cd -- "${1:?pass the Meson build directory}" && pwd)
+build=$(CDPATH= cd -- "${1:?pass the VLC build directory}" && pwd)
+lib_dir="$build/lib"
+core_dir="$build/src"
+module_lib_dir="$build/modules"
+if [ -f "$lib_dir/.libs/libvlc.so" ]; then
+    lib_dir="$lib_dir/.libs"
+    core_dir="$core_dir/.libs"
+    module_lib_dir="$module_lib_dir/.libs"
+fi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
-export LD_LIBRARY_PATH="$build/lib:$build/src${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$lib_dir:$core_dir:$module_lib_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export VLC_PLUGIN_PATH="$build/modules"
 ${CC:-cc} -std=gnu17 -Wall -Wextra -Werror ${CPPFLAGS:-} \
     -I"$build/include" -I"$repo/include" "$repo/test/terrikon/vout_timestamp_gap.c" \
-    -L"$build/lib" -lvlc -o "$scratch/gap"
+    -L"$lib_dir" -Wl,-rpath-link,"$core_dir" -lvlc -o "$scratch/gap"
 markers() {
     python3 -c 'import sys
 for n in range(150):
@@ -29,7 +37,19 @@ for bframes in 0 2; do
     done
 done
 
+# MPEG-4 Visual uses a smaller decoder picture pool than H.264. A paused
+# decoder can be waiting for a buffer while post-gap pictures are queued.
+markers |
+    ffmpeg -v error -f rawvideo -pix_fmt yuv420p -s 320x180 -r 30 -i - \
+      -f lavfi -i anullsrc=r=48000:cl=mono -t 5 \
+      -vf "select=not(between(n\,60\,89))" -fps_mode vfr \
+      -c:v mpeg4 -q:v 1 -g 60 -bf 0 -threads 1 -c:a aac "$scratch/gap-mpeg4.mp4"
+for mode in pause step; do
+    timeout 20 "$scratch/gap" "$scratch/gap-mpeg4.mp4" "$mode" --avcodec-threads=1
+done
+
 timeout 20 "$scratch/gap" "$scratch/gap-2.mp4" play --clock-master=monotonic
+timeout 20 "$scratch/gap" "$scratch/gap-2.mp4" play --drop-late-frames
 timeout 20 "$scratch/gap" "$scratch/gap-2.mp4" play --video-filter=adjust
 timeout 20 "$scratch/gap" "$scratch/gap-2.mp4" fps '--video-filter=fps{fps=30}'
 # Yadif needs one future input to output the previous frame.
