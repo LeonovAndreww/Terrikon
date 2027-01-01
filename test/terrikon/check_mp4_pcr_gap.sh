@@ -1,17 +1,23 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Headless Linux Meson build with MP4, avcodec, vmem, wdummy and amem.
+# Headless Linux build with MP4, avcodec, vmem, wdummy and amem.
 set -eu
 repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
-build=$(CDPATH= cd -- "${1:?pass the Meson build directory}" && pwd)
+build=$(CDPATH= cd -- "${1:?pass the VLC build directory}" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 
-export LD_LIBRARY_PATH="$build/lib:$build/src${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+lib=$build/lib
+core=$build/src
+if [ -f "$lib/.libs/libvlc.so" ]; then
+    lib=$lib/.libs
+    core=$core/.libs
+fi
+export LD_LIBRARY_PATH="$lib:$core${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export VLC_PLUGIN_PATH="$build/modules"
 ${CC:-cc} -std=gnu17 -Wall -Wextra -Werror ${CPPFLAGS:-} \
     -I"$build/include" -I"$repo/include" "$repo/test/terrikon/mp4_pcr_gap.c" \
-    -L"$build/lib" -lvlc -o "$scratch/check"
+    -L"$lib" -lvlc -o "$scratch/check"
 
 markers() {
     python3 -c 'import sys
@@ -29,10 +35,17 @@ for bframes in 0 2; do
     ffmpeg -v error -i "$scratch/video-$bframes.mp4" -c copy \
         -movflags +frag_keyframe+empty_moov+default_base_moof \
         "$scratch/frag-$bframes.mp4"
+    ffmpeg -v error -i "$scratch/video-$bframes.mp4" -c copy \
+        -movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration 500000 \
+        "$scratch/split-$bframes.mp4"
     ffmpeg -v error -i "$scratch/video-$bframes.mp4" \
         -f lavfi -i anullsrc=r=48000:cl=mono -t 8 \
         -c:v copy -c:a aac "$scratch/audio-$bframes.mp4"
-    for kind in video frag audio; do
+    ffmpeg -v error -i "$scratch/audio-$bframes.mp4" -c copy \
+        -movflags +frag_keyframe+empty_moov+default_base_moof -frag_duration 500000 \
+        "$scratch/split-audio-$bframes.mp4"
+    for kind in video frag split audio split-audio; do
+        printf '%s B=%s\n' "$kind" "$bframes"
         timeout 20 "$scratch/check" "$scratch/$kind-$bframes.mp4" play \
             --file-caching=1000 --clock-master=monotonic
     done
