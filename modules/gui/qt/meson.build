@@ -541,6 +541,7 @@ qt_plugin_sources = files(
     'terrikon/automation.cpp',
     'terrikon/qt_strings.cpp',
     'terrikon/qt_strings.hpp',
+    'terrikon/mingw_tls_order.hpp',
     'terrikon/release.h',
     'terrikon/update_assets.hpp',
     'terrikon/update_installer_guard.hpp',

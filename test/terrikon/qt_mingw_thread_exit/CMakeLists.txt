@@ -24,6 +24,10 @@ if(NOT qt_type STREQUAL "STATIC_LIBRARY")
 endif()
 
 option(PROBE_STATIC_MINGW_RUNTIME "Link the GCC and winpthreads runtimes statically" ON)
+option(PROBE_TERRIKON_TLS_ORDER "Use the same TLS key order guard as Terrikon" ON)
+
+add_executable(qt_thread_key_order key_order.cpp)
+target_link_libraries(qt_thread_key_order PRIVATE winpthread)
 
 add_executable(qt_thread_exit_exe probe.cpp)
 target_link_libraries(qt_thread_exit_exe PRIVATE Qt6::Core)
@@ -34,7 +38,13 @@ target_link_libraries(qt_thread_exit_probe PRIVATE Qt6::Core)
 add_executable(qt_thread_exit_dll load_probe.cpp)
 add_dependencies(qt_thread_exit_dll qt_thread_exit_probe)
 
-foreach(probe IN ITEMS qt_thread_exit_exe qt_thread_exit_probe qt_thread_exit_dll)
+if(PROBE_TERRIKON_TLS_ORDER)
+    foreach(probe IN ITEMS qt_thread_exit_exe qt_thread_exit_probe)
+        target_compile_definitions(${probe} PRIVATE PROBE_TERRIKON_TLS_ORDER)
+    endforeach()
+endif()
+
+foreach(probe IN ITEMS qt_thread_key_order qt_thread_exit_exe qt_thread_exit_probe qt_thread_exit_dll)
     target_compile_features(${probe} PRIVATE cxx_std_17)
     target_compile_definitions(${probe} PRIVATE WINVER=0x0601 _WIN32_WINNT=0x0601)
     if(PROBE_STATIC_MINGW_RUNTIME)
