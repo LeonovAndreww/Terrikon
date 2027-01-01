@@ -263,6 +263,7 @@ build, or by reading when the path is taken.
 | The music mini window could stay under the Windows task bar | a saved place was only checked to be partly on a screen |
 | The visualization stopped short of the edges of the player (bars, mirror) | a margin of 6% of the width on each side |
 | A visualization turned on for music stayed on for videos | music and video now keep their own choice |
+| The music mini window stopped receiving mouse clicks after a tooltip appeared | keep its tooltips passive and apply the input-transparent flag only to independent tooltip windows |
 
 ## Known upstream issues, not fixed yet
 

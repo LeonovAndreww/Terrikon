@@ -345,10 +345,42 @@ Window {
             }
         }
 
-        Widgets.ToolTipExt {
+        Text {
+            // The hint can overlap its button in the short strip. Keep it
+            // out of the popup overlay so the button still gets the click.
+            parent: content
+            z: 3
+            enabled: false
+            Accessible.ignored: true
             visible: button.hovered && button.tip !== ""
             text: button.tip
-            colorContext.palette: VLCStyle.palette
+            padding: VLCStyle.margin_xsmall
+            font.pixelSize: VLCStyle.fontSize_normal
+            width: Math.min(implicitWidth, content.width)
+            wrapMode: Text.WordWrap
+            x: Math.max(0, Math.min(button.mapToItem(content, 0, 0).x, content.width - width))
+            y: {
+                const top = button.mapToItem(content, 0, 0).y
+                const gap = VLCStyle.margin_xxxsmall
+                const above = top - height - gap
+                const below = top + button.height + gap
+                return Math.max(0, Math.min(above >= 0 ? above : below, content.height - height))
+            }
+            color: hintTheme.fg.primary
+
+            ColorContext {
+                id: hintTheme
+                palette: VLCStyle.palette
+                colorSet: ColorContext.Tooltip
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                z: -1
+                radius: VLCStyle.dp(4, VLCStyle.scale)
+                color: hintTheme.bg.primary
+                border.color: hintTheme.border
+            }
         }
 
         HoverHandler { cursorShape: VLCStyle.pointerCursor }
