@@ -1,9 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Native Linux Meson build with MP4, H.264, adummy, vmem and libvlc.
+# Native Linux build with MP4, H.264, adummy, vmem and libvlc.
 set -eu
 repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
-build=$(CDPATH= cd -- "${1:?Pass the Meson build directory}" && pwd)
+build=$(CDPATH= cd -- "${1:?Pass the VLC build directory}" && pwd)
+libvlc_dir="$build/lib"
+libcore_dir="$build/src"
+if [ -f "$build/config.status" ]; then
+    libvlc_dir="$libvlc_dir/.libs"
+    libcore_dir="$libcore_dir/.libs"
+fi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 python3 - "$scratch/markers.yuv" <<'PY'
@@ -15,9 +21,9 @@ with open(sys.argv[1], "wb") as out:
         out.write(row * 180 + bytes([128]) * (320 * 180 // 2))
 PY
 ${CC:-cc} -std=gnu17 -Wall -Wextra -Werror -I"$repo/include" -I"$build/include" \
-    "$repo/test/terrikon/fragmented_mp4_seek.c" -L"$build/lib" -L"$build/src" \
+    "$repo/test/terrikon/fragmented_mp4_seek.c" -L"$libvlc_dir" -L"$libcore_dir" \
     -lvlc -lvlccore -o "$scratch/seek"
-export LD_LIBRARY_PATH="$build/lib:$build/src${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$libvlc_dir:$libcore_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export VLC_PLUGIN_PATH="${VLC_PLUGIN_PATH:-$build/modules}"
 
 encode()
