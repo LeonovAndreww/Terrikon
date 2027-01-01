@@ -3839,24 +3839,30 @@ static int TrackTimeToSampleChunk( demux_t *p_demux, mp4_track_t *p_track,
     }
 
     /* *** find good chunk *** */
+    const struct mp4_edit_range *range = p_track->p_edit_ranges
+                                       ? &p_track->p_edit_ranges[p_track->i_elst]
+                                       : NULL;
     uint32_t i_sample, i_chunk;
     if( STTSToSampleChunk( p_track, i_start, &i_chunk, &i_sample ) != VLC_SUCCESS )
     {
-        if( p_track->p_edit_ranges )
-        {
-            const struct mp4_edit_range *range = &p_track->p_edit_ranges[p_track->i_elst];
-            i_sample = range->end - 1;
-            i_chunk = TrackChunkForSample( p_track, i_sample );
-        }
-        else
+        if( !range )
         {
             msg_Warn( p_demux, "track[Id 0x%x] will be disabled "
                       "(seeking too far) chunk=%"PRIu32" sample=%"PRIu32,
                       p_track->i_track_ID, i_chunk, i_sample );
             return VLC_EGENERIC;
         }
+        i_sample = range->end - 1;
     }
 
+    if( range )
+    {
+        /* A presentation time near the end of an edit may map to a DTS
+         * in the next GOP. Restrict the lookup before finding its sync
+         * point: clipping a sync point afterwards can land on a B-frame. */
+        i_sample = VLC_CLIP( i_sample, range->first, range->end - 1 );
+        i_chunk = TrackChunkForSample( p_track, i_sample );
+    }
 
     /* *** Try to find nearest sync points *** */
     uint32_t i_sync_sample = i_sample;
@@ -3903,11 +3909,8 @@ static int TrackTimeToSampleChunk( demux_t *p_demux, mp4_track_t *p_track,
         }
     }
 
-    if( p_track->p_edit_ranges )
-    {
-        const struct mp4_edit_range *range = &p_track->p_edit_ranges[p_track->i_elst];
+    if( range )
         i_sync_sample = VLC_CLIP( i_sync_sample, range->first, range->end - 1 );
-    }
 
     /* Go to sync point chunk */
     if( i_sync_sample <= i_sample )

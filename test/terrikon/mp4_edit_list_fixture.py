@@ -59,5 +59,6 @@ if __name__ == "__main__":
     source, prefix = sys.argv[1:]
     make(source, prefix + "-gap.mp4", [(2000, 0), (1000, -1), (2000, 4)])
     make(source, prefix + "-skip.mp4", [(2000, 0), (2000, 4)])
-    make(source, prefix + "-repeat.mp4", [(2000, 4), (2000, 0)])
+    make(source, prefix + "-reorder.mp4", [(2000, 4), (2000, 0)])
+    make(source, prefix + "-repeat.mp4", [(2000, 4), (2000, 4)])
     make(source, prefix + "-leading.mp4", [(1000, -1), (2000, 4), (2000, 0)])

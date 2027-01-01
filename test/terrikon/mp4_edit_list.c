@@ -108,26 +108,35 @@ static bool Seek(libvlc_media_player_t *mp, int ms, int from, int expected)
     return abs(actual - expected) <= 2 && !atomic_load(&bad_pictures);
 }
 
-static bool CheckPlayback(bool reverse, bool gap, int length)
+static bool CheckPlayback(const char *mode)
 {
-    unsigned n = atomic_load(&nframes);
-    bool ok = n == (unsigned)(length * 2) && !atomic_load(&bad_pictures);
-    for (unsigned i = 0; i < n && i < (unsigned)(length * 2); ++i)
+    bool gap = !strcmp(mode, "gap");
+    int first_id = 0, second_id = 120;
+    if (!strcmp(mode, "repeat"))
+        first_id = 120;
+    else if (!strcmp(mode, "reorder") || !strcmp(mode, "leading"))
     {
-        int offset = i < (unsigned)length
-                   ? (reverse ? 120 : 0) : (reverse ? 0 : 120) - length;
-        if (frames[i] != (int)i + offset)
+        first_id = 120;
+        second_id = 0;
+    }
+    const unsigned length = 60;
+    unsigned n = atomic_load(&nframes);
+    bool ok = n == length * 2 && !atomic_load(&bad_pictures);
+    for (unsigned i = 0; i < n && i < length * 2; ++i)
+    {
+        int expected = (i < length ? first_id : second_id) + (int)(i % length);
+        if (frames[i] != expected)
         {
             fprintf(stderr, "picture %u: got %d expected %d\n",
-                    i, frames[i], (int)i + offset);
+                    i, frames[i], expected);
             ok = false;
             break;
         }
     }
-    if (n != (unsigned)(length * 2))
-        fprintf(stderr, "got %u distinct frames, expected %d\n", n, length * 2);
+    if (n != length * 2)
+        fprintf(stderr, "got %u distinct frames, expected %u\n", n, length * 2);
 
-    if (length == 60 && n == 120)
+    if (n == length * 2)
     {
         /* The initial displayed picture may be forced by vout. Match
          * one-second marks inside the two edits, not that startup image. */
@@ -182,6 +191,12 @@ int main(int argc, char **argv)
              WaitFrame(130) && Seek(mp, 3500, 130, 135) &&
              WaitFrame(145) && Seek(mp, 1000, 145, 30);
     }
+    else if (ok && !strcmp(argv[2], "seek-end"))
+    {
+        /* With B frames the target PTS can be after the end of the
+         * decode range. The nearest sync point must still be in this edit. */
+        ok = WaitFrame(30) && Seek(mp, 1960, 30, 59);
+    }
     else if (ok)
     {
         ok = false;
@@ -194,9 +209,7 @@ int main(int argc, char **argv)
                 break;
             }
         }
-        ok = ok && CheckPlayback(!strcmp(argv[2], "repeat") ||
-                                 !strcmp(argv[2], "leading"),
-                                 !strcmp(argv[2], "gap"), 60);
+        ok = ok && CheckPlayback(argv[2]);
     }
     libvlc_media_player_stop_async(mp);
     libvlc_media_player_release(mp);
