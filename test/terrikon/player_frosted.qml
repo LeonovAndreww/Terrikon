@@ -1,5 +1,5 @@
 import QtQuick
-import "../../modules/gui/qt/style" as Skin
+import "../../modules/gui/qt/style/qml" as Skin
 
 Item {
     id: scene
