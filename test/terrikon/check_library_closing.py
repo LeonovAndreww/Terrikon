@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The media library reports "idle" while it is destroyed; no thread may start then."""
+"""An idle callback during shutdown must keep its logger and start no new thread."""
 import os
 from pathlib import Path
 import shlex
@@ -53,11 +53,17 @@ struct Library {
     ~Library() { idle(); }
 };
 
+struct Logger {
+    bool attached = true;
+    void detach() { attached = false; }
+};
+
 class MediaLibrary {
 public:
     ~MediaLibrary();
     void startForgettingGone();
     static void *forgetGoneExternalMedia(void *) { return nullptr; }
+    std::shared_ptr<Logger> m_logger = std::make_shared<Logger>();
     std::unique_ptr<Library> m_ml{new Library};
     vlc::threads::mutex m_mutex;
     std::atomic<bool> m_closing{false};
@@ -76,12 +82,17 @@ int main()
         threads = joined = 0;
         closing = false;
         auto library = new MediaLibrary;
-        library->m_ml->idle = [library] { library->startForgettingGone(); };
+        auto logger = library->m_logger;
+        library->m_ml->idle = [library, logger] {
+            assert(logger->attached);
+            library->startForgettingGone();
+        };
         if (started)
             library->startForgettingGone();
         library->m_goneRunning = false;
         closing = true;
         delete library;
+        assert(!logger->attached);
         assert(threads == started && joined == started);
     }
 }

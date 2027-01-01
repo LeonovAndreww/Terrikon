@@ -23,6 +23,7 @@ build, or by reading when the path is taken.
 | Player | Leaving a stopped video showed the small in-window player at the bottom left for a moment | not shown while the video is closing |
 | Player | Opening a video while a VLC visualization (Goom, spectrum...) is on for music: the visualization keeps the player's window and the video opens in a window of its own | an input with a video gets no visualization on its sound |
 | Media library | Media of unknown length show "-1 ms" in the lists | shown as "--:--" |
+| Media library | On Linux with shared medialibrary 0.15, the player could crash on exit because the library kept its logger after VLC unloaded the plugin | VLC detaches the logger when its library instance closes and keeps the Linux plugin loaded until process exit |
 | Media library | Bookmarks model nests a reset inside a reset each time a media starts ("beginResetModel called ... without calling endResetModel first") | `mlbookmarkmodel.cpp`: no second refresh inside the reset |
 | Interface | Service names (network, devices) not translated | `qtr` instead of `qfu` for module long names |
 | Interface | Random visualization switching | visualization chosen from a menu |
