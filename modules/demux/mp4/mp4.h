@@ -130,6 +130,7 @@ typedef struct
     uint32_t        i_elst;         /* current elst */
     int64_t         i_elst_time;    /* current elst start time (in movie time scale)*/
     const MP4_Box_t *p_elst;        /* elst (could be NULL) */
+    struct mp4_edit_range { uint32_t first, end; } *p_edit_ranges;
 
     uint32_t         i_start_delta;
     uint32_t         i_next_delta;
