@@ -93,7 +93,8 @@ int main(int argc, char **argv)
         "--dec-dev=none", "--no-drop-late-frames", "--file-caching=1000",
         "--verbose=1", argc == 4 ? argv[3] : "--clock-master=auto",
         !strcmp(argv[2], "slow") ? "--rate=0.5" : "--rate=1.0",
-        !strcmp(argv[2], "yadif") ? "--deinterlace=1" : "--deinterlace=0",
+        (!strcmp(argv[2], "yadif") || !strcmp(argv[2], "cycle-yadif"))
+            ? "--deinterlace=1" : "--deinterlace=0",
         "--deinterlace-mode=yadif",
     };
     libvlc_instance_t *vlc = libvlc_new(sizeof(args) / sizeof(*args), args);
@@ -125,7 +126,9 @@ int main(int argc, char **argv)
     bool slow = !strcmp(argv[2], "slow");
     bool long_gap = !strcmp(argv[2], "long");
     bool tail = !strcmp(argv[2], "tail");
-    const int before = fps ? 58 : 59;
+    bool cycle = !strncmp(argv[2], "cycle", 5);
+    bool cycle_gap = !strcmp(argv[2], "cycle");
+    const int before = cycle && !cycle_gap ? 30 : fps ? 58 : 59;
     const int after = short_gap ? 66 : 90;
     if (fast)
     {
@@ -134,7 +137,55 @@ int main(int argc, char **argv)
     }
     CHECK(WaitMarker(before, 8 * SEC), "last pre-gap frame");
 
-    if (yadif || fps)
+    if (cycle)
+    {
+        if (cycle_gap)
+        {
+            usleep(200 * MS);
+            CHECK(atomic_load(&current) == 59, "future frame already visible");
+        }
+        libvlc_media_player_set_pause(mp, 1);
+        CHECK(WaitState(mp, libvlc_Paused, 500 * MS), "initial pause");
+        usleep(200 * MS);
+        for (int i = 0; i < 5; ++i)
+        {
+            libvlc_media_player_set_pause(mp, 0);
+            CHECK(WaitState(mp, libvlc_Playing, 500 * MS), "resume");
+            usleep(2000);
+            libvlc_media_player_set_pause(mp, 1);
+            CHECK(WaitState(mp, libvlc_Paused, 500 * MS), "repause");
+        }
+        /* The player state notification can precede the final presentation.
+         * On a gap no new picture can be due; issue the step immediately
+         * to exercise the resume/pause race. */
+        if (!cycle_gap)
+            usleep(100 * MS);
+        int previous = atomic_load(&current);
+        CHECK(!cycle_gap || previous == 59, "unexpected frame on rapid pause");
+        int next = cycle_gap ? 90 : previous + 1;
+        libvlc_media_player_next_frame(mp);
+        CHECK(WaitMarker(next, 500 * MS), "first step after rapid pause");
+        CHECK(atomic_load(&current) == next, "first step skipped a frame");
+        libvlc_media_player_next_frame(mp);
+        CHECK(WaitMarker(next + 1, 500 * MS), "second step after rapid pause");
+        CHECK(atomic_load(&current) == next + 1, "second step skipped a frame");
+        if (!strcmp(argv[2], "cycle-cfr"))
+        {
+            libvlc_media_player_previous_frame(mp);
+            int64_t deadline = libvlc_clock() + 2 * SEC;
+            while (atomic_load(&current) != next && libvlc_clock() < deadline)
+                usleep(2000);
+            CHECK(atomic_load(&current) == next, "previous frame");
+            libvlc_media_player_next_frame(mp);
+            CHECK(WaitMarker(next + 1, 500 * MS), "step after previous");
+            CHECK(atomic_load(&current) == next + 1, "step after previous skipped");
+        }
+        libvlc_media_player_set_pause(mp, 0);
+        CHECK(WaitState(mp, libvlc_Playing, 500 * MS), "resume after steps");
+        CHECK(WaitMarker(LAST - 1, 6 * SEC), "last frame after steps");
+        CHECK(WaitState(mp, libvlc_Stopped, 3 * SEC), "EOF after steps");
+    }
+    else if (yadif || fps)
     {
         /* A temporal filter can consume the first post-gap input to emit
          * the previous frame. Do not delay that previous frame with the

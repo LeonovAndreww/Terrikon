@@ -32,7 +32,7 @@ for bframes in 0 2; do
           -vf "select=not(between(n\,60\,89))" -fps_mode vfr \
           -c:v libx264 -crf 10 -g 60 -bf "$bframes" -c:a aac \
           "$scratch/gap-$bframes.mp4"
-    for mode in play pause step seek stop; do
+    for mode in play pause step seek stop cycle; do
         timeout 20 "$scratch/gap" "$scratch/gap-$bframes.mp4" "$mode"
     done
 done
@@ -44,7 +44,7 @@ markers |
       -f lavfi -i anullsrc=r=48000:cl=mono -t 5 \
       -vf "select=not(between(n\,60\,89))" -fps_mode vfr \
       -c:v mpeg4 -q:v 1 -g 60 -bf 0 -threads 1 -c:a aac "$scratch/gap-mpeg4.mp4"
-for mode in pause step; do
+for mode in pause step cycle; do
     timeout 20 "$scratch/gap" "$scratch/gap-mpeg4.mp4" "$mode" --avcodec-threads=1
 done
 
@@ -94,3 +94,18 @@ markers |
       -vf "setpts=PTS+3600/TB*gte(N\,60)" -fps_mode vfr \
       -c:v libx264 -crf 10 -g 60 -bf 2 "$scratch/bogus.mp4"
 timeout 20 "$scratch/gap" "$scratch/bogus.mp4" corrupt
+
+# Retain the display and temporal filter history across rapid pause/resume
+# even on a regular constant-rate stream.
+markers |
+    ffmpeg -v error -f rawvideo -pix_fmt yuv420p -s 320x180 -r 30 -i - \
+      -f lavfi -i anullsrc=r=48000:cl=mono -t 5 \
+      -c:v libx264 -crf 10 -g 60 -bf 2 -c:a aac "$scratch/ordinary.mp4"
+timeout 20 "$scratch/gap" "$scratch/ordinary.mp4" cycle-cfr
+timeout 20 "$scratch/gap" "$scratch/ordinary.mp4" cycle-fps '--video-filter=fps{fps=30}'
+markers |
+    ffmpeg -v error -f rawvideo -pix_fmt yuv420p -s 320x180 -r 30 -i - \
+      -f lavfi -i anullsrc=r=48000:cl=mono -t 5 \
+      -c:v libx264 -crf 10 -g 60 -bf 2 -flags +ilme+ildct \
+      -x264-params tff=1 -c:a aac "$scratch/ordinary-interlaced.mp4"
+timeout 20 "$scratch/gap" "$scratch/ordinary-interlaced.mp4" cycle-yadif
