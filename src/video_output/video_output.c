@@ -1917,8 +1917,10 @@ void vout_ChangePause(vout_thread_t *vout, bool is_paused, vlc_tick_t date)
     vout_control_Hold(&sys->control);
     assert(!sys->pause.is_on || !is_paused);
 
-    if (sys->pause.is_on)
-        FilterFlush(sys, false);
+    /* Pause and resume preserve the media timestamp sequence. Keep the
+     * current picture and static filter history so a step cannot consume
+     * a redisplay of the same picture. Seeks and format changes still
+     * flush the filter chains. */
 
     sys->pause.is_on = is_paused;
     sys->pause.date  = date;
