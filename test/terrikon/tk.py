@@ -17,7 +17,8 @@ Each argument-line is one command; several commands can be given with
 """
 import argparse, socket, sys, json, os, re
 
-def send(cmd, port=4213, host="127.0.0.1", timeout=15.0):
+def send(cmd, port=4213, host="127.0.0.1", timeout=15.0, *,
+         allow_disconnect_after_send=False):
     token = os.environ.get("TERRIKON_AUTOMATION_TOKEN", "")
     if re.fullmatch(r"[a-fA-F0-9]{32,128}", token) is None:
         raise ValueError("Set TERRIKON_AUTOMATION_TOKEN to the token used to start Terrikon")
@@ -33,7 +34,14 @@ def send(cmd, port=4213, host="127.0.0.1", timeout=15.0):
         if not json.loads(answer).get("ok"):
             raise OSError("Automation authentication failed")
         s.sendall(cmd.encode() + b"\n")
-        return reply.readline(4 * 1024 * 1024).decode(errors="replace").rstrip("\n")
+        try:
+            return reply.readline(4 * 1024 * 1024).decode(errors="replace").rstrip("\n")
+        except OSError:
+            if not allow_disconnect_after_send:
+                raise
+            # A quit command can terminate the server before it replies.
+            # Connection, authentication and write failures still propagate.
+            return ""
 
 def shot(args):
     import os, subprocess

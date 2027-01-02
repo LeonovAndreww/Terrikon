@@ -30,6 +30,29 @@ def raise_descriptor_limit():
     return resource.getrlimit(resource.RLIMIT_NOFILE)[0]
 
 
+def preset_ready(result, preset):
+    # JSON.stringify represents undefined array values as null. Two missing
+    # graphics API values must not count as evidence of the expected backend.
+    return (isinstance(result, list) and len(result) == 4
+            and result[0] is True and result[1] == preset
+            and type(result[2]) is int and result[2] > 0
+            and type(result[3]) is int and result[2] == result[3])
+
+
+def quit_player(player, port, preset, logfile):
+    if player.poll() is not None:
+        raise RuntimeError(f"{preset} exited before the quit request. See {logfile}")
+    # EOF after an authenticated request is normal, but failure to connect,
+    # authenticate or submit that request is not a successful shutdown test.
+    reply = send("eval MainCtx.askToQuit()", port=port, timeout=5,
+                 allow_disconnect_after_send=True)
+    if reply and "error" in json.loads(reply):
+        raise RuntimeError(f"{preset} refused the quit request. See {logfile}")
+    status = player.wait(timeout=40)
+    if status:
+        raise RuntimeError(f"{preset} exited {status}. See {logfile}")
+
+
 def check_preset(app, output, env, api, preset):
     portable = app / "portable"
     if portable.exists():
@@ -68,7 +91,7 @@ def check_preset(app, output, env, api, preset):
                     result = json.loads(state) if state else None
                 except (OSError, ValueError):
                     result = None
-                if result and result[0] and result[1] == preset and result[2] == result[3]:
+                if preset_ready(result, preset):
                     break
                 time.sleep(0.5)
             else:
@@ -88,14 +111,7 @@ def check_preset(app, output, env, api, preset):
                 shutil.move(qt_shot, screenshot)
             else:
                 subprocess.run(["import", "-window", "root", str(screenshot)], check=True, timeout=30)
-            try:
-                send("eval MainCtx.askToQuit()", port=port, timeout=5)
-            except (OSError, ValueError):
-                # The player may close the connection before replying.
-                pass
-            status = player.wait(timeout=40)
-            if status:
-                raise RuntimeError(f"{preset} exited {status}. See {logfile}")
+            quit_player(player, port, preset, logfile)
         finally:
             if player.poll() is None:
                 player.kill()
