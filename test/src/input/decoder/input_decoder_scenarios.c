@@ -47,6 +47,9 @@ static struct scenario_data
     bool saw_partial;
     vlc_tick_t black_date;
     vlc_tick_t fading_pts;
+    vlc_tick_t initial_rendered_pts;
+    vlc_tick_t last_rendered_pts;
+    bool saw_restart;
     bool skip_decoder;
     bool has_reload;
     bool stream_out_sent;
@@ -762,13 +765,41 @@ static void interface_setup_play_and_pause(intf_thread_t *intf)
     vlc_sem_post(&scenario_data.wait_stop);
 }
 
-/* Resuming the held item ends it: its last picture fades out first. */
+static void display_prepare_restart_and_fade(vout_display_t *vd, picture_t *pic,
+                                             const vlc_render_subpicture *subpic,
+                                             vlc_tick_t date)
+{
+    if (scenario_data.initial_rendered_pts == VLC_TICK_INVALID)
+        scenario_data.initial_rendered_pts = pic->date;
+    else if (pic->date < scenario_data.last_rendered_pts)
+    {
+        assert(pic->date == scenario_data.initial_rendered_pts);
+        scenario_data.saw_restart = true;
+    }
+    scenario_data.last_rendered_pts = pic->date;
+
+    display_prepare_fade_out(vd, pic, subpic, date);
+    /* The initial hold must not fade out, only the restarted playback. */
+    assert(scenario_data.first_render == VLC_TICK_INVALID ||
+           scenario_data.saw_restart);
+}
+
+static void check_restart_and_fade_eof(vlc_tick_t eof)
+{
+    assert(scenario_data.saw_restart);
+    check_fade_eof(eof);
+}
+
+/* Resume at EOF rewinds the item. Disable the hold for its second end so
+ * that playback finishes and the fade is exercised. */
 static void interface_setup_resume_at_eof(intf_thread_t *intf)
 {
     vlc_player_t *player = (vlc_player_t *)intf->p_sys;
 
     vlc_player_Lock(player);
     wait_held_at_eof(player);
+    assert(vlc_player_IsPausedAtEof(player));
+    vlc_player_SetPlayAndPause(player, false);
     vlc_player_Resume(player);
     vlc_player_Unlock(player);
 }
@@ -898,16 +929,16 @@ struct input_decoder_scenario input_decoder_scenarios[] =
     .interface_setup = interface_setup_play_and_pause,
 },
 {
-    .name = "resuming an item held by play-and-pause fades it out and ends it",
+    .name = "resuming an item held by play-and-pause restarts it before its final fade-out",
     .source = "mock://video_track_count=1;length=120000;video_frame_rate=60",
     .item_option = ":video-fade-out=500",
     .subpicture_chromas = subpicture_chromas,
     .decoder_setup = decoder_i420_800_600_update,
     .decoder_decode = decoder_decode,
-    .display_prepare = display_prepare_fade_out,
+    .display_prepare = display_prepare_restart_and_fade,
     .player_setup_before_start = player_setup_play_and_pause,
     .interface_setup = interface_setup_resume_at_eof,
-    .check_eof = check_fade_eof,
+    .check_eof = check_restart_and_fade_eof,
 },
 {
     .name = "a media switch fades out an item held by play-and-pause",
@@ -1084,6 +1115,9 @@ size_t input_decoder_scenarios_count = ARRAY_SIZE(input_decoder_scenarios);
 void input_decoder_scenario_init(void)
 {
     scenario_data.first_render = VLC_TICK_INVALID;
+    scenario_data.initial_rendered_pts = VLC_TICK_INVALID;
+    scenario_data.last_rendered_pts = VLC_TICK_INVALID;
+    scenario_data.saw_restart = false;
     scenario_data.saw_partial = false;
     scenario_data.alpha = -1;
     scenario_data.black_date = VLC_TICK_INVALID;
